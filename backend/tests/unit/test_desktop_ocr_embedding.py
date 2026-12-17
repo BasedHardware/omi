@@ -73,7 +73,14 @@ def test_only_this_owners_validated_byok_is_exempt(company_paid, monkeypatch, va
         )
 
 
-@pytest.mark.parametrize("headers", [{"X-Omi-Client-Platform": "windows"}, {"X-Omi-Client-Platform": "linux"}, {}])
-def test_non_macos_document_embeddings_pass(company_paid, headers):
-    # Windows/Linux send task-title embeddings as RETRIEVAL_DOCUMENT too; only macOS OCR is separable.
+def test_windows_document_embeddings_are_refused(company_paid):
+    with pytest.raises(HTTPException) as refused:
+        ocr.refuse_company_paid_ocr_embedding(
+            "user-1", "batchEmbedContents", BATCH, {"X-Omi-Client-Platform": "windows"}
+        )
+    assert refused.value.status_code == 402
+
+
+@pytest.mark.parametrize("headers", [{"X-Omi-Client-Platform": "linux"}, {}])
+def test_other_platform_document_embeddings_pass(company_paid, headers):
     ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", BATCH, headers)

@@ -1047,32 +1047,3 @@ def test_generation_failure_persists_failed_status(monkeypatch):
     with pytest.raises(RuntimeError, match='synthetic failure'):
         notif.generate_and_store_daily_summary('synthetic-owner', '2026-10-20', None, None)
     assert notif.daily_summaries_db.set_daily_summary_generation_status.call_args.args[-1] == 'failed'
-
-
-def test_unengaged_owner_gets_no_scheduled_recap_but_keeps_the_open_loops_pass(monkeypatch):
-    generated_dates, created, sent, _released, _webhooks = _install_generation_fakes(monkeypatch)
-    reads = []
-    monkeypatch.setattr(
-        notif.feature_activity, 'recently_active', lambda uid, features: reads.append(features) or False
-    )
-
-    pass_request = notif._send_summary_notification(('u1', ['tok1'], 'UTC'))
-
-    assert reads == [('daily_summary',)]
-    assert generated_dates == [] and created == [] and sent == []
-    assert pass_request is not None and pass_request[0] == 'u1'
-
-
-def test_engaged_owner_and_kill_switch_keep_the_scheduled_recap(monkeypatch):
-    generated_dates, _created, sent, _released, _webhooks = _install_generation_fakes(monkeypatch)
-    monkeypatch.setattr(notif.feature_activity, 'recently_active', lambda uid, features: True)
-    notif._send_summary_notification(('u1', ['tok1'], 'UTC'))
-    assert generated_dates and len(sent) == 1
-
-    generated_dates.clear()
-    monkeypatch.setenv('OMI_DAILY_SUMMARY_ENGAGED_ONLY_ENABLED', 'false')
-    read = MagicMock(return_value=False)
-    monkeypatch.setattr(notif.feature_activity, 'recently_active', read)
-    notif._send_summary_notification(('u2', [], 'UTC'))
-    assert generated_dates
-    read.assert_not_called()

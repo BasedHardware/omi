@@ -29,8 +29,6 @@ from utils.executors import db_executor, open_loops_executor, postprocess_execut
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
 from config.refactor_modes import serving_for
-from config.on_demand_gates import DAILY_SUMMARY, daily_summary_engaged_only_enabled
-from utils import feature_activity
 from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
 from utils.llm.notes_refactor_metrics import shadow as record_notes_shadow
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
@@ -1194,13 +1192,6 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
     display_date = scheduled_date(uid, user_tz_name, user_data[3] if len(user_data) > 3 else None, display_date)
     start_date_utc, end_date_utc = local_day_bounds_utc(display_date, user_tz_name)
     date_str = display_date.strftime('%Y-%m-%d')
-
-    if daily_summary_engaged_only_enabled() and not feature_activity.recently_active(uid, (DAILY_SUMMARY,)):
-        # Nobody reads this owner's recap: no scheduled generation, push or backfill.
-        # The open-loops pass is not part of the recap and still runs.
-        daily_summary_metrics.RECIPIENTS.labels(outcome='skipped_unengaged').inc()
-        logger.info('daily_summary_skipped reason=unengaged uid=%s', uid)
-        return (uid, date_str, start_date_utc, end_date_utc, user_tz_name)
 
     tokens = user_data[1] if len(user_data) > 1 else None
     retry_delivery = bool(user_data[4]) if len(user_data) > 4 else False

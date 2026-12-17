@@ -27,7 +27,7 @@ def test_unmarked_owner_is_inactive_once_markers_cover_the_window(monkeypatch):
 @pytest.mark.parametrize('since', [None, int(NOW - ACTIVITY_WINDOW_SECONDS + 60)])
 def test_cold_start_admits_every_owner(monkeypatch, since):
     _read(monkeypatch, since, False)
-    assert feature_activity.recently_active('u', ('daily_summary',), now=NOW) is True
+    assert feature_activity.recently_active('u', ('chat',), now=NOW) is True
 
 
 def test_redis_failure_admits(monkeypatch):
@@ -94,6 +94,6 @@ def test_mark_and_read_round_trip():
     feature_activity.activity_db.mark('u', 'mcp', ACTIVITY_WINDOW_SECONDS, client=client)
     first_since = store[feature_activity.activity_db.MARKERS_SINCE_KEY]
     feature_activity.activity_db.mark('u', 'chat', ACTIVITY_WINDOW_SECONDS, client=client)
-    since, marked = feature_activity.activity_db.read('u', ('chat', 'daily_summary'), client=client)
+    since, marked = feature_activity.activity_db.read('u', ('mcp', 'chat'), client=client)
     assert marked is True and str(since).encode() == first_since
     assert feature_activity.activity_db.read('other', ('mcp',), client=client)[1] is False

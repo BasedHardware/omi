@@ -1,13 +1,13 @@
 """Company-paid desktop screen-OCR embeddings, off unless ``OMI_DESKTOP_OCR_EMBED_ENABLED``.
 
-macOS Rewind indexes each OCR'd frame with a Gemini ``RETRIEVAL_DOCUMENT``
-embedding through the desktop proxy; on macOS nothing else sends that task type
-(queries use ``RETRIEVAL_QUERY``, task-dedup embeddings are untyped). With the
-switch off the proxy refuses those requests before any provider work and Rewind
-keeps its local keyword search.
+macOS and Windows Rewind index each OCR'd frame with a Gemini
+``RETRIEVAL_DOCUMENT`` embedding through the desktop proxy. With the switch off
+the proxy refuses those requests from both platforms before any provider work and
+Rewind keeps its local keyword search. Queries (``RETRIEVAL_QUERY``) pass.
 
-Windows and Linux also send task-title embeddings as ``RETRIEVAL_DOCUMENT``, so
-their requests are never refused here until the client marks OCR traffic itself.
+Windows also sends task-title embeddings as ``RETRIEVAL_DOCUMENT``; those are
+refused too (David, 2026-12-17: Windows desktop embedding spend is cut with OCR).
+Other platforms and unidentified callers are unchanged.
 """
 
 import json
@@ -22,6 +22,7 @@ from utils.subscription import RELEASE_PROBE_UID
 EMBED_ACTIONS = frozenset({'embedContent', 'batchEmbedContents'})
 DOCUMENT_TASK_TYPE = 'RETRIEVAL_DOCUMENT'
 OCR_EMBEDDING_DISABLED = 'cloud_ocr_embedding_disabled'
+GATED_PLATFORMS = frozenset({'macos', 'windows'})
 
 
 def ocr_document_embedding(action: str, body: bytes) -> bool:
@@ -43,11 +44,15 @@ def ocr_document_embedding(action: str, body: bytes) -> bool:
 def refuse_company_paid_ocr_embedding(uid: str, action: str, body: bytes, headers: Mapping[str, str]) -> None:
     """Raise the typed 402 for a company-paid OCR document embedding while the switch is off.
 
-    A 402 is macOS's settled no-retry answer: it defers the batch as an expected
-    product state. The proxy adds ``X-Omi-Retryable: false``. A validated Gemini BYOK key pays its own way
+    A 402 is a settled no-retry answer: macOS defers the batch as an expected
+    product state and Windows' embedding client throws it without retrying. The proxy adds ``X-Omi-Retryable: false``. A validated Gemini BYOK key pays its own way
     and the release probe proves the provider path.
     """
-    if desktop_ocr_embed_enabled() or uid == RELEASE_PROBE_UID or headers.get('X-Omi-Client-Platform') != 'macos':
+    if (
+        desktop_ocr_embed_enabled()
+        or uid == RELEASE_PROBE_UID
+        or headers.get('X-Omi-Client-Platform') not in GATED_PLATFORMS
+    ):
         return
     if not ocr_document_embedding(action, body):
         return

@@ -2438,7 +2438,8 @@ def _ocr_batch(task_type="RETRIEVAL_DOCUMENT"):
 
 
 @pytest.mark.asyncio
-async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(monkeypatch):
+@pytest.mark.parametrize("client_platform", ["macos", "windows"])
+async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(monkeypatch, client_platform):
     monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
     monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
     monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
@@ -2447,7 +2448,7 @@ async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retr
 
     with pytest.raises(HTTPException) as refused:
         await desktop_proxy._proxy(
-            make_request(_ocr_batch(), client_platform="macos"),
+            make_request(_ocr_batch(), client_platform=client_platform),
             "models/gemini-embedding-001:batchEmbedContents",
             False,
             "user-1",
@@ -2457,3 +2458,50 @@ async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retr
     assert refused.value.detail == {"error": "plan_gated", "reason": "cloud_ocr_embedding_disabled"}
     assert refused.value.headers["X-Omi-Retryable"] == "false"
     provider.assert_not_called()
+
+
+_TASK_TOOLS_BODY = json.dumps(
+    {
+        "contents": [{"parts": [{"text": "screen"}]}],
+        "tools": [
+            {
+                "functionDeclarations": [
+                    {"name": n}
+                    for n in ["search_similar", "search_keywords", "no_task_found", "extract_task", "reject_task"]
+                ]
+            }
+        ],
+    }
+).encode()
+
+
+@pytest.mark.asyncio
+async def test_legacy_screen_task_extraction_for_an_ineligible_owner_gets_the_quiet_refusal(monkeypatch):
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_task_eligibility, "eligible", lambda uid: False)
+    monkeypatch.setattr(desktop_proxy, "should_refuse", AsyncMock(side_effect=AssertionError("provider path")))
+
+    response = await desktop_proxy._proxy(
+        make_request(_TASK_TOOLS_BODY), "models/gemini-2.5-flash:generateContent", False, "user-1"
+    )
+
+    assert response.status_code == 200
+    assert response.headers["X-Omi-Error-Class"] == "legacy_task_reservation_inactive"
+    call = json.loads(response.body)["candidates"][0]["content"]["parts"][0]["functionCall"]
+    assert call["name"] == "no_task_found"
+
+
+@pytest.mark.asyncio
+async def test_flagged_screen_task_proxy_for_an_ineligible_owner_is_a_typed_409(monkeypatch):
+    monkeypatch.delenv("SCREEN_TASK_STOP", raising=False)
+    monkeypatch.setattr(desktop_proxy.screen_task_eligibility, "eligible", lambda uid: False)
+    monkeypatch.setattr(desktop_proxy, "_proxy", AsyncMock(side_effect=AssertionError("provider path")))
+    request = make_request()
+    request.scope["headers"].append((b"x-omi-screen-task-gate", b"passed"))
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy.gemini_proxy(request, "models/gemini-3.8-flash:generateContent", "user-1")
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == {"error": "screen_task_not_eligible"}
+    assert refused.value.headers["X-Omi-Retryable"] == "false"

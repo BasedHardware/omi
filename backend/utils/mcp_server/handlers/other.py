@@ -9,8 +9,6 @@ from google.api_core.exceptions import FailedPrecondition
 
 import database.chat as chat_db
 import database.daily_summaries as daily_summaries_db
-from config.on_demand_gates import DAILY_SUMMARY
-from utils import feature_activity
 import database.goals as goals_db
 import database.screen_activity as screen_activity_db
 import database.users as users_db
@@ -532,7 +530,6 @@ def get_daily_summaries(
         offset = parse_mcp_int(arguments.get("offset"), "offset", default=0, minimum=0, maximum=100000)
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
-    feature_activity.note(uid, DAILY_SUMMARY)
     start_date = arguments.get('start_date')
     end_date = arguments.get('end_date')
     _start, _end, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))

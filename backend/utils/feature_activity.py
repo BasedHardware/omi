@@ -1,4 +1,4 @@
-"""Whether an owner used MCP, Chat or the daily recap in the last 14 days.
+"""Whether an owner used MCP or Chat in the last 14 days.
 
 ``note`` is safe on any request path: it touches a bounded in-process set and
 at most once per (uid, feature) per UTC day per process submits one pipelined
