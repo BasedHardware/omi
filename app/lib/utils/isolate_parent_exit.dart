@@ -17,18 +17,56 @@ const parentExitedMessage = 'omi.isolate.parentExited';
 /// message lets the group go.
 ///
 /// A parent that exited before the listener was added never sends it, so the
-/// parent is pinged too: no answer within [timeout] counts as exited.
-void sendWhenParentExits(Isolate parent, SendPort port,
-    {@visibleForTesting Duration timeout = const Duration(seconds: 30)}) {
+/// parent is pinged too. Timers count time the OS kept the process frozen, so
+/// a missed answer after [timeout] is checked with one more ping, and only no
+/// answer within [confirm] counts as exited.
+///
+/// Returns the callback a worker that stops on its own calls: until then the
+/// pending ping keeps the worker's isolate alive.
+void Function() sendWhenParentExits(Isolate parent, SendPort port,
+    {@visibleForTesting Duration timeout = const Duration(seconds: 25),
+    @visibleForTesting Duration confirm = const Duration(seconds: 5)}) {
   parent.addOnExitListener(port, response: parentExitedMessage);
   final alive = RawReceivePort(null, 'parentExit.ping');
-  final deadline = Timer(timeout, () {
-    alive.close();
-    port.send(parentExitedMessage);
-  });
-  alive.handler = (Object? _) {
+  late Timer deadline;
+  void stopPinging() {
     deadline.cancel();
     alive.close();
-  };
+  }
+
+  alive.handler = (Object? _) => stopPinging();
+  deadline = Timer(timeout, () {
+    parent.ping(alive.sendPort, priority: Isolate.immediate);
+    deadline = Timer(confirm, () {
+      stopPinging();
+      port.send(parentExitedMessage);
+    });
+  });
   parent.ping(alive.sendPort, priority: Isolate.immediate);
+  return () {
+    stopPinging();
+    parent.removeOnExitListener(port);
+  };
+}
+
+/// A worker isolate's request port that also ends once the isolate that
+/// spawned the worker exits (see [sendWhenParentExits]).
+class WorkerPort {
+  WorkerPort(Isolate parent) {
+    _stopWatching = sendWhenParentExits(parent, _port.sendPort);
+  }
+
+  final _port = ReceivePort();
+  late final void Function() _stopWatching;
+
+  SendPort get sendPort => _port.sendPort;
+
+  /// Requests in order, ending at a null request or once the parent exits.
+  Stream<Object?> get requests => _port.takeWhile((message) => message != null && message != parentExitedMessage);
+
+  /// Call when the worker is done, however it ended.
+  void close() {
+    _stopWatching();
+    _port.close();
+  }
 }

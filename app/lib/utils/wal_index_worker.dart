@@ -660,9 +660,25 @@ class WalIndexWorker {
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
+  // The parent's handle is closed by garbage collection once the parent exits, maybe in the middle of a write.
+  final lock = WalIndexLockHandle.duplicate(args.lockFd);
+  // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
+  final requests = WorkerPort(args.parent);
+  Future<void> Function()? closeJournal;
+  try {
+    await _serveIndex(args, requests, lock?.fd, (close) => closeJournal = close);
+  } finally {
+    await closeJournal?.call();
+    lock?.close();
+    requests.close();
+  }
+}
+
+Future<void> _serveIndex(
+    _WorkerArgs args, WorkerPort requests, int? lockFd, void Function(Future<void> Function()) onCloseJournal) async {
   final (
+    lockFd: _,
     :path,
-    :lockFd,
     :recover,
     :seedPath,
     :seedStamp,
@@ -673,7 +689,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     :journalMaxRecords,
     :journalMaxBytes,
     fault: faultSpec,
-    :parent
+    parent: _
   ) = args;
   final projected = <int, WalRowProjection>{};
   var mirrorSynced = false;
@@ -681,9 +697,6 @@ void _runIndexWorker(_WorkerArgs args) async {
   final mirrorRemoved = <int>{};
   var hasPreviousMain = false;
   var hasSnapshotBindings = false;
-  final requests = ReceivePort();
-  // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
-  sendWhenParentExits(parent, requests.sendPort);
   final rows = _WorkerRows();
   // Each save rewrites the whole index. The backup step already reads the
   // previous main; when it still holds this worker's bytes, unchanged rows are
@@ -742,6 +755,8 @@ void _runIndexWorker(_WorkerArgs args) async {
       await handle?.close();
     } on FileSystemException catch (_) {}
   }
+
+  onCloseJournal(closeJournal);
 
   /// True when the main index holds exactly [expected] (this worker's last write). Reads and hashes the
   /// whole file unless its stat is unchanged since a full read matched it less than [_mainVerifyMaxAge] ago.
@@ -912,7 +927,6 @@ void _runIndexWorker(_WorkerArgs args) async {
     }
   } catch (error) {
     events.send('startup: $error');
-    requests.close();
     return;
   }
 
@@ -1047,8 +1061,7 @@ void _runIndexWorker(_WorkerArgs args) async {
   }
 
   events.send((requests.sendPort, emptyRecovery));
-  await for (final message in requests) {
-    if (message == parentExitedMessage) break;
+  await for (final message in requests.requests) {
     if (message is (int, bool)) {
       final (requestId, callerHoldsLock) = message;
       _MirrorCommit? projection;
@@ -1370,6 +1383,4 @@ void _runIndexWorker(_WorkerArgs args) async {
       if (locked) await lock.release();
     }
   }
-  // The parent exited: nothing will read another reply.
-  await closeJournal();
 }
