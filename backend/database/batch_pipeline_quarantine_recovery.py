@@ -157,6 +157,7 @@ def _decrement_allowance_hold(tx: Any, hold: dict[str, Any] | None, owner_key_va
 RECOVERY_WALK_CURSOR = 'quarantine_recovery_walk'
 RECOVERY_PARK_CURSOR = 'quarantine_recovery_park'
 RECOVERY_PARKED_EMPTY_ASR_CURSOR = 'quarantine_recovery_parked_empty_asr'
+RECOVERY_PARKED_LANGUAGE_CURSOR = 'quarantine_recovery_parked_language'
 
 
 def recovery_walk_cursor(store, key=RECOVERY_WALK_CURSOR):

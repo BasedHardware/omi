@@ -151,7 +151,7 @@
     }
   },
   "standard_batch": {
-    "comment": "The same locked 10 minutes with Standard batch granted (locked_minute_budget_test.dart, second test): the server grants on connect and answers each client lease renewal; the buffer is wired as capture_composition.dart wires it. Two variants, each at 10 and 6,800 recordings: production_budget (256 MiB) and at_budget (256 KiB, so the batch audio waiting for upload while parked reaches the budget and frames are refused). Every line holds for both variants; budget = measured + 10% unless a zero line.",
+    "comment": "The same locked 10 minutes with Standard batch granted (locked_minute_budget_test.dart, second test): the server grants local preview in client-state replies and the ready message to authorize the batch journal (#27139); the buffer is wired as capture_composition.dart wires it. Two variants, each at 10 and 6,800 recordings: production_budget (256 MiB) and at_budget (256 KiB, so the batch audio waiting for upload while parked reaches the budget and frames are refused). Every line holds for both variants; budget = measured + 10% unless a zero line.",
     "counters": {
       "isolate_messages": {
         "budget": 202,
@@ -198,7 +198,7 @@
       "directory_listings": {
         "budget": 19,
         "measured": 19,
-        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: as counters.directory_listings (LiveWalReceipt.retireCommitted, 17 at the production budget, 19 at budget). Zero: no Documents listing on the UI isolate while locked, Standard batch granted or not."
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: LiveWalReceipt.retireCommitted lists pending receipts. With local preview (#29011), both history sizes still list 17 times at 256 MiB and 19 at 256 KiB. The batch buffer must never list Documents on the UI isolate."
       },
       "sync_fs_calls": {
         "budget": 588,
@@ -244,7 +244,7 @@
       "socket_sends": {
         "budget": 2,
         "measured": 1,
-        "comment": "As counters.socket_sends."
+        "comment": "With local preview authorized, the journal takes the audio during the park debounce. Measured one control send at both sizes and limits (#29011). A legacy batch-only grant sent 3,001 instead."
       },
       "analytics_events": {
         "budget": 37,

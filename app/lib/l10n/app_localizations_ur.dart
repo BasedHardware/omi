@@ -971,10 +971,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get showShortConversationsDesc => 'حد سے کم بات چیتیں دکھائیں';
 
   @override
-  String get showDiscardedConversations => 'مسترد شدہ بات چیتیں دکھائیں';
+  String get showDiscardedConversations => 'فلٹر شدہ بات چیتیں دکھائیں';
 
   @override
-  String get showDiscardedConversationsDesc => 'مسترد شدہ نشان زد بات چیتیں شامل کریں';
+  String get showDiscardedConversationsDesc => 'ہوم پر فلٹر شدہ اور پس منظر شور والی بات چیتیں شامل کریں';
 
   @override
   String get shortConversationThreshold => 'مختصر بات چیت کی حد';
@@ -17592,4 +17592,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'محفوظ شدہ بات چیت کے $duration بیک اپ بھی حذف ہو جائیں گے۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد دوبارہ حاصل نہیں ہو سکتے۔';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'کنکشن کی تاریخ دستیاب نہیں ہے';
 }

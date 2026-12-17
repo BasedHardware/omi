@@ -971,10 +971,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get showShortConversationsDesc => 'نمایش گفتگوهای کوتاه‌تر از آستانه';
 
   @override
-  String get showDiscardedConversations => 'نمایش گفتگوهای کنار‌گذاشته‌شده';
+  String get showDiscardedConversations => 'نمایش گفتگوهای فیلترشده';
 
   @override
-  String get showDiscardedConversationsDesc => 'شامل‌کردن گفتگوهایی که علامت‌گذاری برای حذف شده‌اند';
+  String get showDiscardedConversationsDesc => 'نمایش گفتگوهای فیلترشده و نویز پس‌زمینه در صفحه اصلی';
 
   @override
   String get shortConversationThreshold => 'آستانه گفتگوی کوتاه';
@@ -17571,4 +17571,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'این عمل همچنین $duration نسخه پشتیبان گفتگوهای ذخیره‌شده را حذف می‌کند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً قابل بازیابی نیستند.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'سابقه اتصال در دسترس نیست';
 }

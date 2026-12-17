@@ -1119,17 +1119,6 @@ class SharedPreferencesUtil {
     await saveBool(_userScopedKey('homeSampleConversationRetired', ownerUid), true);
   }
 
-  // Show short conversations - default is false (hidden)
-  bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
-
-  set showShortConversations(bool value) => saveBool('showShortConversations', value);
-
-  // Short conversation threshold in seconds - default is 60 (1 minute)
-  // Options: 60 (1 min), 120 (2 min), 180 (3 min), 240 (4 min), 300 (5 min)
-  int get shortConversationThreshold => getInt('v2/shortConversationThreshold', defaultValue: 0);
-
-  set shortConversationThreshold(int value) => saveInt('v2/shortConversationThreshold', value);
-
   // Transcription settings (cached for fast preload)
   bool get cachedSingleLanguageMode => getBool('cachedSingleLanguageMode');
 

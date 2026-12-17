@@ -213,7 +213,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
+from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
@@ -3450,13 +3450,12 @@ async def _search_conversation_page(
     # Typesense pagination stays stable. Snippets still attach for every hydrated hit.
     # Over-fetch candidates on page 1 so lock/speaker/date filters can still fill per_page.
     # Page 2 starts at the next Typesense page, so the per_page cut below keeps every hit of this one.
-    merge_cap = effective_per_page
-    if effective_page == 1 and (search_request.query or '').strip():
-        merge_cap = min(effective_per_page * 2, 250)
+    merge_chunks = effective_page == 1 and bool((search_request.query or '').strip())
+    merge_cap = min(effective_per_page * 2, 250) if merge_chunks else effective_per_page
     try:
         async with asyncio.TaskGroup() as tg:
             tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
-            if effective_page == 1 and (search_request.query or '').strip() and vector_db.index is not None:
+            if merge_chunks and vector_db.index is not None and pinecone_enabled():
                 tasks.append(
                     tg.create_task(
                         search_transcript_conversation_ids(

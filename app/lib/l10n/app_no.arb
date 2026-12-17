@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kontroller hvilke samtaler som vises i listen din",
     "showShortConversations": "Vis korte samtaler",
     "showShortConversationsDesc": "Vis samtaler kortere enn terskelen",
-    "showDiscardedConversations": "Vis forkastede samtaler",
-    "showDiscardedConversationsDesc": "Inkluder samtaler merket som forkastet",
+    "showDiscardedConversations": "Vis filtrerte samtaler",
+    "showDiscardedConversationsDesc": "Inkluder filtrerte samtaler og samtaler med bakgrunnsstøy på Hjem",
     "shortConversationThreshold": "Terskel for korte samtaler",
     "shortConversationThresholdSubtitle": "Samtaler kortere enn dette vil være skjult med mindre aktivert ovenfor",
     "durationThreshold": "Varighetsterskel",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Slett kopier fra denne telefonen",
     "storageDeleteBackupsTitle": "Slette {duration} med samtalekopier?",
     "storageDeleteBackupsMessage": "De lagrede samtalene dine forblir. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes fra disse kopiene etterpå. Synkroniseringen pauser mens de slettes.",
-    "storageDeleteAllBackupsNote": "Sletter også {duration} med lagrede samtalekopier. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes etterpå."
+    "storageDeleteAllBackupsNote": "Sletter også {duration} med lagrede samtalekopier. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes etterpå.",
+    "diagnosticsHistoryUnavailable": "Tilkoblingshistorikk er ikke tilgjengelig"
 }

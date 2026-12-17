@@ -140,7 +140,8 @@ def rearm_on_revision_change(existing: Row, write: Row, *, now: float | None = N
     """
     revision = write.get('sync_content_revision')
     if (
-        existing.get('summary_blocked_reason') != EMPTY_BLOCKED_REASON
+        write.get('processing_tier') == 'historical'
+        or existing.get('summary_blocked_reason') != EMPTY_BLOCKED_REASON
         or not isinstance(revision, int)
         or revision <= (existing.get('sync_content_revision') or 0)
         or existing.get('summary_completed_at')

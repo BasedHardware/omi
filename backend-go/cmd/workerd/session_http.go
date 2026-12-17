@@ -17,6 +17,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -24,6 +25,7 @@ import (
 const (
 	sessionAdmissionPath = "/internal/batch/session-admissions"
 	sessionStatusPath    = "/internal/batch/session-status/"
+	sessionPaidRelease   = "/internal/batch/session-paid-release"
 	sessionUploadLimit   = 160 << 20
 )
 
@@ -36,6 +38,8 @@ type sessionHTTP struct {
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)
 	observeCustody func(reason string)
+	// observeRelease counts paid-release calls by the state ReleasePaid returned.
+	observeRelease func(state string)
 	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
@@ -106,6 +110,17 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 		proved.funding = session.BYOKFunded
 	}
 	return proved
+}
+
+// mount registers every route that takes the session owner proof.
+func (s sessionHTTP) mount(mux *http.ServeMux) {
+	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
+	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
+	}))
 }
 
 func (s sessionHTTP) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
@@ -425,4 +440,42 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{
 		"version": 1, "epoch": request.Epoch, "drained": drained, "receipts": receipts,
 	})
+}
+
+// paidRelease unparks the proved owner's held chunks once Python has saved a
+// paid plan. workerd reads the plan itself; the key makes a retry return the
+// first call's state without releasing anything again. A dry run answers the
+// same and writes nothing, so an operator can see what a release would do.
+func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
+	var request struct {
+		Key    string `json:"key"`
+		DryRun bool   `json:"dry_run"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
+		request.Key == "" || len(request.Key) > 256 {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
+	switch {
+	// An owner being deleted never gets a release; a retry would only wait out the park window.
+	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
+		batchComputeError(w, http.StatusGone)
+	case err != nil:
+		slog.WarnContext(ctx, "go_session_paid_release", "uid", uid, "outcome", "error")
+		batchComputeError(w, http.StatusServiceUnavailable)
+	default:
+		if s.observeRelease != nil && !request.DryRun {
+			s.observeRelease(release.State)
+		}
+		slog.InfoContext(ctx, "go_session_paid_release", "uid", uid, "state", release.State,
+			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
+		writeBatchCompute(w, http.StatusOK, map[string]any{
+			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
+		})
+	}
 }

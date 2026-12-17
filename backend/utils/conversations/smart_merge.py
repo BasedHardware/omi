@@ -68,6 +68,7 @@ from utils.sync import processing_hold
 from utils.enrichment import outbox as enrichment_outbox
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT, present as summary_present
+from config import historical_tier
 from config.merge_ancestry import flatten_updates
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
@@ -412,7 +413,7 @@ def _decide(
 ) -> Optional[_MergePlan]:
     """Ask (or reuse) the decision; a plan only in merge mode at or above the threshold."""
     new_row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.SMART_MERGE)
-    if not new_row or not python_owns_finalization(new_row):
+    if not new_row or historical_tier.is_historical(new_row) or not python_owns_finalization(new_row):
         return None
     new_row = dict(new_row, id=conversation_id)
     new_segments = _segments(new_row)
@@ -457,7 +458,7 @@ def _decide(
             )
 
     survivor = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
-    if not survivor or not python_owns_finalization(survivor):
+    if not survivor or historical_tier.is_historical(survivor) or not python_owns_finalization(survivor):
         _skip(mode, SkipReason.NO_PREDECESSOR, uid, conversation_id)
         return None
     survivor = dict(survivor, id=survivor_id)
@@ -953,7 +954,7 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
         return
     if not python_owns_finalization(row):
         raise processing_hold.finalization_owner_deferral(target_id=survivor_id)
-    if skip_processing:
+    if skip_processing or historical_tier.is_historical(row):
         # Unchanged/immaterial/capped content still settles the merge ledger.
         # Use both revision fences before releasing the owed refresh.
         if not smart_merge_db.checkpoint_survivor_processing(

@@ -1160,8 +1160,8 @@
     "visibilitySubtitle": "Control which conversations appear in your list",
     "showShortConversations": "Show Short Conversations",
     "showShortConversationsDesc": "Display conversations shorter than the threshold",
-    "showDiscardedConversations": "Show Discarded Conversations",
-    "showDiscardedConversationsDesc": "Include conversations marked as discarded",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Short Conversation Threshold",
     "shortConversationThresholdSubtitle": "Conversations shorter than this will be hidden unless enabled above",
     "durationThreshold": "Duration Threshold",
@@ -21887,5 +21887,15 @@
                 "type": "String"
             }
         }
+    },
+    "@showDiscardedConversations": {
+        "description": "Conversation Display switch that includes filtered recordings on Home"
+    },
+    "@showDiscardedConversationsDesc": {
+        "description": "Explains which conversations the Home visibility switch adds"
+    },
+    "diagnosticsHistoryUnavailable": "Connection history unavailable",
+    "@diagnosticsHistoryUnavailable": {
+        "description": "Device Diagnostics when connection history cannot be read or collection is disabled"
     }
 }

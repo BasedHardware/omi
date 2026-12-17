@@ -961,10 +961,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get showShortConversationsDesc => 'しきい値より短い会話を表示します';
 
   @override
-  String get showDiscardedConversations => '破棄した会話を表示';
+  String get showDiscardedConversations => 'フィルタリングされた会話を表示';
 
   @override
-  String get showDiscardedConversationsDesc => '破棄済みの会話を含めます';
+  String get showDiscardedConversationsDesc => 'フィルタリングされた会話と背景ノイズが含まれる会話をホームに表示します';
 
   @override
   String get shortConversationThreshold => '短い会話のしきい値';
@@ -17305,4 +17305,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return '保存済み会話のバックアップ（$duration）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '接続履歴は利用できません';
 }

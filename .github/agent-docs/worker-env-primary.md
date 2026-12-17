@@ -6,7 +6,7 @@ Helm and never writes `prod-omi-batch-pipeline-worker-t4`, whose separate image 
 would replace. Release owns dispatch. The run holds the worker's prod lock,
 `deploy-gke-batch-pipeline-worker-prod`, which image rolls and the depth CAS also hold.
 
-The allowlist is `BUCKET_AUDIO_DERIVED`, rendered from `audioDerivedBucket`. The value must equal the
+The allowlist is in `ALLOWLIST` in the writer: `BUCKET_AUDIO_DERIVED` (from `audioDerivedBucket`), `BATCH_PIPELINE_ADMISSION_API_URL`, `BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS` and `BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED` (from `parakeetPhraseBoostingEnabled`, only `"true"`; SCA-9157 arms it only after backend-integration serves the `batch_parakeet_phrase_boost` owner cohort, which boosts nobody until the rule admits an owner). The value must equal the
 production chart value at the dispatched `branch`, the full merged source SHA. The workflow, the writer
 and the scripts it imports must be identical at that SHA and at the running workflow. One side of
 `worker_env_change` is the reviewed value, and the other is `""` or `null`. `""` matches the entry the API

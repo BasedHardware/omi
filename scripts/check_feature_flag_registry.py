@@ -46,12 +46,13 @@ MAX_UNRAMPED_PER_OWNER = 2
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
-    # Needed only while SCA-9157 PR 1 adds its flag (merged flags are base keys); the Pipeline goal owner
-    # approves it with DESIGN: OK and ramps or retires the six stale Goal: Pipeline rows separately.
+    # Needed only while SCA-9157 adds its flags (merged flags are base keys); the Pipeline goal owner
+    # approves them with DESIGN: OK and ramps or retires the stale Goal: Pipeline rows separately. The
+    # owner-cohort rule is the same rollout as the switch (one ramp, both retire together).
     "goal: pipeline": {
         "expires": "2026-12-21",
-        "reason": "SCA-9157 dark Parakeet phrase-boosting switch (ramp due 2027-01-31) behind six stale rows",
-        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED",
+        "reason": "SCA-9157 Parakeet phrase-boosting switch and its owner-cohort rule (ramp due 2027-01-31) behind stale rows",
+        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost",
     },
 }
 
@@ -248,7 +249,12 @@ def check_diff_rules(base: dict[str, Any], registry: dict[str, Any], errors: lis
                 errors.append(f"{key}: owner names an account; name the owning lane or area")
             continue
         old = base_flags[key]
-        if "extension" in old and old["extension"]["until"] != entry.get("extension", {}).get("until"):
+        # Like the ramp plan, the extension binds only while the row is still an open rollout.
+        if (
+            "extension" in old
+            and _ramp_applies_to(entry)
+            and old["extension"]["until"] != entry.get("extension", {}).get("until")
+        ):
             errors.append(f"{key}: second extension refused: ramp or retire")
         if old.get("ramp", {}).get("done_by") and "ramp" not in entry and _ramp_applies_to(entry):
             errors.append(f"{key}: ramp deadline removed; keep the plan, ramp, or retire")

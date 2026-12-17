@@ -17,6 +17,8 @@ import base64
 from datetime import datetime, timezone
 from typing import Optional
 from utils.executors import db_executor, llm_executor, run_blocking
+from utils import feature_activity
+from config.on_demand_gates import CHAT
 from utils.messaging.receipt_presentation import app_receipt_text
 from utils.chat_citations import resolve_conversation_citations
 from fastapi import HTTPException
@@ -265,6 +267,8 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         raise PermissionError('Channel turns require an admitted surface runtime')
     # Only a person typing in Ask Omi starts a typed-origin turn; re-entries and channel turns do not.
     typed_origin = surface == 'app' and not isinstance(message, ReentryEvent)
+    if typed_origin:
+        feature_activity.note(uid, CHAT)
     if isinstance(message, ReentryEvent):
         if runtime is None or principal.task_id != message.task_id:
             raise PermissionError('Re-entry requires the originating task principal')
