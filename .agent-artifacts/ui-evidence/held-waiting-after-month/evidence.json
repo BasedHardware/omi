@@ -25,7 +25,7 @@
     {
       "file": "004-mobile-ios-on-the-way-after.png",
       "platform": "mobile-ios",
-      "description": "On the Way, upload the server still holds: recording captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (this change), iOS simulator",
+      "description": "On the Way, an upload whose hold the app saved with the old month-end retry date (Jan 1 00:00 UTC), read at 00:01 UTC on the 1st (this change), iOS simulator",
       "captured_by": "agent",
       "source": "screencapture"
     },
@@ -53,7 +53,7 @@
     {
       "file": "008-mobile-ios-on-the-way-before.png",
       "platform": "mobile-ios",
-      "description": "On the Way, upload the server still holds: recording captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (origin/main), iOS simulator",
+      "description": "On the Way, an upload whose hold the app saved with the old month-end retry date (Jan 1 00:00 UTC), read at 00:01 UTC on the 1st (origin/main), iOS simulator",
       "captured_by": "agent",
       "source": "screencapture"
     }
