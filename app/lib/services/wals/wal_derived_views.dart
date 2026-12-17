@@ -429,7 +429,11 @@ class WalDerivedViews {
             (next?.hiddenId != null && _byId[next!.hiddenId] is Set<Wal>));
     if (touches(0) || twin) _legacyPending = null;
     if (touches(9) || twin) _syncing = null;
-    if (touches(3) || touches(9) || twin) _invalidatePendingViews();
+    if (touches(3) || touches(9) || twin) {
+      _invalidatePendingViews();
+    } else if (touches(0) || touches(6) || touches(10)) {
+      _stalledUploads = null;
+    }
   }
 
   void _invalidatePendingViews() {
