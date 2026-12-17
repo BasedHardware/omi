@@ -17755,7 +17755,4 @@ class AppLocalizationsTl extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Aktibo ang Omi Pro hanggang $date.';
   }
-
-  @override
-  String get onboardingEnterProCode => 'May kasamang Omi Pro ang Omi mo? Ilagay ang code';
 }

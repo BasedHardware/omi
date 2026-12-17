@@ -17702,7 +17702,4 @@ class AppLocalizationsIt extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro è attivo fino al $date.';
   }
-
-  @override
-  String get onboardingEnterProCode => 'Il tuo Omi include Omi Pro? Inserisci il codice';
 }

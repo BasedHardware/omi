@@ -5249,6 +5249,5 @@
     "shopifyClaimRevoked": "このオファーは利用できなくなりました。",
     "shopifyClaimInvalid": "このリンクは無効です。注文メールで元のリンクをご確認ください。",
     "shopifyClaimFailed": "Omi Proの受け取りに失敗しました。もう一度お試しください。",
-    "shopifyClaimSuccess": "Omi Proは{date}まで有効です。",
-    "onboardingEnterProCode": "お使いのOmiにOmi Proは付属していますか？コードを入力"
+    "shopifyClaimSuccess": "Omi Proは{date}まで有効です。"
 }

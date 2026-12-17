@@ -17593,7 +17593,4 @@ class AppLocalizationsBn extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro $date পর্যন্ত সক্রিয়।';
   }
-
-  @override
-  String get onboardingEnterProCode => 'আপনার Omi কি Omi Pro সহ এসেছিল? কোড এন্টার করুন';
 }

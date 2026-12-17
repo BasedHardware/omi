@@ -17313,7 +17313,4 @@ class AppLocalizationsZh extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro 有效期至 $date。';
   }
-
-  @override
-  String get onboardingEnterProCode => '您的 Omi 是否附带 Omi Pro？输入激活码';
 }

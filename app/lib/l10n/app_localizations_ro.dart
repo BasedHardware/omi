@@ -17684,7 +17684,4 @@ class AppLocalizationsRo extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro este activ până pe $date.';
   }
-
-  @override
-  String get onboardingEnterProCode => 'Omi-ul tău a venit cu Omi Pro? Introdu codul';
 }

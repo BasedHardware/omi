@@ -12723,6 +12723,5 @@
     "shopifyClaimRevoked": "Ta ponudba ni več na voljo.",
     "shopifyClaimInvalid": "Ta povezava ni veljavna. Izvirno povezavo poiščite v e-pošti z naročilom.",
     "shopifyClaimFailed": "Omi Pro ni bilo mogoče uveljaviti. Prosimo, poskusite ponovno.",
-    "shopifyClaimSuccess": "Omi Pro je aktiven do {date}.",
-    "onboardingEnterProCode": "Ali je vaš Omi prišel z Omi Pro? Vnesite kodo"
+    "shopifyClaimSuccess": "Omi Pro je aktiven do {date}."
 }

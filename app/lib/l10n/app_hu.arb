@@ -5342,6 +5342,5 @@
     "shopifyClaimRevoked": "Ez az ajánlat már nem érhető el.",
     "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
-    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
-    "onboardingEnterProCode": "Az Omid Omi Pro-val jött? Add meg a kódot"
+    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}."
 }

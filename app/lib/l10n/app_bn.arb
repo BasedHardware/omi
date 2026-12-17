@@ -12723,6 +12723,5 @@
     "shopifyClaimRevoked": "এই অফারটি আর উপলব্ধ নেই।",
     "shopifyClaimInvalid": "এই লিংকটি অবৈধ। মূল লিংকের জন্য আপনার অর্ডার ইমেল দেখুন।",
     "shopifyClaimFailed": "Omi Pro সক্রিয় করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
-    "shopifyClaimSuccess": "Omi Pro {date} পর্যন্ত সক্রিয়।",
-    "onboardingEnterProCode": "আপনার Omi কি Omi Pro সহ এসেছিল? কোড এন্টার করুন"
+    "shopifyClaimSuccess": "Omi Pro {date} পর্যন্ত সক্রিয়।"
 }

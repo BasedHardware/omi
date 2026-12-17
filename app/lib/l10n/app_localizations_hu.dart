@@ -17670,7 +17670,4 @@ class AppLocalizationsHu extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Az Omi Pro aktív eddig: $date.';
   }
-
-  @override
-  String get onboardingEnterProCode => 'Az Omid Omi Pro-val jött? Add meg a kódot';
 }

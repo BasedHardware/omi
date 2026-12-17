@@ -5249,6 +5249,5 @@
     "shopifyClaimRevoked": "Šis pasiūlymas nebeprieinamas.",
     "shopifyClaimInvalid": "Ši nuoroda negalioja. Originalią nuorodą rasite užsakymo el. laiške.",
     "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
-    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}.",
-    "onboardingEnterProCode": "Ar su jūsų Omi gavote Omi Pro? Įveskite kodą"
+    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}."
 }

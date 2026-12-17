@@ -5249,6 +5249,5 @@
     "shopifyClaimRevoked": "لم يعد هذا العرض متاحًا.",
     "shopifyClaimInvalid": "هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.",
     "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
-    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}.",
-    "onboardingEnterProCode": "هل جاء جهاز Omi الخاص بك مع Omi Pro؟ أدخل الرمز"
+    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}."
 }

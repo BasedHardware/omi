@@ -5249,6 +5249,5 @@
     "shopifyClaimRevoked": "该优惠已失效。",
     "shopifyClaimInvalid": "该链接无效。请在订单邮件中查看原始链接。",
     "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
-    "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。",
-    "onboardingEnterProCode": "您的 Omi 是否附带 Omi Pro？输入激活码"
+    "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。"
 }

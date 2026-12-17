@@ -5249,6 +5249,5 @@
     "shopifyClaimRevoked": "Šis piedāvājums vairs nav pieejams.",
     "shopifyClaimInvalid": "Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.",
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
-    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
-    "onboardingEnterProCode": "Vai jūsu Omi iekļauj Omi Pro? Ievadiet kodu"
+    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}."
 }

@@ -2,13 +2,10 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:provider/provider.dart';
 
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
-import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
-import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -165,19 +162,6 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
             expand: true,
             onPressed: _saving ? null : _skip,
           ),
-          // A Pro plan bundled with an Omi order (SCA-9589): the code from the order email, while it
-          // is fresh. Only for readers a good plan read says can redeem one (no paid plan).
-          if (context.select<UsageProvider?, bool>((usage) => usage?.canRedeemPrepaidCode ?? false))
-            OmiButton(
-              key: const Key('found_omi_enter_code'),
-              variant: OmiButtonVariant.tertiary,
-              size: OmiButtonSize.compact,
-              labelStyle: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              label: context.l10n.onboardingEnterProCode,
-              maxLines: null,
-              expand: true,
-              onPressed: _saving ? null : () => showPrepaidCodeSheet(context, prepaidOnly: true),
-            ),
         ],
       ),
     );

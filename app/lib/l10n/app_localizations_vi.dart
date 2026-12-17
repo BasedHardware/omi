@@ -17608,7 +17608,4 @@ class AppLocalizationsVi extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro có hiệu lực đến $date.';
   }
-
-  @override
-  String get onboardingEnterProCode => 'Omi của bạn có đi kèm Omi Pro không? Nhập mã';
 }
