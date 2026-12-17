@@ -7,6 +7,7 @@ retries it. Switching admission off does not stop existing obligations.
 from config.llm_spend import (
     background_outline_flex_enabled,
     outline_cache_prefix_enabled,
+    v3_outline_compact_reuse_enabled,
     v3_summary_first_open_gating_enabled,
 )
 from database import transcript_multipart, transcript_part_retirement
@@ -82,6 +83,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
+from utils.conversations.v3 import outline_reuse
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -335,6 +337,7 @@ async def _derive_outline(
     end_watch=None,
     tz: tzinfo = timezone.utc,
     call_labels=None,
+    save_extra=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
@@ -404,13 +407,11 @@ async def _derive_outline(
     preview_fields = {}
     try:
         entries = outline.parse(content, group)
+        saved = {**keyed, 'extra': save_extra(entries)} if save_extra else keyed  # its lines key and growth baseline
         if preview_key and not group['locked']:
             preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
-            await run_blocking(
-                db_executor, store.save_outline, uid, token, fingerprint, entries, key=key, preview=preview_fields
-            )
-        else:
-            await run_blocking(db_executor, store.save_outline, uid, token, fingerprint, entries, **keyed)
+            saved = {**saved, 'key': key, 'preview': preview_fields}
+        await run_blocking(db_executor, store.save_outline, uid, token, fingerprint, entries, **saved)
         return entries, preview_fields
     except (ValueError, KeyError, TypeError):
         metrics.RECONCILES.labels('outline_fallback').inc()
@@ -798,6 +799,7 @@ async def _outlines_by_lines(
     derive,
     recordings=None,
     quarantine_anchor=None,
+    ownership=None,
 ):
     """A stretch's outlines under ``OMI_V3_OUTLINE_POLICY`` ``key`` (the default) and ``key_np``.
 
@@ -816,6 +818,8 @@ async def _outlines_by_lines(
     consumed_previews = set()
     outlines, cache = [], []
     sources = None
+    reuse = v3_outline_compact_reuse_enabled()
+    paid_rows = outline_reuse.paid_rows(cached) if reuse else {}
     tz = await capture_timezone.outline_timezone(uid) if groups else timezone.utc
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
@@ -832,6 +836,7 @@ async def _outlines_by_lines(
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
         said = messages, [] if policy_name == 'key_np' else preceding
         lines_key = context.lines_key(group, *said)
+        prompt_key = outline_reuse.prompt_key(said[1]) if reuse else None
         hit = stored.get(lines_key)
         preview = previews.get(preview_key) if preview_key else None
         if preview_key and preview is None and hit is None:
@@ -846,6 +851,8 @@ async def _outlines_by_lines(
             outlines.append(entries)
             evidence.visited(False)
             continue
+        if reuse and not hit and preview is None and asked:
+            hit = outline_reuse.reuse(group, ownership, paid_rows.get(group['key']), prompt_key, lines_key, report)
         if hit:
             entries = hit['entries']
             report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
@@ -878,6 +885,7 @@ async def _outlines_by_lines(
                     end_watch=end_watch,
                     tz=tz,
                     call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
+                    save_extra=outline_reuse.saved_fields(group, lines_key, prompt_key, reuse),
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
@@ -888,6 +896,8 @@ async def _outlines_by_lines(
         if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
             if preview_key and not group['locked'] and not outline_failed:
                 preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
+            if reuse and (hit or asked) and not outline_failed:
+                preview_fields = {**preview_fields, **outline_reuse.row_fields(group, entries, prompt_key, hit)}
             cache.append({'fingerprint': lines_key, 'entries': entries, 'lines_key': lines_key, **preview_fields})
 
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
@@ -948,6 +958,7 @@ async def _reconcile_outlines(
             derive=derive,
             recordings=recordings,
             quarantine_anchor=quarantine_anchor,
+            ownership=ownership,
         )
     # TODO(SCA-6906, #27703): delete the rest of this function, ``_can_reuse_unpinned_outline`` and experiments
     # ``outline_keep_stored`` and ``outline_context_on_demand`` once ``key`` has served cleanly for one release.
