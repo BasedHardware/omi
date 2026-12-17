@@ -3683,7 +3683,7 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     transfer(client.transaction())
 
 
-def outline_attempt(uid, token, fingerprint, *, key='builder', preemptible=False, firestore_client=None):
+def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', preemptible=False, firestore_client=None):
     if preemptible and key != 'builder':
         raise ValueError('only the live builder outline can be promoted on open')
     client = firestore_client or get_firestore_client()
@@ -3701,6 +3701,14 @@ def outline_attempt(uid, token, fingerprint, *, key='builder', preemptible=False
         count = attempts.get(fingerprint, 0)
         if count >= (1 if preemptible else 2):
             return False
+        if source_ids:
+            coll = user_conversations(client, uid)
+            refs = [coll.document(rid) for rid in source_ids]
+            snapshots = list(client.get_all(refs, field_paths=['processing_tier'], transaction=tx))
+            if len(snapshots) != len(refs) or any(
+                not snap.exists or (snap.to_dict() or {}).get('processing_tier') == 'historical' for snap in snapshots
+            ):
+                raise Conflict('source_changed')
         attempts[fingerprint] = count + 1
         update: dict[str, Any] = {field: dict(list(attempts.items())[-128:])}
         if preemptible:

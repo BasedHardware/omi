@@ -1710,6 +1710,49 @@ async def test_notes_drain_reloads_foreground_coverage_after_acquiring_lease(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('flex', [False, True])
+async def test_historical_append_before_outline_attempt_stops_both_routes(strict, monkeypatch, flex):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    # The builder saw an ordinary recording. Its tier changed before the paid attempt.
+    group = {'lines': [{'conversation_id': 'r'}] * 3, 'finished': True, 'manual_end': False, 'end': AT}
+    strict.rows[R] = {'recording': True, 'processing_tier': 'historical'}
+    read = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', read)
+    model = Mock(side_effect=AssertionError('standard model'))
+    monkeypatch.setattr(service.models, 'outline', model)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(service, 'outline_cache_prefix_enabled', lambda: False)
+
+    async def background(*args, claim):
+        await claim()
+        pytest.fail('flex model')
+
+    monkeypatch.setattr(service.models, 'background_outline', background)
+    with pytest.raises(store.Conflict, match='source_changed'):
+        await service._derive_outline(
+            uid,
+            key,
+            token,
+            group,
+            [],
+            'fp',
+            {},
+            cohesion=False,
+            silence_gap=timedelta(minutes=5),
+            preview_key=None,
+            flex_owner_deadline=service.time.monotonic() + 120 if flex else None,
+        )
+    read.assert_called_once()
+    assert [ref.path for ref in read.call_args.args[0]] == [R]
+    assert read.call_args.kwargs['field_paths'] == ['processing_tier']
+    assert read.call_args.kwargs['transaction'] is not None
+    assert not strict.transactions[-1].has_written
+    model.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(strict, monkeypatch):
     from utils.conversations.v3 import models
 

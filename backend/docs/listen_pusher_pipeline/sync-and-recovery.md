@@ -1477,3 +1477,10 @@ A v3 recording still reaches the builder. A stretch with historical speech skips
 and cards containing that speech retain the tier. Existing notes remain readable. The owner can
 request missing notes through the capped historical summary endpoint. Disable the switch only after
 closing release. It stops new stamping and leaves stored tiers intact.
+
+A builder can load an ordinary recording just before a historical append. Each paid v3 outline
+attempt checks the current tier inside its existing lease transaction, before debiting an attempt.
+This costs one masked read per distinct source in that group per attempted route. A missing or
+historical source invalidates the pass. A pass already authorized before the append can finish
+only on its earlier speech. The projection commit rejects a changed tier. A known historical
+group skips admission entirely.

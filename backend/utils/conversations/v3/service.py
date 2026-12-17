@@ -341,6 +341,7 @@ async def _derive_outline(
     save_extra=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
+    source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
     background_attempt = False
 
     def record_attempt(route):
@@ -356,7 +357,7 @@ async def _derive_outline(
             return 0
         await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
-            db_executor, store.outline_attempt, uid, token, fingerprint, preemptible=True
+            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True
         )
         if not background_attempt:
             return 0
@@ -396,7 +397,7 @@ async def _derive_outline(
                 route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
-            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
+            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
             record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
