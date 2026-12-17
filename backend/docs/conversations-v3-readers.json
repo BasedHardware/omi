@@ -435,6 +435,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/routers/developer.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Delete-time raw parent lookup for tombstoned partial-lake retry and sync_merged_from donor inventory snapshot in DELETE /v1/dev/user/conversations/{conversation_id}; never returned on product reads."
+  },
   "backend/routers/developer.py:get_conversations_by_id": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."

@@ -68,6 +68,7 @@ def main():
         'tests/promql/firestore_cost_budget.py',
         'tests/promql/batch_privacy_dead_letter.py',
         'tests/promql/oldest_finalization_job.py',
+        'tests/promql/queue_flow.py',
     ):
         script = backend / filename
         sys.argv = [str(script), '--promtool', str(binary)]

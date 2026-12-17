@@ -8,6 +8,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 """
 
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import backfill_hours_cap
 from utils.sync import future_capture_request, minimal_redrive, playback_build
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
-from config.request_clock import context_fields, parse_upload_age_ms, started_at
+from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -597,7 +598,7 @@ def precache_conversation_audio_endpoint(
     Returns immediately - caching happens in background.
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -628,7 +629,7 @@ def get_audio_signed_urls_endpoint(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.SYNC_AUDIO_URLS_POLL
     )
-    if not conversation or conversation.get('deleted', False):
+    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -694,7 +695,7 @@ def download_audio_file_endpoint(
     """
     # Verify user owns the conversation
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -803,6 +804,9 @@ async def sync_local_files_v2(
     x_omi_upload_provenance: Optional[str] = Header(None, alias='X-Omi-Upload-Provenance', include_in_schema=False),
     x_omi_upload_measurement_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Measurement-Seal-Age-Ms', include_in_schema=False
+    ),
+    x_omi_batch_silence_arm: Optional[List[str]] = Header(
+        None, alias='X-Omi-Batch-Silence-Arm', include_in_schema=False
     ),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
@@ -1347,11 +1351,11 @@ async def sync_local_files_v2(
 
         try:
             routing_pin = await go_session_intake.admission_pin(uid)
-        except go_session_intake.GoAdmissionUnavailable:
-            return sync_unavailable_response()
+        except go_session_intake.GoAdmissionUnavailable as error:
+            return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
         if session_pin is not None and (byok_enabled or not session_log_configured()):
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_router_ineligible')
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
@@ -1448,7 +1452,7 @@ async def sync_local_files_v2(
         if session_pin is not None:
             # batch-go-wire.md: the Go wire has no record or WAL boundary; the device keeps this WAL.
             if record_snapshot.get('record_lane_owner'):
-                return sync_unavailable_response()
+                return sync_unavailable_response('go_record_snapshot')
             record_response = RecordUploadRoute.BATCH
         elif repair_identity is not None:
             # Exact repair ownership is checked by batch admission before it
@@ -1574,6 +1578,7 @@ async def sync_local_files_v2(
                         {
                             'upload_arrived_at': upload_arrived_at,
                             'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
+                            **silence_fields(upload_filenames, x_omi_batch_silence_arm),
                             'upload_app_platform': x_app_platform,
                             'upload_wal_seal_age_ms': seal_age,
                             'upload_fresh_journal_seal_age_ms': (
@@ -1674,14 +1679,7 @@ async def sync_local_files_v2(
             # A repaired clock must retain its per-source isolation even when
             # the batch cohort/language/capacity path declines this upload.
             designed_refusal.mark_designed_refusal('repaired_clock_batch_declined', x_cloud_trace_context)
-            return JSONResponse(
-                status_code=503,
-                headers={'Retry-After': '30'},
-                content={
-                    'code': 'sync_batch_unavailable',
-                    'detail': 'Sync is temporarily unavailable; retain local audio',
-                },
-            )
+            return sync_unavailable_response('repaired_clock_batch_declined')
 
         # Legacy sync transcription is deleted (plan C C11): never create a legacy job. Content
         # legacy already owns is answered by the fence; anything else keeps its audio.

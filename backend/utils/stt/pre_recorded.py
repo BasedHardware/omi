@@ -33,6 +33,7 @@ from config.stt_provider_policy import (
     SONIOX_PROVIDER,
     STTServingSurface,
     default_models_for_surface,
+    modulate_language_hint,
     normalized_stt_language,
     parakeet_supports_language,
     provider_is_enabled,
@@ -152,6 +153,8 @@ class PrerecordedSTTProvider(ABC):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]: ...
 
 
@@ -195,8 +198,8 @@ def get_prerecorded_service(language: Optional[str] = 'en') -> Tuple[str, Option
     if selected is not None:
         return selected
 
-    # Velma's batch API detects the language itself — we never send a code — so it can
-    # serve languages the capability maps omit, and values that are not codes at all.
+    # Velma's batch API detects the language itself rather than taking a language
+    # parameter, so any language no capability map claims still reaches it.
     if provider_is_enabled(MODULATE_PROVIDER, STTServingSurface.PRERECORDED):
         return PrerecordedSTTService.MODULATE, 'multi', 'velma-2'
 
@@ -669,6 +672,8 @@ def modulate_prerecorded_from_bytes(
     attempts: int = 0,
     return_language: bool = False,
     language: Optional[str] = None,
+    *,
+    language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
@@ -702,6 +707,9 @@ def modulate_prerecorded_from_bytes(
             )
         }
         data = {'speaker_diarization': str(diarize).lower()}
+        hint = modulate_language_hint(language_hint)
+        if hint:
+            data['language'] = hint
 
         with httpx.Client(timeout=_verification_timeout(300)) as client:
             burn_seconds = _wav_duration_seconds(audio_bytes)
@@ -762,12 +770,24 @@ def modulate_prerecorded_from_bytes(
             if attempts < 1 and _verification_deadline.get() is None and not _held_single_attempt.get():
                 _fail_fast_retry_sleep()
                 return modulate_prerecorded_from_bytes(
-                    audio_bytes, sample_rate, diarize, attempts + 1, return_language, language
+                    audio_bytes,
+                    sample_rate,
+                    diarize,
+                    attempts + 1,
+                    return_language,
+                    language,
+                    language_hint=language_hint,
                 )
             raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
         if attempts < 2 and _verification_deadline.get() is None and not _held_single_attempt.get():
             return modulate_prerecorded_from_bytes(
-                audio_bytes, sample_rate, diarize, attempts + 1, return_language, language
+                audio_bytes,
+                sample_rate,
+                diarize,
+                attempts + 1,
+                return_language,
+                language,
+                language_hint=language_hint,
             )
         raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
 
@@ -792,6 +812,8 @@ def modulate_prerecorded_from_bytes_with_soniox(
     return_language: bool = False,
     language: Optional[str] = None,
     provider_served: Optional[Callable[[str], None]] = None,
+    *,
+    language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     """Run Modulate, then one bounded Soniox submission only for credit/quota refusal."""
     try:
@@ -802,6 +824,7 @@ def modulate_prerecorded_from_bytes_with_soniox(
             attempts=attempts,
             return_language=return_language,
             language=language,
+            language_hint=language_hint,
         )
     except Exception as modulate_error:
         reason = _modulate_soniox_failover_reason(modulate_error)
@@ -985,6 +1008,8 @@ class DeepgramPrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
         return deepgram_prerecorded_from_bytes(
@@ -1046,6 +1071,8 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         if encoding:
             audio_bytes = _wrap_pcm_as_wav(audio_bytes, sample_rate, channels)
@@ -1057,6 +1084,7 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
             return_language=return_language,
             language=self._normalize_lang(language),
             provider_served=self._note_served,
+            language_hint=language_hint,
         )
 
 
@@ -1382,6 +1410,8 @@ class ParakeetPrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         return parakeet_prerecorded_from_bytes(
             audio_bytes,
@@ -1489,6 +1519,7 @@ def prerecorded_from_bytes(
     *,
     return_provider: bool = False,
     route: Optional[Tuple[Any, Optional[str]]] = None,
+    language_hint: Optional[str] = None,
 ) -> Any:
     """Route pre-recorded bytes transcription through STT_PRERECORDED_MODEL; ``route`` reuses a resolved one."""
     selected, resolved = route or prerecorded_bytes_route(
@@ -1505,6 +1536,7 @@ def prerecorded_from_bytes(
         language=language,
         return_language=return_language,
         keywords=keywords,
+        language_hint=language_hint,
     )
     if return_provider:
         return (

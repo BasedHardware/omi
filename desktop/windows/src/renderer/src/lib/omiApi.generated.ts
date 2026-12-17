@@ -1215,6 +1215,17 @@ export interface CaptureGroupMember {
   started_at?: string | null;
 }
 
+export interface CaptureInterval {
+  ble_frames?: number | null;
+  end_ms: number;
+  pending_ranges?: number | null;
+  pending_wals?: number | null;
+  persisted_frames: number;
+  receipts: number;
+  start_ms: number;
+  upload_attempts: number;
+}
+
 export interface CaptureKey {
   capture_root: string;
   channel?: string;
@@ -1435,6 +1446,7 @@ export interface ChunkDiagnosticsReceipt {
 
 export interface ChunkReport {
   build?: number | null;
+  capture_intervals?: Array<CaptureInterval> | null;
   chunks: Array<Chunk>;
   firmware?: string | null;
   health: Health;
@@ -1980,6 +1992,7 @@ export interface CreateCheckoutRequest {
   currency?: string | null;
   price_id: string;
   promotion_code?: string | null;
+  superwall_paywall?: boolean | null;
   trial_days?: number | null;
 }
 
@@ -2514,6 +2527,19 @@ export interface DeveloperTranscriptSegment {
   speaker_name?: string | null;
   start: number;
   text: string;
+}
+
+export interface DevicePairingStateRequest {
+  device_key: string;
+  firmware_version?: string | null;
+  mark_paired?: boolean;
+}
+
+export interface DevicePairingStateResponse {
+  account_created_at?: string | null;
+  first_device_paired_at?: string | null;
+  first_paired_at?: string | null;
+  previously_paired: boolean;
 }
 
 export interface DeviceToolResultRequest {
@@ -4969,6 +4995,7 @@ export interface RecordingSpeakerRequest {
   is_user?: boolean;
   person_id?: string | null;
   selections?: Array<RecordingSelection>;
+  tapped_line?: RecordingTappedLine | null;
   use_for_speech_training?: boolean;
   voice?: RecordingVoice | null;
   whole_recording?: boolean;
@@ -4984,6 +5011,11 @@ export interface RecordingSpeakerResponse {
 export interface RecordingStaleDetail {
   code: "stale_speaker";
   message: string;
+}
+
+export interface RecordingTappedLine {
+  conversation_id: string;
+  segment_id: string;
 }
 
 export interface RecordingTranscriptMember {
@@ -6084,6 +6116,15 @@ export interface SummaryTaskReference {
   action_item_index: number;
   conversation_id: string;
   expected_description: string;
+}
+
+export interface SuperwallTransactionRequest {
+  custom_transaction_id: string;
+  session_id?: string | null;
+}
+
+export interface SuperwallTransactionResponse {
+  status: "attached" | "already_attached" | "conflict" | "too_late" | "no_subscription" | "off";
 }
 
 export interface SurfaceStateRequest {
@@ -7253,6 +7294,7 @@ export interface OmiApiSchemas {
   "CaptureEvidenceMetadata": CaptureEvidenceMetadata;
   "CaptureGroup": CaptureGroup;
   "CaptureGroupMember": CaptureGroupMember;
+  "CaptureInterval": CaptureInterval;
   "CaptureKey": CaptureKey;
   "CaptureLinkSpec": CaptureLinkSpec;
   "CategoryEnum": CategoryEnum;
@@ -7405,6 +7447,8 @@ export interface OmiApiSchemas {
   "DeveloperMemoryVectorSearchResponse": DeveloperMemoryVectorSearchResponse;
   "DeveloperSuccessResponse": DeveloperSuccessResponse;
   "DeveloperTranscriptSegment": DeveloperTranscriptSegment;
+  "DevicePairingStateRequest": DevicePairingStateRequest;
+  "DevicePairingStateResponse": DevicePairingStateResponse;
   "DeviceToolResultRequest": DeviceToolResultRequest;
   "DeviceToolResultResponse": DeviceToolResultResponse;
   "DiagnosticsReceipt": DiagnosticsReceipt;
@@ -7730,6 +7774,7 @@ export interface OmiApiSchemas {
   "RecordingSpeakerRequest": RecordingSpeakerRequest;
   "RecordingSpeakerResponse": RecordingSpeakerResponse;
   "RecordingStaleDetail": RecordingStaleDetail;
+  "RecordingTappedLine": RecordingTappedLine;
   "RecordingTranscriptMember": RecordingTranscriptMember;
   "RecordingTranscriptResponse": RecordingTranscriptResponse;
   "RecordingTranscriptSegment": RecordingTranscriptSegment;
@@ -7876,6 +7921,8 @@ export interface OmiApiSchemas {
   "SubscriptionPlan": SubscriptionPlan;
   "SubscriptionStatus": SubscriptionStatus;
   "SummaryTaskReference": SummaryTaskReference;
+  "SuperwallTransactionRequest": SuperwallTransactionRequest;
+  "SuperwallTransactionResponse": SuperwallTransactionResponse;
   "SurfaceStateRequest": SurfaceStateRequest;
   "SyncBatchItem": SyncBatchItem;
   "SyncBatchRequest": SyncBatchRequest;
@@ -11464,6 +11511,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/payments/superwall-transaction": {
+    post: {
+      operationId: "attach_superwall_transaction_v1_payments_superwall_transaction_post";
+      responses: {
+        "200": SuperwallTransactionResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/payments/upgrade-subscription": {
     post: {
       operationId: "upgrade_subscription_endpoint_v1_payments_upgrade_subscription_post";
@@ -12446,6 +12503,16 @@ export interface OmiApiPaths {
       operationId: "get_user_webhooks_status_v1_users_developer_webhooks_status_get";
       responses: {
         "200": UserWebhooksStatusResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/devices/pairing-state": {
+    post: {
+      operationId: "device_pairing_state_v1_users_devices_pairing_state_post";
+      responses: {
+        "200": DevicePairingStateResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20450,6 +20517,27 @@ export async function cancel_subscription_endpoint_v1_payments_subscription_dele
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function attach_superwall_transaction_v1_payments_superwall_transaction_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SuperwallTransactionRequest, init?: OmiApiClientInit): Promise<SuperwallTransactionResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/superwall-transaction`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function upgrade_subscription_endpoint_v1_payments_upgrade_subscription_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: UpgradeSubscriptionRequest, init?: OmiApiClientInit): Promise<PaymentUpgradeSubscriptionResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/upgrade-subscription`;
@@ -22409,6 +22497,27 @@ export async function get_user_webhooks_status_v1_users_developer_webhooks_statu
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function device_pairing_state_v1_users_devices_pairing_state_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: DevicePairingStateRequest, init?: OmiApiClientInit): Promise<DevicePairingStateResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/devices/pairing-state`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

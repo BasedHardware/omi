@@ -29,7 +29,7 @@ SECOND_SLOT = BACKEND_ROOT + 'custom-domains-api-omi-me-backend-listen-slot-b-49
 SHARES = (0, *(stage.share for stage in STAGES), 100)
 
 
-def listen_rules(snapshot: dict, matchers: list[dict]) -> list[dict]:
+def listen_rules(snapshot: dict, matchers: list[dict], *, allow_listend=False) -> list[dict]:
     """The rules that carry the Listen paths: the one path rule, or one route rule per path.
 
     A route-rule matcher (SCA-9172) holds one rule per former path, exact paths as
@@ -45,7 +45,7 @@ def listen_rules(snapshot: dict, matchers: list[dict]) -> list[dict]:
     if len(matched) != 1 or (matched[0].get('routeRules') and matched[0].get('pathRules')):
         raise ValueError('expected one path-rule matcher for the Listen host')
     if matched[0].get('routeRules'):
-        return _listen_route_rules(matched[0]['routeRules'])
+        return _listen_route_rules(matched[0]['routeRules'], allow_listend=allow_listend)
     rules = [rule for rule in matched[0]['pathRules'] if PATHS.intersection(rule['paths'])]
     if len(rules) != 1 or not PATHS <= frozenset(rules[0]['paths']):
         raise ValueError('expected one rule carrying the Listen capture paths')
@@ -63,7 +63,7 @@ def _reaches(match: dict, path: str) -> bool:
     return match.get('fullPathMatch') == path or ('prefixMatch' in match and path.startswith(match['prefixMatch']))
 
 
-def _listen_route_rules(route_rules: list[dict]) -> list[dict]:
+def _listen_route_rules(route_rules: list[dict], *, allow_listend=False) -> list[dict]:
     # Any rule a Listen path can reach, a prefix included, must be one exact Listen path.
     rules = sorted(
         (rule for rule in route_rules if any(_reaches(m, p) for m in rule['matchRules'] for p in RULE_PATHS)),
@@ -78,6 +78,12 @@ def _listen_route_rules(route_rules: list[dict]) -> list[dict]:
     def routing(rule: dict) -> dict:
         return {key: value for key, value in rule.items() if key not in ('matchRules', 'priority', 'description')}
 
+    # Only read-only slot selection may exclude the independent listend relay.
+    # Routing plans must still account for every single path, including /v4/listen.
+    if allow_listend:
+        relay = rules[paths.index('/v4/listen')]
+        if routing(relay) == {'service': BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'}:
+            rules.remove(relay)
     if any(routing(rule) != routing(rules[0]) for rule in rules):
         raise ValueError('Listen route rules are not routed alike')
     if rules[0].get('urlRedirect'):

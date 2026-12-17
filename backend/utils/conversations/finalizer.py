@@ -13,6 +13,7 @@ from typing import Any
 from enum import Enum
 
 from fastapi import HTTPException
+from config import historical_tier
 from config.batch_pipeline import RecordOwnerContention
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import background_flex
@@ -103,6 +104,8 @@ def _maybe_start_shadow(uid: str, conversation) -> None:
 
 def _save_summary_vector_fail_soft(uid: str, conversation) -> None:
     """Provider errors are counted by the writer; never propagate to finalization."""
+    if historical_tier.is_historical(conversation):
+        return
     if is_server_minimum(conversation):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_server_minimum').inc()
         return
@@ -454,7 +457,7 @@ async def _finalize_admitted_conversation(
         stage = 'processing'
         if conversation.status != ConversationStatus.completed:
             await warm_rollout_cohorts(uid)
-            if not silent_backfill:
+            if not silent_backfill and not historical_tier.is_historical(conversation):
                 _maybe_start_shadow(uid, conversation)
         persistence: dict[str, bool] = {'owned': True}
         derived_effects: list = []
@@ -542,7 +545,7 @@ async def _finalize_admitted_conversation(
             lease_epoch,
             **claim_kwargs,
         )
-        if silent_backfill:
+        if silent_backfill or historical_tier.is_historical(conversation):
             if fanout['status'] == 'completed':
                 return ConversationFinalizationDisposition.completed
             if fanout['status'] == 'fenced':
@@ -685,7 +688,9 @@ async def _finalize_admitted_conversation(
             )
         elif derived_effects:
             with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+                conversation.finished_at if background_flex_eligible else None,
+                features=frozenset({'memory_l1'}),
+                after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
         elif not lazy_effects and not getattr(conversation, 'discarded', False):
@@ -694,7 +699,9 @@ async def _finalize_admitted_conversation(
             # leaves the job retryable instead of dropping the source.
             stage = 'memory_extraction'
             with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+                conversation.finished_at if background_flex_eligible else None,
+                features=frozenset({'memory_l1'}),
+                after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
         stage = 'integrations'

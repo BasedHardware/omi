@@ -194,6 +194,8 @@ def test_mobile_turn_propagates_funded_402_before_canned_reply_persistence_or_ss
             _required_chat_quota_provider=lambda: None,
             _build_quota_exceeded_reply=persist_canned,
             resolve_chat_target=resolve_target,
+            feature_activity=SimpleNamespace(note=lambda *_args: None),
+            CHAT='chat',
         ),
     )
     options = SimpleNamespace(request=None, plugin_id=None, app_id=None, platform='ios', headers={})

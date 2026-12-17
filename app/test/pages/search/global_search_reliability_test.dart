@@ -31,6 +31,7 @@ class _SignedOut implements AuthTokenGateway {
 }
 
 class _ScriptedSource extends GlobalSearchSource {
+  Future<ConversationScopePage> Function(int, String?)? onScope;
   Future<ConversationSearchResult> Function(String query)? onConversations;
   Future<ApiResult<List<DailySummary>>> Function(String query)? onRecaps;
   Future<ApiResult<List<ActionItemWithMetadata>>> Function(String query)? onTasks;
@@ -49,7 +50,9 @@ class _ScriptedSource extends GlobalSearchSource {
       onConversations?.call(query) ?? Future.value(_empty);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      onScope!(offset, cursor);
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) =>
@@ -94,6 +97,32 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  testWidgets('Starred retries a failed read and appends the next storage page', (tester) async {
+    final offsets = <int>[];
+    final source = _ScriptedSource()
+      ..onScope = (offset, cursor) async {
+        expect(cursor, offset == 0 ? null : 'more');
+        offsets.add(offset);
+        if (offsets.length == 1) throw StateError('offline');
+        if (offset == 0) return (items: [_conversation('1', 'First result')], nextOffset: 50, nextCursor: 'more');
+        return (items: [_conversation('2', 'Later result')], nextOffset: null, nextCursor: null);
+      };
+    await _pumpSearch(tester, source);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search_tile_starred')));
+    await tester.pumpAndSettle();
+    expect(find.byType(OmiErrorState), findsOneWidget);
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(find.text('First result'), findsOneWidget);
+    await tester.tap(find.text('Show More'));
+    await tester.pumpAndSettle();
+    expect(offsets, [0, 0, 50]);
+    expect(find.text('First result'), findsOneWidget);
+    expect(find.text('Later result'), findsOneWidget);
+    expect(find.text('Show More'), findsNothing);
   });
 
   testWidgets('Has tasks filters in place and restoring all keeps the query', (tester) async {

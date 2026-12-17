@@ -350,7 +350,9 @@ def main() -> None:
             sh([str(HERE / "pull_mercury.py"), "--end", end, "--raw", str(raw)], log, "mercury")
         if "stripe" not in skip:
             sh(
-                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end, "--trial-start", start],
+                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end, "--trial-start", start]
+                # Spend-only never rewrites mrr_usd, so no paying sub is double-counted (F1/F2).
+                + (["--no-exclude-paying-book"] if a.spend_only else []),
                 log,
                 "stripe",
                 required=False,

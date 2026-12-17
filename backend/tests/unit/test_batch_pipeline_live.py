@@ -1009,7 +1009,7 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     original_run_blocking = live.run_blocking
 
     async def run_blocking(executor, fn, *args, **kwargs):
-        if fn is next:
+        if getattr(fn, '__name__', None) == 'next_admission_unit':
             assert executor is live.storage_executor
             unit_reads.append(1)
         return await original_run_blocking(executor, fn, *args, **kwargs)
@@ -1214,7 +1214,7 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
             'evidence': evidence,
         }
     # A slow raw-archive listing must raise and retry, never admit a short capture.
-    assert listings == [{'max_count': 4096, 'require_archive': True}]
+    assert listings == [{'max_count': 4096, 'require_archive': True, 'source_metadata': True}]
 
 
 @pytest.mark.parametrize('setting', [None, 'false', 'typo'])

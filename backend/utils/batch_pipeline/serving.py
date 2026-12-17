@@ -56,7 +56,7 @@ from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeld
 from utils.batch_pipeline.ready_discovery import ReadyDiscovery
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.metrics import QueueMetrics
-from utils.batch_pipeline.scheduler import Scheduler
+from utils.batch_pipeline.scheduler import Scheduler, idle_deep_enabled
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
 from utils.batch_pipeline.allowance_grace import AutoGrace
@@ -106,7 +106,7 @@ class Serving:
     ):
         self.store = store
         self.metrics = metrics
-        # Bounded process state: retry cursors and small-pull share cadence
+        # Bounded process state: FRESH burst count, retry cursors and share cadence
         # must survive queue() calls on the serving/maintenance plane too.
         self._queues = {'batch': Scheduler(store, metrics=metrics)}
         self.projector = projector
@@ -155,7 +155,7 @@ class Serving:
         self.held_pass_segments = 0
 
     def queue(self):
-        if not protected_share.enabled():
+        if not idle_deep_enabled() and not protected_share.enabled():
             return Scheduler(self.store, metrics=self.metrics)
         return self._queues['batch']
 

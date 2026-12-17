@@ -102,10 +102,23 @@ class _KgFakeDb:
 
 
 @pytest.fixture
-def kg_module():
+def kg_module(monkeypatch):
     from database import knowledge_graph
 
+    monkeypatch.delenv('OMI_KG_PRUNE_ENABLED', raising=False)
     return knowledge_graph, _KgFakeDb()
+
+
+def test_kill_switch_pauses_the_prune_without_reading(kg_module, monkeypatch):
+    kg_mod, fake_db = kg_module
+    monkeypatch.setenv('OMI_KG_PRUNE_ENABLED', 'false')
+    uid = 'uid-kg-paused'
+    node_path = f'users/{uid}/knowledge_nodes/node_a'
+    fake_db.docs[node_path] = {'id': 'node_a', 'label': 'Entity A', 'memory_ids': ['mem_old']}
+
+    assert kg_mod.prune_memory_citations_from_kg(uid, ['mem_old'], db_client=fake_db) == 0
+    assert fake_db.reads == 0 and fake_db.query_count == 0
+    assert node_path in fake_db.docs
 
 
 def test_prune_memory_citations_removes_dangling_edges_when_node_deleted(kg_module):

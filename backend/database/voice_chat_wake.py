@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from time import monotonic
 
 from redis.exceptions import RedisError
 
@@ -57,19 +58,29 @@ async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[
         raise WaitUnavailable
     _waiting.add(uid)
     try:
+        deadline = monotonic() + seconds
         key = _stream(uid)
         redis = await get_async_redis_client()
         async with asyncio.timeout(seconds + 2):
-            # Keep ownership until the failed transport is cleared. Closing the
-            # single-connection client then returns its slot to the shared pool.
-            async with redis.client() as client:
-                try:
-                    await client.eval(_OPEN, 1, key)
-                    batches = await client.xread({key: after}, count=64, block=seconds * 1000)
-                except RuntimeError as exc:
-                    if _is_closed_transport(exc) and client.connection is not None:
-                        await client.connection.disconnect(nowait=True)
-                    raise
+            retried = False
+            while True:
+                async with redis.client() as client:
+                    try:
+                        await client.eval(_OPEN, 1, key)
+                        block_ms = int((deadline - monotonic()) * 1000)
+                        if block_ms <= 0:
+                            raise TimeoutError  # Redis BLOCK 0 waits forever.
+                        batches = await client.xread({key: after}, count=64, block=block_ms)
+                        break
+                    except RuntimeError as exc:
+                        if not _is_closed_transport(exc):
+                            raise
+                        # Evict before returning this slot to the shared pool, even on the last attempt.
+                        if client.connection is not None:
+                            await client.connection.disconnect(nowait=True)
+                        if retried or monotonic() >= deadline:
+                            raise
+                        retried = True
         ids = []
         for _, rows in batches:
             for cursor, fields in rows:

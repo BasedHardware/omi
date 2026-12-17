@@ -119,7 +119,7 @@ func checkReceiptWait(t *testing.T, client *http.Client, base, token, uid string
 
 // checkSessionReceipt seeds a pending Go Batch session upload, starts a wait on its handle,
 // settles it mid-wait and expects the shared poller to answer with workerd's status well
-// before the 20 s window. Workerd leaves no Redis note for a session handle.
+// before the 20 s window. This fixture deliberately omits the workerd Redis wake.
 func checkSessionReceipt(t *testing.T, client *http.Client, base, token, uid string) {
 	t.Helper()
 	ctx := t.Context()

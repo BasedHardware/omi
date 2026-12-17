@@ -194,7 +194,10 @@ def write_span(row: Mapping[str, Any], *, arrival_at: datetime | None = None) ->
         and row.get('recorded_start') is not None
         and row.get('recorded_end') is not None
     ):
-        return span_fields(row)
+        fields = span_fields(row)
+        if row.get('capture_time_trust') == 'untrusted':
+            fields['clock'] = RecordedClock.imported
+        return fields
     evidence = dict(row)
     for key in ('recorded_start', 'recorded_end'):
         evidence.pop(key, None)

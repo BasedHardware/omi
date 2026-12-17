@@ -40,8 +40,10 @@ containing this PR; unset/invalid yields unknown and cannot qualify deletion evi
 ## Stage queues
 
 Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
-`utils/conversations/v3/handoff.py`). It only chooses where the next stage of an owner's work runs. Design and
-evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+`utils/conversations/v3/handoff.py`). It chooses whether background summaries and memories run in their own
+stage queues or inline; user-End wakes (`manual_end_id`, `native_manual_ready`, `finish_wake`) route onto
+`conversations-v3-user` regardless of `stage_queues` (falling back to `conversations-v3` on enqueue failure).
+Design and evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
 
 | Queue | Carries | Handler |
 |---|---|---|
@@ -101,8 +103,10 @@ conversation's summary.
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
 summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
-original payload. A delivery that settled a summary before the budget ran out instead re-creates the same
-payload, due now, on the queue that delivered it, and answers 200 `continued`; a refused name, a failed create
+original payload. A delivery that settled a summary before the budget ran out instead re-creates the task 3 s ahead
+(`CONTINUATION_DELAY_SECONDS`) so the current handler unwinds cleanly, on the queue that delivered it—or back
+onto `conversations-v3` with `lane='user'` stripped if a `conversations-v3-user` delivery yielded on
+background rows after its manual Ends settled—and answers 200 `continued`; a refused name, a failed create
 or missing Cloud Tasks headers keep the 409
 ([change note](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)). Rows a user ended
 are written first on every lane, so an End that lands during such a chain is written on the next pass.
@@ -463,7 +467,7 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
   ladder up to the one-hour ceiling. Another head or another reason starts a new run; parks that name no
   head leave it as it is. A run from before the recording last became pending is dropped.
-- **Alone in time.** Checked only on a due park. Not while another pending recording's time is within
+- **Closure budgets require isolation.** Checked only on a due park. Not while another pending recording's time is within
   10 seconds of the head's own (the widest window the outline matches two recordings over): the park
   then counts `outcome="overlap"` and the owner stays parked. A head whose time cannot be checked (still
   recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
@@ -483,7 +487,10 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   pruning are the size quarantine's.
 - **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
   every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
-  stays `v3_pending` and unplanned while held, so nothing is created under another id. The allowlist does
+  and all completed pending recordings meeting its time in the bounded peer read are held together.
+  Each uses one head slot and the same loader fence. An open overlap, truncated read, conflicting hold
+  or insufficient room leaves the group parked. Held recordings stay pending and the deletion tombstone
+  continues to prevent publication under the deleted id. The allowlist does
   not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
   `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head

@@ -195,7 +195,10 @@ def test_pl585_fresh_provider_passes_held_backlog_without_releasing_it(h, monkey
     assert released['previous_segment_id'] == 'fresh' and released['log_sequence'] == 2
 
 
-def test_pl584_legacy_settle_clock_obeys_exact_head_wait_and_late_chain(h, monkeypatch):
+@pytest.mark.parametrize('wait', [10, 60])
+def test_pl584_legacy_settle_clock_obeys_exact_head_wait_and_late_chain(h, monkeypatch, wait):
+    if wait == 60:
+        monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED', 'false')
     monkeypatch.setenv(MEMBERSHIP, 'false')
     admit(h, 'backlog', capture=CAPTURE - 100, lag=90_000)
     settle(h, 'backlog')
@@ -208,8 +211,8 @@ def test_pl584_legacy_settle_clock_obeys_exact_head_wait_and_late_chain(h, monke
     monkeypatch.delenv(MEMBERSHIP)
     merge = OrderedMerge(h.store, head_wait_seconds=60, catch_up_depth=2)
     uid = h.uid('owner')
-    assert merge.commit_next(uid, SETTLED + 59.999) is None
-    entry = merge.commit_next(uid, SETTLED + 60)
+    assert merge.commit_next(uid, SETTLED + wait - 0.001) is None
+    entry = merge.commit_next(uid, SETTLED + wait)
     assert entry is not None, 'the durable settlement clock must release the ready result at the head-wait boundary'
     assert entry['segment_id'] == 'ready' and entry['fresh_first'] is True
     assert entry['head_wait_bypass'] is True and entry['log_sequence'] == 1

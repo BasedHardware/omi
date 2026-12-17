@@ -39,9 +39,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import canary
+import urlmap
 import wave_plan
 
 PROJECT = canary.CONTRACT['project']
@@ -63,6 +64,8 @@ def _pattern_re(pattern: str) -> re.Pattern:
 def _path_re(url_path: str) -> str:
     """One URL-map path as a regex over the path: exact, a `{name}` template segment (one
     segment), or `prefix/*` (which excludes `prefix`)."""
+    if url_path == urlmap.STATUS_POLL:
+        return url_path[1:-1]  # log_filter and aggregate anchor the path themselves
     if url_path.endswith('/*'):
         return re.escape(url_path[:-1]) + '.*'
     return re.sub(r'\\\{[^/]+?\\\}', '[^/]+', re.escape(url_path))
@@ -105,6 +108,9 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     heads = {rx.pattern for _, m, rx in routes if m == 'HEAD'}
 
     def route(method: str, path: str) -> str | None:
+        # The status rule explicitly leaves HEAD on Python, even though Go accepts it.
+        if w['name'] == 'status-poll' and method != 'GET':
+            return None
         # Go's ServeMux answers HEAD on a GET route, so HEAD there belongs to the route.
         for k, m, rx in routes:
             if rx.match(path) and (method == m or (method == 'HEAD' and m == 'GET' and rx.pattern not in heads)):
@@ -112,7 +118,7 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         return None
 
     paths = [re.compile('^' + _path_re(p) + '$') for p in wave_plan.paths(w)]
-    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], canary.CONTRACT['incumbentBackendService']
+    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], wave_plan.incumbent(w).rsplit('/', 1)[-1]
     arms = {a: {'requests': 0, 'status_5xx': 0, 'no_status': 0, 'latencies': []} for a in ('canary', 'incumbent')}
     foreign = {'requests': 0, 'status_405': 0, 'status_404': 0, PREFLIGHT['countField']: 0}
     other_backends: dict = defaultdict(int)
@@ -122,6 +128,19 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         parts = urlsplit(url)
         if parts.hostname != HOST or not any(p.match(parts.path) for p in paths):
             continue
+        # P2 and D1 share a template. A healthy poll cannot satisfy the plain-read sample.
+        if w['name'] in ('P2', 'D1'):
+            query = parse_qs(parts.query, keep_blank_values=True)
+            poll = query.get('status_poll')
+            if w['name'] == 'P2' and not poll or w['name'] == 'D1' and poll == ['1']:
+                continue
+            # Keep any unexpected apid refusal visible even on an invalid poll.
+            if backend == incumbent_be and poll and poll != ['1']:
+                continue
+            if w['name'] == 'D1' and backend == incumbent_be and any(
+                    g['pattern'] == parts.path or any(p['name'] in query for p in g.get('queryParameterMatches', []))
+                    for g in w['beforePollGuards']):
+                continue
         arm = 'canary' if backend == canary_be else 'incumbent' if backend == incumbent_be else None
         if arm is None:
             other_backends[backend or '(none)'] += 1

@@ -51,6 +51,7 @@ from diarizer.batch_pipeline_flight import (
 )
 from utils.batch_pipeline.audio import INTAKE_CONTEXT_VERSION, mask_pcm, read_context
 from utils.batch_pipeline import leaf_timings
+from utils.batch_pipeline.compute_client import set_vocabulary_sink
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -117,19 +118,33 @@ class ParakeetWords:
         # (PhraseBoost, BiasingIdsProxy) from phrase_boost.install, or None: plain decoding.
         self.boost = boost
         self._ids_tensor = ids_tensor or self._device_ids
+        # Fed by the compute client's authorize responses; None without phrase boosting.
+        self.vocabularies = phrase_boost.OwnerVocabularies(self.prepare_vocabulary) if boost is not None else None
+
+    def vocabulary_of(self, owner_id: str) -> phrase_boost.Vocabulary | None:
+        """The owner's latest vocabulary from /authorize-compute; None without phrase boosting."""
+        return self.vocabularies.of(owner_id) if self.vocabularies is not None else None
 
     def prepare_vocabulary(self, vocabulary: phrase_boost.Vocabulary | None) -> bool:
         """Build one owner's boosting tree off the GPU thread; a no-op without phrase boosting."""
         return self.boost is not None and self.boost[0].prepare(vocabulary)
 
-    def transcribe_batch(self, samples, biasing: Sequence[phrase_boost.Vocabulary | None] | None = None):
-        """biasing: one vocabulary (or None) per sample. Ignored without phrase boosting."""
+    def transcribe_batch(
+        self, samples, biasing: Sequence[phrase_boost.Vocabulary | None] | None = None, *, before_launch=None
+    ):
+        """biasing: one vocabulary (or None) per sample. Ignored without phrase boosting.
+
+        before_launch (SCA-5987 PR B) runs after spend setup and boost binding, as the last
+        statement before the model call; it raises to refuse the launch with no spend record.
+        """
         if self.cuda_graphs is not None:
             assert_decoding_mode(self.model, self.cuda_graphs)
         ids = self._biasing_ids(samples, biasing)
         bound = self.boost[1].bound(ids) if self.boost is not None else nullcontext()
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
         with asr_spend.measure(torch, self.model, len(samples)) as outcomes, bound:
+            if before_launch is not None:
+                before_launch()
             hypotheses = self.model.transcribe(
                 samples,
                 batch_size=len(samples),
@@ -468,6 +483,9 @@ def create_local_worker(
         cuda_graphs=config.asr_cuda_graphs,
         boost=arm_parakeet_decoding(parakeet_model, config),
     )
+    # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
+    # off, the client sends no header and the server reads nothing.
+    set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
     flight = (
         FlightPyannote.create(pyannote_model, vad_model, budget_seconds=config.flight_batch_seconds)
         if config.flight_batching

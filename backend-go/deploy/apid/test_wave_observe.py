@@ -228,3 +228,37 @@ def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypat
         {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT'}]
     with pytest.raises(ValueError, match='positive traffic'):
         wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})
+
+
+def test_status_poll_sample_includes_short_hex_but_excludes_legacy_and_head():
+    path = '/v2/sync-local-files/bp_go_' + 'ab' * 32
+    obs = observe('status-poll', [
+        entry('GET', 200, path + '?surface_open=true'), entry('GET', 200, path, BACKEND),
+        entry('GET', 404, path[:-1], BACKEND), entry('GET', 200, path.replace('bp_go_', 'bp_'), BACKEND),
+        entry('HEAD', 200, path, BACKEND), entry('HEAD', 200, path),
+    ])
+    assert obs['canary']['requests'] == 1 and obs['incumbent']['requests'] == 2
+    assert obs['canary']['non_get']['requests'] == 1
+    assert '/v2/sync-local-files/bp_go_[a-f0-9]+' in wave_observe.log_filter(wave_plan.wave('status-poll'), 'a', 'b')
+
+
+def test_detail_and_poll_cannot_count_each_others_requests():
+    rows = [entry('GET', 200, '/v1/conversations/id?status_poll=1'),
+            entry('GET', 500, '/v1/conversations/id?source=omi'),
+            entry('GET', 200, '/v1/conversations/id?status_poll=', BACKEND),
+            entry('GET', 200, '/v1/conversations/live', BACKEND),
+            entry('GET', 200, '/v1/conversations/id?translation_cursor=', BACKEND)]
+    for name, failures in [('P2', 0), ('D1', 1)]:
+        obs = observe(name, rows)
+        assert obs['canary']['requests'] == 1 and obs['canary']['status_5xx'] == failures
+        assert obs['incumbent']['requests'] == 0
+
+
+def test_migration_compares_against_sync_only():
+    path = '/v1/users/migration/batch-requests'
+    obs = observe('user-migration', [
+        entry('POST', 200, path), entry('POST', 200, path, 'custom-domains-api-omi-me-backend-sync-49a4-be'),
+        entry('POST', 500, path, BACKEND),
+    ])
+    assert obs['incumbent']['requests'] == 1 and obs['incumbent']['status_5xx'] == 0
+    assert obs['other_backends'] == {BACKEND: 1}
