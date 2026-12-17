@@ -1021,8 +1021,12 @@ def firestore_inputs_changed(old: dict, new: dict) -> bool:
 
     def inputs(sources):
         python = [(path, text) for path, text in sources.items() if path.startswith('backend/')]
-        constants = {(m[1], m[2] or m[3]) for _, text in python for m in PYTHON_CONSTANT.finditer(text)
-                     if _path_names(m[2] or m[3])}
+        constants = set()
+        for _, text in python:
+            for match in PYTHON_CONSTANT.finditer(text):
+                value = match[2] if match[2] is not None else match[3]
+                if _path_names(value):
+                    constants.add((match[1], value))
         sequences = {m.groups() for _, text in python for m in PYTHON_SEQUENCE.finditer(text)
                      if _sequence_values(m[2] if m[2] is not None else m[3])}
         sites = set()

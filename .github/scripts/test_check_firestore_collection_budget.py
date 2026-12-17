@@ -245,6 +245,8 @@ class CostGuardTests(GuardFixture):
             return firestore_inputs_changed({'backend/site.py': before}, {'backend/site.py': after})
 
         self.assertFalse(changed(BASE_PYTHON, BASE_PYTHON + '\n# unrelated'))
+        self.assertFalse(changed('', "EMPTY = ''"))
+        self.assertTrue(changed("EMPTY = ''", "EMPTY = 'new_jobs'"))
         self.assertTrue(changed(BASE_PYTHON, NEW_QUEUE_PYTHON))
         self.assertTrue(changed('', "JOBS = 'new_jobs'"))
         self.assertTrue(changed("NAMES = ('aa',)", "NAMES = ('aa', 'bb')"))
