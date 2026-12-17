@@ -182,6 +182,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
         {
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
+            # pusher drops ~30k zero omi_fallback_total series.
+            "OMI_FALLBACK_STT_ZERO_BASELINE",
             # The unlimited_v2 backfill/import day cap is enforced by listen
             # admission and the Cloud Run sync/batch hosts through the shared
             # funded allowance; pusher never admits managed transcription
@@ -284,6 +287,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
         {
             # Listen admits listend peers on its WebSocket receiver.
             "LISTEN_EDGE_ENABLED",
+            # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
+            # pusher drops ~30k zero omi_fallback_total series.
+            "OMI_FALLBACK_STT_ZERO_BASELINE",
             "LISTEN_EDGE_TRUSTED_CIDRS",
             # Listen selects the pushd destination and shadow cohort at session start.
             "LISTEN_PUSHD_ROUTE_MODE",
@@ -312,6 +318,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
+            # pusher drops ~30k zero omi_fallback_total series.
+            "OMI_FALLBACK_STT_ZERO_BASELINE",
             # The unlimited_v2 backfill/import day cap is enforced by listen
             # admission and the Cloud Run sync/batch hosts through the shared
             # funded allowance; pusher never admits managed transcription

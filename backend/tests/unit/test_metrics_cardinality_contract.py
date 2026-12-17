@@ -48,10 +48,12 @@ def _fallback_samples():
 
 def test_fallback_zero_baseline_covers_the_alert_matrix_but_not_transcript_tokens():
     """The retired-provider alert reads the full from x to x reason product, so
-    the import-time zero baseline must cover it; transcript-outcome tokens must
-    stay out (they were 48 dead series per emitter)."""
+    the zero baseline backend-listen builds (OMI_FALLBACK_STT_ZERO_BASELINE=1)
+    must cover it; transcript-outcome tokens must stay out (they were 48 dead
+    series per emitter)."""
+    fallback.initialize_live_stt_exhausted_children()
     samples = _fallback_samples()
-    assert samples, 'import-time zero baseline missing'
+    assert samples, 'zero baseline missing'
     reasons = {s.labels['reason'] for s in samples}
     assert 'text' not in reasons and 'no_text' not in reasons
     # One probe per structural leg of the alert matrix.
@@ -83,7 +85,10 @@ def test_fallback_zero_baseline_covers_the_alert_matrix_but_not_transcript_token
 
 
 def test_capture_transport_admission_series_budget():
-    from utils.sync.capture_end import ADMISSION_LATENCY_BUCKETS, _UPLOAD_PROVENANCE
+    from utils.sync import capture_end
+    from utils.sync.capture_end import ADMISSION_LATENCY_BUCKETS
+
+    _UPLOAD_PROVENANCE = getattr(capture_end, '_UPLOAD_PROVENANCE')
 
     assert set(_UPLOAD_PROVENANCE.values()) == {
         ('batch_journal', 'fresh'),

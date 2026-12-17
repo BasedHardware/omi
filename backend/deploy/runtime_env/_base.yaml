@@ -21,6 +21,7 @@ environment_shared:
       - conversation.finalize.persisted
       - memory.canonical.mutate
       env:
+        OMI_FALLBACK_STT_ZERO_BASELINE: {value: '1', category: ops_kill}
         LIVE_PRIVACY_LEASE: {value: 'shadow', category: ops_kill}
         LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
         LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
