@@ -349,8 +349,8 @@ def budget_deadlines(root: Path, current_date: date) -> tuple[list[dict[str, str
 def check(
     root: Path, *, check_render: bool = True, as_of: date | None = None, deadlines_only: bool = False
 ) -> tuple[list[str], list[str]]:
-    """``deadlines_only`` keeps the registry, merge-base diff and due-date rules and skips the whole-repo code,
-    deploy-declaration and rendered-doc scans (5-14 s in CI), so the pre-push fast tier can run it in under 1 s."""
+    """``deadlines_only`` keeps the registry, merge-base diff, baseline growth and due-date rules and skips the
+    whole-repo code, deploy-declaration, shadow-expiry and rendered-doc scans (5-14 s in CI), so the pre-push fast tier can run it in under 1 s."""
     current_date = as_of or datetime.now(timezone.utc).date()
     registry_path = root / REGISTRY_PATH
     registry = load_registry(registry_path)
@@ -367,7 +367,8 @@ def check(
     if root == ROOT.resolve() and not baseline_path.is_file():
         errors.append(f"{BASELINE_PATH}: missing committed baseline")
     expiry_path = root / SHADOW_EXPIRY_PATH
-    if expiry_path.is_file() or shadow_expiry(registry):
+    # Sparse fast-tier checkouts lack backend/config/, so drift there stays a full-tier check.
+    if not deadlines_only and (expiry_path.is_file() or shadow_expiry(registry)):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
         if current != render_shadow_expiry(registry):
             errors.append(f"{SHADOW_EXPIRY_PATH}: shadow expiry table drift; regenerate with python3 scripts/render_shadow_expiry.py")
@@ -422,7 +423,9 @@ def check(
         check_owner_backlog(base, registry, current_date, errors, warnings)
         old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
         old_baseline = base_file(root, base_sha, BASELINE_PATH)
-        if not deadlines_only and (old_baseline is not None or baseline_path.is_file()):
+        # Growth and mutation rules need no code reads; removal of a non-registry key, which does, passes here
+        # and stays enforced by the full check.
+        if old_baseline is not None or baseline_path.is_file():
             check_baseline(baseline, old_baseline, flags, base_flags, present, current_date, errors)
         touched = {
             key
