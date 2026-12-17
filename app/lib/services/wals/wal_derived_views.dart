@@ -437,6 +437,10 @@ class WalDerivedViews {
   List<Wal> get corrupted => _list(2, newest: true);
   List<Wal> get uploaded => _list(3, newest: true);
   List<Wal> get missing => _list(4);
+  Iterable<Wal> get missingMembers => _buckets[4].members;
+  int get missingCount => _buckets[4].members.length;
+  @visibleForTesting
+  bool get missingMaterializedForTesting => _buckets[4]._cache != null;
   List<Wal> get deletable => _list(5);
   List<Wal> get attention => _list(6, newest: true);
   List<Wal> get retryable => _list(7);

@@ -124,7 +124,12 @@ Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
   };
 }
 
+/// [captureEvidenceWalClaimable] calls so far, for tests.
+@visibleForTesting
+int captureEvidenceClaimChecksForTesting = 0;
+
 bool captureEvidenceWalClaimable(Wal wal) {
+  captureEvidenceClaimChecksForTesting++;
   if (!_legacyCaptureClaimableMeta(wal)) return false;
   final filePath = wal.filePath;
   if (filePath != null && filePath.isNotEmpty) {

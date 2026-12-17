@@ -237,6 +237,15 @@ final class QuickActionsIconPatcher: NSObject {
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/disk_space", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "getFreeDiskSpaceForPath" else { return result(FlutterMethodNotImplemented) }
+      guard let args = call.arguments as? [String: Any], let path = args["path"] as? String else { return result(nil) }
+      DispatchQueue.global(qos: .utility).async {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        let bytes = values?.volumeAvailableCapacityForImportantUsage
+        DispatchQueue.main.async { result(bytes) }
+      }
+    }
     FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
       do {

@@ -14,6 +14,8 @@ final class OmiBleManager: NSObject {
     private let ringReadDiagnostics = OmiRingReadDiagnostics()
     func setDeviceHealthPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
         let changed = healthStore.epoch != epoch
+        // Drain the prior identity before retirement can erase its history.
+        batteryHistoryQueue.sync {}
         healthStore.setPolicy(enabled: enabled, epoch: epoch, retire: retire)
         if retire || changed || !enabled {
             pendingAudioRecovery.removeAll()
@@ -400,6 +402,7 @@ final class OmiBleManager: NSObject {
 
     /// Last battery point written during this process, used to avoid rewriting
     /// the complete UserDefaults history for every notification.
+    private let batteryHistoryQueue = DispatchQueue(label: "com.omi.ble.battery-history", qos: .utility)
     private var lastPersistedBatteryLevel: [String: Int] = [:]
     private var lastPersistedBatteryTimestampMs: [String: Int64] = [:]
     private var lastPersistedBatteryCharging: [String: Bool] = [:]
@@ -1560,13 +1563,17 @@ final class OmiBleManager: NSObject {
         chargingState[uuid] = value["charging"] as? Bool
         if let charging = chargingState[uuid] {
             rehydrateBatteryBaselineIfNeeded(uuid: uuid)
-            let batteryKey = Self.batteryHistoryKey(uuid)
-            let history = defaults.array(forKey: batteryKey) as? [[String: Any]] ?? []
-            if let updated = OmiBleEnergyPolicy.backfillLatestBatteryCharging(
-                history, charging: charging, nowMs: CheckedIntegerConversion.epochMs()
-            ),
-               persistPropertyListRecords(updated, forKey: batteryKey, in: defaults) {
+            let now = CheckedIntegerConversion.epochMs()
+            if lastPersistedBatteryCharging[uuid] == nil, let ts = lastPersistedBatteryTimestampMs[uuid],
+               now - ts <= OmiBleEnergyPolicy.batteryBackfillMaxAgeMs {
                 lastPersistedBatteryCharging[uuid] = charging
+                batteryHistoryQueue.async { [self] in
+                    let key = Self.batteryHistoryKey(uuid)
+                    let history = UserDefaults.standard.array(forKey: key) as? [[String: Any]] ?? []
+                    if let updated = OmiBleEnergyPolicy.backfillLatestBatteryCharging(history, charging: charging, nowMs: now) {
+                        persistPropertyListRecords(updated, forKey: key, in: .standard)
+                    }
+                }
             }
         }
         let key = "ble_diagnostics_firmware_\(uuid)"
@@ -1591,7 +1598,7 @@ final class OmiBleManager: NSObject {
             "observed_at": CheckedIntegerConversion.epochMs(),
             "audio_packet_days": packetDays[uuid] ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") ?? []),
             "disconnect_history_v2": defaults.array(forKey: Self.historyKey(uuid)) ?? [],
-            "battery_history_v2": defaults.array(forKey: Self.batteryHistoryKey(uuid)) ?? [],
+            "battery_history_v2": batteryHistoryQueue.sync { defaults.array(forKey: Self.batteryHistoryKey(uuid)) ?? [] },
             "rssi_samples": (rssiHistory[uuid] ?? []).map { ["ts": $0.ts, "rssi": $0.rssi] },
             "audio_packets_received": audioReceived[uuid] ?? 0,
             "audio_packets_expected": audioExpected[uuid] ?? 0,
@@ -1816,7 +1823,7 @@ final class OmiBleManager: NSObject {
     /// ring even when the battery level has not meaningfully changed.
     private func rehydrateBatteryBaselineIfNeeded(uuid: String) {
         guard batteryBaselineRehydrated.insert(uuid).inserted else { return }
-        guard let history = UserDefaults.standard.array(forKey: OmiBleManager.batteryHistoryKey(uuid)) as? [[String: Any]],
+        guard let history = batteryHistoryQueue.sync(execute: { UserDefaults.standard.array(forKey: Self.batteryHistoryKey(uuid)) as? [[String: Any]] }),
               let last = history.last,
               let ts = last["ts"] as? Int64,
               let level = last["level"] as? Int
@@ -1838,47 +1845,50 @@ final class OmiBleManager: NSObject {
             nowMs: now
         ) else { return }
 
-        let defaults = UserDefaults.standard
-        let key = OmiBleManager.batteryHistoryKey(uuid)
-        var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
-
-        let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
-        history.removeAll { ($0["ts"] as? Int64 ?? 0) < cutoff }
-
-        var point = OmiBleEnergyPolicy.batteryHistoryEntry(timestampMs: now, level: level, charging: charging)
-        point["identity_epoch"] = healthStore.epoch
-        point["app_build"] = OmiDeviceHealthStore.build
-        point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
-        history.append(point)
-
-        if history.count > OmiBleManager.maxBatteryHistoryEntries {
-            history = Array(history.suffix(OmiBleManager.maxBatteryHistoryEntries))
-        }
-
-        let records: [[String: PlistValue]] = history.compactMap { entry in
-            guard let timestamp = entry["ts"] as? Int64,
-                  let batteryLevel = entry["level"] as? Int else { return nil }
-            var record: [String: PlistValue] = ["ts": .int64(timestamp), "level": .int(batteryLevel)]
-            if let epoch = entry["identity_epoch"] as? Int64 { record["identity_epoch"] = .int64(epoch) }
-            if let build = entry["app_build"] as? String { record["app_build"] = .string(build) }
-            if let firmware = entry["firmware"] as? String { record["firmware"] = .string(firmware) }
-            if let charging = entry["charging"] as? Bool { record["charging"] = .bool(charging) }
-            return record
-        }
-        do {
-            try SafeDefaults.setPlistRecords(records, forKey: key, in: defaults)
-        } catch {
-            return
-        }
         lastPersistedBatteryLevel[uuid] = level
         lastPersistedBatteryTimestampMs[uuid] = now
         lastPersistedBatteryCharging[uuid] = charging
+        let epoch = healthStore.epoch
+        batteryHistoryQueue.async {
+            let defaults = UserDefaults.standard
+            let key = OmiBleManager.batteryHistoryKey(uuid)
+            var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+
+            let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
+            history.removeAll { ($0["ts"] as? Int64 ?? 0) < cutoff }
+
+            var point = OmiBleEnergyPolicy.batteryHistoryEntry(timestampMs: now, level: level, charging: charging)
+            point["identity_epoch"] = epoch
+            point["app_build"] = OmiDeviceHealthStore.build
+            point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+            history.append(point)
+
+            if history.count > OmiBleManager.maxBatteryHistoryEntries {
+                history = Array(history.suffix(OmiBleManager.maxBatteryHistoryEntries))
+            }
+
+            let records: [[String: PlistValue]] = history.compactMap { entry in
+                guard let timestamp = entry["ts"] as? Int64,
+                      let batteryLevel = entry["level"] as? Int else { return nil }
+                var record: [String: PlistValue] = ["ts": .int64(timestamp), "level": .int(batteryLevel)]
+                if let epoch = entry["identity_epoch"] as? Int64 { record["identity_epoch"] = .int64(epoch) }
+                if let build = entry["app_build"] as? String { record["app_build"] = .string(build) }
+                if let firmware = entry["firmware"] as? String { record["firmware"] = .string(firmware) }
+                if let charging = entry["charging"] as? Bool { record["charging"] = .bool(charging) }
+                return record
+            }
+            do {
+                try SafeDefaults.setPlistRecords(records, forKey: key, in: defaults)
+            } catch {
+                return
+            }
+        }
     }
 
     func getBatteryHistory(uuid: String) -> [BleBatteryPoint] {
         let defaults = UserDefaults.standard
         let key = OmiBleManager.batteryHistoryKey(uuid)
-        let history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+        let history = batteryHistoryQueue.sync { defaults.array(forKey: key) as? [[String: Any]] ?? [] }
 
         let now = CheckedIntegerConversion.epochMs()
         let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
