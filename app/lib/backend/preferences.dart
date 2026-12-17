@@ -1885,6 +1885,8 @@ class SharedPreferencesUtil {
     return await _preferences?.remove(key) ?? false;
   }
 
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -1897,7 +1899,12 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    if (keep.isEmpty) return prefs.clear();
+    // "Use a Different Account" resets even device settings. The pending owner
+    // belongs to the recording index and must survive until its stamp commits.
+    if (keep.isEmpty) {
+      if (!prefs.containsKey(ownerStampPendingKey)) return prefs.clear();
+      keep = const {ownerStampPendingKey};
+    }
     for (final key in prefs.getKeys().difference(keep)) {
       await prefs.remove(key);
     }

@@ -215,9 +215,10 @@ always loads every row. `wal_working_set.dart` owns it.
   every cold read wait for that write, so the next account never lists them. A row whose stamped
   identity is taken is a twin of that account's row (same file or device slot): the twin's row is
   dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
-  another account. Sign-out first records the outgoing uid (`wal_owner_stamp_pending_uid`, kept
-  across the sign-out preference wipe; an older pending one wins), and only a committed stamp clears
-  it. While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
+  another account. Sign-out records the outgoing uid in `wal_owner_stamp_pending_uid` unless an
+  earlier stamp is pending. Settings sign-out and onboarding's "Use a Different Account" both
+  leave that key on disk throughout the reset. Only a committed stamp clears it.
+  While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
   no ownerless row to anyone, as after a failed write in the same process (native batch receipts
   excepted: never admitted without an owner, intake resolves theirs).
 - **Native intake.** Before resolving any owner, intake reads every cold row naming a listed
