@@ -314,10 +314,8 @@ def test_deletion_between_summary_effects_stops_the_next_effect(database, monkey
     now = datetime.now(timezone.utc)
     dead_letter(database, now=now - timedelta(hours=1))
     database.rows[QUEUE_PATH]['due_at'] = now - timedelta(minutes=1)
-    snapshot = SimpleNamespace(
-        id='c1', reference=SimpleNamespace(parent=SimpleNamespace(parent=SimpleNamespace(id=UID)))
-    )
-    monkeypatch.setattr(queue, 'due_page', lambda now, limit: [snapshot])
+    snapshot = queue_snapshot('c1', due=now - timedelta(minutes=1))
+    monkeypatch.setattr(queue, 'due_page', lambda now, limit, after=None: [snapshot])
     monkeypatch.setattr(sweep, 'read_product', lambda reader, uid, cid: dict(PRODUCT))
     deleting = False
     checked = []
