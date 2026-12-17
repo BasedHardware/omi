@@ -48,6 +48,8 @@ SCHEMA_VERSION = 1
 COLLECTION = 'pipeline_ledger'
 MAX_TRANSITIONS = 16
 DEFAULT_TERMINAL_TTL_SECONDS = 93600  # 26h: 24h exact census + 2h grace.
+PHONE_RECEIPTS = 'phone_receipts_v1'
+PHONE_RECEIPT_LIFETIME = 26 * 3600
 MAX_TERMINAL_TTL_SECONDS = 7 * 86400
 # A nonterminal row is refreshed on every transition. The max lifetime is a
 # backstop for a row that never transitions again, not a serving deadline.
@@ -191,6 +193,23 @@ def _bounded_speech_basis(value: Any) -> str:
 def _bounded_speech_seconds(value: Any) -> float | None:
     seconds = _epoch(value)
     return seconds if seconds is not None and seconds >= 0 else None
+
+
+def phone_receipt_now_us() -> int:
+    return time.time_ns() // 1000
+
+
+def _carry_phone_receipts(existing, doc):
+    """A stage rewrite cannot restart the private measurement clock, even with collection off."""
+    if not existing or PHONE_RECEIPTS not in existing:
+        return
+    value = existing[PHONE_RECEIPTS]
+    doc.pop(PHONE_RECEIPTS, None)
+    # Use wall time even on historical stage replay. Never use the enclosing row's refreshed TTL.
+    if isinstance(value, dict) and type(value.get('born_us')) is int:
+        age_us = phone_receipt_now_us() - value['born_us']
+        if 0 <= age_us < PHONE_RECEIPT_LIFETIME * 1_000_000:
+            doc[PHONE_RECEIPTS] = value
 
 
 def plan_advance(
@@ -448,6 +467,7 @@ def _commit(
         if not hops or doc is None:
             return first.outcome
         doc['owner_key'] = owner_key(uid)
+        _carry_phone_receipts(current, doc)
         transaction.set(ref, doc)
         hops[-1].update(terminal=doc['terminal'], end_type=doc['end_type'], queue_preimage=current)
         return 'written'
@@ -558,6 +578,7 @@ def record_end(
                 last_speech_at=last_speech_at,
             )
             if plan.doc is not None:
+                _carry_phone_receipts(existing, plan.doc)
                 transaction.set(ref, plan.doc)
             return plan.outcome
 

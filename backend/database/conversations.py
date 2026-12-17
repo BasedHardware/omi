@@ -4064,9 +4064,6 @@ def delete_conversation(uid, conversation_id):
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
-    # The in-flight ledger is also a sibling; the fence stops new writes but
-    # does not remove the row that already exists.
-    delete_pipeline_ledger_row(uid, conversation_id)
     invalidate_people_stats_cache(uid)
     from database.proactivity import purge_source_items
 

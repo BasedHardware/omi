@@ -7,6 +7,7 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.go_batch import workerd_url
+from database.pipeline_ledger import ledger_ref
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 
@@ -26,7 +27,7 @@ def arm(writer, client, uid, conversation_id, row):
 
 
 def delete_document(client, conversation_ref, uid, conversation_id):
-    """Read the binding and remove the conversation in the same commit as the notice."""
+    """Remove the conversation and its ledger row in the same commit as the notice."""
     from database._client import run_transactional
 
     @firestore.transactional
@@ -34,6 +35,9 @@ def delete_document(client, conversation_ref, uid, conversation_id):
         row = conversation_ref.get(field_paths=[GO_SESSION_BINDING], transaction=transaction).to_dict() or {}
         arm(transaction, client, uid, conversation_id, row)
         transaction.delete(conversation_ref)
+        # A retry can treat a tombstone plus missing parent as already erased.
+        # Never leave the sibling ledger for a later RPC that may not run.
+        transaction.delete(ledger_ref(client, uid, conversation_id))
 
     run_transactional(client, commit, transient=True)
 

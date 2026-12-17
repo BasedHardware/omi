@@ -1110,6 +1110,7 @@ and an explicit empty literal renders as `''`.
 | `PARAKEET_LID_ONLY` | CPU LID release mode: preload Whisper only, skip ASR/embeddings/stream warmup, expose language, health and metrics only | backend | env | closed | — | — | {value: 'true', category: runtime} | — | keep | keep | — | planscost |
 | `PARAKEET_PACKING_ENABLED` | Default-off bounded historical GPU quanta and strict live dispatch priority | backend | env | closed | — | false (parakeet (chart)) | false (parakeet (chart)) | — | keep | keep | — | auditfix |
 | `PARAKEET_USE_V2` | Select Parakeet prerecorded v2 pipeline | backend | env | open | — | — | — | — | keep | keep | — | unowned |
+| `PHONE_SYNC_FIRST_RECEIPT_ENABLED` | Default off. Allow the isolated phone first receipt worker on a local Firestore emulator | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `PREPAID_CODE_REDEEM` | off (default: nobody, no read), cohort (members of the prepaid-code-redeem rollout cohort) or on (everyone): redeem a fully prepaid single-use Omi Pro code with no card | backend | env | closed | — | {value: 'off', category: rollout} | {value: 'cohort', category: rollout} | — | keep | keep | — | billing |
 | `PUBLIC_SHARED_CONVERSATION_CHAT_MODE` | Enable chat on public shared conversations | backend | env | closed | declared (gke/backend-listen); gateway (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill) | gateway (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen) | gateway (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill); off (backend-listen (chart), gke/backend-listen) | — | keep | keep | — | auditfix |
 | `PUSHD_APP_INTEGRATIONS_ENABLED` | Default off; admits authenticated Go pushd realtime app integration requests to the bounded Python-owned worker | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
@@ -1827,6 +1828,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PENDANT_JOURNAL_ENROLL_PERCENT` — Percent of eligible authenticated owners that may register new pendant journal epochs. (fail: closed)
 - `PENDANT_JOURNAL_SHADOW` — Observe pendant ingress and compare received, eligible, stored and recovered original evidence. Disable with 0. (fail: open)
 - `PHASE_SHADOW_ENABLED` — Default on; read-only conversation and episode phase disagreement and age telemetry (fail: open)
+- `PHONE_SYNC_FIRST_RECEIPT_ENABLED` — Default off. Allow the isolated phone first receipt worker on a local Firestore emulator (fail: closed)
 - `PINNED_SPEAKER_PRIOR_ENABLED` — Turn near-misses on pinned people into suggestions and record voice candidates for the suggestion card (never loosens auto-labels) (fail: open)
 - `PIPELINE_LEDGER` — Default on; write-only fail-open in-flight capture ledger with stage deadlines and a bounded transition history (fail: open)
 - `PLAYBACK_GCS_DERIVED_LIST_SKIP_ENABLED` — Default on. Skip initial derived GCS discovery with verified primary inventory (fail: open)
