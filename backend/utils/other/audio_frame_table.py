@@ -311,6 +311,7 @@ def _manifest(
                     require_frame_schema=require_frame_schema,
                     expected_media=expected_media,
                     expected_gap_count=expected_gap_count,
+                    expected_version=expected_version,
                 )
     else:
         encoded, manifest_metadata, cache_key, memo_key = observed

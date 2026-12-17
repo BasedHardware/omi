@@ -504,7 +504,7 @@ def retained_record_units(
                 facts = (len(pcm), source_digest, ref['sample_rate'], ref.get('raw_sha256'))
                 _coldline_proofs.put(proof_key, facts, 256)
         comparison_pcm = pcm
-        source_skip = 0
+        source_skip, count = 0, 0
         raw_offset = chunk.get('raw_offset_samples')
         if raw_offset is not None:
             # A listed raw fragment selects its own samples from the unchanged
