@@ -45,6 +45,7 @@ RECIPIENT_OUTCOMES = (
     'timed_out',
     'skipped_budget',
     'suppressed_existing',
+    'skipped_unengaged',
 )
 for _outcome in RECIPIENT_OUTCOMES:
     RECIPIENTS.labels(outcome=_outcome)

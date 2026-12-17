@@ -87,6 +87,7 @@ from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
+from config.on_demand_gates import DAILY_SUMMARY
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
@@ -174,6 +175,7 @@ from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
 from utils.notifications import send_notification, send_training_data_submitted_notification
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
+from utils import feature_activity
 from utils.other.notifications import (
     DAILY_SUMMARY_DECLINE_LOCKED,
     bound_daily_summary_conversations,
@@ -2005,6 +2007,9 @@ def update_daily_summary_settings(data: DailySummarySettingsUpdate, uid: str = D
 
     if data.enabled is not None:
         notification_db.set_daily_summary_enabled(uid, data.enabled)
+        if data.enabled:
+            # Turning the recap on is an explicit ask for it (config.on_demand_gates).
+            feature_activity.note(uid, DAILY_SUMMARY)
 
     if data.hour is not None:
         try:
@@ -2283,6 +2288,9 @@ def get_daily_summaries(
     Get list of daily summaries for the authenticated user.
     Returns summaries in reverse chronological order.
     """
+    # A page is a read of the recaps; limit=1 is the apps' background "has any recap" probe.
+    if limit > 1:
+        feature_activity.note(uid, DAILY_SUMMARY)
     try:
         summaries = read_daily_summary_page(uid, limit=limit, offset=offset, request=request)
         return {'summaries': refresh_recap_learning_refs(uid, summaries)}
@@ -2303,6 +2311,7 @@ def create_user_daily_summary(
     screen. A record already stored for that date is returned without spending
     LLM tokens.
     """
+    feature_activity.note(uid, DAILY_SUMMARY)
     enforce_chat_quota(uid, platform=x_app_platform)
     try:
         target_date = datetime.strptime(request.date, '%Y-%m-%d').date()
@@ -2400,6 +2409,7 @@ def get_daily_summary(summary_id: str, uid: str = Depends(auth.get_current_user_
     summary = daily_summaries_db.get_daily_summary(uid, summary_id)
     if not summary:
         raise HTTPException(status_code=404, detail='Daily summary not found')
+    feature_activity.note(uid, DAILY_SUMMARY)
     try:
         validated = require_daily_summary(summary, uid=uid, operation='detail')
         return refresh_recap_learning_refs(uid, [validated])[0]
@@ -2454,6 +2464,7 @@ def regenerate_daily_summary(
     overwrite the same doc in place. No push notification — the user is
     already looking at the page.
     """
+    feature_activity.note(uid, DAILY_SUMMARY)
     # User-initiated LLM generation — same free-tier gate as chat (402 past cap).
     enforce_chat_quota(uid, platform=x_app_platform)
     summary = daily_summaries_db.get_daily_summary(uid, summary_id)
