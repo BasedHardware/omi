@@ -18,7 +18,7 @@ _PUBLICATION_RESERVE_SECONDS = 15
 MEMORY_FEATURES = frozenset({'memory_l1', 'memories', 'memory_l2'})
 # A later call in a shared scope gets no budget below its gateway Standard reserve: the gateway would cut
 # its Standard call at the remaining budget instead of the call's own timeout (llm_gateway executor reserves).
-_MIN_BUDGET_MS = {'memories': 20_000, 'memory_l2': 20_000}
+_MIN_BUDGET_MS = {'memory_l1': 24_000, 'memories': 20_000, 'memory_l2': 20_000}
 _deadline: ContextVar[tuple[float, frozenset[str]] | None] = ContextVar('background_flex_deadline', default=None)
 
 
@@ -43,6 +43,16 @@ def background_flex(
             seconds = min(seconds, remaining - _PUBLICATION_RESERVE_SECONDS)
         deadline = (monotonic() + seconds, features)
     token = _deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+@contextmanager
+def cleared():
+    """No Flex budget inside: for work queued from a scope that is not part of it (copied contexts inherit it)."""
+    token = _deadline.set(None)
     try:
         yield
     finally:

@@ -126,7 +126,7 @@ def test_a_later_call_below_its_standard_reserve_goes_out_without_a_budget(monke
     monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
     now = datetime.now(timezone.utc)
     with background_flex.background_flex(now, features=background_flex.MEMORY_FEATURES, max_seconds=19):
-        assert 18_000 < background_flex.budget_ms('memory_l1') <= 19_000
+        assert background_flex.budget_ms('memory_l1') == 0  # below its 24s reserve
         assert background_flex.budget_ms('memories') == 0
         assert background_flex.budget_ms('memory_l2') == 0
     with background_flex.background_flex(now, features=background_flex.MEMORY_FEATURES, max_seconds=21):
@@ -157,3 +157,20 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
     ((budget,),) = [tuple(seen)]
     assert budget['memory_l1'] > 54_000 and budget['memories'] > 54_000
     assert background_flex.budget_ms('memory_l1') == 0
+
+
+def test_ai_profile_refresh_queued_from_a_memory_scope_gets_no_flex_budget(monkeypatch):
+    from utils import ai_profile_refresh
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    seen = []
+    monkeypatch.setattr(ai_profile_refresh, 'automatic_refresh_enabled', lambda: True)
+    monkeypatch.setattr(ai_profile_refresh, 'is_stale', lambda profile: True)
+    monkeypatch.setattr(
+        ai_profile_refresh, 'submit_with_context', lambda *a: seen.append(background_flex.budget_ms('memories'))
+    )
+    with memory.flex_scope(datetime.now(timezone.utc)):
+        assert ai_profile_refresh.schedule_refresh('u', None, known=True)
+        assert background_flex.budget_ms('memories') > 54_000
+    ai_profile_refresh._automatic_slots.release()
+    assert seen == [0]
