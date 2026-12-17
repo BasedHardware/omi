@@ -59,8 +59,8 @@ class ListenControlPinTests(unittest.TestCase):
         def resolve(**ctx):
             return eval(python, {'__builtins__': {}}, {'ctx': ctx})  # noqa: S307 - fixed workflow expression
 
-        dispatched, moved = '2389178fd94f' + '0' * 28, 'd6b2dcca6e55' + '0' * 28
-        self.assertNotEqual(dispatched, moved)  # main's head when the job checks out is never consulted
+        # main's head at checkout time (d6b2dcca6e55 in that run) is not an input: only the dispatch commit is.
+        dispatched = '2389178fd94f' + '0' * 28
         cases = {
             'deployer prod deploy, blank control_sha': ('', 'prod', 'main', dispatched),
             'pinned prod deploy': (dispatched, 'prod', 'main', dispatched),

@@ -6242,7 +6242,7 @@
             },
             "control_sha": {
               "default": "",
-              "description": "Exact admitted workflow and checkout SHA for a direct production deploy (blank: prod still checks out the dispatch commit)",
+              "description": "Exact admitted workflow and checkout SHA for a direct production deploy (blank keeps legacy checkout behavior)",
               "required": "false",
               "type": "string"
             },
@@ -6519,7 +6519,7 @@
           "inputs": {
             "adapter_only": {
               "default": "false",
-              "description": "Upgrade prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass, first applying the gated LB request exporter (prod-omi-prometheus-stackdriver-exporter) filter values. Skips the Cloud Run exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.",
+              "description": "Upgrade only prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass. Skips the exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.",
               "required": "false",
               "type": "boolean"
             },

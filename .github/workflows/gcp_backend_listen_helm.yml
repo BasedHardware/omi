@@ -29,7 +29,7 @@ on:
         default: ''
         type: string
       control_sha:
-        description: 'Exact admitted workflow and checkout SHA for a direct production deploy (blank: prod still checks out the dispatch commit)'
+        description: 'Exact admitted workflow and checkout SHA for a direct production deploy (blank keeps legacy checkout behavior)'
         required: false
         default: ''
         type: string
