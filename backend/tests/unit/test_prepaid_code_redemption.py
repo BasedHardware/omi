@@ -198,6 +198,27 @@ def test_fully_prepaid_codes_create_a_no_card_subscription_that_ends_with_the_te
     assert world.ledger.docs['promo_1']['uid'] == UID
 
 
+@pytest.mark.parametrize('currency,amount', [('usd', 2999), ('gbp', 2299), ('eur', 2699), ('jpy', 4750)])
+@pytest.mark.parametrize(
+    'coupon_id,months',
+    [
+        ('omi_shopify_pro_month_20261217', 1),
+        ('omi_late_ship_month_20261217', 1),
+        ('omi_shopify_pro_3month_20261217', 3),
+    ],
+)
+def test_single_use_prepaid_months_in_local_currency(world, monkeypatch, currency, amount, coupon_id, months):
+    monkeypatch.setitem(MONTHLY, 'currency', currency)
+    monkeypatch.setitem(MONTHLY, 'unit_amount', amount)
+    coupon = {**BUNDLE, 'id': coupon_id, 'duration_in_months': months}
+    world.stripe.promos = [promo(coupon, code='LOCAL-TEST')]
+    result = redeem_prepaid_code(UID, 'LOCAL-TEST')
+    assert result['status'] == 'redeemed' and result['months'] == months
+    [sub] = world.stripe.created
+    _assert_no_card_subscription(sub, months)
+    assert world.stripe.promos[0]['times_redeemed'] == 1
+
+
 def test_the_term_ends_before_the_first_undiscounted_renewal():
     start = int(time.mktime((2026, 1, 31, 12, 0, 0, 0, 0, 0)))
     assert redemption.add_months(start, 1) - start < 31 * DAY  # Feb clamps to the 28th
