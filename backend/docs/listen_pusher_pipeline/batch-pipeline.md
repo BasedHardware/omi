@@ -292,6 +292,14 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
+For `POST /internal/batch/session-admissions`, workerd returns a closed
+`X-Omi-Session-Rejection` tag on rejection. Only HTTP 410 tagged `privacy` or
+`deleted` maps an external sync upload to the existing `409 sync_batch_privacy_blocked`
+response. A missing or unknown tag on 410, a missing receipt, or an ambiguous
+transport failure keeps the upload retryable. Native record custody is unchanged.
+Vendor speech evidence ends at the decoded WAV duration, before the minimum
+speech check.
+
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
 `POST /internal/batch/compute/recheck` with the same lease identity. A missing

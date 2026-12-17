@@ -77,14 +77,14 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   date and source) and the `omi_finops.margin_daily` view over it
   (`lib/services/finops-ledger.ts`, `lib/wall-ledger.ts`). Cost vs revenue
   stacks each settled ledger day as Real Prod COGS: GCP (usage and the rest
-  of prod GCP together), LLM, STT, Fees & Pinecone, Non-GCP infra, and Redis
+  of prod GCP together), LLM, STT, Fees & Pinecone, Non-GCP infra, and Product SaaS
   & PostHog (`saas_product_runtime`, `saas_posthog`), with unknown lines as
   Other variable/fixed by their flags. The violet line is trial-adjusted
   revenue (cash MRR ÷ 30.44 plus `trial_credit_usd_day`). Vendor detail, cash
   revenue and memo lines (Vertex PT, dev GCP, coding plans, engineering
   tooling, one-time GCP from a `gcp_one_time` line, company-overhead and
   one-time SaaS) ride in the tooltip only. Non-GCP infra (API field
-  `saasInfra`) holds `infra_non_gcp` only. Redis and PostHog stack even when
+  `saasInfra`) holds `infra_non_gcp` only. Product SaaS and PostHog stack even when
   Option A leaves them memo; any other `saas_*` line still flagged all-in
   stacks as Other fixed. A
   `crosscheck` line (the Modulate volume model) is tooltip-only and in no
@@ -99,7 +99,7 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   usable day: `Profit / mo` (trial-adjusted revenue minus Real Prod COGS,
   × 30.44) and `Gross margin` (100 × (1 − Real Prod COGS / trial-adjusted
   revenue)). When the view columns are null the admin computes the same
-  figures from the lines already read (`in_all_in`, plus Redis and PostHog)
+  figures from the lines already read (`in_all_in`, plus Product SaaS and PostHog)
   and `revenue_day_usd + trial_credit_usd_day`. A null 7-day figure shows `—`
   rather than an older day. Legacy mode still draws Cash MRR and Trial-adj.
   The Health stat's ledger label is `Sw profit/mo` (the same 7-day profit);

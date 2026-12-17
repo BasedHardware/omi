@@ -12,6 +12,8 @@ import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
+import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -117,6 +119,49 @@ void main() {
     await sync.reclaimOrphanAudio();
     expect(events.single['result'], 'completed', reason: events.toString());
     expect(files.map((f) => f.existsSync()), [true, true, true, false]);
+  });
+
+  // SCA-6336 PR 2: the ledger holds only its working set; cold rows live in SQLite alone.
+  test('a cold SQLite row outside the working set keeps its file through the orphan pass, any owner', () async {
+    // "Always": confirmed-copy retention would reclaim these old synced rows; this test is the orphan pass alone.
+    SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+    walSqliteStoreOverride = true;
+    WalFileManager.warmTerminalRows = 4;
+    addTearDown(() async {
+      walSqliteStoreOverride = false;
+      WalFileManager.warmTerminalRows = walWarmTerminalRows;
+      // The workers close their SQLite files before tearDown deletes the folder.
+      await WalFileManager.resetIndexStoreForTesting();
+    });
+    await WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.init();
+    expect(WalFileManager.sqliteIndexActive, isTrue);
+    final names = [for (var i = 0; i < 12; i++) name(old - i)];
+    final files = [for (final file in names) await audio(file)];
+    final orphan = await audio(name(old - 100));
+    final store = WalSqliteStore.open('${dir.path}/wal_index.sqlite');
+    store.replaceAll([
+      row('existing.bin', 'owner-a'),
+      for (final (i, file) in names.indexed)
+        {
+          ...row(file, i.isEven ? 'owner-a' : 'owner-b'),
+          'timer_start': old - i,
+          'status': 'synced',
+          'synced_at': old + 3600,
+          'hold_for_user': false,
+        },
+    ]);
+    store.dispose();
+    final sync = await ledger();
+    expect(WalFileManager.sqliteColdBefore, isNotNull);
+    final loaded = {
+      for (final wal in [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals]) wal.filePath
+    };
+    final cold = names.where((file) => !loaded.contains(file)).toList();
+    expect(cold, hasLength(names.length - 4), reason: 'every row past the newest 4 terminal rows stays in SQLite');
+    await sync.reclaimOrphanAudio();
+    expect(files.map((f) => f.existsSync()), everyElement(isTrue), reason: 'cold rows of both owners are references');
+    expect(orphan.existsSync(), isFalse, reason: 'an unreferenced orphan still drains');
   });
 
   test('pendant journal retains active and STORED packets byte-for-byte', () async {

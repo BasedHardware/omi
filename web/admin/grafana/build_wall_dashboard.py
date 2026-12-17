@@ -314,8 +314,9 @@ ALL_IN = (f"Cost comes from one ledger, omi_finops.spend_daily (read through the
           f"basis {LEDGER_BASIS}: settled days only, the newest non-provisional run per day and source. "
           "Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex "
           "provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, "
-          "Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Redis "
-          "(saas_product_runtime) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: "
+          "Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS "
+          "(saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog "
+          "(saas_posthog). Other SaaS stays memo and is not in this profit: "
           "engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the "
           "development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, "
           "Replicate) and other Stripe fees. "
@@ -507,7 +508,7 @@ def margin_by_plan():
 
     return chart("Margin by plan",
                  "Real Prod COGS margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR ÷ 30.44, "
-                 "adds Redis and PostHog on top of all-in in proportion to each plan's share of all-in, "
+                 "adds Product SaaS and PostHog on top of all-in in proportion to each plan's share of all-in, "
                  "assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals "
                  "reconcile to the ledger. Paid plans (Neo, Unlimited, Pro, Plus, Architect) stay margin percentages; "
                  "free and trial stay the Free $/day bars. The legacy view uses the previous FinOps allocation and shared pool. "
@@ -536,7 +537,8 @@ VARIABLE_MARGIN = (f"Software profit (David Zhang, 2026-12-16; basis {LEDGER_BAS
                    "ledger omi_finops.spend_daily. Trial-adjusted revenue = cash revenue (revenue_day_usd, the Stripe "
                    "plan book MRR ÷ 30.44) plus that day's trial credit (trial_credit_usd_day). Real Prod COGS = 100% "
                    "net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, "
-                   "STT, Pinecone and Stripe fees, non-GCP infra, Redis (saas_product_runtime) and PostHog "
+                   "STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: "
+                   "Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog "
                    "(saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and "
                    "one-time SaaS. Profit / mo = (trial-adjusted revenue − Real Prod COGS) × 30.44 over the trailing 7 "
                    "settled days. Gross margin = 100 × (1 − Real Prod COGS / trial-adjusted revenue) over the same 7 "
@@ -726,7 +728,7 @@ def legacy_cost_panel():
 # legacy (GCP … All-in total, as before) and ledger (variable groups, fixed
 # groups, Variable cost, detail, Revenue, memo, All-in total).
 COST_ORDER = ["date", "GCP", "LLM", "STT", "STT actual", "STT est/model", "Fees & Pinecone",
-              "Other variable", "Non-GCP infra", "Redis & PostHog", "Other fixed", "Variable cost",
+              "Other variable", "Non-GCP infra", "Product SaaS & PostHog", "Other fixed", "Variable cost",
               "Vertex LLM", "Vertex/Gemini pay-go", "OpenAI", "Anthropic", "Soniox", "Modulate",
               "Stripe fees (subs)", "Pinecone", "STT measured", "STT cash (Mercury)", "Modulate modelled",
               "STT est.", "SaaS measured (Mercury)", "SaaS est.", "Trial-adj. revenue", "Cash revenue", "Revenue",
@@ -770,14 +772,14 @@ def legacy_selector(body):
 
 # Ledger stack colors. GCP, LLM and the legacy revenue line keep the legacy overrides.
 LEDGER_STACK_COLORS = [("STT", "#aab6c6"), ("Fees & Pinecone", "#cdd5df"), ("Other variable", "#e1e6ec"),
-                       ("Non-GCP infra", "#a8a69e"), ("Redis & PostHog", "#6e7c8f"), ("Other fixed", "#c9c7c0")]
+                       ("Non-GCP infra", "#a8a69e"), ("Product SaaS & PostHog", "#6e7c8f"), ("Other fixed", "#c9c7c0")]
 
 
 def ledger_columns():
     """Real Prod COGS stack. GCP usage and GCP fixed are already summed into GCP."""
     stacked = [("gcp", "GCP"), ("llm", "LLM"), ("stt", "STT"), ("feesPinecone", "Fees & Pinecone"),
                ("otherVariable", "Other variable"), ("saasInfra", "Non-GCP infra"),
-               ("prodSaas", "Redis & PostHog"), ("otherFixed", "Other fixed")]
+               ("prodSaas", "Product SaaS & PostHog"), ("otherFixed", "Other fixed")]
     return [DATE, *[(f, n, "number") for f, n in stacked],
             ("variableTotal", "Variable cost", "number"),
             ("trialAdjustedRevenuePerDay", "Trial-adj. revenue", "number"),
@@ -794,9 +796,9 @@ def variable_line():
 
 LEDGER_COST = ("Bars: Real Prod COGS of each settled ledger day, stacked as GCP (usage and the rest of prod GCP "
                "together, so half of GCP is not hidden as fixed), LLM, STT, Fees & Pinecone, Non-GCP infra, and "
-               "Redis & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by "
+               "Product SaaS & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by "
                "its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never "
-               "as infra, except Redis and PostHog, which stack in their own group. A day whose all-in stack does not "
+               "as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not "
                "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = "
                "margin_daily cash revenue (MRR ÷ 30.44) plus trial credit. The gap between that line and the stack is "
                "the daily software profit behind Sw profit/mo. Cash revenue, vendor detail, the memo lines (PT, dev "
@@ -846,7 +848,7 @@ def cost_vs_revenue():
 # ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
 # The legacy API payload is unchanged (it never carries `costSource`).
 HEALTH_ALL_IN_DAY = ("Sw profit/mo: the newest usable ledger day's 7-day settled trial-adjusted monthly "
-                     "software profit (trial-adjusted revenue minus Real Prod COGS, including Redis and PostHog, "
+                     "software profit (trial-adjusted revenue minus Real Prod COGS, including Product SaaS and PostHog, "
                      "excluding prepaid Vertex PT and one-time GCP, × 30.44). Green when positive or improving, red "
                      "when negative or worsening; change vs the prior usable day, relative %. No absolute cap is "
                      "printed on the wall. ")

@@ -22,7 +22,6 @@ from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
 from utils.executors import conversation_list_executor
-from utils.observability.fallback import record_fallback
 from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
@@ -193,6 +192,10 @@ def _read_windows(uid: str, now: datetime, since: datetime) -> Sequence[Mapping[
         future.cancel()
 
 
+class CardReadError(Exception):
+    """The pending card's presence could not be determined."""
+
+
 def card(
     uid: str,
     *,
@@ -200,12 +203,9 @@ def card(
     read_units=_read_units,
     read_windows=_read_windows,
 ) -> Optional[dict[str, Any]]:
-    """The owner's pending-audio row, or None: no waiting stretch, a conversation already has that audio,
-    or a read failed.
+    """Return None only when there is no waiting stretch or a conversation already has the audio.
 
-    The list and the read by id both answer from this, so a row the app listed is dropped by its next
-    read by id as soon as the list would no longer carry it. A failed read serves no row; it never fails
-    the request.
+    A failed read raises CardReadError so the list can omit the row and detail can ask the app to retry.
     """
     now = now or datetime.now(timezone.utc)
     try:
@@ -218,15 +218,8 @@ def card(
         if represented(stretch, read_windows(uid, now, since)):
             return None
     except Exception as error:
-        record_fallback(
-            component='other',
-            from_mode='pending_audio_card',
-            to_mode='none',
-            reason='other',
-            outcome='degraded',
-        )
-        logger.warning('event=pending_audio_card outcome=read_failed type=%s', type(error).__name__)
-        return None
+        logger.warning('event=pending_audio_card outcome=read_failed type=%s', type(error).__name__, exc_info=True)
+        raise CardReadError() from error
     return row(uid, stretch, arrived_at(units, stretch))
 
 

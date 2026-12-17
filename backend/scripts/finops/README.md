@@ -963,7 +963,14 @@ trials, rolling 60-day cohort conversion rates with 7-day follow-up, and expecte
 MRR credit from `2026-11-08` onward; pre-Nov-8 stays NULL). Stored as 4 nullable
 book-wide columns on `plan_revenue_daily` (`standard_trialing_subs`,
 `long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`); skipped pulls
-preserve prior values.
+preserve prior values. On a full daily run (which writes `mrr_usd` from the same pull),
+a subscription the book already counts as paying is excluded from active trials so a
+trial converting between usage day D and the snapshot (about D+2) is counted once in
+`mrr_usd`, never also in `trial_credit_usd_day`. On a `--spend-only` backfill (which
+does not rewrite `mrr_usd`), `run_unit_cost.py` passes `--no-exclude-paying-book` and
+`update_plan_revenue_trials` only fills rows where `trial_credit_usd_day IS NULL`, so
+already-settled days keep their original trial credit and NULL-fill days are not
+undercounted.
 
 ### Spend-only backfill (SCA-5490)
 

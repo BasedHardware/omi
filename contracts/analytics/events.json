@@ -8067,6 +8067,21 @@
         "bursts": {
           "type": "int",
           "wire_name": "bursts"
+        },
+        "entryWaitS": {
+          "type": "int",
+          "wire_name": "entry_wait_s",
+          "optional": true
+        },
+        "nativeAttempts": {
+          "type": "int",
+          "wire_name": "native_attempts",
+          "optional": true
+        },
+        "heldDispatches": {
+          "type": "int",
+          "wire_name": "held_dispatches",
+          "optional": true
         }
       },
       "consumers": [

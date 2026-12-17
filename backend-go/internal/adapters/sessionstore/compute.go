@@ -63,9 +63,45 @@ const expireClaims = `WITH expired_lease AS (
         WHERE route=$1 AND state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6
     ), `
 
+// agedTurnEvery gives one seed in this many claims with backfill slots, per
+// route, to a class below fresh foreground work. Aged turns rotate through
+// the agedClassCount lower classes, so a steady stream in one class cannot starve another. The
+// other turns keep the fresh-first order, and an empty aged turn falls back
+// to it.
+const agedTurnEvery = 4
+
+// agedClassCount is the number of priority classes below fresh foreground work.
+const agedClassCount = 3
+
+// agedClassKeys returns the 1-based class's (foreground, fresh) priority
+// keys, in index order.
+func agedClassKeys(aged int) [2]string {
+	return [agedClassCount][2]string{{"TRUE", "FALSE"}, {"FALSE", "TRUE"}, {"FALSE", "FALSE"}}[aged-1]
+}
+
+// agedClass returns the 1-based aged class for this claim, or 0.
+func (s *Store) agedClass(route session.Route, backfill int) int {
+	// The legacy order already mixes capture ages and is the rollback path.
+	if backfill <= 0 || s.DisableAmbientIdleOnly {
+		return 0
+	}
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.claimTurns == nil {
+		s.claimTurns = make(map[session.Route]uint64)
+	}
+	s.claimTurns[route]++
+	turn := s.claimTurns[route]
+	if turn%agedTurnEvery != 0 {
+		return 0
+	}
+	return 1 + int((turn/agedTurnEvery-1)%agedClassCount)
+}
+
 // Choose a fixed order before planning. A parameter in the sort key would
-// prevent PostgreSQL from walking the index on a generic plan.
-func claimSQL(disableAmbientIdleOnly bool, backfill int) string {
+// prevent PostgreSQL from walking the index on a generic plan. An aged claim
+// fixes both leading priority keys, so it walks the same index in receipt order.
+func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
 	priority := foreground
 	if disableAmbientIdleOnly {
 		priority = "true"
@@ -73,6 +109,11 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int) string {
 	onlyFresh := ""
 	if backfill <= 0 {
 		onlyFresh = " AND " + fresh + " AND " + priority + " IS TRUE"
+	} else if aged > 0 {
+		// Both keys must stay index conditions. The planner rewrites
+		// "priority = TRUE" into the AND it wraps, so priority uses IS.
+		class := agedClassKeys(aged)
+		onlyFresh = " AND " + priority + " IS " + class[0] + " AND " + fresh + " = " + class[1]
 	}
 	// The receipt-order seed can be later than the first capture in its class.
 	// Only a native recording with backfill capacity may pull earlier siblings.
@@ -123,7 +164,17 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int) string {
 }
 
 func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
-	rows, err := s.pool.Query(ctx, claimSQL(s.DisableAmbientIdleOnly, backfill),
+	if aged := s.agedClass(route, backfill); aged > 0 {
+		leases, err := s.claimWith(ctx, claimSQL(false, backfill, aged), route, limit, backfill, maxSeconds, lease, maxAttempts)
+		if err != nil || len(leases) > 0 {
+			return leases, err
+		}
+	}
+	return s.claimWith(ctx, claimSQL(s.DisableAmbientIdleOnly, backfill, 0), route, limit, backfill, maxSeconds, lease, maxAttempts)
+}
+
+func (s *Store) claimWith(ctx context.Context, query string, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
+	rows, err := s.pool.Query(ctx, query,
 		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts)
 	if err != nil {
 		return nil, err

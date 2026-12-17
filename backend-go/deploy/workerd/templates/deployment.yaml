@@ -6,6 +6,11 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       {{- include "workerd.labels" . | nindent 6 }}
@@ -99,6 +104,9 @@ spec:
             - {name: GO_BATCH_SESSION_SUMMARY_QUEUE, value: {{ .Values.intake.summaryQueue | quote }}}
             - {name: GO_BATCH_SESSION_SUMMARY_HANDLER, value: {{ .Values.intake.summaryHandler | quote }}}
             - {name: GO_BATCH_SESSION_SUMMARY_INVOKER, value: {{ .Values.intake.summaryInvoker | quote }}}
+            {{- with .Values.intake.vendorConcurrency }}
+            - {name: GO_BATCH_VENDOR_CONCURRENCY, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:

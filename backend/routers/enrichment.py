@@ -28,6 +28,7 @@ from database import outbox_firestore
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox_firestore import provider_stt_outbox
 from utils.enrichment import fresh_demotion
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.observability import recovery
 from utils.observability.reasons import RetryReason
@@ -169,28 +170,21 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
     from utils.enrichment.age_gate import max_age_seconds, park_if_expired
 
     # Historical work must not wait behind the long-running callback pool.
-    if max_age_seconds() > 0:
-        try:
-            if await run_blocking(db_executor, park_if_expired, *task):
+    try:
+        async with db_preflight_budget():
+            if max_age_seconds() > 0 and await run_blocking(db_executor, park_if_expired, *task):
                 return JSONResponse(status_code=200, content={'status': 'deferred', 'reason': 'age_gate_72h'})
-        except Exception as error:
-            from utils.enrichment.consumer import transient_dependency
-
-            if not transient_dependency(error):
-                raise
-            return retry_response(RetryReason.DEPENDENCY_WARMING)
-    if _from_fresh_queue(request):
-        # The reserved fresh lane is for fresh work: move an aged first summary to the primary
-        # queue instead of running it on a fresh slot (prod 2026-11-16 fresh backlog).
-        try:
-            if await run_blocking(db_executor, fresh_demotion.demote_if_stale, *task):
+            # Re-bind a stale first summary to the primary queue before spending a fresh slot.
+            if _from_fresh_queue(request) and await run_blocking(db_executor, fresh_demotion.demote_if_stale, *task):
                 return JSONResponse(status_code=200, content={'status': 'deferred', 'reason': 'fresh_demoted'})
-        except Exception as error:
-            from utils.enrichment.consumer import transient_dependency
+    except DbPreflightExpired:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+    except Exception as error:
+        from utils.enrichment.consumer import transient_dependency
 
-            if not transient_dependency(error):
-                raise
-            return retry_response(RetryReason.DEPENDENCY_WARMING)
+        if not transient_dependency(error):
+            raise
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if budget <= 0:  # Kill switch: 0 restores the middleware-only cut.
         return http_response(await run_blocking(postprocess_executor, consume, *task, time.monotonic()))
     abandoned = threading.Event()
