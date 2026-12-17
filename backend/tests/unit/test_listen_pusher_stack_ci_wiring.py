@@ -355,6 +355,11 @@ def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     assert workflow.count(_REDIS_APT_INSTALL) == 2
     assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
+    # A mirror caught mid-rsync rejects its own index with "File has unexpected
+    # size ... Mirror sync in progress?" and apt exits 100 (run 49860701902).
+    # Acquire::Retries refetches the same pre-sync file, so the refresh itself has
+    # to be re-run; keep that loop wired in both gauntlet jobs.
+    assert workflow.count(f'until {_REDIS_APT_UPDATE}') == 2
 
 
 def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> None:
