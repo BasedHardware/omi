@@ -303,3 +303,13 @@ func TestDedupeUsesOriginalTargetBeforeNormalization(t *testing.T) {
 		t.Fatal("target normalization changed the queue identity")
 	}
 }
+
+func TestStatusUsesDocumentIDWhenFieldMissing(t *testing.T) {
+	r := makeRig(t)
+	stamp := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	r.seed(t, "users/"+testOwner+"/frame_requests/local", map[string]any{"uid": testOwner, "device_id": "local", "dedupe_key": "local", "created_at": stamp, "expires_at": stamp.Add(time.Minute)})
+	out := jsonBody[screenframes.Envelope](t, r.want(t, "GET", "/v1/frame-requests/status/local", testOwner, "", 200))
+	if out.Request.ID != "local" {
+		t.Fatalf("request id %q", out.Request.ID)
+	}
+}

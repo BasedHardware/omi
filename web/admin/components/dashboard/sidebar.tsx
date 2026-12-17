@@ -1,279 +1,253 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useEffect } from "react";
-import {
-  LayoutGrid,
-  Package2,
-  Users,
-  LogOut,
-  CreditCard,
-  CheckSquare,
-  DollarSign,
-  Building2,
-  MessageSquare,
-  ChevronLeft,
-  ChevronRight,
-  Megaphone,
-  Truck,
-  Bell,
-  ShieldAlert,
-  ThumbsDown,
-  FlaskConical,
-  Rocket,
-  Handshake,
-  Star,
-  MessageSquarePlus,
-  Tv,
-  CalendarClock,
-} from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { LogOut, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-provider";
 import { useAdminAccess } from "@/hooks/useAdminAccess";
 import { pageScope } from "@/lib/admin-access";
+import { sections, matchesPage } from "./navigation";
+
+const mobileQuery = "(max-width: 767px)";
 
 export function DashboardSidebar() {
   const pathname = usePathname();
   const { signOut } = useAuth();
   const { access, error: accessError } = useAdminAccess();
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [query, setQuery] = useState("");
+  const toggle = useRef<HTMLButtonElement>(null);
 
-  // Load collapsed state from localStorage on mount
+  // A temporary phone menu should never replace the desktop preference.
   useEffect(() => {
-    const savedState = localStorage.getItem("sidebarCollapsed");
-    if (savedState !== null) {
-      setIsCollapsed(savedState === "true");
+    const media = window.matchMedia?.(mobileQuery);
+    function sync() {
+      const narrow = !!media?.matches;
+      setMobile(narrow);
+      setQuery("");
+      try {
+        setCollapsed(
+          narrow || localStorage.getItem("sidebarCollapsed") === "true"
+        );
+      } catch {
+        setCollapsed(narrow);
+      }
     }
+    sync();
+    media?.addEventListener?.("change", sync);
+    return () => media?.removeEventListener?.("change", sync);
   }, []);
 
-  // Save collapsed state to localStorage
-  const toggleCollapse = () => {
-    const newState = !isCollapsed;
-    setIsCollapsed(newState);
-    localStorage.setItem("sidebarCollapsed", String(newState));
-  };
+  useEffect(() => {
+    if (mobile) setCollapsed(true);
+    setQuery("");
+  }, [pathname, mobile]);
 
-  const navItems = [
-    {
-      title: "Dashboard",
-      href: "/dashboard",
-      icon: LayoutGrid,
-    },
-    {
-      title: "TV wall links",
-      href: "/dashboard/tv-links",
-      icon: Tv,
-    },
-    {
-      title: "Apps",
-      href: "/dashboard/apps",
-      icon: Package2,
-    },
-    {
-      title: "Summary Apps",
-      href: "/dashboard/summary-apps",
-      icon: MessageSquare,
-    },
-    {
-      title: "Reviews",
-      href: "/dashboard/reviews",
-      icon: CheckSquare,
-    },
-    {
-      title: "Subscriptions",
-      href: "/dashboard/subscriptions",
-      icon: CreditCard,
-    },
-    {
-      title: "App Payouts",
-      href: "/dashboard/payouts",
-      icon: DollarSign,
-    },
-    {
-      title: "Affiliates",
-      href: "/dashboard/affiliates",
-      icon: Handshake,
-    },
-    {
-      title: "Organizations",
-      href: "/dashboard/organizations",
-      icon: Building2,
-    },
-    {
-      title: "Team",
-      href: "/dashboard/team",
-      icon: Users,
-    },
-    {
-      title: "Announcements",
-      href: "/dashboard/announcements",
-      icon: Megaphone,
-    },
-    {
-      title: "Notifications",
-      href: "/dashboard/notifications",
-      icon: Bell,
-    },
-    {
-      title: "Prompts",
-      href: "/dashboard/prompts",
-      icon: MessageSquarePlus,
-    },
-    {
-      title: "CSAT",
-      href: "/dashboard/csat",
-      icon: Star,
-    },
-    {
-      title: "Releases",
-      href: "/dashboard/releases",
-      icon: Rocket,
-    },
-    {
-      title: "Chat Lab",
-      href: "/dashboard/chat-lab",
-      icon: FlaskConical,
-    },
-    {
-      title: "Distributors",
-      href: "/dashboard/distributors",
-      icon: Truck,
-    },
-    {
-      title: "Fair Use",
-      href: "/dashboard/fair-use",
-      icon: ShieldAlert,
-    },
-    {
-      title: "Negative Feedback",
-      href: "/dashboard/feedback",
-      icon: ThumbsDown,
-    },
-    {
-      title: "Scheduled jobs",
-      href: "/dashboard/ops",
-      icon: CalendarClock,
-    },
-  ];
+  function toggleSidebar() {
+    setQuery("");
+    setCollapsed(!collapsed);
+    if (!mobile) {
+      try {
+        localStorage.setItem("sidebarCollapsed", String(!collapsed));
+      } catch {
+        // The in-memory preference still works with storage disabled.
+      }
+    }
+  }
 
-  // Hide pages the viewer's role cannot use; the server enforces regardless.
-  // If access cannot be loaded, show everything and let each page's API answer.
-  const visibleItems = access
-    ? navItems.filter((item) => {
+  const filter = collapsed ? "" : query.trim().toLowerCase();
+  const visible = sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => {
         const scope = pageScope(item.href);
-        return !scope || access.scopes.includes(scope);
-      })
-    : accessError
-    ? navItems
-    : [];
-
-  const handleLogout = async () => {
-    await signOut();
-  };
+        // Keep the existing server-enforced fallback during access errors.
+        const allowed = access
+          ? !scope || access.scopes.includes(scope)
+          : !!accessError;
+        return (
+          allowed &&
+          (section.title + " " + item.title).toLowerCase().includes(filter)
+        );
+      }),
+    }))
+    .filter((section) => section.items.length);
+  const open = mobile && !collapsed;
+  const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
-    <aside
-      className={cn(
-        "sticky top-0 z-20 flex h-screen flex-shrink-0 flex-col border-r bg-card transition-all duration-300",
-        isCollapsed ? "w-16" : "w-64"
+    <div className="relative z-20 w-16 shrink-0 md:w-auto">
+      {open && (
+        <div
+          className="fixed inset-0 bg-slate-950/50 md:hidden"
+          aria-hidden
+          onClick={() => {
+            setCollapsed(true);
+            toggle.current?.focus();
+          }}
+        />
       )}
-    >
-      <div
+      <aside
         className={cn(
-          "relative flex h-14 items-center border-b transition-all duration-300",
-          isCollapsed ? "justify-center px-2" : "justify-between px-4"
+          "relative flex h-[100dvh] flex-col border-r bg-card",
+          collapsed ? "w-16" : "w-64",
+          open && "shadow-xl"
         )}
+        onBlur={(e) => {
+          if (
+            open &&
+            e.relatedTarget &&
+            !e.currentTarget.contains(e.relatedTarget)
+          )
+            setCollapsed(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          if (query) setQuery("");
+          else if (open) {
+            setCollapsed(true);
+            toggle.current?.focus();
+          }
+        }}
       >
-        <Link
-          href="/dashboard"
+        <div
           className={cn(
-            "flex items-center space-x-2 font-semibold transition-all duration-200",
-            isCollapsed ? "justify-center" : "justify-start"
+            "flex h-16 shrink-0 items-center justify-between px-4",
+            collapsed && "justify-center px-2"
           )}
         >
-          <Package2 className="h-6 w-6 flex-shrink-0" />
-          <span
-            className={cn(
-              "whitespace-nowrap transition-opacity duration-200",
-              isCollapsed ? "w-0 overflow-hidden opacity-0" : "opacity-100"
-            )}
-          >
-            OMI Admin
-          </span>
-        </Link>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn(
-            "h-8 w-8 flex-shrink-0",
-            isCollapsed &&
-              "absolute -right-3 top-1/2 z-10 translate-y-[-50%] rounded-full border border-border bg-background shadow-sm"
-          )}
-          onClick={toggleCollapse}
-          aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {isCollapsed ? (
-            <ChevronRight className="h-4 w-4" />
-          ) : (
-            <ChevronLeft className="h-4 w-4" />
-          )}
-        </Button>
-      </div>
-      <div className="flex flex-1 flex-col justify-between py-6">
-        <nav className="space-y-1 px-2">
-          {visibleItems.map((item) => (
+          {!collapsed && (
             <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "flex items-center rounded-md px-2 py-2 text-sm font-medium transition-colors",
-                isCollapsed ? "justify-center" : "justify-start",
-                pathname === item.href
-                  ? "bg-primary/10 text-primary"
-                  : "text-foreground hover:bg-accent hover:text-accent-foreground"
-              )}
-              title={isCollapsed ? item.title : undefined}
+              href="/dashboard"
+              aria-label="Omi Admin home"
+              className="flex items-center gap-2.5"
+              onClick={() => {
+                if (mobile) setCollapsed(true);
+              }}
             >
-              <item.icon className="h-5 w-5 flex-shrink-0" />
-              <span
-                className={cn(
-                  "transition-opacity duration-200",
-                  isCollapsed
-                    ? "ml-0 w-0 overflow-hidden opacity-0"
-                    : "ml-3 opacity-100"
-                )}
-              >
-                {item.title}
+              <Image
+                src="/images/omi.png"
+                width={32}
+                height={32}
+                alt=""
+                className="rounded-[10px] bg-black"
+              />
+              <span className="text-xl font-bold tracking-tight">
+                omi{" "}
+                <span className="font-normal text-muted-foreground">Admin</span>
               </span>
             </Link>
+          )}
+          <Button
+            ref={toggle}
+            variant="ghost"
+            size="icon"
+            onClick={toggleSidebar}
+            aria-label={toggleLabel}
+            aria-expanded={!collapsed}
+            title={toggleLabel}
+            className="text-muted-foreground"
+          >
+            {collapsed ? (
+              <PanelLeftOpen size={19} />
+            ) : (
+              <PanelLeftClose size={18} />
+            )}
+          </Button>
+        </div>
+        {!collapsed && (
+          <label className="mx-3 mb-4 flex items-center gap-2 rounded-lg border bg-background px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+            <Search size={16} className="shrink-0" />
+            <input
+              type="search"
+              aria-label="Filter pages"
+              placeholder="Filter pages"
+              className="h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        )}
+        <nav
+          aria-label="Admin pages"
+          className={cn(
+            "min-h-0 flex-1 space-y-5 overflow-y-auto px-3 pb-4",
+            collapsed && "space-y-2 px-2"
+          )}
+        >
+          {visible.map((section) => (
+            <div
+              key={section.title}
+              role="group"
+              aria-label={section.title}
+              className={cn(
+                collapsed && "border-t pt-2 first:border-0 first:pt-0"
+              )}
+            >
+              {!collapsed && (
+                <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
+                  {section.title}
+                </div>
+              )}
+              {section.items.map((item) => {
+                const active = matchesPage(pathname ?? "", item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-label={item.title}
+                    aria-current={active ? "page" : undefined}
+                    title={collapsed ? item.title : undefined}
+                    onClick={() => {
+                      setQuery("");
+                      if (mobile) setCollapsed(true);
+                    }}
+                    className={cn(
+                      "flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-[36px]",
+                      collapsed && "justify-center px-0",
+                      active
+                        ? "bg-accent font-semibold text-accent-foreground"
+                        : "text-foreground/80 hover:bg-muted hover:text-foreground"
+                    )}
+                  >
+                    <item.icon
+                      size={17}
+                      strokeWidth={1.75}
+                      className={cn(!active && "text-muted-foreground")}
+                    />
+                    {!collapsed && item.title}
+                  </Link>
+                );
+              })}
+            </div>
           ))}
+          {!visible.length && !collapsed && (
+            <p role="status" className="px-3 text-sm text-muted-foreground">
+              {!access && !accessError ? "Loading pages…" : "No matching pages"}
+            </p>
+          )}
         </nav>
-        <div className="space-y-1 px-2">
+        <div className="shrink-0 border-t p-2">
           <Button
             variant="ghost"
             className={cn(
-              "w-full text-muted-foreground transition-colors",
-              isCollapsed ? "justify-center" : "justify-start"
+              "w-full gap-3 text-muted-foreground",
+              collapsed ? "justify-center px-0" : "justify-start"
             )}
-            onClick={handleLogout}
-            title={isCollapsed ? "Log out" : undefined}
+            onClick={() => signOut()}
+            aria-label="Log out"
+            title={collapsed ? "Log out" : undefined}
           >
-            <LogOut className="h-5 w-5 flex-shrink-0" />
-            <span
-              className={cn(
-                "transition-opacity duration-200",
-                isCollapsed
-                  ? "ml-0 w-0 overflow-hidden opacity-0"
-                  : "ml-3 opacity-100"
-              )}
-            >
-              Log out
-            </span>
+            <LogOut size={17} />
+            {!collapsed && "Log out"}
           </Button>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </div>
   );
 }

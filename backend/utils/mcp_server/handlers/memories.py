@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException
 
@@ -13,6 +13,7 @@ from utils.llm.memories import identify_category_for_memory
 from utils.memory.memory_api_contract import MemoryApiExposure, memory_api_payload, memory_provenance_timestamps
 from utils.memory.memory_service import MemoryService
 from utils.memory.memory_system import MemorySystem
+from utils.memory.read_resilience import MemoryBackingStoreUnavailable
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -21,12 +22,14 @@ from utils.memory.product_authorization import (
 from utils.mcp_dates import localize_timestamps, resolve_timezone
 from utils.mcp_memories import (
     filter_and_sort_memories,
+    is_activity_memory,
     parse_mcp_bool,
     parse_mcp_datetime,
     parse_mcp_int,
     parse_optional_mcp_bool,
 )
 from utils.mcp_server.constants import (
+    MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     MCP_MEMORY_BATCH_MAX_ITEMS,
     MCP_MEMORY_LIST_DEFAULT_LIMIT,
     MCP_MEMORY_LIST_MAX_LIMIT,
@@ -45,6 +48,8 @@ from utils.mcp_server.errors import (
     stable_error_code,
     tool_error_from_http,
 )
+from utils.mcp_server.payloads import admitted_row_count
+from utils.observability.fallback import record_fallback
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 
@@ -97,7 +102,22 @@ def _log_grant_denial(tool: str, grant: Any) -> None:
 
 _MEMORY_KEYSET_SORTS = frozenset({"scoring_desc", "updated_desc"})
 _MEMORY_KEYSET_MAX_ROUNDS = 4
+# ``MemoryReadResilience`` admits two ``read_page`` calls per request budget
+# (``MemoryReadAttempts``); a third round on the same budget is always denied.
+_MEMORY_KEYSET_BUDGETED_ROUNDS = 2
 _MEMORY_SORTS = ("scoring_desc", "created_desc", "updated_desc", "manual_first")
+# Released default sorts read at most this many newest-updated rows per window.
+_MEMORY_SOURCE_WINDOW_MAX = 200
+_MEMORY_WINDOW_COVERAGE = (
+    'bounded newest-updated source window; rows are ordered within this window only, so global ordering and '
+    'exhaustion are unknown. has_more and next_cursor continue through this window and then into the next '
+    'older window, up to the compatibility ceiling. For one global newest-updated order, restart with '
+    'sort=updated_desc and no cursor; a cursor minted for this sort cannot be reused with another sort.'
+)
+_MEMORY_ACTIVITY_NOTE = (
+    'include_activity=true matched no activity memories on this page. Screen and app activity '
+    '(focus sessions, apps, window titles) is served by get_screen_activity.'
+)
 
 
 def _decode_memory_cursor(
@@ -157,6 +177,11 @@ def _read_memories_keyset_page(
     Each round requests only what the page still needs so no filtered row is
     ever collected past the emitted limit — the inner cursor always sits
     after every row it scanned, so collected rows must all be emitted.
+
+    A backing-store failure after rows were collected returns those rows with
+    the cursor the failed round started from, so the client resumes exactly
+    there. A failure before any row is collected propagates as
+    ``MemoryBackingStoreUnavailable`` for the caller to degrade.
     Returns ``(result, resume_uml_cursor)``.
     """
     service = MemoryService(db_client=db)
@@ -164,7 +189,8 @@ def _read_memories_keyset_page(
     scanned = 0
     scan_truncated = False
     rounds = 0
-    while len(filtered) < limit and rounds < _MEMORY_KEYSET_MAX_ROUNDS:
+    max_rounds = _MEMORY_KEYSET_BUDGETED_ROUNDS if budget is not None else _MEMORY_KEYSET_MAX_ROUNDS
+    while len(filtered) < limit and rounds < max_rounds:
         try:
             page = service.read_page(
                 uid,
@@ -172,6 +198,20 @@ def _read_memories_keyset_page(
                 cursor=uml_cursor,
                 **({"request_budget": budget} if budget is not None else {}),
             )
+        except MemoryBackingStoreUnavailable as exc:
+            # The resilience log keeps only the class; name the branch here.
+            logger.warning(
+                "mcp memory keyset page unavailable round=%d rows=%d stream=%s detail=%s cause=%s",
+                rounds,
+                len(filtered),
+                exc.stream,
+                exc.detail,
+                type(exc.__cause__).__name__ if exc.__cause__ is not None else 'none',
+            )
+            if not filtered:
+                raise
+            scan_truncated = True
+            break
         except HTTPException as exc:
             raise_tool_error_from_http(exc)
         uml_cursor = page.next_cursor
@@ -260,7 +300,13 @@ def get_memories(
 
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
-    result = memories_page_core(
+
+    def present(result: Dict[str, Any]) -> Dict[str, Any]:
+        if include_activity and not any(is_activity_memory(memory) for memory in result["memories"]):
+            result = {**result, "note": _MEMORY_ACTIVITY_NOTE}
+        return localize_timestamps(result, zone) if zone is not None else result
+
+    return memories_page_core(
         uid,
         limit=limit,
         offset=offset,
@@ -274,8 +320,9 @@ def get_memories(
         categories=valid_categories,
         cursor_kind="get_memories",
         budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
+        present=present,
+        max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     )
-    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def read_filtered_mcp_memories(
@@ -284,6 +331,75 @@ def read_filtered_mcp_memories(
     return MemoryService(db_client=db_client).read_mcp_filtered(
         uid, filters=filters, max_candidates=max_candidates, **({"budget": budget} if budget is not None else {})
     )
+
+
+def _window_position(position: Dict[str, Any], max_scan: int) -> Tuple[int, int]:
+    """Validate an older-window position ``{"window": start, "window_limit": size}``."""
+    start = position.get("window")
+    size = position.get("window_limit")
+    for value, upper in ((start, max_scan - 1), (size, _MEMORY_SOURCE_WINDOW_MAX)):
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= upper:
+            raise ToolExecutionError("Invalid cursor", code=-32602)
+    return cast(int, start), cast(int, size)
+
+
+def _read_source_window(
+    uid: str,
+    *,
+    limit: int,
+    offset: int,
+    window_start: int,
+    window_limit: int,
+    include_activity: bool,
+    include_sensitive: bool,
+    sort: str,
+    max_scan: int,
+    budget: Optional[ListReadBudget],
+) -> Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]:
+    """Read one bounded newest-updated source window and sort it by ``sort``.
+
+    Returns ``(result, more_in_window, older_window_position)``. A full source
+    read can have older rows behind it, so it names the next window until the
+    ``max_scan`` compatibility ceiling; a short read cannot prove exhaustion
+    (the request budget may have stopped it), so it names none. Each older
+    window rereads its prefix inside ``MemoryService.read``; ``max_scan`` and
+    the request budget bound that per call.
+    """
+    read_limit = min(window_limit, max_scan - window_start)
+    source = [
+        memory.model_dump(mode='json')
+        for memory in MemoryService(db_client=db).read(
+            uid, limit=read_limit, offset=window_start, **({'budget': budget} if budget is not None else {})
+        )
+    ]
+    rows = filter_and_sort_memories(
+        source, include_activity=include_activity, include_sensitive=include_sensitive, sort=sort
+    )
+    page = rows[offset : offset + limit]
+    more = len(rows) > offset + limit
+    next_window = window_start + len(source)
+    older = None
+    if not more and len(source) >= read_limit and next_window < max_scan:
+        older = {'window': next_window, 'window_limit': window_limit, 'offset': 0}
+    result = {
+        'memories': page,
+        'returned_count': len(page),
+        'has_more': more or older is not None,
+        'more_in_window': more,
+        'more_in_window_known': True,
+        'scan_truncated': True,
+        'scanned_count': len(source),
+        'matched_count': len(rows),
+        'offset': offset,
+        'limit': limit,
+        'sort': sort,
+        'include_activity': include_activity,
+        'include_sensitive': include_sensitive,
+        'coverage': _MEMORY_WINDOW_COVERAGE,
+        'source_window_limit': window_limit,
+        'source_window_start': window_start,
+    }
+    return result, more, older
 
 
 def memories_page_core(
@@ -302,13 +418,18 @@ def memories_page_core(
     max_scan: int = MCP_MEMORY_LIST_MAX_SCAN,
     cursor_kind: str,
     budget: Optional[ListReadBudget] = None,
+    present: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Authorize upstream, then read complete candidates or a resumable keyset.
 
-    Unfiltered global sorts retain an explicitly bounded source window. Native
-    updated/scoring keysets keep their independent signed stream positions.
-    max_scan bounds each materialized source window; REST may share a stricter
-    request budget across candidate reads, lineage checks and suppression.
+    Unfiltered global sorts read bounded newest-updated source windows and
+    continue into older windows. Native updated/scoring keysets keep their
+    independent signed stream positions. max_scan bounds each materialized
+    source window; REST may share a stricter request budget across candidate
+    reads, lineage checks and suppression. ``present`` shapes the emitted
+    result (timezone, notes); ``max_response_chars`` caps its serialized size,
+    emitting a leading prefix with a cursor that resumes after it.
     """
     valid_categories = list(categories or [])
     filters = {
@@ -321,65 +442,52 @@ def memories_page_core(
         "include_sensitive": include_sensitive,
     }
     uml_cursor = None
+    window_start = 0
+    window_limit = min(max_scan, _MEMORY_SOURCE_WINDOW_MAX, max(100, limit * 3))
     if cursor_token is not None:
         if offset != 0:
             raise ToolExecutionError("cursor and offset are mutually exclusive.", code=-32602)
         position = _decode_memory_cursor(cursor_token, cursor_kind=cursor_kind, uid=uid, filters=filters, sort=sort)
         if "uml" in position:
             uml_cursor = uml_position(position)
+            offset = offset_position(position) if "offset" in position else 0
         else:
             offset = offset_position(position)
+            if "window" in position:
+                window_start, window_limit = _window_position(position, max_scan)
 
     sparse_filters = (
         updated_after is not None or reviewed is not None or manually_added is not None or bool(valid_categories)
     )
     use_keyset = not sparse_filters and sort in _MEMORY_KEYSET_SORTS
-    if not sparse_filters and not use_keyset:
-        # Released default reads sort a bounded newest-updated source window.
-        # One released-size first batch avoids main's growing prefix rereads;
-        # it cannot prove global exhaustion, even when policy hides some rows.
-        window_limit = min(max_scan, 200, max(100, limit * 3))
-        source = [
-            memory.model_dump(mode='json')
-            for memory in MemoryService(db_client=db).read(
-                uid, limit=window_limit, offset=0, **({'budget': budget} if budget is not None else {})
-            )
-        ]
-        rows = filter_and_sort_memories(
-            source, include_activity=include_activity, include_sensitive=include_sensitive, sort=sort
+
+    def read_window() -> Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]:
+        return _read_source_window(
+            uid,
+            limit=limit,
+            offset=offset,
+            window_start=window_start,
+            window_limit=window_limit,
+            include_activity=include_activity,
+            include_sensitive=include_sensitive,
+            sort=sort,
+            max_scan=max_scan,
+            budget=budget,
         )
-        page = rows[offset : offset + limit]
-        more = len(rows) > offset + limit
-        # ``has_more``/``next_cursor`` describe pageable continuation inside
-        # this window only. A short source read is not proof of exhaustion:
-        # the keyset fill also stops on the request budget and the raw-row cap,
-        # so global coverage stays explicitly unknown.
-        result = {
-            'memories': page,
-            'returned_count': len(page),
-            'has_more': more,
-            'more_in_window': more,
-            'more_in_window_known': True,
-            'scan_truncated': True,
-            'scanned_count': len(source),
-            'matched_count': len(rows),
-            'offset': offset,
-            'limit': limit,
-            'sort': sort,
-            'include_activity': include_activity,
-            'include_sensitive': include_sensitive,
-            'coverage': (
-                'bounded newest-updated source window; global ordering and exhaustion are unknown; '
-                'has_more and next_cursor describe only this window. To page older candidates, restart with '
-                'sort=updated_desc and no cursor; a cursor minted for this sort cannot be reused with another sort.'
-            ),
-            'source_window_limit': window_limit,
-        }
+
+    # Every emitted row sits at ``offset + i`` in the position space named by
+    # ``position_base``; ``continuation`` is the cursor position after the page.
+    position_base: Dict[str, Any] = {}
+    continuation: Optional[Dict[str, Any]] = None
+    resume_uml = None
+    if not sparse_filters and not use_keyset:
+        result, more, older = read_window()
+        if window_start:
+            position_base = {'window': window_start, 'window_limit': window_limit}
         if more:
-            result['next_cursor'] = encode_cursor(
-                kind=cursor_kind, uid=uid, position={'offset': offset + len(page)}, filters=filters
-            )
-        resume_uml = None
+            continuation = {**position_base, 'offset': offset + len(result['memories'])}
+        else:
+            continuation = older
     elif not use_keyset:
         if uml_cursor is not None:
             raise ToolExecutionError(
@@ -417,35 +525,67 @@ def memories_page_core(
             'include_sensitive': include_sensitive,
         }
         if has_more:
-            result['next_cursor'] = encode_cursor(
-                kind=cursor_kind, uid=uid, position={'offset': offset + len(page)}, filters=filters
-            )
-        resume_uml = None
+            continuation = {'offset': offset + len(page)}
     else:
-        result, resume_uml = _read_memories_keyset_page(
-            uid,
-            limit=offset + limit,
-            uml_cursor=uml_cursor,
-            reviewed=reviewed,
-            manually_added=manually_added,
-            include_activity=include_activity,
-            include_sensitive=include_sensitive,
-            updated_after=updated_after,
-            sort=sort,
-            categories=valid_categories or None,
-            budget=budget,
-        )
-        result['memories'] = result['memories'][offset : offset + limit]
-        result['returned_count'] = len(result['memories'])
-        result['offset'] = offset
-        result['limit'] = limit
-    if result.get('scan_truncated') and use_keyset and not result.get('memories'):
+        try:
+            result, resume_uml = _read_memories_keyset_page(
+                uid,
+                limit=offset + limit,
+                uml_cursor=uml_cursor,
+                reviewed=reviewed,
+                manually_added=manually_added,
+                include_activity=include_activity,
+                include_sensitive=include_sensitive,
+                updated_after=updated_after,
+                sort=sort,
+                categories=valid_categories or None,
+                budget=budget,
+            )
+        except MemoryBackingStoreUnavailable:
+            if uml_cursor is not None:
+                raise ToolExecutionError(
+                    'memory_store_unavailable: this page could not be read right now. Retry the same call '
+                    'with the same cursor shortly.',
+                    code=-32009,
+                    http_status=503,
+                )
+            # No keyset stream position (first page, or an offset-only cursor from a
+            # degraded or capped page): the windowed reader merges canonical and
+            # historical rows independently of the keyset streams and shares this
+            # sort's order, so serve the window at this offset instead of failing.
+            # Its offset cursor resumes in keyset space once the keyset reader is back.
+            record_fallback(
+                component='firestore_read',
+                from_mode='keyset_page',
+                to_mode='source_window',
+                reason='other',
+                outcome='degraded',
+                log=logger,
+            )
+            result, more, _ = read_window()
+            result['has_more'] = more
+            result['coverage'] = (
+                'degraded: the keyset reader was unavailable, so this page comes from the bounded newest-updated '
+                'source window. next_cursor continues within it; retry without cursor for full paging.'
+            )
+            if more:
+                continuation = {'offset': offset + len(result['memories'])}
+        else:
+            if uml_cursor is not None:
+                position_base = {'uml': uml_cursor}
+            result['memories'] = result['memories'][offset : offset + limit]
+            result['returned_count'] = len(result['memories'])
+            result['offset'] = offset
+            result['limit'] = limit
+            if resume_uml is not None:
+                continuation = {'uml': resume_uml}
+    if result.get('scan_truncated') and use_keyset and 'coverage' not in result and not result.get('memories'):
         raise ToolExecutionError(
             'memory_scan_incomplete: no complete empty page can be established; narrow updated_after or use updated_desc and a cursor.',
             code=-32009,
             http_status=503,
         )
-    if result.get('scan_truncated') and use_keyset:
+    if result.get('scan_truncated') and use_keyset and 'coverage' not in result:
         if resume_uml is not None:
             result['coverage'] = (
                 'bounded_scan; continue with next_cursor; candidates beyond the scan budget may be omitted'
@@ -461,16 +601,36 @@ def memories_page_core(
             content = memory.get('content') or ''
             memory['content'] = (content[:70] + '...') if len(content) > 70 else content
 
-    if resume_uml is not None:
-        result["next_cursor"] = encode_cursor(
-            kind=cursor_kind,
-            uid=uid,
-            position={"uml": resume_uml},
-            filters=filters,
-        )
+    if continuation is not None:
+        result["next_cursor"] = encode_cursor(kind=cursor_kind, uid=uid, position=continuation, filters=filters)
     result["memories"] = [_memory_list_payload(memory) for memory in result["memories"]]
     result["effective_limit"] = limit
-    return result
+    shape = present or (lambda value: value)
+    if max_response_chars is None:
+        return shape(result)
+
+    rows = result["memories"]
+
+    def build(count: int) -> Dict[str, Any]:
+        if count == len(rows):
+            return shape(result)
+        return shape(
+            {
+                **result,
+                "memories": rows[:count],
+                "returned_count": count,
+                "has_more": True,
+                "truncated_by": "response_size",
+                "next_cursor": encode_cursor(
+                    kind=cursor_kind,
+                    uid=uid,
+                    position={**position_base, 'offset': offset + count},
+                    filters=filters,
+                ),
+            }
+        )
+
+    return build(admitted_row_count(len(rows), build, max_response_chars))
 
 
 def _require_memory_write_grant(
@@ -543,6 +703,15 @@ def _charge_memories_create(uid: str, auth_context: Optional[ProductAuthorizatio
         check_rate_limit_inline(uid, "memories:create")
 
 
+# Wall-clock budget for starting create_memories items: unclassified items pay
+# one LLM category call plus a canonical write each, serially (p95 was >120 s).
+_CREATE_MEMORIES_BUDGET_SECONDS = 45.0
+_BATCH_TIME_BUDGET_ERROR = {
+    "code": "unavailable",
+    "message": "Not attempted: this batch reached its time budget. Retry this item in a new call.",
+}
+
+
 def _batch_item_error(exc: HTTPException) -> Dict[str, str]:
     """Map a limiter/write HTTPException to a per-item error object."""
     if exc.status_code == 429:
@@ -596,7 +765,9 @@ def create_memories(
     per-item failures rather than aborting the whole batch. Within-batch
     exact ``(content, category)`` duplicates answer ``duplicate`` pointing at
     the first created id — dedupe is batch-local only; it never assumes a
-    cross-request/cross-user cache.
+    cross-request/cross-user cache. Items not started within
+    ``_CREATE_MEMORIES_BUDGET_SECONDS`` answer a retryable ``unavailable``
+    error without being charged.
     """
     raw_items = arguments.get("items")
     if not isinstance(raw_items, list):
@@ -611,6 +782,7 @@ def create_memories(
 
     results: List[Dict[str, Any]] = []
     first_created_id_by_key: Dict[Any, str] = {}
+    deadline = time.monotonic() + _CREATE_MEMORIES_BUDGET_SECONDS
     for index, item in enumerate(raw_items):
         if not isinstance(item, dict):
             results.append(
@@ -633,6 +805,11 @@ def create_memories(
                     },
                 }
             )
+            continue
+        if time.monotonic() >= deadline:
+            # Each item classifies and writes serially; stop starting new ones
+            # rather than stall the call past client timeouts. Not charged.
+            results.append({"index": index, "status": "error", "error": dict(_BATCH_TIME_BUDGET_ERROR)})
             continue
 
         try:

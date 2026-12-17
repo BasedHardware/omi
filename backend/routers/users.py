@@ -36,6 +36,7 @@ from database import (
     rpc_deadline,
     users as users_db,
 )
+import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
@@ -51,6 +52,7 @@ from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATU
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
@@ -58,6 +60,7 @@ from database.redis_db import (
     cache_user_geolocation,
     get_cached_user_geolocation,
     set_user_webhook_db,
+    set_user_webhook_url_only_db,
     get_user_webhook_db,
     disable_user_webhook_db,
     enable_user_webhook_db,
@@ -80,7 +83,8 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, free_minutes_warning, local_currency, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
+from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -88,7 +92,7 @@ from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
-from utils.sync.held_audio_summary import attach_subscription_held_audio
+from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
@@ -575,6 +579,18 @@ class SetUserWebhookUrlRequest(BaseModel):
 def set_user_webhook_endpoint(
     wtype: WebhookType, data: SetUserWebhookUrlRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
+    return _write_user_webhook(wtype, data, uid, enable_on_save=True)
+
+
+@router.put('/v1/users/developer/webhook/{wtype}', tags=['v1'], response_model=UserStatusResponse)
+def update_user_webhook_endpoint(
+    wtype: WebhookType, data: SetUserWebhookUrlRequest, uid: str = Depends(auth.get_current_user_uid)
+):
+    """Update the URL without implicitly enabling delivery; the explicit switch owns that state."""
+    return _write_user_webhook(wtype, data, uid, enable_on_save=False)
+
+
+def _write_user_webhook(wtype, data, uid, *, enable_on_save):
     url = data.url
     # Reject a non-public target at configuration time, so an internal/loopback/metadata address
     # is a 400 here rather than an SSRF from the backend's network position at delivery time.
@@ -587,10 +603,13 @@ def set_user_webhook_endpoint(
             # validator raises it for a malformed URL (e.g. an invalid IPv6 literal) — both are a
             # bad configuration, so answer 400 rather than letting it escape as a 500.
             raise HTTPException(status_code=400, detail='Webhook URL must be a valid public http(s) address')
-    set_user_webhook_db(uid, wtype, url)
+    if enable_on_save:
+        set_user_webhook_db(uid, wtype, url)
+    else:
+        set_user_webhook_url_only_db(uid, wtype, url)
     if not webhook_url_from_setting(wtype, url):
         disable_user_webhook_db(uid, wtype)
-    else:
+    elif enable_on_save:
         enable_user_webhook_db(uid, wtype)
         record_dev_webhook_success(uid, wtype)
     return {'status': 'ok'}
@@ -918,7 +937,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
         memory = get_conversation(uid, memory_id)
-    if not memory or memory.get('deleted', False) or memory.get('recording'):
+    if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
@@ -1386,23 +1405,13 @@ def deactivate_byok_endpoint(uid: str = Depends(auth.get_current_user_uid_no_byo
     return {"active": False}
 
 
-def _byok_unlimited_subscription(
-    transcription_seconds: Optional[int] = None, words_transcribed: Optional[int] = None
-) -> Subscription:
-    """BYOK free plan: unlimited limits, marked with the `byok` feature flag.
-
-    LLM-only requests pass the free-tier transcription/words allowances so the
-    snapshot stays metered where Omi still pays for STT; unlimited stays `None`.
-    """
+def _byok_unlimited_subscription(transcription_seconds: Optional[int] = None) -> Subscription:
+    """Preserve BYOK feature access while Omi-funded transcription stays metered."""
     return Subscription(
         plan=PlanType.unlimited,
         status=SubscriptionStatus.active,
         features=["byok"],
-        limits=PlanLimits(
-            transcription_seconds=transcription_seconds,
-            words_transcribed=words_transcribed,
-            insights_gained=None,
-        ),
+        limits=PlanLimits(transcription_seconds=transcription_seconds),
     )
 
 
@@ -1448,6 +1457,7 @@ async def get_user_subscription_endpoint(
         on_exhaustion=lambda: None,
         fallback_mode='unknown',
     )
+    await attach_subscription_batch_held_audio(response, uid, already_read, budget)
     if response.subscription.plan != PlanType.basic or not response.available_plans:
         return response
 
@@ -1517,9 +1527,7 @@ def _attach_subscription_allowance(
     if allowance.remaining_seconds is None or (allowance.limit_seconds is not None and allowance.limit_seconds > 0):
         response.transcription_seconds_limit = allowance.limit_seconds or 0
         response.subscription.limits.transcription_seconds = allowance.limit_seconds
-    # Dispatch off: leave held_audio unset so the response omits the field.
-    # On: reuse this allowance, kick recovery without waiting, and read the
-    # running summary (plus a short newest-first page when the count is positive).
+    already_read['allowance'] = allowance
     attach_subscription_held_audio(response, uid, funded, already_read.get('subscription'))
     if funded_processing_enabled(uid):
         from utils import processing_backlog
@@ -1534,7 +1542,6 @@ def _attach_subscription_allowance(
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
-    free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
 
 
 async def _subscription_screen_vectors(uid: str, already_read: dict[str, Any]) -> Optional[bool]:
@@ -1588,16 +1595,15 @@ def process_waiting_recordings(
     processing_backlog.choose(uid, request_key=idempotency_key)
     snapshot = processing_backlog.snapshot(uid)
     if snapshot is not None and snapshot.state == 'capped':
-        raise HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted', 'trigger': 'usage_budget'})
+        raise HTTPException(status_code=402, detail={'error': 'cloud_admission_refused', 'trigger': 'usage_budget'})
     return snapshot
 
 
-def _read_usage_with_period(uid: str, already_read: dict[str, Any]) -> Any:
-    """The month's usage; ``already_read['usage_period']`` is its UTC month, None when the read crossed one."""
+def _read_subscription_usage(uid: str, already_read: dict[str, Any]) -> Any:
     from utils.funded_processing import monthly_usage
 
     read = monthly_usage if funded_processing_enabled(uid) else get_monthly_usage_for_subscription
-    usage, already_read['usage_period'] = free_minutes_warning.read_in_one_month(lambda: read(uid))
+    usage = read(uid)
     already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
     return usage
 
@@ -1669,19 +1675,14 @@ async def _user_subscription_response(
                 show_subscription_ui=False,
                 phone_call_quota=unlimited_phone_quota,
             )
-        usage = await read_billing_db(_read_usage_with_period, uid, already_read)
+        usage = await read_billing_db(_read_subscription_usage, uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
-            subscription=_byok_unlimited_subscription(
-                transcription_seconds=basic_limits.transcription_seconds,
-                words_transcribed=basic_limits.words_transcribed,
-            ),
+            subscription=_byok_unlimited_subscription(basic_limits.transcription_seconds),
             transcription_seconds_used=usage.get('transcription_seconds', 0),
-            # Wire convention (see WIRE BRIDGE below): unlimited remains 0; a
-            # finite allowance must be the real positive limit.
             transcription_seconds_limit=basic_limits.transcription_seconds or 0,
             words_transcribed_used=usage.get('words_transcribed', 0),
-            words_transcribed_limit=basic_limits.words_transcribed or 0,
+            words_transcribed_limit=0,
             insights_gained_used=0,
             insights_gained_limit=0,
             available_plans=[],
@@ -1693,11 +1694,7 @@ async def _user_subscription_response(
         unlimited_sub = Subscription(
             plan=PlanType.unlimited,
             status=SubscriptionStatus.active,
-            limits=PlanLimits(
-                transcription_seconds=None,
-                words_transcribed=None,
-                insights_gained=None,
-            ),
+            limits=PlanLimits(),
         )
         return UserSubscriptionResponse(
             subscription=unlimited_sub,
@@ -1762,34 +1759,16 @@ async def _user_subscription_response(
     if not new_plans_enabled and subscription.plan == PlanType.operator:
         subscription.plan = PlanType.unlimited
 
-    # Get current usage, with the UTC month that read belongs to
-    usage = await read_billing_db(_read_usage_with_period, uid, already_read)
+    # Usage counters are still displayed on released clients.
+    usage = await read_billing_db(_read_subscription_usage, uid, already_read)
 
     # Calculate usage metrics
     transcription_seconds_used = usage.get('transcription_seconds', 0)
     words_transcribed_used = usage.get('words_transcribed', 0)
     insights_gained_used = usage.get('insights_gained', 0)
 
-    # WIRE BRIDGE: the backend has retired the `0 == unlimited` sentinel — the catalog
-    # represents unlimited as typed `{"kind": "unlimited"}`, projected as `None`. The wire
-    # has NOT been migrated: shipped clients still read `0` as unlimited (e.g. web
-    # SettingsPage `limit <= 0`, macOS `decodeIfPresent(...) ?? 0`), so `None -> 0` here is
-    # deliberate and load-bearing, not a leftover coercion.
-    #
-    # Retiring the wire sentinel is a breaking client change and belongs to work item W1
-    # in .github/agent-docs/plan-source-of-truth.md, gated on released tolerant decoders. Do not
-    # "fix" this to emit None/-1 without that sequence: it silently reinterprets every
-    # unlimited plan as a zero allowance on clients already in the field.
-    #
-    # The inverse hazard, for whoever does W1: `or 0` also launders a *finite zero* into
-    # the unlimited sentinel. No plan declares a finite-zero transcription/words/insights
-    # allowance today (phone-call zero travels a separate has_access=False path), so this
-    # is latent rather than live -- but a catalog that ever declares one would silently
-    # grant unlimited to a plan entitled to nothing. W1 must distinguish the two zeros,
-    # not just move the sentinel.
+    # Released clients require integer limits and read zero as unlimited.
     transcription_seconds_limit = subscription.limits.transcription_seconds or 0
-    words_transcribed_limit = subscription.limits.words_transcribed or 0
-    insights_gained_limit = subscription.limits.insights_gained or 0
 
     # Version-adapt identities, then filter retired plans from the purchase catalog.
     all_definitions = get_paid_plan_definitions()
@@ -1882,9 +1861,9 @@ async def _user_subscription_response(
         transcription_seconds_used=transcription_seconds_used,
         transcription_seconds_limit=transcription_seconds_limit,
         words_transcribed_used=words_transcribed_used,
-        words_transcribed_limit=words_transcribed_limit,
+        words_transcribed_limit=0,
         insights_gained_used=insights_gained_used,
-        insights_gained_limit=insights_gained_limit,
+        insights_gained_limit=0,
         available_plans=available_plans,
         show_subscription_ui=show_subscription_ui,
         trial_eligible=trial_eligible,
@@ -1902,6 +1881,13 @@ async def _user_subscription_response(
             and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
             else None
         ),
+        # Test yearly-decline-step-down: the one confirmation after an automatic move to monthly. Read
+        # while the store holds the rule, active or not, so a charged account is told after a kill switch.
+        monthly_move=(
+            await run_blocking(db_executor, auto_monthly.monthly_move, uid)
+            if is_mobile and show_subscription_ui
+            else None
+        ),
     )
 
 
@@ -1917,13 +1903,8 @@ def get_user_chat_usage_quota(
     # Match enforce_desktop_chat_quota: only the provider actually used by
     # desktop chat can exempt it. Other enrolled keys still use managed chat.
     customer_client = get_customer_firestore_client()
-    from utils import ladder_v1
-
-    shared_budget = ladder_v1.budget_snapshot(uid, firestore_client=customer_client)
-    if (
-        shared_budget is None
-        and users_db.is_byok_active(uid, firestore_client=customer_client)
-        and request_has_byok_provider(DESKTOP_CHAT_BYOK_PROVIDER)
+    if users_db.is_byok_active(uid, firestore_client=customer_client) and request_has_byok_provider(
+        DESKTOP_CHAT_BYOK_PROVIDER
     ):
         return ChatUsageQuota(
             plan='Free (BYOK)',
@@ -3108,3 +3089,45 @@ async def report_surface_state(
 
     await run_blocking(db_executor, observe_surface, uid, body.session_id, body.model_dump())
     return {'status': 'ok'}
+
+
+class DevicePairingStateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_key: str = Field(..., min_length=1, max_length=256)
+    firmware_version: Optional[str] = Field(default=None, max_length=64)
+    mark_paired: bool = False
+
+    @field_validator('device_key')
+    @classmethod
+    def _validate_device_key(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError('device_key must not be blank')
+        return stripped
+
+
+class DevicePairingStateResponse(BaseModel):
+    previously_paired: bool
+    first_paired_at: Optional[str] = None
+    first_device_paired_at: Optional[str] = None
+    account_created_at: Optional[str] = None
+
+
+@router.post(
+    '/v1/users/devices/pairing-state',
+    tags=['users'],
+    response_model=DevicePairingStateResponse,
+)
+async def device_pairing_state(
+    body: DevicePairingStateRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Read or idempotently record server-side pairing state for a pendant device."""
+    return await run_blocking(
+        db_executor,
+        device_pairing_state_db.get_or_update_device_pairing_state,
+        uid,
+        body.device_key,
+        firmware_version=body.firmware_version,
+        mark_paired=body.mark_paired,
+    )

@@ -21,13 +21,20 @@ rules:
   #   - parakeet_{live,backfill}_queue_age_seconds custom rules (50737e86a7)
   #   - diarizer_request_latency_p99 Gateway backend regex (3fabe5e63a)
   #   - parakeet_gpu_utilization container="parakeet" scoping (0412a2d4b9)
-  #   - omi_batch_pipeline_gpu_chain_busy_seconds sampler clock (2452706c3f)
+  #   - omi_batch_pipeline_gpu_chain_busy_seconds per-pod sampler heartbeat (SCA-6428)
   external:
     - name:
         as: "backend_listen_active_ws_connections_per_pod"
       # Unlabeled main pods remain eligible; coordinator canaries use track=canary.
-      seriesQuery: 'backend_listen_active_ws_connections{listen_track!="canary"}'
-      metricsQuery: 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})'
+      seriesQuery: 'backend_listen_active_ws_connections{listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"}'
+      metricsQuery: 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"})'
+      resources:
+        overrides:
+          namespace: { resource: "namespace" }
+    - name:
+        as: "backend_listen_active_ws_connections_per_pod_slot_b"
+      seriesQuery: 'backend_listen_active_ws_connections{pod=~"prod-omi-backend-listen-slot-b-.*"}'
+      metricsQuery: 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",pod=~"prod-omi-backend-listen-slot-b-.*"})'
       resources:
         overrides:
           namespace: { resource: "namespace" }
@@ -61,14 +68,27 @@ rules:
       resources:
         overrides:
           namespace: { resource: "namespace" }
-    # Successful WebSocket upgrades (101) per pod, as dev counts them. Rejected handshakes
-    # (Cloud Armor 429s, pre-upgrade 403s) were 78% of this counter on 2026-12-10 and held
-    # the fleet at maxReplicas while CPU sat at 35% of its target. `or vector(0)` keeps the metric
-    # present (as zero) when no upgrade lands for five minutes, so the HPA can still scale down.
+    # Every LB response per pod, rejected handshakes included (SCA-8045 revert). The 101-only
+    # form (#27963) served from 2026-12-13T18:06Z and cut mean replicas to about 33, but its 24h
+    # readback failed the event-loop lag gate and raised degraded sessions, so prod counts all
+    # codes again. The slot B rule keeps its 101 filter.
+    # Since 2026-12-16T17:02Z the LB sends /v4/listen to the listend backend, which proxies every
+    # session to prod-omi-backend-listen, so the rule sums both backends (SCA-8856). The series
+    # query is the always-present replica count: the adapter drops a rule whose series query
+    # matches nothing, which left the HPA metric NotFound when the old backend went quiet.
+    # Rollout order: the stackdriver exporter values (listend filter) go live first; until then
+    # `or vector(0)` would hide the missing listend samples as a near-zero request rate.
     - name:
         as: "backend_listen_requests_per_pod"
-      seriesQuery: 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"}'
-      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
+      seriesQuery: 'kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}'
+      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=~"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
+      resources:
+        overrides:
+          namespace: { resource: "namespace" }
+    - name:
+        as: "backend_listen_requests_per_pod_slot_b"
+      seriesQuery: 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"}'
+      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:]) or vector(0)'
       resources:
         overrides:
           namespace: { resource: "namespace" }
@@ -189,7 +209,7 @@ rules:
           max by (namespace, worker_release, priority) (
             omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
             and on (namespace, worker_release, pod)
-            (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+            (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 120)
           )
         )
         and on (namespace, worker_release) (
@@ -197,17 +217,18 @@ rules:
             max by (namespace, worker_release, priority) (
               omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
               and on (namespace, worker_release, pod)
-              (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+              (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 120)
             )
           ) == 3
         )
-    # Shadow only. Sum one complete scrape before deduplicating jobs or overlapping leaders.
-    - seriesQuery: 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}'
+    # Discover on admissible even when the census exceeds its row budget.
+    # A fresh claimable zero wins over admissible demand.
+    - seriesQuery: 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}'
       resources:
         overrides:
           namespace: {resource: namespace}
       name:
-        matches: '^omi_batch_pipeline_claimable_ready_units$'
+        matches: '^omi_batch_pipeline_admissible_ready_units$'
         as: omi_batch_pipeline_claimable_ready_units
       metricsQuery: |-
         max by (namespace, worker_release) (
@@ -219,7 +240,28 @@ rules:
             omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
           ) == 3)
           and
-          (time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+          (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+          and
+          (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+          and
+          (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+        )
+        or
+        sum by (namespace, worker_release) (
+          max by (namespace, worker_release, priority) (
+            omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+            and ignoring (priority)
+            (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+          )
+        )
+        and on (namespace, worker_release) (
+          count by (namespace, worker_release) (
+            max by (namespace, worker_release, priority) (
+              omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+              and ignoring (priority)
+              (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+            )
+          ) == 3
         )
     # Demand for the exclusive GPU chain: fleet worker_flight busy seconds per
     # second. Deployed pre-sampler freshness form kept verbatim; the
@@ -237,7 +279,11 @@ rules:
             rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m])
           )
           and on (namespace, pod)
-          (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+          (
+            (time() - omi_batch_pipeline_sampler_observed_at_seconds{<<.LabelMatchers>>} < 60)
+            or
+            (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+          )
         )
   custom:
     # Direct pod scrape below owns namespace/pod labels; do not aggregate the

@@ -7,6 +7,9 @@ import (
 )
 
 func TestRegisteredDeclarations(t *testing.T) {
+	// The manifest describes enabled handlers. TestCombinedHTTP covers disabled refusals.
+	t.Setenv("REVIEW_SURFACE_MODE", "on")
+	t.Setenv("SPACES_SYNC_API_ENABLED", "true")
 	checkRegistry(t, registeredUnits())
 }
 

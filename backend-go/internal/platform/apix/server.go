@@ -38,7 +38,7 @@ type Config struct {
 	// DrainDelay is how long the server keeps accepting after shutdown starts and /readyz
 	// has turned 503, so the load balancer stops sending first.
 	DrainDelay time.Duration
-	// ShutdownTimeout is how long in-flight requests may finish after the drain delay.
+	// ShutdownTimeout is the shared API and ops grace after the drain delay.
 	// Serve requires it.
 	ShutdownTimeout time.Duration
 	// MaxHeaderBytes bounds the request header. Zero means 64 KiB.
@@ -57,6 +57,16 @@ type Config struct {
 	Fences []Fence
 	// ActivityHook is required only by routes declaring AuthWithActivityHooks.
 	ActivityHook ActivityHook
+	// RecordsActivity names the AuthReadOnly routes on which Python's auth dependency
+	// records user activity (get_current_user_uid). With ActivityHook set, admission runs
+	// the hook on those routes for a gated Firebase or admin-UID principal, before the rate
+	// limit: Python records before with_rate_limit counts, so a 429 has recorded too. Nil
+	// records on no read-only route.
+	RecordsActivity func(method, pattern string) bool
+	// RequestScope, when set, wraps each routed request: the context it returns is the one
+	// admission, the activity hook and the handler see, and done is told the status
+	// written once the request ends. A binary uses it to count per-request effects.
+	RequestScope func(ctx context.Context, method, pattern string) (scoped context.Context, done func(status int))
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment

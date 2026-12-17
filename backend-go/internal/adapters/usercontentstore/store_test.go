@@ -225,6 +225,10 @@ func TestRecapLearningSchemaAndOffset(t *testing.T) {
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
 	path := "users/" + b.owner + "/daily_summaries/one"
 	ctx := t.Context()
+	b.setDoc(t, path, map[string]any{"date": "2026-01-01", "created_at": "invalid"})
+	if _, err := b.base.Recap(ctx, call, "one"); !errors.Is(err, usercontent.ErrRecap) {
+		t.Fatalf("malformed recap timestamp: %v", err)
+	}
 	for _, bad := range []any{nil, []any{map[string]any{"content": "missing id"}}, []any{map[string]any{"memory_id": "missing content"}}} {
 		b.setDoc(t, path, map[string]any{"date": "2026-01-01", "memories_learned": bad})
 		if _, err := b.base.Recap(ctx, call, "one"); !errors.Is(err, usercontent.ErrRecap) {

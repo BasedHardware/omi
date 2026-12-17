@@ -39,7 +39,7 @@ class CaptureSystemSurface {
     _listener = capture.lifetime.listenTo(capture, _changed);
     capture.lifetime.own(close);
     // A bounded health refresh advances the stale deadline, not the timer.
-    _heartbeat = capture.lifetime.periodic(const Duration(seconds: 30), (_) => _changed(force: true));
+    _heartbeat = capture.lifetime.periodic(const Duration(seconds: 30), (_) => _changed(force: true, heartbeat: true));
     try {
       await sink.start(_act);
       if (_closed) return;
@@ -140,7 +140,9 @@ class CaptureSystemSurface {
     return key.toString();
   }
 
-  void _changed({bool force = false}) {
+  /// [heartbeat] refreshes a running card's stale deadline. An ended card already delivered has none to
+  /// refresh, so a locked phone with no capture makes no 30 s publishes.
+  void _changed({bool force = false, bool heartbeat = false}) {
     // A disposed controller has no state to read.
     if (_closed || !_ready || capture.lifetime.isClosed) return;
     final value = snapshot;
@@ -148,7 +150,7 @@ class CaptureSystemSurface {
     if (_failedState != state) _failedState = null;
     value['actionFailed'] = _failedState != null;
     final key = '$state ${value['busy']} ${value['actionFailed']}';
-    if (!force && key == _lastFingerprint) return;
+    if (key == _lastFingerprint && (!force || (heartbeat && value['active'] != true))) return;
     _lastFingerprint = key;
     _armHourMark(value);
     _delivery = _delivery.then((_) async {

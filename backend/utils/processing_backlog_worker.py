@@ -16,11 +16,13 @@ from models.conversation import Conversation
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils import backlog_release, funded_processing
 from utils.processing_backlog import choose, is_active, rolls
+from utils.conversations import speaker_budget
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.executors import db_executor, postprocess_executor, storage_executor, run_blocking
 from utils.sync import cap_hold, cap_hold_recovery, cap_hold_reservations, cap_work_budget
-from config.backlog_release import enabled as release_enabled
+from config.backlog_release import enabled as release_enabled, upgrade_release_rolls
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import hold_lane, recovery_admission_enabled, recovery_cohort_admits
 from utils.observability.held_content import record_backlog_choice, record_recovery_skipped, record_release
@@ -33,7 +35,31 @@ PAGE = 10
 class AttemptOutcome(Enum):
     COMPLETE = 'complete'
     DEFERRED = 'deferred'
+    SKIPPED = 'skipped'
     RETRY = 'retry'
+
+
+def _skip_refund_updates(job: dict[str, Any], item: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
+    """Clear a never-admitted reservation and restore its reserved choice and daily units atomically."""
+    updates: dict[str, Any] = {'reserved': {}}
+    units = item.get('units')
+    if isinstance(units, bool) or not isinstance(units, (int, float)) or not math.isfinite(units) or units <= 0:
+        return updates
+    remaining = job.get('remaining')
+    if (
+        remaining is not None
+        and not isinstance(remaining, bool)
+        and isinstance(remaining, (int, float))
+        and math.isfinite(remaining)
+    ):
+        updates['remaining'] = remaining + units
+    if job.get('automatic'):
+        today = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).strftime('%Y-%m-%d')
+        if job.get('release_day') == today:
+            day_units = job.get('release_day_units')
+            if not isinstance(day_units, bool) and isinstance(day_units, (int, float)) and math.isfinite(day_units):
+                updates['release_day_units'] = max(0.0, day_units - units)
+    return updates
 
 
 def _cursor_problem(cursor) -> str | None:
@@ -138,12 +164,17 @@ def _process_text(uid, identity) -> AttemptOutcome:
     if lease is None:
         return AttemptOutcome.RETRY
     try:
-        result = process_conversation(
-            uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
-        )
+        with speaker_budget.path('backlog'):
+            result = process_conversation(
+                uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
+            )
         return AttemptOutcome.DEFERRED if result.processing_deferred else AttemptOutcome.COMPLETE
     except FinalizationOwnedElsewhere:
         return AttemptOutcome.DEFERRED
+    except V3Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        return AttemptOutcome.RETRY
     finally:
         store.release_item(uid, identity, lease)
 
@@ -195,17 +226,35 @@ async def _process(uid, item) -> AttemptOutcome:
         # never takes the legacy route. The hold stays held for a manual choice.
         record_release('legacy_started')
         return AttemptOutcome.DEFERRED
-    recovered = await cap_hold_recovery.recover_selected(uid, snap)
+    try:
+        recovered = await cap_hold_recovery.recover_selected(uid, snap)
+    except cap_hold_recovery.HeldAdmissionDeferred as error:
+        logger.warning(
+            'event=processing_backlog outcome=hold_skipped uid=%s hold_id=%s reason=%s',
+            uid,
+            item['id'],
+            error.reason,
+        )
+        return AttemptOutcome.SKIPPED
     return AttemptOutcome.COMPLETE if recovered else AttemptOutcome.RETRY
 
 
 async def _roll(uid: str, job: dict) -> dict:
     """An Unlimited owner's earlier-month tap continues on its own; anything else stays parked."""
     current = await run_blocking(db_executor, funded_processing.allowance, uid)
-    if not current.managed or not rolls(job, funded_processing.capacity(current)[0]):
+    remaining = funded_processing.capacity(current)[0]
+    if not current.managed or not rolls(job, remaining):
         return job
     rolled = await run_blocking(
-        db_executor, partial(store.roll, uid, period=funded_processing.period_id(), cutoff=time.time())
+        db_executor,
+        partial(
+            store.roll,
+            uid,
+            period=funded_processing.period_id(),
+            cutoff=time.time(),
+            unlimited=remaining is None,
+            upgrade_releases=upgrade_release_rolls(),
+        ),
     )
     return rolled or job
 
@@ -235,12 +284,12 @@ async def run(
     if not continuation and not await run_blocking(db_executor, cap_hold.recovery_cooldown, uid):
         return
     job = await run_blocking(db_executor, store.read, uid)
+    # The kill switch stops a release already under way, before it can roll. Its holds stay held.
+    if job.get('automatic') and not release_enabled():
+        return
     if not is_active(job) and job.get('state') == 'processing':
         job = await _roll(uid, job)
     if not is_active(job):
-        return
-    # The kill switch stops a release already under way. Its holds stay held.
-    if job.get('automatic') and not release_enabled():
         return
     token = job['token']
     lease = await run_blocking(db_executor, store.claim, uid, token, funded_processing.period_id())
@@ -268,15 +317,21 @@ async def run(
         # Executors and spawned callbacks inherit this UID/month grant. Later
         # model/STT dispatches must not silently adopt a reset allowance.
         token_priority = backlog_release.normal_priority.set(bool(item.get('normal_priority')))
-        token_source = backlog_release.source.set(
-            item.get('release') if item.get('release') in backlog_release.SOURCES else None
-        )
+        release = item.get('release')
+        if release not in backlog_release.SOURCES and job.get('automatic'):
+            # A reservation made before items carried a source (6c367171aa) is still automatic work.
+            release = 'trial' if job.get('trial_grant') else 'conversion'
+        token_source = backlog_release.source.set(release if release in backlog_release.SOURCES else None)
         try:
             with funded_processing.backlog_consent(uid, job['period']):
                 outcome = await _process(uid, item)
         finally:
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
+        if outcome is AttemptOutcome.SKIPPED:
+            # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
+            # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
+            return await save(_skip_refund_updates(job, item))
         if outcome in (AttemptOutcome.COMPLETE, AttemptOutcome.DEFERRED):
             # A returned deferred result is known complete, unlike a busy lease
             # or an ambiguous application failure. Its queue row stays waiting.
@@ -291,6 +346,17 @@ async def run(
             if not await save({'lease_until': time.time() + 1800}):
                 fence_lost.set()
                 return
+
+    def carried_choice() -> bool:
+        return job.get('rolled_into') == job['period'] and not job.get('trial_grant')
+
+    async def end_carried_choice() -> bool:
+        # Consent carried from an earlier month never spends a finite allowance: the owner moved
+        # to a finite plan after the roll, so the choice waits for a new tap. Clear any scope skip
+        # first, or finish() rewinds instead of ending.
+        if not await save({'scope_skipped': False}):
+            return False
+        return await finish()
 
     async def work(limit: int) -> bool:
         if cap_work_budget.exhausted():
@@ -321,6 +387,12 @@ async def run(
                 return False
             elif limit == 1:
                 return True  # Resuming a reservation consumes this owner's turn.
+        if carried_choice():
+            # Checked before the page, after a carried reservation finished once, so a pass whose
+            # every hold is out of scope still ends; the per-item check below covers a mid-page move.
+            current = await run_blocking(db_executor, funded_processing.allowance, uid)
+            if current.managed and funded_processing.capacity(current)[0] is not None:
+                return await end_carried_choice()
         pages = await run_blocking(db_executor, _page, uid, 'audio', job.get('cursor_audio'))
         pages += await run_blocking(db_executor, _page, uid, 'text', job.get('cursor_text'))
         examined = [_candidate(kind, snap) for kind, snap in pages]
@@ -374,6 +446,8 @@ async def run(
             if item.get('state') in {'staging', 'sealing'}:
                 return False
             actual_remaining, _ = funded_processing.capacity(current)
+            if actual_remaining is not None and carried_choice():
+                return await end_carried_choice()
             if actual_remaining is not None:
                 # Cap-hold units handed to batch are debited only at projection; their open
                 # reservations stand in for that spend until the batch outcome is known.

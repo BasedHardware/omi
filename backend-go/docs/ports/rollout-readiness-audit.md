@@ -33,10 +33,13 @@ below. A successful dependency check alone cannot establish liveness during drai
 | --- | --- | --- | --- |
 | apid | /healthz | /readyz | Batch ops :9090. The candidatescontrol demo serves both on the API listener and checks the deletion marker for readiness. |
 | apiddiff | — | — | Local comparison CLI |
+| apidreplay | — | — | Test-only package: replays the recorded-Python W1 corpus against apid units |
+| audiomerged | /healthz | /readyz | Opt-in worker. Ops port defaults to 9090. Readiness checks for drain only. |
 | batchcompare | — | — | Offline comparison CLI |
 | batchreplayd | — | — | Replay protocol only |
 | batchshadowd | /health | /ready | Serve mode checks startup, dependencies and shutdown |
 | gatewayd | /healthz | /readyz | Ops :9091. Proof configuration has no registered dependency checks. |
+| gpufeed | — | — | Pod-local GPU feeder CLI (no HTTP listener; drives local Python workers over Unix socket) |
 | jobd | /healthz (store ping) | — | A store failure also fails this check. No separate process probe. |
 | listend | /healthz | /readyz | :8080. /livez aliases liveness. Drain keeps liveness at 200 and flips readiness to 503. |
 | maintd | — | — | One-shot maintenance job |
@@ -70,7 +73,7 @@ below. A successful dependency check alone cannot establish liveness during drai
   mode and allowlist. Cloud Run startup must gate on readiness, not TCP accept. Keep
   worker controls private too (`cmd/workerd/http.go:64-73`). Assign distinct ports if
   sharing a network namespace with Python or other binaries.
-- **Protect the relay scrape before routing ingress.** `cmd/listend/main.go:48-62`
+- **Protect the relay scrape before routing ingress.** `cmd/listend/main.go:77-88`
   serves unauthenticated metrics on the WS listener, without a scrape concurrency cap.
   Allowlist WS routes at ingress and keep the chart scraper internal
   (`deploy/listend/templates/listend.yaml:26-30,95`). Use /healthz for liveness
@@ -85,7 +88,7 @@ below. A successful dependency check alone cannot establish liveness during drai
     `internal/queue/drain.go:68-88,105`). Raise grace to at least 60s and test with
     held leases. Stop routing before drain since HTTP shutdown follows worker drain.
   - Relay chart gives 120s (`deploy/listend/templates/listend.yaml:17`).
-    `cmd/listend/main.go:23-25,66-99` and `cmd/listend/server.go:273-294` leave
+    `cmd/listend/main.go:26-28,90-124` and `cmd/listend/server.go:273-294` leave
     roughly 10s after worst jitter. HTTP Shutdown cannot join hijacked sockets.
     Test long sessions and bound relay cancellation before closing the shared model.
     On Cloud Run even an idle listener normally outlasts SIGKILL.
@@ -116,7 +119,7 @@ below. A successful dependency check alone cannot establish liveness during drai
   `workerd preflight` (15s each, 45s overall, `cmd/workerd/preflight.go:19-20,197-201`,
   `cmd/workerd/preflight_probes.go:165-255`). No Redis readiness check.
 - **Relay readiness is local.** `cmd/listend/config.go:18-36` rejects invalid origins,
-  percentages and missing required model settings. `cmd/listend/main.go:115-137`
+  percentages and missing required model settings. `cmd/listend/main.go:126-164`
   constructs optional auth and opens the model before bind. No database dependency
   or upstream connectivity check. Header/idle limits 5/30s, Python handshake 5s per
   attempt (`cmd/listend/server.go:103-107,188`). Gate rollout with a synthetic Python
@@ -160,7 +163,7 @@ below. A successful dependency check alone cannot establish liveness during drai
   (`apix/pipeline.go:339-382`). Treat hashes as pseudonymous. No direct bearer,
   body or raw UID logging found in reviewed request paths. This is not a guarantee
   about SDKs or startup errors. The four service mains above stringify propagated
-  errors, including relay model file paths (`cmd/listend/main.go:129-136`).
+  errors, including relay model file paths (`cmd/listend/main.go:154-158`).
   Use closed startup reasons and sentinel redaction tests before adding correlation.
   Maintenance already uses reasonOf (`cmd/maintd/main.go:101-114`).
 - **Avoid duplicate series.** The apid edge unit also mounts /v1/health and
@@ -185,7 +188,7 @@ below. A successful dependency check alone cannot establish liveness during drai
   Two gathers max, 2s DB collector contexts. Also retain session and billing dimensions
   (`cmd/workerd/session_runtime.go:105-134`, `cmd/workerd/finalization_firestore_metrics.go:12-26`).
   Relay has bounded admission, refusal and close counters, optional shadow outcomes,
-  plus standard go_* and process_* (`cmd/listend/main.go:102-126`,
+  plus standard go_* and process_* (`cmd/listend/main.go:129-138`,
   `internal/adapters/firebaseauth/shadow.go:130-147`). Maintenance reports counts
   via logs only. Derive a success/freshness metric without tick as a label.
 - Preserve single-owner close. Queue delegates to two pools

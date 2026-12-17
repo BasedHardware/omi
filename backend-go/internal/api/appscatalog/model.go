@@ -341,6 +341,7 @@ func buildIntegration(parent *reader) *Integration {
 		ChatMessagesEnabled:  r.flag("chat_messages_enabled", false),
 		ChatMessagesTarget:   r.textOr("chat_messages_target", "app"),
 		ChatMessagesNotify:   r.flag("chat_messages_notify", false), MCPServerURL: r.optText("mcp_server_url"),
+		MCPSignInRequired: r.flag("mcp_sign_in_required", false),
 	}
 	if target := integration.ChatMessagesTarget; target != "main" && target != "app" {
 		r.refuse()

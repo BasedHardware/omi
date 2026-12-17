@@ -17,40 +17,107 @@ because decoding removes the staged files this module hashes.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+import functools
 import logging
+import math
 import threading
 import time
+from typing import Any
 
+from config.audio_archive import derived_audio_bucket
+from config.record_wal_storage import private_archive_bucket
 from database import record_wal_sample as authority_reads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_handoff import HandoffConflict
 from utils.batch_pipeline import record_wal_metrics as metrics
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
-from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap
+from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.input_retention import artifact_missing
+from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap, tick
 from utils.batch_pipeline.record_wal_sample import (
-    MAX_MANIFEST_TOTAL,
-    MAX_PACKS,
     SampleReads,
     admitted_positions,
-    read_manifest_inventory,
+    read_opus_manifest_inventory,
     read_staged_packets,
     recheck_manifest_inventory,
+    run_parallel_io,
 )
-from utils.executors import run_blocking, sync_executor
+from utils.batch_pipeline.source_audio import InvalidRetainedManifest
+from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
 
 logger = logging.getLogger(__name__)
 
 # Not a verdict on these bytes: a retry can answer differently, so ``enforce`` does not
 # memoize a miss that follows one of them.
 RETRYABLE = frozenset({'skipped_busy', 'timed_out', 'check_failed'})
-# The upload's answer waits for this: keep it short. Two listings and at most MAX_PACKS
-# manifests, plus the enforce recheck of each pack's two objects, fit the object cap; the
-# byte cap is the manifest reader's own.
+# The upload's answer waits for this: keep it short. Real conversations carry derived
+# pcm16le objects alongside Opus packs (p99 total raw-live=156, max=247; p99 Opus=81,
+# max=123), so caps cover production tails while bounding listing, manifest bytes,
+# derived job manifests, total GCS objects, and wall time.
 DEADLINE_SECONDS = 5.0
-MAX_OBJECTS = 2 + 3 * MAX_PACKS
+MAX_LISTED_OBJECTS = 512
+MAX_PACKS = 128
+MAX_DERIVED_JOBS = 128
+MAX_MANIFEST_TOTAL = 48 * 1024 * 1024
+MAX_SLICES = 4096
+MAX_OBJECTS = 600
 _slot = threading.BoundedSemaphore(1)
+_SHADOW_TASKS: set[asyncio.Task[Any]] = set()
+
+# Static allowlisted reasons for check_failed logs; never log raw exception strings or user data.
+_CHECK_FAILED_REASONS = {
+    'invalid capture frame table': 'frame_table',
+    'invalid capture frame': 'frame_table',
+    'capture frames overlap': 'frame_table',
+    'capture gap marker differs from frame positions': 'frame_table',
+    'invalid packet proof': 'frame_table',
+    'invalid packet offset': 'frame_table',
+    'invalid frame duration': 'frame_table',
+    'PCM manifest byte length differs from sample count': 'frame_table',
+    'manifest length changed': 'manifest_length',
+    'manifest does not cover live object length': 'manifest_length',
+    'manifest digest changed': 'manifest_binding',
+    'manifest must be a JSON object': 'manifest_binding',
+    'manifest does not bind live generation': 'manifest_binding',
+    'manifest does not bind capture geometry': 'manifest_binding',
+    'unsupported live capture geometry': 'manifest_binding',
+    'conflicting live manifests': 'manifest_conflict',
+    'missing canonical WAL sample evidence': 'media_evidence',
+    'capture pack owner mismatch': 'media_evidence',
+    'live object metadata generation missing': 'media_evidence',
+    'nonintegral live source coordinate': 'source_coord',
+    'chunk_window slices require shadow mode': 'source_coord',
+    'invalid chunk_window slice': 'source_coord',
+    'unknown slice kind': 'source_coord',
+}
+
+
+def _check_failed_reason(error: BaseException) -> str:
+    if isinstance(error, KeyError):
+        return 'manifest_missing'
+    if isinstance(error, ValueError):
+        msg = error.args[0] if len(error.args) == 1 and type(error.args[0]) is str else ''
+        return _CHECK_FAILED_REASONS.get(msg, 'other')
+    return 'other'
+
+
+@dataclass
+class ShadowHandle:
+    """Slot-holding handle carrying locally pre-read WAL packets until background launch or release."""
+
+    files: list[tuple[str, int, list[Packet]]] | None = None
+    early_state: str | None = None
+    _released: bool = False
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+
+    def release(self) -> None:
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        _slot.release()
 
 
 @dataclass(frozen=True)
@@ -134,41 +201,406 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> Packe
     return PacketDiff(state, matched / CLOCK_RATE, unmatched / CLOCK_RATE, holes)
 
 
+def _eligible_jobs(uid: str, cid: str, jobs) -> bool:
+    """Cheap local preconditions before touching Firestore or staging storage."""
+    if not isinstance(jobs, Sequence) or isinstance(jobs, (str, bytes)) or not jobs:
+        return False
+    if len(jobs) > MAX_DERIVED_JOBS:
+        raise ArtifactReadLimit('WAL packet diff derived job count')
+    for job in jobs:
+        if (
+            not isinstance(job, Mapping)
+            or job.get('state') != 'committed'
+            or job.get('owner_id') != uid
+            or job.get('conversation_id') != cid
+            or job.get('capture_source_conversation_id') not in {None, cid}
+            or artifact_missing(dict(job))
+            or job.get('live_receipt_overlap_samples')
+            or not isinstance(job.get('audio_uri'), str)
+            or not job['audio_uri'].startswith('gs://')
+        ):
+            return False
+    return True
+
+
+def _load_job_source_tables(
+    jobs, store_artifacts: Any, budget: ArtifactReadBudget
+) -> list[tuple[WorkItem, Any, list[dict[str, Any]]]] | None:
+    items = [WorkItem.from_dict(dict(job)) for job in jobs]
+    try:
+        if len(items) == 1:
+            capture_at, refs = store_artifacts.load_record_source_table(items[0], read_budget=budget)
+            return [(items[0], capture_at, refs)]
+        tables = run_parallel_io(
+            [functools.partial(store_artifacts.load_record_source_table, item, read_budget=budget) for item in items],
+            budget,
+        )
+    except InvalidRetainedManifest:
+        return None
+    return [(item, capture_at, refs) for item, (capture_at, refs) in zip(items, tables)]
+
+
+def _derive_slices(
+    uid: str,
+    cid: str,
+    generation: int,
+    row: Mapping,
+    jobs,
+    artifacts: Any,
+    archive_bucket: str,
+    budget,
+    *,
+    allow_chunk_windows: bool = True,
+):
+    """Derive admitted slices at check time from committed jobs' AAD-authenticated OMIRECORD1 manifests.
+
+    Equivalent in custody authority to ``wal_duplicate_source_v1`` for ``raw-live/`` slices
+    (and stricter on ``state == 'committed'`` and ``live_receipt_overlap_samples`` exclusion).
+    In shadow mode (``allow_chunk_windows=True``), also derives 48 kHz capture-time windows
+    from ``chunks/`` refs using the AAD-authenticated ``capture_at``, ``start_frame``, and ``frames``
+    without reading any ``chunks/`` GCS objects.
+    """
+    if (
+        row.get('record_audio_closed') is not True
+        or row.get('record_audio_partial')
+        or row.get('record_upload_failed')
+        or row.get('record_wal_handoff_present')
+        or any(job.get('privacy_generation') != generation for job in jobs)
+    ):
+        return None
+    store_artifacts: Any = artifacts() if callable(artifacts) else artifacts
+    if store_artifacts is None:
+        return None
+    loaded = _load_job_source_tables(jobs, store_artifacts, budget)
+    if loaded is None:
+        return None
+    raw_prefix = f'raw-live/{uid}/{cid}/'
+    chunk_prefix = f'chunks/{uid}/{cid}/'
+    allowed_chunk_buckets = {name for name in (archive_bucket, derived_audio_bucket()) if name}
+    raw_slices = []
+    chunk_windows: list[tuple[int, int]] = []
+    slice_count = 0
+    for item, capture_at, refs in loaded:
+        if (
+            isinstance(capture_at, bool)
+            or not isinstance(capture_at, (int, float))
+            or not math.isfinite(capture_at)
+            or capture_at <= 0
+        ):
+            return None
+        try:
+            base_tick = tick(capture_at)
+        except ValueError:
+            return None
+        for ref in refs:
+            budget.timeout(2)
+            path = ref.get('path')
+            if not isinstance(path, str) or len(path) > 512 or any(part in {'.', '..'} for part in path.split('/')):
+                return None
+            raw_sr = ref.get('sample_rate', 16000)
+            if isinstance(raw_sr, bool):
+                return None
+            try:
+                sample_rate = int(raw_sr)
+            except (TypeError, ValueError):
+                return None
+            if sample_rate != 16000:
+                return None
+            if path.startswith(raw_prefix):
+                if ref.get('bucket') != archive_bucket:
+                    continue
+                ref_gen = ref.get('generation')
+                first = ref.get('offset_frame')
+                count = ref.get('frames')
+                if (
+                    type(ref_gen) is not int
+                    or ref_gen <= 0
+                    or type(first) is not int
+                    or first < 0
+                    or type(count) is not int
+                    or count <= 0
+                ):
+                    return None
+                if slice_count >= MAX_SLICES:
+                    raise ArtifactReadLimit('WAL packet diff slice limit')
+                slice_count += 1
+                raw_slices.append(
+                    {
+                        'unit': item.segment_id,
+                        'path': path,
+                        'generation': ref_gen,
+                        'first': first,
+                        'count': count,
+                    }
+                )
+            elif path.startswith(chunk_prefix):
+                if not allow_chunk_windows:
+                    continue
+                if ref.get('bucket') not in allowed_chunk_buckets:
+                    return None
+                start_frame = ref.get('start_frame')
+                frames = ref.get('frames')
+                if type(start_frame) is not int or start_frame < 0 or type(frames) is not int or frames <= 0:
+                    return None
+                if slice_count >= MAX_SLICES:
+                    raise ArtifactReadLimit('WAL packet diff slice limit')
+                slice_count += 1
+                chunk_windows.append((base_tick + start_frame * 3, base_tick + (start_frame + frames) * 3))
+            else:
+                return None
+    merged_windows: list[tuple[int, int]] = []
+    for lo, hi in sorted(chunk_windows):
+        if merged_windows and lo <= merged_windows[-1][1] + 1:
+            prev_lo, prev_hi = merged_windows[-1]
+            merged_windows[-1] = (prev_lo, max(prev_hi, hi))
+        else:
+            merged_windows.append((lo, hi))
+    slices = raw_slices + [{'kind': 'chunk_window', 'start_tick': lo, 'end_tick': hi} for lo, hi in merged_windows]
+    return slices or None
+
+
 def verdict(
-    paths, uid, cid, source, device, store, budget: ArtifactReadBudget, enforce=False, attestation=None
+    paths,
+    uid,
+    cid,
+    source,
+    device,
+    store,
+    budget: ArtifactReadBudget,
+    enforce=False,
+    attestation=None,
+    *,
+    jobs=None,
+    artifacts: Any = None,
+    coalesced=False,
+    files=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
-    ``attestation`` is the record intake's source attestation. Without it there is no proof of which
-    live packets the record jobs use (overlap trimming drops some), so nothing can be matched.
+    Uses ``attestation['slices']`` when present. When absent in shadow mode (``enforce=False``),
+    derives admitted slices at check time from committed record jobs' AAD-authenticated
+    ``OMIRECORD1`` manifests; ``enforce=True`` strictly requires explicit intake attestation.
+    Without an authoritative slice source (including overlap-masked or uncommitted jobs), fails
+    closed with ``not_attested``.
     """
     slices = (attestation or {}).get('slices')
-    if not isinstance(slices, list) or not slices:
-        return PacketDiff('not_attested')
+    has_attested = isinstance(slices, list) and bool(slices)
+    if not has_attested:
+        if enforce or coalesced:
+            return PacketDiff('not_attested')
+        try:
+            if not _eligible_jobs(uid, cid, jobs):
+                return PacketDiff('not_attested')
+        except ArtifactReadLimit:
+            return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
     try:
         reads = SampleReads(budget)
-        generation, _ = authority_reads.authority(store, uid, cid, source, device, budget, reads)
-        files = read_staged_packets(paths, budget, normalize_opus_names=True)
+        generation, row = authority_reads.authority(store, uid, cid, source, device, budget, reads)
+        if not has_attested:
+            slices = _derive_slices(
+                uid,
+                cid,
+                generation,
+                row,
+                jobs,
+                artifacts,
+                private_archive_bucket(),
+                budget,
+                allow_chunk_windows=not enforce,
+            )
+            if not slices:
+                return PacketDiff('not_attested')
+        if files is None:
+            files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
-        runs, _ = read_manifest_inventory(uid, cid, False, budget, versions=versions)
+        read_opus_manifest_inventory(
+            uid, cid, budget, versions=versions, max_listed=MAX_LISTED_OBJECTS, max_packs=MAX_PACKS
+        )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
         ordered = sorted(versions, key=lambda item: item[2][0].start)
-        result = diff(files, runs, budget.timeout, admitted_positions(slices, ordered, budget))
+        runs = [item[2] for item in ordered]
+        result = diff(
+            files,
+            runs,
+            budget.timeout,
+            admitted_positions(slices, ordered, budget, allow_chunk_windows=not enforce),
+        )
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
             recheck_manifest_inventory(versions, budget)
         return result
-    except (BatchPrivacyBlocked, HandoffConflict):
+    except (BatchPrivacyBlocked, HandoffConflict, PermissionError):
         return PacketDiff('authority_refused')
     except ArtifactReadLimit:
         return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
     except Exception as error:
-        logger.info('event=record_wal_packet_diff outcome=check_failed exception_type=%s', type(error).__name__)
+        logger.info(
+            'event=record_wal_packet_diff outcome=check_failed exception_type=%s reason=%s',
+            type(error).__name__,
+            _check_failed_reason(error),
+        )
         return PacketDiff('check_failed')
 
 
-async def evaluate(*, mode, uid, cid, source, device, paths, store, attestation=None) -> str:
+def _read_local_files(paths) -> list[tuple[str, int, list[Packet]]]:
+    local_budget = ArtifactReadBudget(time.monotonic() + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
+    return read_staged_packets(paths, local_budget, normalize_opus_names=True)
+
+
+def _record_outcome(
+    mode: str, result: PacketDiff, elapsed: float, budget: ArtifactReadBudget, covered: bool | None
+) -> None:
+    metrics.packet_diff_seconds.inc(elapsed)
+    metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
+    metrics.packet_diff_duration_seconds.observe(elapsed)
+    metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
+    metrics.packet_diff.labels(mode, result.state).inc()
+    if covered is not None:
+        metrics.packet_diff_pcm.labels(result.state, 'covered' if covered else 'miss').inc()
+    metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
+    metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
+    logger.info(
+        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d',
+        mode,
+        result.state,
+        result.matched_seconds,
+        result.unmatched_seconds,
+        round(elapsed * 1000),
+        budget.received_bytes,
+        budget.objects,
+    )
+
+
+async def prepare_shadow(paths) -> ShadowHandle | None:
+    """Acquire the single shadow slot and read ONLY local staged WAL packets before decode deletes them."""
+    if not _slot.acquire(blocking=False):
+        metrics.packet_diff.labels('shadow', 'skipped_busy').inc()
+        return None
+    handle = ShadowHandle()
+    try:
+        files = await run_blocking(storage_executor, _read_local_files, paths)
+    except ArtifactReadLimit:
+        handle.release()
+        metrics.packet_diff.labels('shadow', 'over_limit').inc()
+        return ShadowHandle(early_state='over_limit', _released=True)
+    except BaseException as error:
+        handle.release()
+        if isinstance(error, Exception):
+            logger.info(
+                'event=record_wal_packet_diff outcome=check_failed exception_type=%s reason=%s',
+                type(error).__name__,
+                _check_failed_reason(error),
+            )
+            metrics.packet_diff.labels('shadow', 'check_failed').inc()
+            return ShadowHandle(early_state='check_failed', _released=True)
+        raise
+    if not files or not any(wal for _, _, wal in files):
+        handle.release()
+        metrics.packet_diff.labels('shadow', 'unsupported').inc()
+        return ShadowHandle(early_state='unsupported', _released=True)
+    handle.files = files
+    return handle
+
+
+def launch_shadow(
+    handle: ShadowHandle,
+    *,
+    covered: bool,
+    uid,
+    cid,
+    source,
+    device,
+    paths,
+    store,
+    attestation=None,
+    jobs=None,
+    artifacts_factory=None,
+    coalesced=False,
+) -> None:
+    """Run shadow Firestore + parallel GCS packet diff detached on ``storage_executor``."""
+    if handle.early_state is not None:
+        handle.release()
+        metrics.packet_diff_pcm.labels(handle.early_state, 'covered' if covered else 'miss').inc()
+        return
+
+    handed_off = False
+
+    async def _run_shadow() -> None:
+        nonlocal handed_off
+        started = time.monotonic()
+        budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
+        files = handle.files
+        inner = asyncio.ensure_future(
+            run_blocking(
+                storage_executor,
+                verdict,
+                paths,
+                uid,
+                cid,
+                source,
+                device,
+                store,
+                budget,
+                False,
+                attestation,
+                jobs=jobs,
+                artifacts=artifacts_factory,
+                coalesced=coalesced,
+                files=files,
+            )
+        )
+        inner.add_done_callback(lambda _fut: handle.release())
+        handed_off = True
+        try:
+            result = await asyncio.shield(inner)
+        except Exception as error:
+            logger.info(
+                'event=record_wal_packet_diff outcome=check_failed exception_type=%s reason=%s',
+                type(error).__name__,
+                _check_failed_reason(error),
+            )
+            result = PacketDiff('check_failed')
+        finally:
+            handle.files = None
+        _record_outcome('shadow', result, time.monotonic() - started, budget, covered)
+
+    try:
+        task = start_background_task(_run_shadow(), name='record_wal_packet_diff_shadow')
+    except BaseException:
+        handle.release()
+        raise
+
+    def _on_shadow_task_done(done_task: asyncio.Task[Any]) -> None:
+        _SHADOW_TASKS.discard(done_task)
+        if not handed_off:
+            handle.release()
+
+    _SHADOW_TASKS.add(task)
+    task.add_done_callback(_on_shadow_task_done)
+
+
+async def drain_shadow_tasks(timeout: float = 5.0) -> None:
+    """Await any active detached shadow tasks (used by unit tests)."""
+    tasks = list(_SHADOW_TASKS)
+    if tasks:
+        await asyncio.wait(tasks, timeout=timeout)
+
+
+async def evaluate(
+    *,
+    mode,
+    uid,
+    cid,
+    source,
+    device,
+    paths,
+    store,
+    attestation=None,
+    jobs=None,
+    artifacts_factory=None,
+    coalesced=False,
+) -> str:
     """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
     if not _slot.acquire(blocking=False):
         metrics.packet_diff.labels(mode, 'skipped_busy').inc()
@@ -180,14 +612,35 @@ async def evaluate(*, mode, uid, cid, source, device, paths, store, attestation=
         # Only when the blocking read has really ended, so a cancelled request cannot
         # free the slot while its thread still runs.
         _slot.release()
-        metrics.packet_diff_seconds.inc(time.monotonic() - started)
+        elapsed = time.monotonic() - started
+        metrics.packet_diff_seconds.inc(elapsed)
         metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
+        metrics.packet_diff_duration_seconds.observe(elapsed)
+        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
 
-    task = asyncio.ensure_future(
-        run_blocking(
+    has_attested = isinstance((attestation or {}).get('slices'), list) and bool((attestation or {}).get('slices'))
+    if has_attested or mode == 'enforce':
+        coro = run_blocking(
             sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
         )
-    )
+    else:
+        coro = run_blocking(
+            sync_executor,
+            verdict,
+            paths,
+            uid,
+            cid,
+            source,
+            device,
+            store,
+            budget,
+            mode == 'enforce',
+            attestation,
+            jobs=jobs,
+            artifacts=artifacts_factory,
+            coalesced=coalesced,
+        )
+    task = asyncio.ensure_future(coro)
     task.add_done_callback(finished)
     try:
         result = await asyncio.shield(task)
@@ -197,10 +650,13 @@ async def evaluate(*, mode, uid, cid, source, device, paths, store, attestation=
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
     logger.info(
-        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f',
+        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d',
         mode,
         result.state,
         result.matched_seconds,
         result.unmatched_seconds,
+        round((time.monotonic() - started) * 1000),
+        budget.received_bytes,
+        budget.objects,
     )
     return result.state

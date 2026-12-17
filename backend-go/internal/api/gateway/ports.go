@@ -28,6 +28,18 @@ type Providers interface {
 	Embed(ctx context.Context, call apix.Call, step Step, cred Credentials, timeout time.Duration) (rules.Value, *rules.ProviderFault)
 }
 
+// Streams opens an OpenAI-compatible response up to its first complete event.
+type Streams interface {
+	OpenChat(context.Context, apix.Call, Step, Credentials, time.Duration) (EventStream, *rules.ProviderFault)
+}
+
+// EventStream owns a single provider response. Next returns one SSE data field
+// (including the terminal [DONE]) or an error on interruption.
+type EventStream interface {
+	Next() (string, error)
+	Close()
+}
+
 // Operations stores keyed operations. Every method is fenced by the owner's deletion marker
 // and returns *KeyedError for a protocol refusal.
 type Operations interface {
@@ -86,6 +98,7 @@ type Config struct {
 type Ports struct {
 	Resolver   Resolver
 	Providers  Providers
+	Streams    Streams
 	Operations Operations
 	Ledger     Ledger
 	Entropy    Entropy

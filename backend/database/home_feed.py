@@ -58,6 +58,8 @@ CONVERSATION_FIELDS = [
     'v3_derived',
     'recording',
     'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
     'id',
     'started_at',
     'created_at',

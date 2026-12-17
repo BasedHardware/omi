@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ito ay pagsasama ng {count} pag-uusap sa isa. Lahat ng nilalaman ay pagsasama at muling bubuo.",
+    "mergeConversationsMessage": "Pagsasamahin nito ang {count} pag-uusap sa isa. Buburahin ang mga orihinal na pag-uusap at hindi na maibabalik.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Feedback / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Magmungkahi ng feature",
     "helpCenter": "Help Center",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1098,34 +1095,12 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} ng {limit} salita na ginamit sa buwan na ito",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} ng {limit} insights na nakuha sa buwan na ito",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Visibility",
     "visibilitySubtitle": "Kontrolin kung aling mga pag-uusap ang lilitaw sa iyong lista",
     "showShortConversations": "Ipakita ang Short Conversations",
     "showShortConversationsDesc": "Ipakita ang mga pag-uusap na mas maikli kaysa threshold",
-    "showDiscardedConversations": "Ipakita ang Discarded Conversations",
-    "showDiscardedConversationsDesc": "Isama ang mga pag-uusap na markadong discarded",
+    "showDiscardedConversations": "Ipakita ang mga Na-filter na Pag-uusap",
+    "showDiscardedConversationsDesc": "Isama ang mga na-filter at background noise na pag-uusap sa Home",
     "shortConversationThreshold": "Short Conversation Threshold",
     "shortConversationThresholdSubtitle": "Ang mga pag-uusap na mas maikli kaysa dito ay nakatagong maliban kung na-enable ang nasa itaas",
     "durationThreshold": "Duration Threshold",
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium mins + unlimited on-device",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minutes",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Tingnan ang paggamit",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Ang battery drain ay tataas ng malaki.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Ang audio ay napoproseso nang lokal. Gumagana nang offline, mas pribado, ngunit gumagamit ng mas maraming battery.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Kailangan ng bagong pag-sign in para sa koneksyong ito.",
     "mcpConnectionFailed": "Nabigo ang pagkonekta sa MCP server",
     "authorizingMcpServer": "Nag-authorize…",
     "whereDidYouHearAboutOmi": "Paano ka nakahanap sa amin?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "Wala Pang Tao",
     "deleteTasksTitle": "{count, plural, =1{I-delete ang 1 Gawain?} other{I-delete ang {count} Gawain?}}",
     "tasksCountLabel": "{count, plural, =1{1 gawain} other{{count} gawain}}",
+    "homeUnresolvedTasks": "{count, plural, =1{May 1 kang hindi pa natatapos na gawain} other{May {count} kang hindi pa natatapos na gawain}}",
     "sharedTasksAdded": "{count, plural, =1{Naidagdag ang 1 gawain sa listahan mo} other{Naidagdag ang {count} gawain sa listahan mo}}",
     "sharedTasksAddButton": "{count, plural, =1{Idagdag ang 1 Gawain} other{Idagdag ang {count} Gawain}}",
     "sharedTasksTitle": "Nagbahagi si {name} ng {count, plural, =1{1 gawain} other{{count} gawain}}",
@@ -11259,7 +11224,7 @@
     "dreamReportIdle": "Wala pang bagong titingnan.",
     "dreamReportLoadFailed": "Hindi ma-load ang ulat ng Dream.",
     "dreamReportEmptyTitle": "Wala pang pass",
-    "dreamReportEmptyBody": "Tinitingnan ng Dream ang mga nagbago sa account mo mga isang beses kada oras.",
+    "dreamReportEmptyBody": "Nagsasagawa ang Dream ng isang pass sa background kapag naiipon na ang bagong aktibidad, o tuwing tina-tap mo ang Patakbuhin Ngayon.",
     "dreamReportScheduled": "Naka-iskedyul",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Nabigo ({error})",
@@ -12111,6 +12076,9 @@
     "referralClaimShort": "Kunin",
     "paymentDeclinedTitle": "Tinanggihan ang iyong card",
     "paymentDeclinedMonthlyMessage": "I-update ang card, o ibalik ang {plan} sa {price} bawat buwan",
+    "paymentDeclinedAutoMonthlyMessage": "Hindi natuloy ang taunang bayad mong {yearly}. Sa {date} o pagkatapos nito, ililipat ka namin sa buwanang plan sa halagang {monthly} kada buwan. I-update ang card mo para manatili sa taunang plan, o mag-cancel sa {settings}.",
+    "monthlyMoveTitle": "Nasa buwanang plan ka na ngayon",
+    "monthlyMoveMessage": "Noong {date}, siningil ang {price} at nagre-renew ito buwan-buwan. Mag-cancel sa {settings}. Para sa refund, sumulat sa {email}.",
     "trialChargeDeclinedMessage": "Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.",
     "paymentDeclinedMessage": "I-update ang card para maibalik ang {plan}",
     "hasLinkedTasksLabel": "May mga naka-link na gawain",
@@ -12131,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used} sa {limit, plural, one{{limit} libreng minuto} other{{limit} libreng minuto}} ang nagamit",
     "freeMinutesResets": "Magre-reset sa {date}",
-    "freeCapTitle": "Nagamit mo na ang {minutes} minuto ngayong buwan",
-    "freeCapBody": "Nagre-record pa rin ang Omi. Piliin kung paano magpapatuloy ang transcription.",
+    "freeCapBody": "Nagre-record pa rin ang Omi.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Walang limitasyong cloud transcription",
     "freeCapProAccuracy": "Pinakamataas na katumpakan",
     "freeCapProWaiting": "Itina-transcribe ang mga naghihintay mong recording",
+    "planChoiceRowTitle": "Nagre-record pa rin ang Omi",
+    "planChoiceRowSubtitle": "Piliin kung paano magpapatuloy ang transcription",
     "freeCapPhoneSubtitle": "Libre. Mananatiling naka-on hanggang ibalik mo.",
     "transcribingOnThisPhone": "Nagta-transcribe sa phone na ito",
     "getPro": "Kumuha ng Pro",
@@ -12161,6 +12130,7 @@
     "finishBackToHome": "Bumalik sa Home",
     "conversationSummaryWhenItEnds": "Buod kapag natapos ang usapang ito",
     "deviceUploadsWaitingOnServer": "Mga upload na naghihintay sa server",
+    "syncSectionUploaded": "Na-upload",
     "deviceUploadsWaitingOnServerSubtitle": "Ligtas ang iyong audio sa iyong device o phone",
     "conversationSummaryThrough": "Buod hanggang {time}",
     "conversationRecentTranscript": "Pinakabagong Transcript",
@@ -12329,7 +12299,7 @@
     "firstMemoryFreeTalkPhone": "Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.",
     "consentPromiseEncrypted": "Naka-encrypt habang ipinapadala at nakaimbak.",
     "deviceUploadingQueue": "Nag-a-upload ng {duration}",
-    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Tapusin muna ito, saka bumalik para ituro sa Omi ang boses mo.",
+    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Buksan ito sa itaas ng Home at i-tap ang “Tapusin ang Pag-uusap”, saka bumalik para ituro sa Omi ang boses mo.",
     "speakerClipStop": "Ihinto ang clip",
     "localAudioKeepAlwaysSubtitle": "Nananatili sa phone na ito ang bawat recording.",
     "firstMemoryTranscriptPlaceholder": "Lalabas dito ang mga sinasabi mo habang nagsasalita ka.",
@@ -12438,6 +12408,8 @@
     "peopleDeletePartial": "Hindi natanggal ang lahat: {deleted}/{total} ang natanggal. Subukan ulit para sa natitira.",
     "voiceProfileEndToTeach": "Nagre-record ngayon si Omi ng pag-uusap. Tapusin ito at ise-save iyon ni Omi gaya ng dati, saka pakikinggan ang boses mo.",
     "voiceProfileEndAndTeach": "Tapusin ang Pag-uusap at Magturo",
+    "voiceProfileOmiPaused": "Naka-pause ang iyong Omi. Ipagpatuloy ang pag-record para ituro sa Omi ang boses mo.",
+    "voiceProfileCouldNotResume": "Hindi naipagpatuloy ang pag-record. Subukan ulit.",
     "voiceProfileCouldNotEnd": "Hindi natapos ang pag-uusap. Subukan ulit.",
     "voiceSetupReadyEmpty": "Banggitin ang pangalan ng isang tao sa pag-uusap at matututunan ni Omi ang boses nila",
     "storageOnThisPhone": "Sa teleponong ito",
@@ -12649,6 +12621,11 @@
     "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
     "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
     "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.",
+    "phoneOnlySavePreparing": "Inihahanda ang {done} sa {total}",
+    "phoneOnlySavePartial": "Na-save ang {saved} sa {total} file. Hindi nabasa ang {failed}.",
+    "phoneOnlySaveNoSpace": "Kulang ang libreng espasyo. Kailangan ng mga {gigabytes} GB na libreng espasyo para i-save ang audio na ito.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Hindi maitugma sa account mo ang 1 recording} other{Hindi maitugma sa account mo ang {count} recording}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Maaaring galing ito sa ibang account na ginamit sa teleponong ito.} other{Maaaring galing ang mga ito sa ibang account na ginamit sa teleponong ito.}}",
     "phoneOnlyDownloadAll": "I-download lahat",
     "captureCheckSttKey": "Suriin ang API key",
     "captureSttAudioRefused": "May audio na hindi na-transcribe",
@@ -12687,5 +12664,56 @@
     "syncPhoneReviewBody": "Ipadala ang {duration} ng mga recording mula sa teleponong ito sa Omi para sa transcription? Gumagamit ito ng cloud minutes.",
     "syncSendToCloud": "Ipadala sa cloud",
     "syncKeepOnPhone": "Iwanan sa telepono",
-    "syncPhoneReviewFailed": "Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya."
+    "syncPhoneReviewFailed": "Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya.",
+    "checkingRecording": "Chine-check ang recording…",
+    "noFailedRecordings": "Walang nabigong recording",
+    "reprocessShort": "Muling Iproseso",
+    "chatSourcesCount": "{count, plural, =1{1 pinagmulan} other{{count} na pinagmulan}}",
+    "taskProjects": "Mga Proyekto",
+    "taskProjectUnknown": "Hindi available ang proyekto",
+    "taskProjectNew": "Bagong Proyekto",
+    "taskProjectRename": "Palitan ang Pangalan ng Proyekto",
+    "taskProjectArchive": "I-archive ang Proyekto",
+    "taskProjectRestore": "Ibalik ang Proyekto",
+    "taskProjectAnchor": "Pumili ng gawaing hindi pa nakatalaga para simulan ang proyektong ito.",
+    "taskProjectName": "Pangalan ng proyekto",
+    "taskProjectMove": "Ilipat sa Proyekto",
+    "taskProjectError": "Hindi na-update ang proyekto. Subukan ulit.",
+    "taskProjectLoadError": "Hindi ma-load ang mga proyekto.",
+    "taskProjectPartial": "Hindi nailipat ang ilang gawain. Tiyaking magkapareho ang layunin ng proyekto at ng mga gawain.",
+    "taskProjectArchived": "Na-archive",
+    "taskProjectMismatch": "Pumili ng bukas na proyekto na may parehong layunin.",
+    "taskProjectAuto": "Idinagdag sa {name}",
+    "taskProjectCreateFailed": "Hindi makalikha ng bagong proyekto. Maaaring may proyekto na ang gawaing ito.",
+    "projectCreateAction": "Gumawa ng Proyekto",
+    "projectFirstTask": "Unang gawain",
+    "projectChooseTask": "Pumili ng mayroon nang gawain",
+    "projectNoProjects": "Wala pang proyekto",
+    "projectEmptyHint": "I-group ang mga nauugnay na gawain sa isang proyekto para magkakasama sila.",
+    "projectAlreadyExists": "Mayroon nang proyekto na may ganitong pangalan.",
+    "projectArchivedHint": "Ibalik muna ang proyektong ito bago magdagdag ng mga gawain.",
+    "projectSavedTaskRetry": "Na-save ang gawain. Subukan ulit para tapusin ang paggawa ng proyekto.",
+    "projectUseTask": "Gamitin ang gawaing ito",
+    "projectChooseTitle": "Pumili ng Gawain",
+    "projectCreatedFeedback": "Nagawa ang proyekto",
+    "taskProjectPickerTitle": "Proyekto",
+    "syncDetailsWaitingToUpload": "Naghihintay na i-upload",
+    "syncDetailsOnDeviceOnly": "Sa device lamang",
+    "dreamReportExplainer": "Inaayos ng Dream ang iyong account sa background. Tinatama nito ang mga typo at mga pangalang narinig nang mali sa iyong mga conversation, pinagsasama ang mga duplicate, at ginagawang mga alaala at mga mungkahing gawain ang iyong mga pinag-uusapan.",
+    "dreamReportPassExplainer": "Ang bawat run ay isang pass: isang pag-check kung ano ang nagbago sa iyong account mula noong huli. Maaari mong i-undo sa Mga Kamakailang Pagbabago ang anumang pagbabagong ginawa ng Dream.",
+    "googleTasksDueDateOnly": "Ang iyong mga gawain ay naka-sync sa iyong Google Tasks account. Pinapanatili ng Google Tasks ang due date ngunit hindi ang oras, kaya patuloy na mag-aalerto sa iyo ang mga reminder ng mismong Omi sa oras na itinakda mo.",
+    "phoneRecordingsPickerTitle": "Mga recording sa device",
+    "phoneRecordingsPickerHint": "Pumili ng mga recording na ise-transcribe sa cloud. Walang ipapadala hanggang kumpirmahin mo.",
+    "phoneRecordingsSearch": "Maghanap ayon sa araw o oras",
+    "phoneRecordingFromOmi": "Mula sa Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording ang napili} other{{count} recording ang napili}}",
+    "phoneRecordingsSendDuration": "Ipadala ang {duration} sa Cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Ipapadala ba ang 1 recording sa cloud?} other{Ipapadala ba ang {count} recording sa cloud?}}",
+    "storageSavedBackupsTitle": "Mga backup ng naka-save na pag-uusap",
+    "storageSavedBackupsSubtitle": "Naka-save na ang mga pag-uusap mo. Ang pagtanggal sa mga kopyang ito sa phone ay magpapalaya ng espasyo, pero hindi na maibabalik ang mga maikling bahaging hindi nahuli ng on-device transcription.",
+    "storageDeleteBackups": "Tanggalin ang mga backup sa phone na ito",
+    "storageDeleteBackupsTitle": "Tanggalin ang {duration} na backup ng pag-uusap?",
+    "storageDeleteBackupsMessage": "Mananatili ang mga naka-save mong pag-uusap. Hindi na maibabalik mula sa mga kopyang ito ang mga maikling bahaging hindi nahuli ng on-device transcription. Hihinto muna ang pag-sync habang tinatanggal ang mga ito.",
+    "storageDeleteAllBackupsNote": "Tatanggalin din nito ang {duration} na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.",
+    "diagnosticsHistoryUnavailable": "Hindi available ang kasaysayan ng koneksyon"
 }

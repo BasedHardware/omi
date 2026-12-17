@@ -55,7 +55,8 @@ func (darkProviders) Refresh(context.Context, apix.Call, string) {
 }
 
 func (darkProviders) Search(context.Context, apix.Call, string, int) ([]string, error) {
-	return nil, errors.New("search disabled")
+	// Python returns no candidates when the vector index is unconfigured.
+	return []string{}, nil
 }
 
 func (darkProviders) DisplayName(context.Context, apix.Call) (string, error) {

@@ -38,16 +38,19 @@ func (g gate) Status(ctx context.Context, uid string) (apix.Marker, error) {
 }
 
 type fixture struct {
-	b         docstoretest.Bench
-	s         *Store
-	h         http.Handler
-	principal apix.Principal
-	user      string
-	results   Results
-	reminders []Reminder
-	cleaned   []string
-	captured  int
-	public    bool
+	b                       docstoretest.Bench
+	s                       *Store
+	h                       http.Handler
+	principal               apix.Principal
+	user                    string
+	results                 Results
+	reminders               []Reminder
+	cleaned                 []string
+	captured                int
+	public                  bool
+	key                     string
+	effectErr               error
+	capturedIDs, operations []string
 }
 
 func openFixture(t *testing.T) *fixture {
@@ -74,7 +77,7 @@ func (f *fixture) Search(context.Context, apix.Call, string, devtail.Search) (Re
 }
 func (f *fixture) DeleteConversation(_ context.Context, _ apix.Call, op, id string) error {
 	f.cleaned = append(f.cleaned, "summary"+id+op)
-	return nil
+	return f.effectErr
 }
 func (f *fixture) DeleteTranscriptChunks(_ context.Context, _ apix.Call, op, id string) error {
 	f.cleaned = append(f.cleaned, "chunks"+id+op)
@@ -84,22 +87,26 @@ func (f *fixture) DeleteEvidence(_ context.Context, _ apix.Call, op, id string) 
 	f.cleaned = append(f.cleaned, "objects"+id+op)
 	return nil
 }
-func (f *fixture) Sync(_ context.Context, _ apix.Call, _ string, r Reminder) error {
+func (f *fixture) Sync(_ context.Context, _ apix.Call, op string, r Reminder) error {
 	f.reminders = append(f.reminders, r)
-	return nil
+	f.operations = append(f.operations, op)
+	return f.effectErr
 }
 func (f *fixture) Category(context.Context, apix.Call, string, string) (string, error) {
 	return "manual", nil
 }
-func (f *fixture) Capture(_ context.Context, _ apix.Call, _ string, ids []string, public bool) error {
+func (f *fixture) Capture(_ context.Context, _ apix.Call, op string, ids []string, public bool) error {
 	f.captured += len(ids)
 	f.public = public
-	return nil
+	f.operations = append(f.operations, op)
+	f.capturedIDs = append(f.capturedIDs, ids...)
+	return f.effectErr
 }
 
 func (f *fixture) request(t *testing.T, method, path, body string, status int) doc {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("Idempotency-Key", f.key)
 	req.Header.Set("Authorization", apitest.Bearer(f.user))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()

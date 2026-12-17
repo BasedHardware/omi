@@ -2,10 +2,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rsa"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,10 +18,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	jose "github.com/go-jose/go-jose/v4"
+	_ "time/tzdata" // conversation reads render owners' time zones; never depend on the image's zoneinfo
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -42,6 +40,11 @@ func main() {
 
 const candidateUnit = "candidatescontrol"
 
+// localAuth returns the transport for Firebase key fetches and whether it serves a
+// local fixture key set. The production build uses defaultAuth (auth.go); only the
+// apidfixture build (fixture.go) and the package tests serve a fixture.
+var localAuth = defaultAuth
+
 var demoProject = regexp.MustCompile(`^demo-[a-z0-9][a-z0-9-]{0,23}[a-z0-9]$`)
 
 func loopback(addr string, allowZero bool) bool {
@@ -53,7 +56,9 @@ type options struct {
 	addr, ops string
 	mode      SelectionMode
 	names     []string
+	writes    map[RouteKey]bool // --routes, for --mode=routes only
 	dump      bool
+	boost     float64
 }
 
 func (opt *options) setMode(value string) error {
@@ -65,15 +70,52 @@ func (opt *options) setMode(value string) error {
 		opt.mode = ModeReadOnly
 	case "all":
 		opt.mode = ModeFull
+	case "routes":
+		opt.mode = ModeRoutes
 	default:
 		return errors.New("invalid mode")
 	}
 	return nil
 }
 
-func listenerFlag(addr *string) func(string) error {
+// parseRoutes reads the --routes file: one exact "METHOD pattern" per line, as the unit
+// declares it. Blank lines and lines starting with # are skipped.
+func parseRoutes(text string) (map[RouteKey]bool, error) {
+	routes := make(map[RouteKey]bool)
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 || strings.ToUpper(fields[0]) != fields[0] || !strings.HasPrefix(fields[1], "/") {
+			return nil, fmt.Errorf("invalid route line %q", line)
+		}
+		key := RouteKey{fields[0], fields[1]}
+		if routes[key] {
+			return nil, fmt.Errorf("repeated route %s %s", key.Method, key.Pattern)
+		}
+		routes[key] = true
+	}
+	if len(routes) == 0 {
+		return nil, errors.New("empty route list")
+	}
+	return routes, nil
+}
+
+// podListener is the one non-loopback address: the IPv4 wildcard on a fixed port, for the
+// apid canary's NEG (--listen) and for Managed Prometheus to scrape /metrics (--ops-listen;
+// the ops mux serves only /healthz, /readyz and /metrics). Only read-only and route-scoped
+// serving may bind it, never --mode=all.
+func podListener(addr string) bool {
+	endpoint, err := netip.ParseAddrPort(addr)
+	return err == nil && endpoint.Addr() == netip.IPv4Unspecified() && endpoint.Port() != 0
+}
+
+func listenerFlag(addr *string, allowPod bool) func(string) error {
 	return func(value string) error {
-		if *addr != "" || !loopback(value, true) {
+		accepted := loopback(value, true) || allowPod && podListener(value)
+		if *addr != "" || !accepted {
 			return errors.New("invalid listener")
 		}
 		*addr = value
@@ -92,7 +134,18 @@ func parseArgs(args []string) (options, error) {
 		opt.dump = true
 		return nil
 	})
-	flags.Func("mode", "read-only or all", opt.setMode)
+	flags.Func("mode", "read-only, routes or all", opt.setMode)
+	flags.Func("routes", "file of METHOD pattern lines served writable in --mode=routes", func(path string) error {
+		if opt.writes != nil {
+			return errors.New("duplicate routes")
+		}
+		data, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			return err
+		}
+		opt.writes, err = parseRoutes(string(data))
+		return err
+	})
 	flags.Func("allowlist", "comma-separated unit names", func(value string) error {
 		if opt.names != nil || value == "" {
 			return errors.New("invalid allowlist")
@@ -100,15 +153,34 @@ func parseArgs(args []string) (options, error) {
 		opt.names = strings.Split(value, ",")
 		return nil
 	})
-	flags.Func("listen", "loopback host:port", listenerFlag(&opt.addr))
-	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops))
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only or routes mode", listenerFlag(&opt.addr, true))
+	flags.Func("ops-listen", "loopback host:port for probes and metrics, or 0.0.0.0:port in read-only or routes mode", listenerFlag(&opt.ops, true))
+	// Only the boost's own refusal is reported: it names a parsed number, never argv text.
+	var boostErr error
+	setBoost := boostFlag(&opt.boost)
+	flags.Func("rate-limit-boost", "the incumbent's RATE_LIMIT_BOOST (default 1)", func(value string) error {
+		boostErr = setBoost(value)
+		return boostErr
+	})
+	if err := flags.Parse(args); err != nil {
+		if boostErr != nil {
+			return options{}, fmt.Errorf("invalid apid flags: %w", boostErr)
+		}
+		return options{}, errors.New("invalid apid flags")
+	}
+	if flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
 	return validateOptions(opt)
 }
 
 func validateOptions(opt options) (options, error) {
+	if (opt.mode == ModeRoutes) != (opt.writes != nil) {
+		return options{}, errors.New("--mode=routes requires --routes, and --routes requires --mode=routes")
+	}
+	if opt.mode == ModeRoutes && opt.names == nil {
+		return options{}, errors.New("--mode=routes requires --allowlist")
+	}
 	if opt.dump {
 		if opt.addr != "" || opt.ops != "" {
 			return options{}, errors.New("dump cannot listen")
@@ -120,6 +192,9 @@ func validateOptions(opt options) (options, error) {
 	}
 	if opt.mode == 0 && (len(opt.names) != 1 || opt.names[0] != candidateUnit) {
 		return options{}, errors.New("specify --mode and --allowlist, or --allowlist candidatescontrol")
+	}
+	if (podListener(opt.addr) || podListener(opt.ops)) && opt.mode != ModeReadOnly && opt.mode != ModeRoutes {
+		return options{}, errors.New("only read-only or route-scoped serving may listen beyond loopback")
 	}
 	if opt.mode == 0 && opt.ops != "" {
 		return options{}, errors.New("candidate proof has no separate ops listener")
@@ -134,12 +209,15 @@ func validateOptions(opt options) (options, error) {
 }
 
 func run(ctx context.Context, args []string, stdout io.Writer, reg registry) error {
+	if len(args) > 0 && args[0] == "--probe" {
+		return apix.Probe(ctx, "127.0.0.1:9090", args[1:])
+	}
 	opt, err := parseArgs(args)
 	if err != nil {
 		return err
 	}
 	if opt.dump {
-		return reg.dumpRoutes(stdout, opt.mode, opt.names)
+		return reg.dumpRoutes(stdout, opt.mode, opt.names, opt.writes)
 	}
 	if opt.mode == 0 {
 		return runCandidate(ctx, opt.addr, stdout)
@@ -152,17 +230,20 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) err
 }
 
 func runCandidate(ctx context.Context, addr string, stdout io.Writer) (err error) {
-	project, emulator, keys := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("APID_FIREBASE_JWKS_FILE")
-	if !demoProject.MatchString(project) || !loopback(emulator, false) || keys == "" {
+	project, emulator := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST")
+	if !demoProject.MatchString(project) || !loopback(emulator, false) {
 		return errors.New("apid requires a demo FIRESTORE_PROJECT, FIRESTORE_EMULATOR_HOST and APID_FIREBASE_JWKS_FILE")
 	}
-	fixture, err := loadFixture(keys)
+	keys, fixture, err := localAuth(project, emulator, new(githubreleases.Config))
 	if err != nil {
 		return err
 	}
+	if !fixture {
+		return errors.New("the candidate proof requires the apidfixture build and APID_FIREBASE_JWKS_FILE")
+	}
 	verifier, err := firebaseauth.New(firebaseauth.Config{
 		ProjectID: project, Clock: clock.System{},
-		HTTPClient: &http.Client{Timeout: 3 * time.Second, Transport: fixture},
+		HTTPClient: &http.Client{Timeout: 3 * time.Second, Transport: keys},
 	})
 	if err != nil {
 		return err
@@ -242,51 +323,4 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener) erro
 		serveErr = nil
 	}
 	return errors.Join(serveErr, <-drained)
-}
-
-// Snapshot the public fixture at boot so readiness never relies on a lazy file
-// open and key refreshes cannot switch to an unvalidated file.
-type fixtureKeys []byte
-
-func loadFixture(path string) (fixtureKeys, error) {
-	const limit = 64 << 10 // firebaseauth's default MaxKeysBytes
-	invalid := errors.New("APID_FIREBASE_JWKS_FILE requires a local public RS256 key set")
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return nil, invalid
-	}
-	defer func() {
-		if closeErr := root.Close(); closeErr != nil {
-			slog.Warn("apid fixture directory close failed")
-		}
-	}()
-	name := filepath.Base(path)
-	info, err := root.Stat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, invalid
-	}
-	file, err := root.Open(name)
-	if err != nil {
-		return nil, invalid
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-	closeErr := file.Close()
-	var set jose.JSONWebKeySet
-	if readErr != nil || closeErr != nil || len(data) > limit || json.Unmarshal(data, &set) != nil || len(set.Keys) == 0 {
-		return nil, invalid
-	}
-	seen := make(map[string]bool)
-	for _, key := range set.Keys {
-		pub, ok := key.Key.(*rsa.PublicKey)
-		if !ok || !key.Valid() || pub.N.BitLen() < 2048 || key.KeyID == "" || seen[key.KeyID] ||
-			(key.Use != "" && key.Use != "sig") || (key.Algorithm != "" && key.Algorithm != "RS256") {
-			return nil, invalid
-		}
-		seen[key.KeyID] = true
-	}
-	return data, nil
-}
-
-func (f fixtureKeys) RoundTrip(_ *http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(f))}, nil
 }

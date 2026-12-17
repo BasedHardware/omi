@@ -66,9 +66,6 @@ func (f *fixture) invoke(t *testing.T, key, id, body, q string) (apix.Output, er
 		return []string{q}
 	}, Body: []byte(body)}
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: f.uid}, Pattern: key})
-	if key == "single" {
-		return userdatawrite.SingleCreate(f.s)(t.Context(), call, in)
-	}
 	for _, r := range userdatawrite.Unit(f.s).Routes {
 		if r.Method+" "+r.Pattern == key {
 			return r.Handle(t.Context(), call, in)
@@ -138,13 +135,10 @@ func TestMutations(t *testing.T) {
 	if len(f.changes) != 7 {
 		t.Fatal(f.changes)
 	}
-	dropped := f.run(t, "single", "", `{"content":"legacy","tags":["local_files","onboarding","projects"]}`, "", 200)
-	if f.db.Exists(t, "users/"+f.uid+"/memory_items/"+str(dropped["id"])) {
-		t.Fatal("per-file import persisted")
-	}
-	single := f.run(t, "single", "", `{"content":"saved"}`, "", 200)
-	if f.read(t, items+"/"+str(single["id"]))["content"] != "saved" {
-		t.Fatal(single)
+	dropped := f.run(t, "POST /v3/memories/batch", "", `{"memories":[{"content":"legacy","tags":["local_files","onboarding","projects"]}]}`, "", 200)
+	skipped, ok := dropped["memories"].([]doc)
+	if !ok || dropped["created_count"] != 0 || len(skipped) != 0 || len(f.changes) != 7 {
+		t.Fatal(dropped)
 	}
 }
 

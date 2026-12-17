@@ -3,9 +3,10 @@ package userstail
 import (
 	"context"
 	"encoding/json"
-	"math"
+	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -39,17 +40,84 @@ type Quota struct {
 }
 
 func (p Ports) quota(ctx context.Context, c call, in input) (output, error) {
-	q, err := p.Billing.Quota(ctx, c, in.Header("X-App-Platform"))
-	q.Percent = 0
-	if q.Limit != nil && *q.Limit > 0 {
-		q.Percent = min(100, math.RoundToEven(10000*q.Used / *q.Limit)/100)
-	}
-	q.Used = math.RoundToEven(q.Used*10000) / 10000
-	return output{Body: q}, err
+	return quotaHandler(p.Billing)(ctx, c, in)
 }
 
-func (p Ports) subscription(ctx context.Context, c call, in input) (output, error) {
-	v, err := p.Billing.Subscription(ctx, c, Client{in.Header("X-App-Platform"), in.Header("X-App-Build"), in.Header("X-App-Version"), in.Header("X-Omi-Plan-Identity"), in.Header("X-Omi-Storefront-Region")})
+// QuotaReader reads the customer project's desktop chat snapshot, unrounded.
+type QuotaReader interface {
+	Quota(context.Context, apix.Call, string) (Quota, error)
+}
+
+// quotaWire is ChatUsageQuota as FastAPI serializes it: whole floats keep ".0", and
+// chat_at_cap and uses_shared_budget are omitted when inactive.
+type quotaWire struct {
+	Plan    string      `json:"plan"`
+	Type    string      `json:"plan_type"`
+	Unit    string      `json:"unit"`
+	Used    apix.Float  `json:"used"`
+	Limit   *apix.Float `json:"limit"`
+	Percent apix.Float  `json:"percent"`
+	Allowed bool        `json:"allowed"`
+	Reset   *int64      `json:"reset_at"`
+	Overage bool        `json:"is_overage_plan"`
+	Cap     any         `json:"chat_at_cap,omitempty"`
+	Shared  bool        `json:"uses_shared_budget,omitempty"`
+}
+
+// quotaHandler rounds as routers/users.py get_user_chat_usage_quota does: percent
+// from the unrounded use, capped at 100, then the use to four places.
+func quotaHandler(q QuotaReader) apix.HandlerFunc {
+	return func(ctx context.Context, c call, in input) (output, error) {
+		v, err := q.Quota(ctx, c, in.Header("X-App-Platform"))
+		var refusal *apix.Error
+		switch {
+		case err == nil:
+		case errors.As(err, &refusal), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return output{}, err
+		default:
+			// Python has no handler for a malformed row or a failed read: Starlette's plain 500.
+			return output{}, &apix.Error{Status: 500, Reason: "tail_refusal", Raw: []byte("Internal Server Error"),
+				Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+		}
+		w := quotaWire{Plan: v.Plan, Type: v.Type, Unit: v.Unit, Used: apix.Float(pyRound(v.Used, 4)), Allowed: v.Allowed,
+			Reset: v.Reset, Overage: v.Overage, Cap: v.Cap, Shared: v.Shared}
+		if v.Limit != nil {
+			limit := apix.Float(*v.Limit)
+			w.Limit = &limit
+			if *v.Limit > 0 {
+				w.Percent = apix.Float(min(100, pyRound(100*v.Used / *v.Limit, 2)))
+			}
+		}
+		return output{Body: w}, nil
+	}
+}
+
+// pyRound is Python's round(x, places): the correctly rounded decimal, ties to even.
+func pyRound(x float64, places int) float64 {
+	r, err := strconv.ParseFloat(strconv.FormatFloat(x, 'f', places, 64), 64)
+	if err != nil {
+		return x
+	}
+	return r
+}
+
+// AudioSubscription resolves the owner-scoped subscription read.
+type AudioSubscription interface {
+	Subscription(context.Context, apix.Call, Client) (Subscription, error)
+}
+
+// ProcessingChoice admits a single explicit backlog request.
+type ProcessingChoice interface {
+	Process(context.Context, apix.Call, string) (*Backlog, error)
+}
+
+type audioRoutes struct {
+	AudioSubscription
+	ProcessingChoice
+}
+
+func (p audioRoutes) subscription(ctx context.Context, c call, in input) (output, error) {
+	v, err := p.Subscription(ctx, c, Client{in.Header("X-App-Platform"), in.Header("X-App-Build"), in.Header("X-App-Version"), in.Header("X-Omi-Plan-Identity"), in.Header("X-Omi-Storefront-Region")})
 	if err != nil {
 		return output{}, err
 	}
@@ -57,12 +125,12 @@ func (p Ports) subscription(ctx context.Context, c call, in input) (output, erro
 	return output{Body: v}, nil
 }
 
-func (p Ports) process(ctx context.Context, c call, in input) (output, error) {
+func (p audioRoutes) process(ctx context.Context, c call, in input) (output, error) {
 	k := in.Header("Idempotency-Key")
 	if n := utf8.RuneCountInString(k); n < 8 || n > 128 {
 		return output{}, invalid("header", "Idempotency-Key")
 	}
-	v, err := p.Tasks.Process(ctx, c, k)
+	v, err := p.Process(ctx, c, k)
 	if err != nil {
 		return output{}, err
 	}

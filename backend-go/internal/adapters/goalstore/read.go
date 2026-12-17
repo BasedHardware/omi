@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
-	now := s.clock.Now().UTC()
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var read func(docstore.TenantReadTx) (any, error)
 	switch req.Operation {
 	case goals.Scores:
@@ -92,7 +92,14 @@ func list(tx docstore.TenantReadTx, req goals.Read, now time.Time) (any, error) 
 }
 
 func compareCreated(a, b goals.Document) int {
-	return stamp(a["created_at"], time.Time{}).Compare(stamp(b["created_at"], time.Time{}))
+	// Python's _coerce_created_at treats even parseable strings as dateless.
+	created := func(g goals.Document) time.Time {
+		if t, ok := g["created_at"].(time.Time); ok {
+			return t
+		}
+		return time.Time{}
+	}
+	return created(a).Compare(created(b))
 }
 
 func focusPriority(g goals.Document) int {

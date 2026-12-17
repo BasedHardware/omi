@@ -6,6 +6,8 @@ replace the Codemagic/App Store Connect/Google Play owner runbooks.
 
 ## Linear mobile release conveyor (SCA-6956)
 
+Changes touching recording, sync, deletion or payments must ship behind a server-side off-switch.
+
 GitHub Actions coordinates mobile releases with `omi-control-01` (Release
 Owner) as the read-only backstop. Codemagic builds the binaries. The train and
 rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
@@ -13,28 +15,55 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 1. **Internal builds** (`mobile_internal_build.yml`): batched on `main` when
    `app/**` changes -> TestFlight Internal (iOS) and Google Play `internal`
    (Android, self-healing `changesNotSentForReview`).
-2. **Daily public beta** (`mobile_daily_train.yml`, 14:00 UTC). The worker
-   reads back the exact build's 100% exemption on all three PostHog sampling
-   functions before assigning it to TestFlight's external `Everyone` group
-   or retrying Beta App Review.
-3. **Twice-weekly production train** (`mobile_daily_train.yml`, Tue/Thu at
-   13:30 UTC). Android uses Play Vitals and PostHog before a staged 10% release.
-   iOS uses the Everyone soak and release-health checks before submission
-   with `AFTER_APPROVAL` and phased release.
-4. **4-hour rollout watch** (`mobile_rollout_watch.yml`). A confirmed health
-   breach triggers **AUTO-HALT** on Play or **AUTO-PAUSE** in App Store Connect.
-   On a health HOLD at or after 12 hours, the watch skips the jump to 100%
-   and Apple's native phase continues. Only an operator resumes a paused phase.
+   Scheduled builds ignore changes confined to `app/AGENTS.md` and the
+   post-build checks in `app/scripts/` (`mobile_daily_train.py`,
+   `mobile_release_health.py` and `mobile_release_health_test.py`).
+   A scheduled batch defers a platform with an equivalent Codemagic build
+   queued or building for less than two hours. The main source pin must be
+   an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
+   Only distribution evidence advances the baseline. A failed build can
+   retry on the next batch. Manual runs remain independent.
+2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
+   At :17 and :47 UTC the train checks for the newest processed build and
+   submits it for `MANUAL` release on the first eligible run. It promotes the
+   exact review build to TestFlight Everyone and retries it even when a newer
+   upload arrives. The 14:00 UTC public beta pass also runs independently.
+   Apple review overlaps soak. The approved binary must pass admission before
+   the train attaches a phase and requests release. An unfinished phase blocks
+   normal submissions. A paused phase needs an operator.
+3. **The regular train** checks both stores at 01:30, 07:30, 13:30 and 19:30 UTC.
+   Android begins at 10% exposure. Active rollouts retain their observation
+   windows. The iOS cycle and TestFlight soak still apply.
+4. **Rollout watch** checks every two hours. Both Codemagic dispatchers wait
+   up to 120 minutes including queue time and propagate terminal failures.
 
-The iOS production candidate is the newest build of the candidate version
-whose soak is ready, not the newest internal build: internal builds land every
-few hours and only one a day is promoted to `Everyone`, so the newest build has
-rarely soaked. The train reports the wait on the newest build and submits
-nothing when no build is ready, when a newer build's soak evidence cannot be
-read, or when the App Store version already carries a build newer than the
-soaked one. A fix that landed after the soaked build does not hold the train:
-pause the release or pin `none` to stop it. The rollout watch never submits, so
-it skips this selection.
+Repository variables apply to both Actions and Codemagic. Set
+`IOS_SUBMIT_IMMEDIATELY=false` to disable the extra cycles and require soak
+before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
+(previously 12). `ANDROID_THIN_LIMIT_HOURS` bounds only the wait for unreadable capture
+metrics on both platforms and defaults to 12 hours per published stage.
+Use positive whole hours. Removing overrides restores the defaults.
+
+### Urgent iOS fix and optional must-have notice
+
+For a declared production incident or customer blocker (ruling: R-20261211-01),
+dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
+set to `production-incident` or `customer-blocking`. The exact build supersedes
+an unfinished phase on Apple approval (`AFTER_APPROVAL`, no new phase).
+Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
+after submission. Never withdraw another submission.
+
+Only once a must-have fix is available to everyone, publish one active
+`announcement` per affected platform. Use `targeting.trigger=immediate`,
+`targeting.platforms=["ios"]` or `["android"]`, and inclusive
+`targeting.app_version_max` equal to the last affected marketing version.
+Set `display.dismissible=true`, `display.show_once=true` and an expiry.
+Use title “Update available”, describe the fix, and set the Update CTA action
+to `url:https://apps.apple.com/app/id6502156163` or
+`url:https://play.google.com/store/apps/details?id=com.friend.ios`.
+Verify with `targeting.test_uids` before broadening. Deactivate to withdraw.
+This targets versions, so it cannot distinguish rebuilds of the same version.
+Leave routine updates on their existing quiet surfaces.
 
 For iOS production admission, the exact App Store Connect build must currently
 belong to the external `Everyone` group and be installable (`IN_BETA_TESTING`).
@@ -64,7 +93,7 @@ Set these secrets in the GitHub `release` environment before enabling the route.
 | `APP_STORE_CONNECT_ISSUER_ID` | ASC integration issuer ID |
 | `APP_STORE_CONNECT_KEY_ID` | ASC integration key ID |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | ASC integration private key, as multiline `.p8` PEM |
-| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Grant BigQuery query and dataset read permissions if Crashlytics export is enabled. |
+| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android Firebase export tables. |
 | `POSTHOG_PERSONAL_API_KEY` | Release-health queries and updates to the three release sampling functions |
 | `APP_REVIEW_CONFIG_SUBMISSION_TOKEN` (optional) | Authenticates store-submission receipts sent by the daily production train |
 
@@ -74,17 +103,28 @@ export and `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
 The receipt sender rejects redirects. Set `TRAIN_ANDROID_AUTO_SUBMIT`
 to `false` to restore Play held mode on the direct route.
 
-Set the **repository variable** `MOBILE_CONTROL_PLANE_DIRECT_GHA` to `true`
-to select the direct `ubuntu-latest` job on `main`. Any other value selects
-the existing Codemagic dispatch, which uses `CODEMAGIC_API_TOKEN` in the
-`release` environment. Before switching in either direction, let any in-flight
-release job finish, including its Codemagic build if applicable. Both workflows
-serialize on `mobile-release-control-plane`. The Release Owner verifies both
-production-train and rollout-watch dry runs on `main` after switching, and
-checks the first scheduled runs. Clear the repository variable to return to
-Codemagic. Both routes run the same store gates, including the Android ladder.
-Direct jobs show the Python command's exit status and bounded log tail in the
-GitHub Actions run summary.
+The repository variable `MOBILE_CONTROL_PLANE_DIRECT_GHA` selects the runner on main.
+
+| Value | GitHub Actions | Codemagic |
+| --- | --- | --- |
+| `ios-cycle` | Scheduled iOS polls and manual `mode=ios-cycle` | Regular train, beta promotion and rollout watch |
+| `true` | All train and rollout jobs | None |
+| Unset or other | None | All train and rollout jobs |
+
+The iOS cycle uses ASC and PostHog and does not need a Play service account
+when the optional iOS BigQuery check is unset. Preserve the submission
+receipt token when moving an installation that uses it. Codemagic dispatch
+uses `CODEMAGIC_API_TOKEN` in the `release` environment.
+
+Let in-flight release jobs finish before switching, including the Codemagic
+builds they started. Both workflows share the `mobile-release-writer` job
+lock. After switching, the Release Owner verifies the affected routes on
+`main` using dry runs and checks the first scheduled runs. For `true`, dry-run
+the production train and rollout watch. For `ios-cycle`, dry-run
+`mode=ios-cycle` and confirm that only `run-direct` ran before the next poll.
+Clear the repository variable to return to Codemagic. Both routes run the
+same store gates. Direct jobs show the Python exit status and a bounded log
+tail in the GitHub Actions run summary.
 
 Retire the Hermes mobile release cron after live GitHub Actions, Codemagic, and
 `omi-control-01` coverage has been verified for the replacement release paths.
@@ -105,6 +145,19 @@ validates the tag, checked-out commit, and tag-resolved commit before invoking
 Flutter. A malformed tag, platform mismatch, or source mismatch stops the
 build.
 
+The Android tag's build is the build number: `android-prod-internal` checks it
+against the Play floor (every track plus every uploaded bundle) and fails,
+naming the next valid code, when Play already used it. Cut a fresh
+`v<version>+<next>-android-cm` tag then; build provenance still requires the
+build to equal the tag build.
+
+With the platform's Shorebird switch on, a store tag must be platform-specific
+(`-mobile-cm` is refused), an iOS tag must carry an even build and an Android
+tag an odd one (`FC-mobile-shared-ota-release-identity`). The automatic lanes
+also read `shorebird releases list` and allocate above every registered
+Shorebird release, because `shorebird release` registers `version+build`
+before the store upload and a failed upload would otherwise reuse it.
+
 ## Admission evidence
 
 The release source must have both of these successful checks on the exact SHA:
@@ -122,9 +175,43 @@ and fixture tests live in `.github/scripts/verify_mobile_release_admission.py`.
 The source SHA must also be an ancestor of current `main`. The merge-group run
 must be the first successful attempt on the exact source SHA; a later push of
 that same queued commit is not required. Android tags additionally require a
-successful exact-SHA **Android Emulator Acceptance** job. Manual re-minting on
+successful exact-SHA **Android Emulator Acceptance** job. For the dedicated
+**Android Emulator Acceptance (merge group)** job, admission also requires
+successful execution of **Exercise actual native lifecycle and packaged startup**.
+A green scope check with the emulator skipped cannot admit a build. Manual re-minting on
 current `main` keeps the app-path coverage used for push admission; it cannot
 retroactively prove an older commit.
+
+### Testing isolated Dart fixes
+
+When native changes have landed since a store build, use the actual source
+pin from that build and the first-parent merge SHA for each reviewed fix.
+From the repository root, fetch main and run
+`python3 .github/scripts/prepare_mobile_patch.py BASE FIX [FIX ...]`
+with full SHAs. Include every still-needed fix in merge order. This produces
+a tree ID without touching the checkout or index. Mixed changes, code outside
+Dart, and conflicts require a different candidate or a store build.
+
+Add `--create-branch` to create a new local `release/ota-*` branch for QA.
+Check its tree against the printed ID. Run the affected tests and device
+journeys on that exact candidate using the base dependency lockfile.
+Record the base, ordered fixes, tree and candidate commit with the results.
+The command never uploads or publishes anything. Admission evidence for a
+different commit cannot authorize this candidate. The store and production
+store workflows still require the exact `main` source proofs above.
+
+The candidate also carries current `main`'s copy of the patch workflow and
+admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
+candidate's own `codemagic.yaml`. None of those files reaches the app binary.
+To ship that candidate as a production patch, push the `release/ota-*` branch
+to `BasedHardware/omi` and run **Mobile App Checks** on it with
+`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+store source from the tag's `Omi OTA base` line and pass it to admission as
+`--patch-base`. A source on `main` keeps the main proofs. A source off `main`
+needs the base to be an ancestor of both current `main` and the source, plus
+first-attempt `workflow_dispatch` **Mobile Release Eligibility** (and, for
+Android, **Android Emulator Acceptance**) on that `release/ota-*` branch at
+the exact SHA. Forks, other branches and reruns fail closed.
 
 ## Store and distribution behavior
 
@@ -132,6 +219,14 @@ Automatic internal builds fail closed when an App Store Connect or Google Play
 version lookup fails or returns malformed data. A successful empty response is
 still allowed to seed from `pubspec.yaml`; a command failure is never turned
 into build zero.
+
+The automatic Android builder reads the Play production track. If the
+version selected from Apple is at or below the highest completed, in-progress
+or halted release, the builder increments that Play version's patch number.
+The operator brake requires a strictly newer version to replace a halted
+release. Drafts do not set this floor. The train still stops on a halt or
+draft, and only an operator can stage a replacement. An unreadable production
+track or unrecognized version stops allocation.
 
 The Android build number also clears version codes Play has already burned off
 every track: the lane reads the highest build number across all tracks plus the
@@ -146,10 +241,22 @@ Play version codes are global and immutable, so reusing one fails the upload as
 a duplicate (2026-10-27/28: build 1527 was picked twice this way after a policy
 rejection orphaned its bundle; both reads fail closed like every other source).
 
+When the platform's Shorebird switch is enabled, automatic builds round the
+resolved number up to the next matching parity (even iOS, odd Android).
+Both platforms use one Shorebird app, which requires the same Flutter revision
+for every artifact of a version and build. The stores can otherwise allocate
+identical numbers while the engines differ. Keep explicit store tags distinct
+across platforms and target the original binary number for patches.
+
 The internal dispatcher advances an iOS or Android baseline only after explicit
 platform-matched distribution evidence. Upload/build completion alone is not a
 distribution receipt. The current destination policy remains TestFlight
 internal for iOS and Play internal with alpha promotion for Android.
+For a pinned main build, the dispatcher uses the verified checkout SHA.
+The clone can include later changes that still need a build. Keep the
+`app/**` push filter and scheduled comparison in GitHub. A Codemagic
+`when.changeset` filter can skip the whole batch before the source checkout
+script runs if the latest commit only changed the backend.
 
 Play held changes (2026-10-26 → 10-27, 2026-10-28 → 11-21, again since
 2026-11-21 16:53Z): Play's requirement for the `changesNotSentForReview`
@@ -197,7 +304,9 @@ changesNotSentForReview to true", and fails on anything else. It records the
 mode Play accepted as the artifact `play-internal-publish-<normal|held>.json`
 (and the log line `PLAY_INTERNAL_PUBLISH_MODE=`). `mobile_distribution.py`
 counts the build as distributed only when that step succeeded and exactly one
-mode artifact exists, and attaches the mode as `play_review_mode`. When the
+mode artifact exists, and attaches the mode as `play_review_mode`. When
+Codemagic bundles the receipt, the dispatcher checks the ZIP entry, schema,
+internal track and matching mode before advancing the baseline. When the
 newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
@@ -210,8 +319,8 @@ automatic review submission. Exposure increases always use a single guarded comm
 For manual promotion and the brake,
 `mobile_store_promote.py`'s
 `CHANGES_NOT_SENT_FOR_REVIEW` is `True` (every commit carries
-`changesNotSentForReview=true`) and the `android-prod-internal` Play block sets
-`changes_not_sent_for_review: true`. `test_play_held_changes_flags_agree` pins
+`changesNotSentForReview=true`) and the `android-prod-internal` upload passes
+`--changes-not-sent-for-review`. `test_play_held_changes_flags_agree` pins
 those two together and pins `android-internal-auto` to the self-healing step.
 While a mode is held, the consequences below apply:
 
@@ -268,8 +377,8 @@ While a mode is held, the consequences below apply:
 
 To change the legacy manual promotion, tagged and brake lanes when Play changes
 mode, set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
-set or drop `changes_not_sent_for_review` in the `android-prod-internal` Play
-block of `codemagic.yaml` to match (and regenerate the workflow-contract
+set or drop `--changes-not-sent-for-review` in the `android-prod-internal` upload
+step of `codemagic.yaml` to match (and regenerate the workflow-contract
 fixture digests), and update the tests that pin the mode
 (`test_check_release_process_guards.py`, `app/scripts/mobile_store_promote_test.py`,
 `app/scripts/mobile_daily_train_test.py`,
@@ -318,18 +427,8 @@ tombstone prevents later sweeps from re-arming that version.
 above. Operators can also dispatch it with an optional scope, audited
 candidate pins, and `dry_run`.
 
-Self-driving release posture (since 2026-10-14, intraday exposure ladder since
-2026-10-17): the train no longer stops at a human queue point. iOS submissions
-use `AFTER_APPROVAL` release type with the automatic phased rollout enabled and
-attached before the review submission is sent (pausable in App Store Connect as the
-post-release brake). Android candidates go to production as a staged rollout
-at 10% (`inProgress`, `userFraction 0.10`; haltable in Play Console). The
-posture lives in the constants at the top of `mobile_daily_train.py`
-(`RELEASE_TYPE`, `PHASED_RELEASE`, `STAGED_ROLLOUT_FRACTION`,
-`STAGED_ROLLOUT_LADDER`, `IOS_PHASED_JUMP_HOURS`, `ROLLOUT_HOP_MIN_HOURS`);
-setting them to `MANUAL` / `False` / `None` restores the queue-for-a-human
-behavior. Nothing here releases without the store's own approval; the gate's
-evidence audit always runs first.
+Normal iOS submissions use `MANUAL`. Android releases start at 10%
+and are haltable in Play Console. The release evidence audit always runs first.
 
 The daily train attempts Android automatic review by default. Only an auditable
 `TRAIN_PIN_ANDROID=X.Y.Z/build` matching the selected Android candidate can
@@ -353,21 +452,20 @@ Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
 when Play publishes promptly, with one step per advancing run. The train advances the already-released
 rollouts between train runs via `.github/workflows/mobile_rollout_watch.yml`
-every four hours. The train runs with
+every two hours. The train runs with
 `TRAIN_ADVANCE_ROLLOUTS=true` or `--advance-rollouts` to manage exposure for
 existing releases:
 
-- On iOS, when the phase is `ACTIVE`, health passes, and the `startDate` is at
-  least 12 hours old, the worker can set it to `COMPLETE` and read the state
-  back. A health HOLD skips the jump and leaves Apple's native progression
-  active. A confirmed breach triggers a pause at any active phase age. Only
-  operators resume.
+- On iOS, complete only an active phase after six hours. Pause immediately
+  for a confirmed crash regression versus the nearest sampled older build.
+  A thin sample alone never delays the jump. A failed Crashlytics read holds.
 - Android: the staged rollout hops one ladder step
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Later hops require at least 20 Play Vitals users and 20 observed
-  pendant users. A `halted` rollout always waits for a human.
+  gate. Each later hop requires at least 20 distinct Play Vitals users for
+  the staged build in either the daily or hourly window, regardless of stage age.
+  Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
   Older minute-precision and date-only receipts still parse.
@@ -396,9 +494,28 @@ observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
 
+### Android native crashes
+
+On admission, replacement and each staged hop, query Play Developer Reporting
+`errorIssues:search` for the exact version code over seven UTC dates through today.
+This runs even when the hourly rate series is empty. A native signal, Sherpa
+decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+For HTTP 502, 503 or 504 without Retry-After, the Play reporting client retries the failed read once after two seconds.
+A failed or incomplete issue search holds it. Build 1771 remains blocked.
+
+Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
+tables in `firebase_sessions` and `firebase_crashlytics` (project
+`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). A native fatal halts even
+before a session arrives. Compare distinct affected installs against the higher
+of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
+the reference for 1776 and 1783. Below 20 installs a rate breach holds.
+Initial admission may have zero non-test sessions. A hop requires non-test
+sessions. Stale or unreadable exports hold both stages. These checks cannot
+expire or be bypassed with a train override.
+
 ### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` runs every 4 hours independently of the Tue/Thu
+`mobile_rollout_watch.yml` runs every 2 hours independently of the regular
 production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
 and `gate_freeze_override` input were retired under SCA-6956). On every tick,
 each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:
@@ -408,15 +525,14 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Transient read error or thin hop sample (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or fewer than 20 Play Vitals users on an Android hop (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.
 - **Healthy & observation window elapsed (`action="proceed"`):** Android can
   advance one ladder step and iOS can complete its active phase.
-- **Overrides:** `TRAIN_CAPTURE_HEALTH_OVERRIDE` bypasses only `capture_health`
-  holds (never Play Vitals or Crashlytics crash/ANR halts); `TRAIN_HEALTH_OVERRIDE`
-  is the explicit unified override.
+- **Overrides:** The capture override applies to admission only. Neither
+  override bypasses a capture breach or the capture read timeout on a hop.
 
 With `TRAIN_ANDROID_AUTO_SUBMIT=false` and the legacy
 `CHANGES_NOT_SENT_FOR_REVIEW` setting enabled, the Android train parks the
@@ -425,12 +541,31 @@ endpoint. The operator submits held changes and advances exposure in Play
 Console. For the default automatic mode, the train checks the release
 lifecycle before starting each observation window.
 
+Confirmed capture loss pauses an active iOS phase or halts an Android rollout
+immediately. A thin capture sample alone never holds expansion. A missing
+PostHog key or failed query holds until `ANDROID_THIN_LIMIT_HOURS` (12 by
+default) from the iOS phase start or Android stage publication receipt.
+This clock runs alongside the six-hour iOS minimum. Once the deadline passes,
+the train can expand on store health alone and prints `CAPTURE HEALTH UNREADABLE`
+in the run summary. Store read failures and confirmed breaches do not expire.
+Without `CRASHLYTICS_BQ_PROJECT`, the iOS crash check reports disabled and
+cannot auto-pause a rollout.
+
 The Android watch reconciles the observed staged version code into PostHog
 `canaryBuilds` before evaluating advancement, including when health holds the
 rollout. A PostHog sync error is logged and the health check still runs.
 
+`canaryBuilds` lives only on the keep-list Hog function and exempts only the
+denominators (Device Session Ended, Recording Started) from the 2% sample.
+Every write keeps at most two `ios:<build>` and two `android:<build>` entries,
+the highest build numbers; the Hog ignores a longer or malformed list. Builds
+in the TestFlight beta group never get an entry: that group keeps 90 days of
+builds, including ones already at 100% on the App Store (SCA-3665). Failure
+events (Recording Upload Failed, Capture Wedge Detected, Local WAL Stuck,
+Recording Start Failed) stay at 2% on every build.
+
 On the fallback route, the daily train and watch poll their exact Codemagic build every 15 seconds,
-with wait limits of 35 and 25 minutes respectively. GitHub Actions succeeds
+with a 120-minute limit for each build. GitHub Actions succeeds
 only on Codemagic `finished`. The dispatchers copy the train summary and a
 bounded script log tail when available.
 
@@ -453,10 +588,7 @@ listing only returns live versions):
 
 - Live is the newest `READY_FOR_SALE` version. Choose the highest TestFlight
   marketing version above live with a processed, unexpired (`VALID`) build.
-  The production candidate is the newest build of that version whose
-  `Everyone` soak evidence is ready (at least 20 hours under the timing rule
-  above). If no build is ready, use that version's highest build for the wait
-  report. No eligible version → nothing to do.
+  Use the highest valid build number unless immediate submission is disabled.
 - Anything `WAITING_FOR_REVIEW`, `IN_REVIEW`, `WAITING_FOR_EXPORT_COMPLIANCE`,
   `PENDING_APPLE_RELEASE` or `PROCESSING_FOR_APP_STORE` → hold; one submission
   is in flight at a time.
@@ -465,22 +597,16 @@ listing only returns live versions):
   `POST /v1/appStoreVersionReleaseRequests` (verified live 2026-10-17 on
   1.0.564 — Apple honors the endpoint for COMPLETE review submissions even
   though it refuses to cancel them, 409), so the version starts at day-1 1%
-  exposure with the pause brake available, and the newer candidate can then
-  be submitted. This pending-release path tolerates a duplicate attach only
+  exposure with the pause brake available, and the newer candidate waits
+  for that phase to complete. This pending-release path tolerates a duplicate attach only
   when the readback confirms the phased resource exists. A paused live phased
   rollout defers the release.
   A pending version newer than every TestFlight build, or two pending
   versions, stops the train.
 - Submission uses App Store Connect REST. The train creates or updates the
   editable App Store version, attaches the exact build, and sets What's New
-  for every live locale. For `AFTER_APPROVAL`, it verifies or creates the
-  phased rollout before it adds the version to a review submission and
-  confirms it with `submitted=true`. An attach failure holds confirmation
-  so the next run can read back the phase. A successful run verifies
-  `WAITING_FOR_REVIEW`. Operators can pause a live phased rollout in
-  App Store Connect. The watch can complete it after 12 hours if the current
-  health check passes.
-  `RELEASE_TYPE` and `PHASED_RELEASE` control the rollback to manual release.
+  for every live locale. Confirm the exact attachment before submitting
+  and verify `WAITING_FOR_REVIEW`. Normal phase attachment happens after approval.
 
 Android (Google Play): candidate = highest version code on the `internal` and
 `alpha` tracks whose release name version is newer than the live `production`
@@ -559,13 +685,15 @@ and verifies the new submission through its regular App Store readback.
   The collector authenticates the GitHub run/check evidence before the local
   verifier accepts it; a missing token fails the tag build closed.
 - Codemagic internal dispatch passes an evaluated source-SHA pin as an
-  environment variable; the internal workflow compares it with its checked-out
-  `HEAD` before doing build work. A branch move therefore fails closed.
+  environment variable. The checkout step verifies that the clone contains
+  the pin, then checks out that exact commit or fails before building.
 - The dispatcher fetches Codemagic build details and requires a normalized,
   platform-matched post-publish receipt before a platform baseline advances.
-  iOS requires every App Store Connect task to succeed; Android requires the
-  settled Codemagic publishing action. Missing, failed, or unknown evidence
-  keeps that platform pending.
+  Both platforms require successful publishing. On iOS the separate App
+  Store Connect distribution task must succeed. A `finished` task needs a
+  matching build ID, completion time and explicit null error. Android also
+  requires the Play step and receipt above for self-healing publishes.
+  Missing, failed, or unknown evidence keeps that platform pending.
 - App Store Connect beta-group membership and automatic distribution are
   operator-owned. An uploaded/processed IPA is not proof that the intended
   group can receive it; verify the configured group and its capabilities in
@@ -587,3 +715,51 @@ time spent waiting in Publishing overview therefore uses part of the 14-day
 protection window. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
+
+## Signed Shorebird fixes
+
+Run the Codemagic `mobile-shorebird-check` before enabling a platform. The
+`omi_mobile_ota` group holds the encrypted service-account key. Only set
+`OMI_SHOREBIRD_IOS=true` or `OMI_SHOREBIRD_ANDROID=true` after testing a
+signed dev release, patch activation and rollback. Unset means ordinary
+Flutter. A failed enabled release stops the build. The first compatible
+binary for each platform still goes through its usual store process.
+
+Use OTA for reviewed Dart fixes to existing behavior. Route features,
+permissions, native code, plugins, assets and migrations through the stores.
+Check the entire delta since the store source, including generated inputs.
+`shorebird_patch_args.sh` refuses any change under `app/` since the base other
+than Dart code, tests, docs, the patch and admission tooling scripts, desktop and
+web targets, and the other platform's native project. Build-time scripts such
+as `install_shorebird.sh` stay guarded. Keep the normal release-admission checks.
+Never override Shorebird diff checks. Failed patch builds email the release
+recipients.
+
+1. Copy the exact `Omi OTA base …` line from the store build log. On the
+   eligible fix commit create an annotated tag with that subject, for example
+   `git tag -a v1.2.3+1234-r1-ios-patch-cm -m "$base_line" "$fix_sha"`.
+   Push that individual tag. Use `android` for Play and increment the retry
+   suffix for each new attempt. The source tag identifies the fix. The base
+   compiler flags preserve binary provenance.
+2. Codemagic targets only the specified release on staging. From `app/`,
+   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`
+   **only on a dedicated disposable test device**. Shorebird CLI `v1.6.156`
+   uninstalls the installed production app first on Android (and on older iOS
+   paths), which erases local recordings that have not synced yet. Never run
+   it on a phone used for real recordings.
+   Verify startup, recording, sync, offline behavior and a natural restart
+   on the target device. Check the actual patch number in Shorebird.
+3. For a verified fix start a limited rollout using
+   `shorebird patches promote --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1 --rollout 10`.
+   Check crash, startup, recording and sync health before using
+   `shorebird patches rollout` with the same release, patch and platform and
+   `--percentage 50`, then 100. Hold on missing evidence. For a regression use
+   `shorebird patches rollback --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1`.
+   Verify on a device after the rollback check and next cold launch.
+   Clearing the CI switch affects future builds only.
+
+Join platform, store build and running `shorebird_patch` in analytics to the
+Shorebird patch source revision. Zero means the base binary. Measure merge
+to first observed production use separately from 24-hour reach among
+previously active installations. Keep unobserved installs in the denominator.
+A download alone does not count. Recording sessions are never restarted.

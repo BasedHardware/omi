@@ -30,6 +30,13 @@ func TestProbeRoutesDuringDrain(t *testing.T) {
 	check("/readyz", http.StatusOK)
 	check("/livez", http.StatusOK)
 	check("/metrics", http.StatusOK)
+	metrics := httptest.NewRecorder()
+	handler.ServeHTTP(metrics, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	for _, label := range []string{"edge", "cohort", "edge_refused"} {
+		if !strings.Contains(metrics.Body.String(), `omi_listend_active_sessions{admission="`+label+`"} 0`+"\n") {
+			t.Errorf("missing idle session gauge for %s", label)
+		}
+	}
 	s.startDrain()
 	check("/healthz", http.StatusOK)
 	check("/readyz", http.StatusServiceUnavailable)
@@ -56,12 +63,13 @@ func TestRelayChartProbesAndGrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	flat := strings.Join(strings.Fields(string(chart)), " ")
-	for _, setting := range []string{"readinessProbe: httpGet: {path: /readyz,", "livenessProbe: httpGet: {path: /healthz,", "terminationGracePeriodSeconds: 120"} {
+	for _, setting := range []string{"readinessProbe: httpGet: {path: /readyz,", "livenessProbe: httpGet: {path: /healthz,", "terminationGracePeriodSeconds: 120", "preStop: sleep: {seconds: 2}"} {
 		if !strings.Contains(flat, setting) {
 			t.Errorf("missing %s", setting)
 		}
 	}
-	if drainDelay+max(drainJitter, httpDrainTimeout) >= 120*time.Second {
+	const preStop = 2 * time.Second
+	if preStop+drainDelay+max(drainJitter, httpDrainTimeout) >= 120*time.Second {
 		t.Fatal("no headroom for session cleanup")
 	}
 }

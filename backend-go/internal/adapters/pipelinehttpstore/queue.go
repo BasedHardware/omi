@@ -2,8 +2,10 @@ package pipelinehttpstore
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -47,6 +49,26 @@ func held(m row, now float64) bool {
 	return true
 }
 
+// Legacy admissions have only enqueued_at. A valid replacement clock takes precedence.
+// Only session-staging/ inputs still have an age Delete; every other staged input is kept.
+func retainedInput(m row, now float64) bool {
+	const terminalSeconds = 59 * 86400 // backend/config/batch_pipeline_retention.py
+	uri := text(m["audio_uri"])
+	if !strings.HasPrefix(uri, "gs://based-hardware-batch-pipeline-staging/") {
+		return false
+	}
+	for _, field := range []string{"audio_staged_at", "enqueued_at"} {
+		switch m[field].(type) {
+		case float64, int64:
+			stamp := number(m[field])
+			if stamp > 0 && !math.IsInf(stamp, 0) {
+				return !strings.Contains(uri, "/session-staging/") || now-stamp < terminalSeconds
+			}
+		}
+	}
+	return false
+}
+
 func redrive(m row, action string, now float64) (row, bool) {
 	if m["projection_blocked"] == true {
 		return nil, false
@@ -56,6 +78,12 @@ func redrive(m row, action string, now float64) (row, bool) {
 		return nil, false
 	}
 	if action == "requeue-quarantined" || m["dead_letter_reason"] == "held_expired" {
+		if m["state"] == "quarantine_parked" {
+			if !retainedInput(m, now) {
+				return nil, false
+			}
+			patch["quarantine_parked_at"], patch["recovery_state"] = docstore.DeleteField, docstore.DeleteField
+		}
 		patch["held_requeued_at"] = now
 		patch["merge_pending"] = true
 		return patch, held(m, now)

@@ -31,6 +31,7 @@ from routers import (
     fleet_telemetry,
     pendant_journal,
     budget_choice,
+    held_local_replay,
     candidate_integration_sweep,
     chat_receipts,
     dream_cohort,
@@ -41,6 +42,7 @@ from routers import (
     app_review_config_sweep,
     review,
     proactivity,
+    pushd_app_integrations,
     chat,
     chat_video,
     firmware,
@@ -55,6 +57,7 @@ from routers import (
     people,
     users,
     support,
+    legacy_referral_links,
     trends,
     sync,
     batch_pipeline,
@@ -69,6 +72,7 @@ from routers import (
     monthly_switch,
     paywall_tests,
     play_billing,
+    superwall,
     redeem_code,
     storefront,
     integration,
@@ -130,7 +134,6 @@ from routers import (
     desktop_screen_crisp,
     frame_requests,
     retired_app_client_contracts,
-    referrals,
     desktop_tts_updates,
     scores,
     stt,
@@ -139,6 +142,7 @@ from routers import (
     memory_product,
     task_recommendations,
     conversation_finalization,
+    speaker_learning_tasks,
     pending_work,
     episodes,
     boundary_evidence,
@@ -190,8 +194,10 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pendant_journal),
     Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
+    Mount(held_local_replay),
     Mount(messaging),
     Mount(proactivity),
+    Mount(pushd_app_integrations, roles=API_WORKERS),
     Mount(dream_cohort),
     Mount(dream_report),
     Mount(dream_sweep, roles=API_WORKERS),  # Scheduler: /v2/dream-agent/sweep, canary
@@ -231,7 +237,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(integration),
     Mount(users, roles=API_WORKERS),  # Cloud Tasks: account-deletion wipes + conversation batch purges
     Mount(support),
-    Mount(referrals),
+    Mount(legacy_referral_links),
     Mount(csat),
     Mount(feedback_admin),
     Mount(email_preferences),
@@ -239,6 +245,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(device_diagnostics),
     Mount(desktop_prompts),
     Mount(conversation_finalization, roles=EVERY),  # Cloud Tasks; listen enqueues
+    Mount(speaker_learning_tasks, roles=frozenset({AppRole.WORKERS})),
     Mount(pending_work),
     Mount(boundary_evidence),
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)
@@ -265,6 +272,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(paywall_tests),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
+    Mount(superwall),  # the app's transaction id and the Cloud Task of a held first report
     Mount(redeem_code),
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),

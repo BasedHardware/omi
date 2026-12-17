@@ -128,3 +128,29 @@ func TestStreamIsBoundedByStreamMax(t *testing.T) {
 		t.Fatalf("deadline counted %v times", n)
 	}
 }
+
+func TestUpstreamSurvivesHandlerDeadlineUntilStreamMax(t *testing.T) {
+	t.Parallel()
+	handler := func(ctx context.Context, _ apix.Call, _ apix.Input) (apix.Output, error) {
+		upstream := apix.StreamContext(ctx)
+		return apix.Output{Stream: func(stream context.Context, _ apix.StreamWriter) error {
+			<-ctx.Done()
+			if upstream.Err() != nil {
+				t.Error("handler deadline ended upstream")
+			}
+			select {
+			case <-upstream.Done():
+				if !errors.Is(stream.Err(), context.DeadlineExceeded) {
+					t.Error("upstream ended before stream limit")
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("stream limit did not stop upstream")
+			}
+			return stream.Err()
+		}}, nil
+	}
+	b := newBench(t, unitOf(route("GET", "/v1/things/stream", streamPolicy(), handler)), withTimeout(40*time.Millisecond), withConfig(func(c *apix.Config) { c.StreamMax = 200 * time.Millisecond }))
+	if got := b.do(t, request{method: "GET", path: "/v1/things/stream", uid: testUID}); got.Code != http.StatusOK {
+		t.Fatal(got.Code)
+	}
+}

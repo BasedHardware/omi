@@ -109,7 +109,7 @@ A token answers 400 `Invalid cursor` if it is not a string, is empty, is longer 
 | 8 | `mcp:read` limit, 300 per 3600 s (`dependencies.py:193-199`, `internal/platform/apix/testdata/python_vectors.json:1626-1629`) | apix shell, `SubjectAppKey`, `OutageRefuse` |
 | 9 | Key touch on a cache miss. Python does it inside step 2 (`mcp_api_key.py:464-511`). | The `mcprest` handler, through the `KeyUse` port. It runs after admission and **before any store read**. |
 
-The scope check runs after the gate and before the limiter. A deleting account therefore gets the gate's response, and a request without the scope spends no `mcp:read` slot. The touch moves after admission because apix authenticators write nothing (`internal/platform/apix/ports.go:7-9`).
+The custom route declaration uses `mcp:scoped_read` so it can mount alongside the OAuth app-key policy. Both paths charge the same `mcp:read` counter. The scope check runs after the gate and before the limiter. A deleting account therefore gets the gate's response, and a request without the scope spends no `mcp:read` slot. The touch moves after admission because apix authenticators write nothing (`internal/platform/apix/ports.go:7-9`).
 
 ### Key format and hash
 

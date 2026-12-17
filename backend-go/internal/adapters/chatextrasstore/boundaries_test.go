@@ -227,3 +227,47 @@ func TestUndoExpiry(t *testing.T) {
 		t.Fatal("expired receipt claimed")
 	}
 }
+
+func TestUndoConversationSummary(t *testing.T) {
+	a := setup(t, false)
+	a.receipt(t, "ready")
+	path := "/chat_receipt_payloads/" + a.id
+	receipt := a.read(t, path)
+	receipt["payload"] = a.seal(t, `{"kind":"conversation","object_id":"c","before":{"_snapshot":{"structured":{"title_provenance":"server_minimum"}}},"after":{"_snapshot":{"user_title":"manual"}}}`)
+	a.put(t, path, receipt)
+	a.put(t, "/conversations/c", row{"user_title": "manual", "status": "completed", "summary_title_provenance": "server_minimum", "summary_first_pending_at": 100.5})
+	a.check(t, undo, "", 200, `"status":"undone"`)
+	if got := a.read(t, "/conversations/c")["summary_due_at"]; got != 220.5 {
+		t.Fatal(got)
+	}
+}
+
+func TestRestoreSummaryRefusals(t *testing.T) {
+	for k, v := range (row{"deleted": true, "discarded": true, "is_locked": true, "status": "processing", "data_protection_level": "private", "summary_title_provenance": "model", "finalization_status": "queued", "summary_first_pending_at": true, "user_overview": ""}) {
+		d := row{"status": "completed", "summary_title_provenance": "server_minimum", "summary_first_pending_at": int64(20)}
+		d[k] = v
+		restoreSummary(d)
+		if d["summary_due_at"] != nil {
+			t.Fatal(k)
+		}
+	}
+	d := row{"status": "completed", "summary_title_provenance": "server_minimum", "summary_first_pending_at": int64(20), "first_summary_policy": row{"first_summary_deadline_seconds": int64(60)}}
+	restoreSummary(d)
+	if d["summary_due_at"] != 80.0 {
+		t.Fatal(d)
+	}
+	d["summary_due_at"] = 42.0
+	restoreSummary(d)
+	if d["summary_due_at"] != 42.0 {
+		t.Fatal(d)
+	}
+}
+
+func TestRestoreSummaryUnknownProvenance(t *testing.T) {
+	d := row{"status": "completed", "summary_first_pending_at": int64(20),
+		"structured": row{"title_provenance": "server_minimum"}}
+	restoreSummary(d)
+	if d["summary_due_at"] != nil {
+		t.Fatal("structured provenance alone rearmed summary delivery")
+	}
+}

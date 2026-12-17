@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -14,11 +15,7 @@ import (
 )
 
 // VectorChange is an item to upsert or remove from the derived index.
-type VectorChange struct {
-	ID          string
-	Description string
-	Delete      bool
-}
+type VectorChange = actionitems.VectorChange
 
 // VectorIndex applies a batch using the job's stable operation identity.
 type VectorIndex interface {

@@ -63,6 +63,8 @@ func (d Deps) route(pattern, scope string, read readHandler) apix.Route {
 	}
 	// Apix gates and runs fences before calling the handler. Stage scope and limiter together
 	// here until apix can run the scope step before its built-in app-key limiter.
+	// Only the declaration is custom. admit still charges the shared mcp:read counter.
+	policy.RateLimit.Name = "mcp:scoped_read"
 	policy.RateLimit.Subject = apix.SubjectCustom
 	return apix.Route{
 		Method: "GET", Pattern: pattern, Policy: policy,

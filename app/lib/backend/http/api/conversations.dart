@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'sync_upload_refusal.dart';
+export 'sync_upload_refusal.dart' show SyncUploadHttpException;
 import 'wal_retry_manifest.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
@@ -38,6 +39,7 @@ import 'package:omi/utils/conversations/home_member_fallback.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
@@ -1154,38 +1156,6 @@ class UploadFilesResult {
   bool get isQueued => jobId != null;
 }
 
-class SyncUploadHttpException implements Exception {
-  final int statusCode;
-  final String message;
-
-  /// A closed rejection token for 4xx, or a bounded server diagnostic for 5xx.
-  /// Only record_capture_pending changes the scope of the cooldown.
-  final String? reasonCode;
-
-  /// The server's `Retry-After` (delta-seconds) on a 5xx, when provided. The
-  /// sync dispatch and ledger-fence refusals carry one so the client pauses
-  /// instead of failing every remaining batch on the same gate; null when the
-  /// server gave no pacing guidance (e.g. platform-generated 503s).
-  final int? retryAfterSeconds;
-
-  /// Body pacing for one recording's wait; never an account cooldown.
-  final int? recordingWaitSeconds;
-
-  const SyncUploadHttpException(this.statusCode, this.message,
-      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds});
-
-  factory SyncUploadHttpException.server(http.Response response) => SyncUploadHttpException(
-        response.statusCode,
-        'Server is temporarily unavailable',
-        retryAfterSeconds: syncRetryAfterSeconds(response),
-        reasonCode: syncUploadServerWaitReasonCode(response),
-        recordingWaitSeconds: syncUploadServerWaitSeconds(response),
-      );
-
-  @override
-  String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
-}
-
 /// Server-provided classification for a sync upload HTTP 429.
 ///
 /// Fair use is deliberately opt-in: an unknown, proxy-generated, or platform
@@ -1505,6 +1475,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   double? audioEndSeconds,
   bool claimLiveCapture = false,
   Geolocation? geolocation,
+  Future<void>? abortTrigger,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1565,6 +1536,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
             if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
             if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
+            ...SilenceArm.headers(files),
             if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
             ...PhoneFirst.headers(),
           },
@@ -1580,6 +1552,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             };
           },
           onUploadProgress: onUploadProgress,
+          abortTrigger: abortTrigger,
         );
 
     var response = await send(sparse.wireBytes.isEmpty ? null : sparse);
@@ -1663,6 +1636,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         response.statusCode,
         'Audio file could not be processed by server',
         reasonCode: refusal.reasonCode,
+        serverCode: refusal.serverCode,
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
       throw SyncUploadHttpException(response.statusCode, 'Upload authentication failed');
@@ -1691,7 +1665,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(response.statusCode, 'Upload failed unexpectedly');
+    throw SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+      serverCode: syncUploadRefusalServerCode(response),
+    );
   } finally {
     lagWork.end(work);
   }

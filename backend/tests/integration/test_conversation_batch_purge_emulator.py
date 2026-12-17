@@ -2152,7 +2152,9 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
 
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 0
+    assert (
+        cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri, read_legal_holds=lambda _limit: []) == 0
+    )
     # SCA-8001: a pending late sweep keeps the owner's 45-day receipt, so the sweep can still find it and
     # erase the Postgres copy below.
     cleaned = receipt.get()
@@ -2219,7 +2221,10 @@ def test_late_sweep_settles_purged_pending_receipt_after_retention_cleanup(plane
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
     cleanup_at = deadline + timedelta(seconds=1)
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False, read_legal_holds=lambda _limit: [])
+        == 0
+    )
     kept = receipt.get()
     assert kept.exists and kept.get('erasure_requested') is True
     assert not {'uri', 'cleanup_after', 'cleanup_hold'}.intersection(kept.to_dict())
@@ -2266,7 +2271,12 @@ def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, 
     # Warm the owner read before any sweep exists for this owner; the receipt is not due yet.
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
-    assert cleanup_completed_artifacts(store, deadline - timedelta(minutes=2), delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(
+            store, deadline - timedelta(minutes=2), delete_uri=lambda *_: False, read_legal_holds=lambda _limit: []
+        )
+        == 0
+    )
     assert retention.CLEANUP.late_owners is not None and plane.uid not in retention.CLEANUP.late_owners
 
     time.sleep(0.005)  # Separate receipt creation from the millisecond-precision policy REQUEST_TIME.
@@ -2303,13 +2313,19 @@ def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, 
     # Cleanup before the owner read refreshes: a miss, but the read started before the window closed, so the row
     # waits.
     cleanup_at = deadline + timedelta(seconds=1)
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False, read_legal_holds=lambda _limit: [])
+        == 0
+    )
     assert plane.uid not in retention.CLEANUP.late_owners  # still the warm read
     recheck = receipt.get().get('cleanup_after')
     assert recheck == cleanup_at + retention.CLEANUP_LATE_OWNERS_WAIT
     # The recheck runs on the next owner read (every ten minutes), which shows the sweep: the receipt stays.
     retention.CLEANUP.late_read_at = None
-    assert cleanup_completed_artifacts(store, recheck, delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(store, recheck, delete_uri=lambda *_: False, read_legal_holds=lambda _limit: [])
+        == 0
+    )
     assert plane.uid in retention.CLEANUP.late_owners
     kept = receipt.get()
     assert kept.exists and kept.get('erasure_requested') is True
@@ -3091,3 +3107,264 @@ def test_post_epoch_intent_on_the_target_runs_normally(copied_plane, monkeypatch
     [fresh] = plane.target.collection(late_intents.COLLECTION).stream()
     assert fresh.get('changed_at') > plane.epoch
     assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {'scope_verified': 1}
+
+
+@pytest.mark.parametrize('cascade', [False, True], ids=['non-cascade', 'cascade'])
+def test_conversation_delete_purges_primary_audio_for_both_cascade_modes_without_touching_active_or_merged(
+    monkeypatch, plane, route, tmp_path, cascade
+):
+    from database import conversation_batch_purge_jobs as purge_jobs
+    from utils.other import storage
+
+    target_id = f'audio-target-{int(cascade)}'
+    survivor_id = f'audio-survivor-{int(cascade)}'
+    donor_id = f'audio-donor-{int(cascade)}'
+    _conversation(plane, target_id)
+    _conversation(plane, survivor_id)
+    plane.client.document(f'users/{plane.uid}/conversations/{donor_id}').set(
+        {'id': donor_id, 'status': 'completed', 'deleted': True, 'sync_merged_into': survivor_id}
+    )
+    task_ref = plane.client.document(f'users/{plane.uid}/action_items/task-{int(cascade)}')
+    task_ref.set(
+        {
+            'id': f'task-{int(cascade)}',
+            'description': 'synthetic follow-up',
+            'completed': False,
+            'conversation_id': target_id,
+            'created_at': datetime.now(timezone.utc),
+        }
+    )
+
+    local_storage = LocalStorageClient(tmp_path / f'purge-both-{int(cascade)}')
+    bucket = local_storage.bucket('qa-conversation-audio')
+    target_blobs = [
+        bucket.blob(f'{prefix}/{plane.uid}/{target_id}/clip.bin')
+        for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live')
+    ]
+    survivor_blob = bucket.blob(f'chunks/{plane.uid}/{survivor_id}/keep.bin')
+    donor_blob = bucket.blob(f'chunks/{plane.uid}/{donor_id}/shared.bin')
+    for blob in (*target_blobs, survivor_blob, donor_blob):
+        blob.upload_from_string(b'synthetic audio')
+
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: local_storage)
+    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
+    monkeypatch.setattr(route.routes, 'retraction_can_be_skipped', lambda *a, **k: True)
+
+    with TestClient(route.app) as client:
+        donor_resp = client.delete(f'/v1/conversations/{donor_id}?cascade={str(cascade).lower()}')
+        assert donor_resp.status_code == 204 and donor_resp.content == b''
+        assert donor_resp.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+        assert _exists(plane, 'users', plane.uid, 'conversations', donor_id)
+        assert not _exists(plane, 'users', plane.uid, 'deleted_conversations', donor_id)
+        assert donor_blob.exists() and survivor_blob.exists()
+
+        resp = client.delete(f'/v1/conversations/{target_id}?cascade={str(cascade).lower()}')
+        assert resp.status_code == 204 and resp.content == b''
+        assert resp.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+
+    assert all(not blob.exists() for blob in target_blobs)
+    assert survivor_blob.exists() and donor_blob.exists()
+    assert not _exists(plane, 'users', plane.uid, 'conversations', target_id)
+    assert _exists(plane, 'users', plane.uid, 'deleted_conversations', target_id)
+    assert _exists(plane, 'users', plane.uid, 'conversations', survivor_id)
+    assert not purge_jobs.erasure_job_ref(plane.client, plane.uid, target_id).get().exists
+    assert task_ref.get().exists is (not cascade)
+
+
+def test_non_cascade_audio_purge_failure_and_legal_hold_on_emulator(monkeypatch, plane, route, tmp_path):
+    from database import conversation_batch_purge_jobs as purge_jobs, legal_holds
+    from database.account_deletion_operational_holds import StoragePrefixPurgeError
+    from utils.other import storage
+
+    flaky_id = 'non-cascade-flaky'
+    held_id = 'non-cascade-held'
+    _conversation(plane, flaky_id)
+    _conversation(plane, held_id)
+
+    local_storage = LocalStorageClient(tmp_path / 'purge-flaky-held')
+    bucket = local_storage.bucket('qa-conversation-audio')
+    flaky_blob = bucket.blob(f'chunks/{plane.uid}/{flaky_id}/clip.bin')
+    held_blob = bucket.blob(f'chunks/{plane.uid}/{held_id}/clip.bin')
+    flaky_blob.upload_from_string(b'synthetic audio')
+    held_blob.upload_from_string(b'synthetic audio')
+
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: local_storage)
+
+    attempts = []
+
+    def fail_once(uid, cid, *, source_ids=None):
+        attempts.append(cid)
+        if len(attempts) == 1:
+            raise StoragePrefixPurgeError('synthetic gcs failure')
+        storage.delete_privacy_conversation_audio(uid, cid, source_ids=source_ids)
+
+    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', fail_once)
+
+    with TestClient(route.app) as client:
+        first = client.delete(f'/v1/conversations/{flaky_id}')
+        assert first.status_code == 503
+        assert _exists(plane, 'users', plane.uid, 'conversations', flaky_id)
+        assert flaky_blob.exists()
+        assert not purge_jobs.erasure_job_ref(plane.client, plane.uid, flaky_id).get().exists
+
+        second = client.delete(f'/v1/conversations/{flaky_id}')
+        assert second.status_code == 204 and second.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+        assert not _exists(plane, 'users', plane.uid, 'conversations', flaky_id)
+        assert not flaky_blob.exists()
+        assert not purge_jobs.erasure_job_ref(plane.client, plane.uid, flaky_id).get().exists
+
+        legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service', firestore_client=plane.client)
+        held = client.delete(f'/v1/conversations/{held_id}')
+        assert held.status_code == 204 and held.headers['X-Omi-Delete-Outcome'] == 'held_deferred'
+        assert plane.client.document(f'users/{plane.uid}/conversations/{held_id}').get().to_dict()['deleted'] is True
+        assert held_blob.exists()
+        assert not purge_jobs.erasure_job_ref(plane.client, plane.uid, held_id).get().exists
+
+
+def test_developer_delete_purges_primary_audio_and_respects_legal_hold_on_emulator(monkeypatch, plane, tmp_path):
+    from database import legal_holds
+    from routers import developer as dev_routes
+    from utils.other import storage
+
+    target_id = 'dev-audio-target'
+    keep_id = 'dev-audio-keep'
+    _conversation(plane, target_id)
+    _conversation(plane, keep_id)
+
+    local_storage = LocalStorageClient(tmp_path / 'dev-purge-audio')
+    bucket = local_storage.bucket('qa-conversation-audio')
+    target_blob = bucket.blob(f'chunks/{plane.uid}/{target_id}/clip.bin')
+    keep_blob = bucket.blob(f'chunks/{plane.uid}/{keep_id}/clip.bin')
+    target_blob.upload_from_string(b'synthetic audio')
+    keep_blob.upload_from_string(b'synthetic audio')
+
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: local_storage)
+    monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
+    monkeypatch.setattr(dev_routes.vector_db, 'delete_vector', MagicMock())
+    monkeypatch.setattr(dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock())
+
+    app = FastAPI()
+    app.include_router(dev_routes.router)
+    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+
+    with TestClient(app) as client:
+        resp = client.delete(f'/v1/dev/user/conversations/{target_id}')
+        assert resp.status_code == 200 and resp.json() == {'success': True}
+        assert not target_blob.exists() and keep_blob.exists()
+        assert not _exists(plane, 'users', plane.uid, 'conversations', target_id)
+        assert _exists(plane, 'users', plane.uid, 'deleted_conversations', target_id)
+
+        legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service', firestore_client=plane.client)
+        blocked = client.delete(f'/v1/dev/user/conversations/{keep_id}')
+        assert blocked.status_code == 409
+        assert blocked.json() == {'detail': 'account_gate_busy'}
+        assert keep_blob.exists()
+        assert _exists(plane, 'users', plane.uid, 'conversations', keep_id)
+        assert not _exists(plane, 'users', plane.uid, 'deleted_conversations', keep_id)
+
+
+def test_non_cascade_deletes_merged_survivor_with_donors_and_waits_out_explicit_peer_on_emulator(
+    monkeypatch, plane, route, tmp_path
+):
+    from database import conversation_batch_purge_jobs as purge_jobs, legal_holds
+    from utils.conversations import merge_conversations
+    from utils.other import storage
+
+    survivor_id = 'merged-survivor-nc'
+    donor_id = 'merged-donor-nc'
+    sibling_id = 'unrelated-sibling-nc'
+    plane.client.document(f'users/{plane.uid}/conversations/{survivor_id}').set(
+        {'id': survivor_id, 'status': 'completed', 'sync_merged_from': [donor_id]}
+    )
+    plane.client.document(f'users/{plane.uid}/conversations/{donor_id}').set(
+        {'id': donor_id, 'status': 'completed', 'deleted': True, 'sync_merged_into': survivor_id}
+    )
+    _conversation(plane, sibling_id)
+
+    local_storage = LocalStorageClient(tmp_path / 'purge-merged-survivor')
+    bucket = local_storage.bucket('qa-conversation-audio')
+    survivor_blob = bucket.blob(f'chunks/{plane.uid}/{survivor_id}/s.bin')
+    donor_blob = bucket.blob(f'chunks/{plane.uid}/{donor_id}/d.bin')
+    sibling_blob = bucket.blob(f'chunks/{plane.uid}/{sibling_id}/k.bin')
+    for blob in (survivor_blob, donor_blob, sibling_blob):
+        blob.upload_from_string(b'synthetic audio')
+
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: local_storage)
+    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
+    monkeypatch.setattr(merge_conversations, 'retraction_can_be_skipped', lambda *a, **k: True)
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+
+    # Hold explicit_memory_deletion briefly (models a running batch-purge unit) while
+    # foreground non-cascade delete arrives; it must wait and succeed with 204.
+    peer_acquired = threading.Event()
+
+    def hold_batch_purge_peer():
+        with legal_holds.destructive_operation_gate(
+            plane.uid, kind='explicit_memory_deletion', firestore_client=plane.client
+        ):
+            peer_acquired.set()
+            time.sleep(0.35)
+
+    peer_thread = threading.Thread(target=hold_batch_purge_peer)
+    peer_thread.start()
+    try:
+        assert peer_acquired.wait(timeout=10)
+        with TestClient(route.app) as client:
+            resp = client.delete(f'/v1/conversations/{survivor_id}')
+    finally:
+        peer_thread.join(timeout=15)
+
+    assert resp.status_code == 204 and resp.content == b''
+    assert resp.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert not survivor_blob.exists() and not donor_blob.exists()
+    assert sibling_blob.exists()
+    assert not _exists(plane, 'users', plane.uid, 'conversations', survivor_id)
+    assert not _exists(plane, 'users', plane.uid, 'conversations', donor_id)
+    assert _exists(plane, 'users', plane.uid, 'conversations', sibling_id)
+    assert not purge_jobs.erasure_job_ref(plane.client, plane.uid, survivor_id).get().exists
+
+
+def test_developer_delete_arms_deferred_batch_purge_job_on_emulator(monkeypatch, plane, tmp_path):
+    from database import conversation_batch_purge_jobs as purge_jobs
+    from routers import developer as dev_routes
+    from utils.conversations import deletion_batch_purge
+    from utils.other import storage
+
+    target_id = 'dev-deferred-batch'
+    _conversation(plane, target_id)
+    local_storage = LocalStorageClient(tmp_path / 'dev-deferred-purge')
+    bucket = local_storage.bucket('qa-conversation-audio')
+    blob = bucket.blob(f'chunks/{plane.uid}/{target_id}/clip.bin')
+    blob.upload_from_string(b'synthetic audio')
+
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: local_storage)
+    monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
+    monkeypatch.setattr(dev_routes.vector_db, 'delete_vector', MagicMock())
+    monkeypatch.setattr(dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock())
+
+    app = FastAPI()
+    app.include_router(dev_routes.router)
+    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+
+    with TestClient(app) as client:
+        resp = client.delete(f'/v1/dev/user/conversations/{target_id}')
+    assert resp.status_code == 200 and resp.json() == {'success': True}
+    assert not blob.exists()
+    assert not _exists(plane, 'users', plane.uid, 'conversations', target_id)
+    assert purge_jobs.job_ref(plane.client, plane.uid, target_id).get().exists

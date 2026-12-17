@@ -69,6 +69,8 @@ type Store struct {
 	codec   crypt.Codec
 	effects Effects
 	sources Sources
+	// CacheFailure records failed version rotations without recording tenant keys.
+	CacheFailure func()
 	// Dream enables agent proposals for an enrolled deployment.
 	Dream bool
 	// Ownership enables sync job deduplication.

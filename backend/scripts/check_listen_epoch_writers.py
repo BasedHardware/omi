@@ -93,6 +93,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
+    'backend/database/batch_pipeline_intake.py::admit': _writer(
+        NOT_LIVE,
+        "Admission patches conversations.record_lane_owner for record-origin uploads (batch_pipeline_intake.py:222-236), but that field is outside the socket's watched epoch fields; intake silence otherwise settles a staged result through batch-pipeline collections into ordered merge",
+    ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
         "Tx.put targets the batch-pipeline store collections (coalesce_*, intakes, content) at batch_pipeline_coalescing.py:106-128. 'status' sits on the content receipt",
@@ -490,14 +494,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
     ),
-    'backend/routers/action_items.py::delete_conversation_action_items': _writer(
-        NOT_LIVE,
-        "Deletes action_items docs (database/action_items.py:1071). 'status'/'deleted' appear only in a read guard (:1012) and the response (:1025).",
-    ),
-    'backend/routers/apps.py::refresh_app_manifest': _writer(
-        NOT_LIVE,
-        "Writes the app doc (apps.py:1283 update_app_in_db). 'status' is in the response only.",
-    ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
         "Writes only structured.action_items and the edit revision (conversations.py:2588 -> database/conversations.py:4423). It also deletes action_items docs. 'status' is in the response.",
@@ -566,6 +562,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
+    ),
+    'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
+        NOT_LIVE,
+        'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
     'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
         BUMP,

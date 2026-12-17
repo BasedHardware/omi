@@ -19,6 +19,8 @@ from .redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CAC
 from ._client import db, get_firestore_client
 import json
 import logging
+import math
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +143,12 @@ def invalidate_public_approved_apps_cache() -> None:
 def get_popular_apps_db() -> List[Dict[str, Any]]:
     filters = [FieldFilter('approved', '==', True), FieldFilter('is_popular', '==', True)]
     popular_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    return [_typed_doc(doc) for doc in popular_apps]
+    # Filtered here rather than in the query so no new composite index is needed.
+    return [app for app in map(_typed_doc, popular_apps) if is_listable_popular_app(app)]
+
+
+def is_listable_popular_app(app: Dict[str, Any]) -> bool:
+    return not (app.get('private') or app.get('disabled'))
 
 
 def set_app_popular_db(app_id: str, popular: bool) -> None:
@@ -290,6 +297,43 @@ def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
     app_ref.set(app_data, merge=True)
 
 
+def mark_mcp_sign_in_required(
+    app_id: str,
+    uid: str,
+    refused_access_token: Optional[str],
+    refused_refresh_token: Optional[str],
+    *,
+    firestore_client: Any = None,
+) -> bool:
+    """Mark an MCP connection as needing a new sign-in while the refused credentials are still stored.
+
+    A concurrent refresh or re-authorization replaces them, and that connection works. Both
+    also clear the mark, so it never outlives the credentials it describes.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    app_ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def _mark(transaction: Any) -> bool:
+        snapshot = app_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        current = _typed_doc(snapshot)
+        integration = current.get('external_integration') or {}
+        tokens = integration.get('mcp_oauth_tokens') or {}
+        if (
+            current.get('uid') != uid
+            or tokens.get('access_token') != refused_access_token
+            or tokens.get('refresh_token') != refused_refresh_token
+        ):
+            return False
+        if not integration.get('mcp_sign_in_required'):
+            transaction.update(app_ref, {'external_integration.mcp_sign_in_required': True})
+        return True
+
+    return _mark(client.transaction())
+
+
 def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: Any = None) -> None:
     """Rotate only the pending PKCE verifier of an MCP app.
 
@@ -365,6 +409,7 @@ def complete_mcp_oauth_authorization(
                 **integration,
                 'mcp_server_url': server_url,
                 'mcp_oauth_tokens': oauth_tokens,
+                'mcp_sign_in_required': False,
             },
             'chat_tools': chat_tools,
         }
@@ -373,6 +418,85 @@ def complete_mcp_oauth_authorization(
         return True
 
     return _complete(client.transaction())
+
+
+def _positive_finite_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0:
+        return None
+    return numeric
+
+
+def commit_mcp_oauth_token_refresh(
+    app_id: str,
+    expected_refresh_token: str,
+    refreshed_tokens: Dict[str, Any],
+    *,
+    expected_uid: Optional[str] = None,
+    clear_code_verifier: bool = True,
+    firestore_client: Any = None,
+) -> tuple[bool, Optional[Dict[str, Any]]]:
+    """Atomically persist refreshed MCP OAuth tokens via CAS on refresh_token.
+
+    Reads the document inside a Firestore transaction before any write:
+    - Returns ``(False, None)`` if the document is missing or ``expected_uid`` does not match.
+    - Returns ``(False, dict(stored_tokens))`` without writing if ``refresh_token`` has already
+      been changed by a concurrent refresh or re-authorization.
+    - On match, merges refreshed token fields while preserving sibling ``external_integration``
+      fields and leaving ``status`` untouched, returning ``(True, updated_tokens)``.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    app_ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def _commit(transaction: Any) -> tuple[bool, Optional[Dict[str, Any]]]:
+        snapshot = app_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False, None
+        current = _typed_doc(snapshot)
+        if expected_uid is not None and current.get('uid') != expected_uid:
+            return False, None
+        raw_integration: object = current.get('external_integration')
+        integration: Dict[str, Any] = (
+            dict(cast(Dict[str, Any], raw_integration)) if isinstance(raw_integration, dict) else {}
+        )
+        raw_tokens: object = integration.get('mcp_oauth_tokens')
+        stored_tokens: Dict[str, Any] = dict(cast(Dict[str, Any], raw_tokens)) if isinstance(raw_tokens, dict) else {}
+        if not expected_refresh_token or stored_tokens.get('refresh_token') != expected_refresh_token:
+            return False, dict(stored_tokens)
+
+        updated_tokens: Dict[str, Any] = dict(stored_tokens)
+        access_token = refreshed_tokens.get('access_token')
+        if isinstance(access_token, str) and access_token:
+            updated_tokens['access_token'] = access_token
+        new_refresh = refreshed_tokens.get('refresh_token')
+        if isinstance(new_refresh, str) and new_refresh.strip():
+            updated_tokens['refresh_token'] = new_refresh
+        expires_at = _positive_finite_number(refreshed_tokens.get('expires_at'))
+        if expires_at is not None:
+            updated_tokens['expires_at'] = expires_at
+        else:
+            expires_in = _positive_finite_number(refreshed_tokens.get('expires_in'))
+            if expires_in is not None:
+                updated_tokens['expires_at'] = time.time() + expires_in
+        if clear_code_verifier:
+            updated_tokens.pop('code_verifier', None)
+
+        transaction.update(
+            app_ref,
+            {
+                'external_integration': {
+                    **integration,
+                    'mcp_oauth_tokens': updated_tokens,
+                    'mcp_sign_in_required': False,
+                }
+            },
+        )
+        return True, updated_tokens
+
+    return _commit(client.transaction())
 
 
 def update_app_in_db(app_data: Dict[str, Any]) -> None:
@@ -574,6 +698,33 @@ def get_persona_by_id_db(persona_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def save_verified_twitter_persona(uid: str, persona_id: str, fields: Dict[str, Any], *, create: bool = False) -> bool:
+    """Bind the profile only if the authenticated user still owns this persona."""
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(persona_id)
+
+    @transactional
+    def link(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if create:
+            if snapshot.exists or not uid or fields.get('uid') != uid:
+                return False
+            transaction.create(ref, fields)
+            return True
+        persona = _typed_doc(snapshot)
+        if not uid or persona.get('uid') != uid:
+            return False
+        if persona.get('category') != 'personality-emulation' and 'persona' not in (persona.get('capabilities') or []):
+            return False
+        accounts = persona.get('connected_accounts') or []
+        if 'twitter' not in accounts:
+            accounts = [*accounts, 'twitter']
+        transaction.update(ref, {**fields, 'connected_accounts': accounts})
+        return True
+
+    return link(client.transaction())
+
+
 def get_persona_by_uid_db(uid: str) -> Optional[Dict[str, Any]]:
     filters = [FieldFilter('uid', '==', uid), FieldFilter('capabilities', 'array_contains', 'persona')]
     persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(1)
@@ -628,7 +779,7 @@ def get_persona_by_username_twitter_handle_db(username: str, handle: str) -> Opt
     doc = next(iter(docs), None)
     if not doc:
         return None
-    return {'id': doc.id, **_typed_doc(doc)}
+    return {**_typed_doc(doc), 'id': doc.id}
 
 
 def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:

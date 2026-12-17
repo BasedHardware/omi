@@ -177,7 +177,7 @@ func TestSliceBRefusals(t *testing.T) {
 		{"adapter unavailable", "GET", statusPath, "", usercontent.ErrUnavailable, 503, `{"detail":"User content unavailable"}`, ""},
 		{"adapter error", "GET", statusPath, "", errors.New("private diagnostics"), 500, "Internal Server Error", ""},
 		{"unknown type on set", "POST", strings.Replace(webhookPath, "audio_bytes", "bad", 1), `{"url":""}`, nil, 422, `"type":"enum"`, ""},
-		{"unknown type on get", "GET", strings.Replace(webhookPath, "audio_bytes", "bad", 1), "", nil, 422, `"type":"enum"`, ""},
+		{"unknown type on get", "GET", strings.Replace(webhookPath, "audio_bytes", "bad", 1), "", nil, 422, `"ctx":{"expected":"'audio_bytes',`, ""},
 		{"unknown type on enable", "POST", strings.Replace(webhookPath, "audio_bytes", "bad", 1) + "/enable", "", nil, 422, `"type":"enum"`, ""},
 		{"unknown type on disable", "POST", strings.Replace(webhookPath, "audio_bytes", "bad", 1) + "/disable", "", nil, 422, `"type":"enum"`, ""},
 		{"no body", "POST", webhookPath, "", nil, 422, `"type":"missing"`, ""},

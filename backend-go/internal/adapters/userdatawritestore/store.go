@@ -128,7 +128,7 @@ func (m *mutation) apply(c userdatawrite.Command) (userdatawrite.Document, error
 	switch c.Op {
 	case "actions":
 		return m.actions(c.ID)
-	case "create", "single":
+	case "create":
 		return m.create(c)
 	case "import":
 		return m.ingest(c)

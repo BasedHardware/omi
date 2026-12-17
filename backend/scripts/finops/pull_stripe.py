@@ -48,7 +48,6 @@ import argparse
 import base64
 import collections
 import datetime as dt
-import hashlib
 import json
 import os
 import pathlib
@@ -61,6 +60,7 @@ import urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import auth_http  # noqa: E402
+from finops_uid import uid_hash  # noqa: E402
 
 CATALOG = HERE.parent.parent / "config" / "plan_catalog.json"
 ENV = pathlib.Path.home() / ".hermes/skills/omi/omi-stripe/references/.env"
@@ -563,11 +563,6 @@ def split_fees(get, window: list[str]) -> tuple[list[dict], str]:
     return aggregate_fees(get, window), "unavailable"
 
 
-def uid_hash(uid: str) -> str:
-    """The finops uid convention (`fs.uid_hash`, the gateway ledger): sha256(uid)[:16]."""
-    return hashlib.sha256(uid.strip().encode()).hexdigest()[:16]
-
-
 def trial_windows(subscriptions) -> dict:
     """Hashed per-user Stripe trial windows, for the unit-cost `trial` flag.
 
@@ -576,7 +571,8 @@ def trial_windows(subscriptions) -> dict:
     `incomplete`/`incomplete_expired`, and only subscriptions with a real trial interval. The
     owning uid is `metadata.uid`, which checkout and the subscription webhooks write; a trial
     without it cannot be joined to a user-day and is only counted in `unmapped_trial_subs`.
-    The raw uid is hashed in flight; no subscription or customer id is written.
+    The uid is stripped of surrounding whitespace and hashed in flight, so a padded
+    `metadata.uid` joins the canonical user-day key; no subscription, customer id or raw uid is written.
     """
     rows, unmapped = [], 0
     for s in subscriptions:
@@ -712,6 +708,7 @@ def compute_trial_conversion_daily(
     paid_invoices: list[dict],
     start: str,
     end: str,
+    exclude_paying_book: bool = True,
 ) -> list[dict]:
     """Reconstruct daily <=31d standard trial counts, rolling 60d cohort conversion rates,
     and daily expected MRR credit (Option A, David 2026-12-06).
@@ -719,6 +716,18 @@ def compute_trial_conversion_daily(
     Clamps `start` to TRIAL_SERIES_START (2026-11-08, first live daily plan_revenue_daily
     snapshot); dates before that stay absent/NULL rather than mixing a backfilled book.
     Only aggregate counts and dollar totals are emitted (no customer or subscription IDs).
+
+    One point in time for both revenue legs (Astra FinOps audit, 2026-12-17): plan_revenue_daily
+    writes the live book `summarize_book` reads from these same `subscriptions` against every
+    usage day, so day D's `mrr_usd` is as-of the pull (about D+2), while this credit is rebuilt
+    as-of the end of day D. A trial that converts between the two would be in both. A subscription
+    the book already counts as paying (`counted` and not `trialing`) is therefore never an active
+    trial on any day: its dollars are in `mrr_usd`, never also in `trial_credit_usd_day`.
+
+    That exclusion holds only when the same run writes `mrr_usd` from this snapshot. A
+    `--spend-only` backfill rewrites none of `mrr_usd` and only fills trial columns still NULL
+    (`update_plan_revenue_trials`), so it passes `exclude_paying_book=False`: a trial that
+    converted after day D is credited on D as it was then, not dropped from both legs.
     """
     start_day = max(dt.date.fromisoformat(start), dt.date.fromisoformat(TRIAL_SERIES_START))
     end_day = dt.date.fromisoformat(end)
@@ -768,6 +777,7 @@ def compute_trial_conversion_daily(
                 int(s["ended_at"]) if s.get("ended_at") is not None else None,
                 subscription_interval(s),
                 subscription_usd_monthly(s),
+                exclude_paying_book and counted(s) and s["status"] != "trialing",
             )
         )
 
@@ -785,11 +795,12 @@ def compute_trial_conversion_daily(
         cohort_counts = {"month": 0, "year": 0, "other": 0}
         conv_counts = {"month": 0, "year": 0, "other": 0}
 
-        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr in parsed:
+        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr, in_book_mrr in parsed:
             is_standard = (te - ts) <= max_std_sec
 
-            # 1. Active trial at end of UTC day D (not yet canceled/ended).
-            if ts <= day_end < te:
+            # 1. Active trial at end of UTC day D (not yet canceled/ended), and not already
+            # paying in the book whose MRR is written against day D.
+            if ts <= day_end < te and not in_book_mrr:
                 if (canceled_at is None or canceled_at > day_end) and (ended_at is None or ended_at > day_end):
                     if is_standard:
                         std_counts[interval] += 1
@@ -859,7 +870,9 @@ def _record_trial_fallback(reason: str) -> None:
     )
 
 
-def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], start: str, end: str) -> None:
+def pull_trial_conversion(
+    get, raw: pathlib.Path, subscriptions: list[dict], start: str, end: str, exclude_paying_book: bool = True
+) -> None:
     """Pull paid invoices once and emit aggregate daily trial conversion + credit rows."""
     path = raw / TRIAL_FILE
     path.unlink(missing_ok=True)
@@ -915,7 +928,9 @@ def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], sta
         path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
         return
 
-    rows = compute_trial_conversion_daily(subscriptions, paid_invoices, start_day.isoformat(), end_day.isoformat())
+    rows = compute_trial_conversion_daily(
+        subscriptions, paid_invoices, start_day.isoformat(), end_day.isoformat(), exclude_paying_book
+    )
     path.write_text(
         json.dumps(
             {
@@ -958,6 +973,13 @@ def main() -> None:
         default=None,
         help="first UTC day for trial_conversion_daily reconstruction (clamped to %s; default --end)"
         % TRIAL_SERIES_START,
+    )
+    ap.add_argument(
+        "--no-exclude-paying-book",
+        dest="exclude_paying_book",
+        action="store_false",
+        help="credit trials the live book already counts as paying; for --spend-only backfills, which"
+        " never rewrite plan_revenue_daily.mrr_usd",
     )
     a = ap.parse_args()
     hdr = auth_header()
@@ -1022,7 +1044,7 @@ def main() -> None:
     )
     # After the book: fee or trial-conversion skips must never lose the subscription snapshot.
     pull_fees(get, raw, a.end)
-    pull_trial_conversion(get, raw, subs, a.trial_start or a.end, a.end)
+    pull_trial_conversion(get, raw, subs, a.trial_start or a.end, a.end, a.exclude_paying_book)
 
 
 if __name__ == "__main__":

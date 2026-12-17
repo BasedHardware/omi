@@ -229,7 +229,7 @@ async def model_turn(
     if generated_compute_configured() and not await run_blocking(
         db_executor, generated_compute_allowed, uid, 'dream', allow_byok=False
     ):
-        raise CapacityWait('usage_budget_exhausted')
+        raise CapacityWait('cloud_admission_refused')
     if lane not in {MAIN_LANE, VERIFY_LANE}:
         raise ValueError('dream_invalid_lane')
     _estimate, completion = attempt_room(

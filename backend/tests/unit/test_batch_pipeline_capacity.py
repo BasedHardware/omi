@@ -256,3 +256,179 @@ def test_claimable_scan_uses_only_due_projected_metadata_and_overflow_sentinel()
     count.return_value = [[MagicMock(value=1)]]
     with pytest.raises(census.Incomplete, match='partial stream'):
         list(census.due_rows(client, 'synthetic', 123, tx, 4))
+
+
+def _within_limits_snapshot(
+    monkeypatch,
+    jobs,
+    extra=None,
+    *,
+    now=100,
+    max_ahead=64,
+    max_deep=32,
+    omit=False,
+    budget=None,
+):
+    from types import SimpleNamespace
+    from tests.unit.fixtures.offline_firestore_sdk import OfflineFirestoreClient
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.scheduler import owner_key
+
+    client = OfflineFirestoreClient(project='synthetic')
+    namespace = 'batch_pipeline_test_idle'
+    transaction = object()
+    view = SimpleNamespace(namespace=namespace, client=client, transaction=transaction)
+    rows = {f'{namespace}_{table}/{key}': value for (table, key), value in jobs.items()}
+    rows.setdefault('users/heavy', {})
+    rows.setdefault('batch_pipeline_privacy/' + owner_key('heavy'), {'generation': 0})
+    rows.update(extra or {})
+
+    def snapshot(path):
+        return SimpleNamespace(
+            reference=client.document(path),
+            id=path.rsplit('/', 1)[-1],
+            exists=path in rows,
+            to_dict=lambda: rows.get(path),
+        )
+
+    def points(refs, **kwargs):
+        assert kwargs['transaction'] is transaction and kwargs['retry'] is None
+        assert 0 < kwargs['timeout'] <= 10 and len(refs) <= 256
+        assert kwargs['field_paths']
+        return [snapshot(ref.path) for ref in reversed(refs)] if not omit else []
+
+    monkeypatch.setattr(client, 'get_all', points)
+    monkeypatch.setattr(census, 'read_snapshot', lambda store, body, b: body(view))
+    probe_budget = (
+        census.Budget(timeout=census.IDLE_PROBE_TIMEOUT, max_points=census.IDLE_PROBE_MAX_POINTS)
+        if budget is None
+        else budget
+    )
+    return (
+        census.within_limits(None, now, max_ahead=max_ahead, max_deep=max_deep, budget=probe_budget),
+        probe_budget,
+    )
+
+
+def test_within_limits_skips_recent_privacy_parked_fifo_without_walking_tail(monkeypatch):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+    from utils.batch_pipeline.scheduler import owner_key
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for index in range(100):
+        scheduler.enqueue(
+            replace(item(f'parked-{index}'), owner_id='parked', priority=Priority.RECENT, conversation_id='gone'),
+            99,
+        )
+    for index in range(2):
+        scheduler.enqueue(replace(item(f'live-{index}'), owner_id='live', priority=Priority.RECENT), 99)
+
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    extra = {
+        'users/parked': {},
+        'batch_pipeline_privacy/' + owner_key('parked'): {'generation': 0},
+        'users/parked/deleted_conversations/gone': {},
+        'users/live': {},
+        'batch_pipeline_privacy/' + owner_key('live'): {'generation': 0},
+    }
+    idle, budget = _within_limits_snapshot(monkeypatch, store.rows, extra, now=100, max_ahead=64, max_deep=32)
+    assert idle is True
+    # 64 shards + 2 queues + 3 jobs (1 parked head + 2 live) + small authority set; never walks the 99 behind-privacy jobs.
+    assert budget.points < 90
+
+
+def test_within_limits_stops_early_on_ahead_and_deep_thresholds(monkeypatch):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for index in range(10):
+        scheduler.enqueue(replace(item(f'recent-{index}'), priority=Priority.RECENT), 50)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    idle_at_5, budget_at_5 = _within_limits_snapshot(monkeypatch, store.rows, max_ahead=5, max_deep=32)
+    assert idle_at_5 is False
+    idle_at_11, budget_at_11 = _within_limits_snapshot(monkeypatch, store.rows, max_ahead=11, max_deep=32)
+    assert idle_at_11 is True
+    assert budget_at_5.points < budget_at_11.points
+
+    deep_store = MemoryStore()
+    deep_scheduler = Scheduler(deep_store)
+    for index in range(5):
+        deep_scheduler.enqueue(replace(item(f'deep-{index}'), priority=Priority.DEEP), 50)
+    assert _within_limits_snapshot(monkeypatch, deep_store.rows, max_ahead=64, max_deep=5)[0] is False
+    assert _within_limits_snapshot(monkeypatch, deep_store.rows, max_ahead=64, max_deep=6)[0] is True
+
+
+def test_within_limits_skips_duration_blocked_head_without_walking_tail(monkeypatch):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+
+    dur_store = MemoryStore()
+    dur_scheduler = Scheduler(dur_store)
+    for index in range(10):
+        dur_scheduler.enqueue(replace(item(f'long-{index}'), priority=Priority.RECENT, duration_seconds=7200.0), 50)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '3600')
+    idle_dur, budget_dur = _within_limits_snapshot(monkeypatch, dur_store.rows, max_ahead=5, max_deep=32)
+    assert idle_dur is True
+    assert budget_dur.points < 80
+
+
+def test_within_limits_skips_not_yet_due_head_and_counts_due_follower(monkeypatch):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    scheduler.enqueue(replace(item('future'), priority=Priority.RECENT), 50)
+    scheduler.enqueue(replace(item('due-1'), priority=Priority.RECENT), 50)
+    scheduler.enqueue(replace(item('due-2'), priority=Priority.RECENT), 50)
+    store.rows['jobs', 'future']['available_at'] = 200
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    assert _within_limits_snapshot(monkeypatch, store.rows, now=100, max_ahead=2, max_deep=32)[0] is False
+    assert _within_limits_snapshot(monkeypatch, store.rows, now=100, max_ahead=3, max_deep=32)[0] is True
+
+
+def test_within_limits_fails_closed_on_broken_fifo_or_budget(monkeypatch):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+    from utils.batch_pipeline.scheduler import owner_key
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    scheduler.enqueue(replace(item('first'), priority=Priority.RECENT), 50)
+    scheduler.enqueue(replace(item('second'), priority=Priority.RECENT), 50)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+
+    with pytest.raises(census.Incomplete, match='partial batch'):
+        _within_limits_snapshot(monkeypatch, store.rows, omit=True)
+    with pytest.raises(census.Incomplete, match='point budget'):
+        _within_limits_snapshot(monkeypatch, store.rows, budget=census.Budget(max_points=10))
+    with pytest.raises(census.Incomplete, match='deadline'):
+        _within_limits_snapshot(monkeypatch, store.rows, budget=census.Budget(timeout=0))
+
+    # Tail mismatch fails closed.
+    qkey = f'{int(Priority.RECENT)}_{owner_key("heavy")}'
+    bad_tail = dict(store.rows)
+    bad_tail['queues', qkey] = {**store.rows['queues', qkey], 'tail': 'other'}
+    with pytest.raises(census.Incomplete, match='tail mismatch'):
+        _within_limits_snapshot(monkeypatch, bad_tail)
+
+    # Missing link fails closed.
+    missing = {k: v for k, v in store.rows.items() if k != ('jobs', 'second')}
+    with pytest.raises(census.Incomplete, match='missing ready link'):
+        _within_limits_snapshot(monkeypatch, missing)
+
+    # Cycle fails closed.
+    cyclic = dict(store.rows)
+    cyclic['jobs', 'second'] = {**store.rows['jobs', 'second'], 'next': 'first'}
+    with pytest.raises(census.Incomplete, match='broken FIFO'):
+        _within_limits_snapshot(monkeypatch, cyclic)

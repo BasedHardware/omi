@@ -3,6 +3,7 @@
 import os
 from collections import ChainMap
 
+from config.policy.batch import cohort_bucket
 from config.refactor_modes import default_off, serving_for
 
 
@@ -43,3 +44,15 @@ def durable_attempt_cap_enabled() -> bool:
         'yes',
         'on',
     }
+
+
+def pushd_mirror_endpoint(uid: str, *, private_cloud: bool) -> str | None:
+    if not private_cloud or os.getenv('LISTEN_PUSHD_ROUTE_MODE') != 'shadow':
+        return None
+    try:
+        percent = float(os.getenv('LISTEN_PUSHD_MIRROR_PERCENT', '0'))
+    except ValueError:
+        return None
+    if 0 < percent <= 100 and cohort_bucket(uid, 'pushd-mirror') < percent:
+        return os.getenv('HOSTED_PUSHD_API_URL') or None
+    return None

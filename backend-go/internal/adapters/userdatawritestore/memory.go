@@ -84,20 +84,16 @@ func (m *mutation) create(c command) (doc, error) {
 				d[key] = in[key]
 			}
 		}
-		if !perFile(in["tags"]) {
-			if err := m.persist(id, d, true); err != nil {
-				return nil, err
-			}
-			if in["visibility"] == "public" {
-				m.change.Public = true
-			}
-		} else if c.Op != "single" {
+		if perFile(in["tags"]) {
 			continue
 		}
+		if err := m.persist(id, d, true); err != nil {
+			return nil, err
+		}
+		if in["visibility"] == "public" {
+			m.change.Public = true
+		}
 		result = append(result, publicMemory(d))
-	}
-	if c.Op == "single" && len(result) == 1 {
-		return result[0], nil
 	}
 	return doc{"created_count": len(result), "memories": result}, nil
 }

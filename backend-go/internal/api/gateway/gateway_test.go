@@ -95,7 +95,10 @@ type recorder struct {
 	step     time.Duration
 }
 
-func (r *recorder) Record(_ context.Context, _ apix.Call, _ string, entries []LedgerEntry) Delivery {
+func (r *recorder) Record(ctx context.Context, call apix.Call, _ string, entries []LedgerEntry) Delivery {
+	if ctx.Err() != nil || call.Err() != nil {
+		return DeliveryFailed
+	}
 	r.written = append(r.written, entries)
 	return DeliveryWritten
 }
@@ -229,7 +232,7 @@ func TestServiceAuthenticationNamesTheAssertedUserAsTenant(t *testing.T) {
 			t.Errorf("%s: %+v", tc.name, refused)
 		}
 	}
-	unset := New(Config{}, Ports{}).Routes[1].Verify
+	unset := New(Config{}, Ports{Entropy: &recorder{now: testNow}}).Routes[1].Verify
 	if _, refused := unset(input(nil, ""), testNow); refused == nil || refused.Status != 503 {
 		t.Errorf("a gateway with no token configured must refuse every caller: %+v", refused)
 	}
@@ -472,11 +475,25 @@ func TestCancellationInterruptsManagedBackoff(t *testing.T) {
 	}
 }
 
-func TestMissingProactivityIdentity(t *testing.T) {
-	t.Parallel()
-	f := build(ChatPlan{})
-	out, err := f.post(t, RouteChat, input(map[string]string{headerFeature: "proactivity_v2_summary"}, "{}"))
-	if err != nil || out.Status != 400 || out.Reason != ReasonInvalidRequest || !strings.Contains(text(t, out), "invalid proactivity identity") || len(f.provider.steps) != 0 {
-		t.Fatalf("unexpected reply %+v %v", out, err)
+type disconnectStream struct{ cancel context.CancelFunc }
+
+func (s disconnectStream) Next() (string, error)       { return "{}", nil }
+func (s disconnectStream) Close()                      {}
+func (s disconnectStream) Write(p []byte) (int, error) { return len(p), nil }
+func (s disconnectStream) Flush() error                { s.cancel(); return context.Canceled }
+
+func TestDisconnectStillRecordsStreamAttempt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{})
+	rec := &recorder{}
+	u := &unit{cfg: Config{AccountingEnabled: true}, ports: Ports{Resolver: table{}, Ledger: rec, Observer: rec}}
+	conn := disconnectStream{cancel}
+	s := chatStream{unit: u, owner: "test-owner", trace: &trace{}, events: conn}
+	if err := s.write(ctx, call, conn); !errors.Is(err, context.Canceled) || call.Err() == nil {
+		t.Fatal("expected disconnect")
+	}
+	if len(rec.written) != 1 || len(rec.written[0]) != 1 || rec.written[0][0].Attempt.Outcome != rules.OutcomeCancelled {
+		t.Fatalf("ledger: %+v", rec.written)
 	}
 }

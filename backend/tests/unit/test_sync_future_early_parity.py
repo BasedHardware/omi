@@ -36,6 +36,12 @@ ROOT = Path(__file__).resolve().parents[3]
 NOW = 1794700800.0
 
 
+@pytest.fixture(autouse=True)
+def ordinary_intake_for_synthetic_audio(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 def without_retiring_banner(text):
     # SCA-2965 added a five-line RETIRING comment banner to the retiring legacy modules.
     lines = text.splitlines(keepends=True)
@@ -253,6 +259,12 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
             )
             for fragment in sorted(diagnostic, key=len, reverse=True):
                 actual = actual.replace(fragment, '')
+            # The wav key now comes from the shared decoder's suffix helper, so a
+            # '.bin' earlier in the staging path cannot desync expected frames.
+            actual = actual.replace(
+                'decode_files_to_wav, get_timestamp_from_path, sync_wav_path\n',
+                'decode_files_to_wav, get_timestamp_from_path\n',
+            ).replace('{sync_wav_path(path): _frame_count(path)', "{path.replace('.bin', '.wav'): _frame_count(path)")
         if path.endswith('/batch_coverage.py'):
             # Plan C C11 moved the frame-map builder to utils/capture/frame_maps.py.
             actual = actual.replace(

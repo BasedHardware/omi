@@ -105,6 +105,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "spaces:mutations": (120, 3600),
     "users:surface_state": (60, 60),  # Multiple devices plus foreground transitions; metadata only.
     "users:budget_choice": (6, 60),  # Shared GET/PUT ceiling before monthly usage reads.
+    "sync:held_local_replay": (120, 60),  # Owner-authenticated local replay of allowance-held units.
     # A plans sheet opens on user intent; bound accidental polling before provider reads.
     "storefront:plans": (12, 60),
     # Each attempt looks up a promotion code; a low ceiling stops code guessing.
@@ -112,6 +113,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # No-card prepaid code redemption: a low per-uid ceiling stops code guessing.
     "payments:prepaid_code": (10, 3600),
     "payments:play_verify": (30, 3600),
+    "payments:superwall_transaction": (20, 3600),
     "proactivity:api": (120, 60),
     # Conversations — each triggers ~22 OpenAI calls
     "conversations:create": (10, 3600),

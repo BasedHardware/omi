@@ -333,8 +333,13 @@ async def replay_arm(config, credentials, fixture, *, flex):
     # probes independently assert these behaviors against the production code.
     output = await call(background=True)
     if flex and fixture.scenario == 'timeout':
-        if output is not None or [(a.tier, a.outcome) for a in upstream.attempts] != [('flex', 'timeout')]:
-            raise RuntimeError('scoped timeout did not end the background dispatch')
+        attempts = [(a.tier, a.outcome) for a in upstream.attempts]
+        if is_outline:
+            if output is not None or attempts != [('flex', 'timeout')]:
+                raise RuntimeError('scoped timeout did not end the background dispatch')
+        # A background summary spends its Standard reserve after a Flex timeout (FLEX_TIMEOUT_STANDARD_LANES).
+        elif output is None or attempts != [('flex', 'timeout'), ('standard', 'success')]:
+            raise RuntimeError('summary Flex timeout did not recover on Standard')
     published = []
     if fixture.scenario in {'open_race', 'late_append'}:
         upstream.events.append('superseded_revision' if fixture.scenario == 'late_append' else 'superseded_open')
@@ -396,6 +401,7 @@ async def run(lane, destination):
             os.environ,
             {
                 executor.OUTLINE_FLEX_SWITCH: 'on',
+                executor.SUMMARY_FLEX_SWITCH: 'on',
                 executor.BACKGROUND_FLEX_SWITCH: 'on',
                 'LLM_GATEWAY_FLEX_FIRST_LANES': 'off',
                 'OMI_SYNTHETIC_REPLAY_KEY': 'synthetic',

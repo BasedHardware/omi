@@ -23,6 +23,7 @@ from config.batch_pipeline import projection_followup_page_enabled, projection_s
 from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
+from config import held_backlog
 from utils.enrichment import outbox as reprocess
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from config.sync_reprocess import settle_seconds
@@ -520,14 +521,16 @@ class ProjectionStore:
                 return result, finished, session.write_receipt(transaction, receipt)
             # A merge-promoted row keeps its admission class for dispatch and fair-use.
             backfill = session.job.get('admitted_priority', session.job.get('priority')) != 0
-            # The enrichment obligation and its exactly-once projection
-            # receipt commit together, fenced against account deletion.
+            # Commit enrichment and its exactly-once receipt together behind the account deletion fence.
             completed = receipt.get('size_rollover_enriched', [])
             output_id = next(cid for cid in output_ids if cid not in completed)
+            payload = {'conversation_id': output_id, 'language': language}
+            if not binding.record_origin and not binding.native_record and session.job.get('enqueued_at'):
+                payload['batch_rollout_accepted_at'] = session.job['enqueued_at']
             result = outbox.enqueue(
                 reprocess.key(binding.owner_id, output_id),
                 binding.owner_id,
-                {'conversation_id': output_id, 'language': language},
+                held_backlog.mark(payload, receipt, session, binding),
                 now + (10 if receipt.get('end_tail') else settle_seconds()),
                 processing_hold_deadline=bool(receipt.get('end_tail')),
                 tx=_ClientTransaction(self.client, transaction),

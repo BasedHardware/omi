@@ -291,7 +291,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'This will combine $count conversations into one. All content will be merged and regenerated.';
+    return 'This will combine $count conversations into one. The original conversations will be deleted and can\'t be restored.';
   }
 
   @override
@@ -476,7 +476,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get integrations => 'Integrations';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Suggest a feature';
 
   @override
   String get helpCenter => 'Help Center';
@@ -956,16 +956,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used of $limit words used this month';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used of $limit insights gained this month';
-  }
-
-  @override
   String get visibility => 'Visibility';
 
   @override
@@ -978,10 +968,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get showShortConversationsDesc => 'Display conversations shorter than the threshold';
 
   @override
-  String get showDiscardedConversations => 'Show Discarded Conversations';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include conversations marked as discarded';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Short Conversation Threshold';
@@ -4585,9 +4575,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'No specific data access configured.';
 
   @override
-  String get basicPlanDescription => '300 premium mins + unlimited on-device';
-
-  @override
   String get minutes => 'minutes';
 
   @override
@@ -5853,9 +5840,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cloudProvider => 'Cloud Provider';
 
   @override
-  String get premiumMinutesInfo => '300 premium minutes a month. Choose On Device for unlimited free transcription.';
-
-  @override
   String get viewUsage => 'View Usage';
 
   @override
@@ -5930,9 +5914,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Battery drain will increase significantly.';
-
-  @override
-  String get premiumMinutesMonth => '300 premium minutes a month. Choose On Device for unlimited free transcription. ';
 
   @override
   String get audioProcessedLocally => 'Audio is processed locally. Works offline, more private, but uses more battery.';
@@ -7651,6 +7632,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count tools connected successfully';
   }
+
+  @override
+  String get mcpSignInNeeded => 'This connection needs a new sign-in.';
 
   @override
   String get mcpConnectionFailed => 'Failed to connect to MCP server';
@@ -10175,6 +10159,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'You have $count unresolved tasks',
+      one: 'You have 1 unresolved task',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12563,7 +12558,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dreamReportEmptyTitle => 'No passes yet';
 
   @override
-  String get dreamReportEmptyBody => 'Dream looks at what changed in your account about once an hour.';
+  String get dreamReportEmptyBody =>
+      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
 
   @override
   String get dreamReportScheduled => 'Scheduled';
@@ -15220,6 +15216,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Your yearly payment of $yearly did not go through. On or after $date we will move you to the monthly plan at $monthly a month. Update your card to stay yearly, or cancel in $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'You are now on the monthly plan';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'On $date, $price was charged and it renews monthly. Cancel in $settings. For a refund, write to $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Your Omi plan did not start. Update your card to turn it on.';
 
   @override
@@ -15309,12 +15318,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'You\'ve used this month\'s $minutes minutes';
-  }
-
-  @override
-  String get freeCapBody => 'Omi is still recording. Choose how to keep transcribing.';
+  String get freeCapBody => 'Omi is still recording.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15327,6 +15331,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcribes your waiting recordings';
+
+  @override
+  String get planChoiceRowTitle => 'Omi is still recording';
+
+  @override
+  String get planChoiceRowSubtitle => 'Choose how to keep transcribing';
 
   @override
   String get freeCapPhoneSubtitle => 'Free. Stays on until you switch back.';
@@ -15405,6 +15415,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Uploads waiting on the server';
+
+  @override
+  String get syncSectionUploaded => 'Uploaded';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Your audio is safe on your device or phone';
@@ -15918,7 +15931,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
+      'Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16379,6 +16392,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'End Conversation and Teach';
+
+  @override
+  String get voiceProfileOmiPaused => 'Your Omi is paused. Resume recording to teach Omi your voice.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Couldn\'t resume recording. Try again.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Couldn\'t end the conversation. Try again.';
@@ -17154,6 +17173,58 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Preparing $doneString of $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Saved $savedString of $totalString files. $failedString couldn\'t be read.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Not enough free space. Saving this audio needs about $gigabytesString GB free.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings can\'t be matched to your account',
+      one: '1 recording can\'t be matched to your account',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'They may come from another account used on this phone.',
+      one: 'It may come from another account used on this phone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Download all';
 
   @override
@@ -17291,4 +17362,196 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'These recordings aren’t available for cloud transcription right now. Try again later.';
+
+  @override
+  String get checkingRecording => 'Checking recording…';
+
+  @override
+  String get noFailedRecordings => 'No failed recordings';
+
+  @override
+  String get reprocessShort => 'Reprocess';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projects';
+
+  @override
+  String get taskProjectUnknown => 'Project unavailable';
+
+  @override
+  String get taskProjectNew => 'New Project';
+
+  @override
+  String get taskProjectRename => 'Rename Project';
+
+  @override
+  String get taskProjectArchive => 'Archive Project';
+
+  @override
+  String get taskProjectRestore => 'Restore Project';
+
+  @override
+  String get taskProjectAnchor => 'Choose an unassigned task to start this project.';
+
+  @override
+  String get taskProjectName => 'Project name';
+
+  @override
+  String get taskProjectMove => 'Move to Project';
+
+  @override
+  String get taskProjectError => 'Couldn’t update the project. Try again.';
+
+  @override
+  String get taskProjectLoadError => 'Couldn’t load projects.';
+
+  @override
+  String get taskProjectPartial =>
+      'Some tasks couldn’t be moved. Check that the project and tasks share the same goal.';
+
+  @override
+  String get taskProjectArchived => 'Archived';
+
+  @override
+  String get taskProjectMismatch => 'Choose an open project with the same goal.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Added to $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Couldn’t create a new project. This task may already have a project.';
+
+  @override
+  String get projectCreateAction => 'Create Project';
+
+  @override
+  String get projectFirstTask => 'First task';
+
+  @override
+  String get projectChooseTask => 'Choose an existing task';
+
+  @override
+  String get projectNoProjects => 'No projects yet';
+
+  @override
+  String get projectEmptyHint => 'Group related tasks in a project to keep them together.';
+
+  @override
+  String get projectAlreadyExists => 'A project with this name already exists.';
+
+  @override
+  String get projectArchivedHint => 'Restore this project before adding tasks.';
+
+  @override
+  String get projectSavedTaskRetry => 'Task saved. Try again to finish creating the project.';
+
+  @override
+  String get projectUseTask => 'Use this task';
+
+  @override
+  String get projectChooseTitle => 'Choose a Task';
+
+  @override
+  String get projectCreatedFeedback => 'Project created';
+
+  @override
+  String get taskProjectPickerTitle => 'Project';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'On-device recordings';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+
+  @override
+  String get phoneRecordingsSearch => 'Search by day or time';
+
+  @override
+  String get phoneRecordingFromOmi => 'From Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings selected',
+      one: '1 recording selected',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Send $duration to Cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count recordings to the cloud?',
+      one: 'Send 1 recording to the cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Saved conversation backups';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+
+  @override
+  String get storageDeleteBackups => 'Delete backups from this phone';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Delete $duration of conversation backups?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

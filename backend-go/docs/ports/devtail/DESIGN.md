@@ -76,7 +76,8 @@ Clock and service ports are injected. Tests mount the shell with a synthetic aut
 | Concurrent grant mutation | Transactional grant removal retries on change. Creation merges only the new entry. |
 | Index returns a stale ID | Tenant lookup skips absent, locked or deleted rows. A memory grant revoked during lookup refuses the result. |
 | Batch fails before commit | No partial rows or post-commit notifications. |
-| Process dies after commit | A response or external effect may be lost. Operations carry call-derived identities. There is no durable retry queue. A repeated create can allocate new IDs. Conversation cleanup may need reconciliation from the tombstone. |
+| Process dies after commit | Retry DELETE to resume pending conversation cleanup or action cancellation. Ports must deduplicate by the saved operation ID. Cache failures cannot prevent cancellation. No background worker runs. |
+| Create replay | The tenant transaction stores a request digest, ordered row IDs and an operation ID in `dev_create_receipts`. An Idempotency-Key scopes replay to the credential and route. Action-item receipts and operation IDs also include the current task generation. Replay rejects rows from other generations. Changed keyed input returns 409. Without a key, identical creates coalesce while effects are pending for up to five minutes from creation. A later create replaces the expired receipt atomically. Retries read the current authorized rows and refuse deleted or locked rows. |
 
 ## Limits before activation
 

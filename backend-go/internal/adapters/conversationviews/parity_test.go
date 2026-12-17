@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,33 +18,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
-func TestVisibleOffsetsAndRefill(t *testing.T) {
-	t.Parallel()
-	b := docstoretest.Open(t)
-	s := New(b.Store, crypt.New(""))
-	call := apitest.CallForTest(t, ownerID)
-	for _, id := range []string{"e", "d", "c", "b", "a"} {
-		seedDetail(t, b, id, map[string]any{"deleted": id == "e" || id == "c", "discarded": false})
-	}
-	for _, tc := range []struct {
-		archive bool
-		offset  int
-		id      string
-		advance int
-	}{
-		{false, 0, "d", 2}, {false, 2, "b", 2}, {true, 1, "b", 1}, {true, 2, "a", 1},
-	} {
-		p, err := s.List(t.Context(), call, conversations.Filter{IncludeDiscarded: tc.archive, Limit: 1, Offset: tc.offset})
-		if err != nil || len(p.Rows) != 1 || p.Rows[0].ID != tc.id || p.Scanned != tc.advance || !p.More {
-			t.Errorf("%+v got %+v %v", tc, p, err)
-		}
-	}
-	p, err := s.List(t.Context(), call, conversations.Filter{Limit: 1000})
-	if err != nil || len(p.Rows) != 3 || p.More || p.Scanned != 5 {
-		t.Errorf("large page %+v %v", p, err)
-	}
-}
-
 func TestCaptureAndDuplicateVisibility(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
@@ -52,15 +26,7 @@ func TestCaptureAndDuplicateVisibility(t *testing.T) {
 	seedDetail(t, b, "capture", map[string]any{"status": "in_progress", "recording": true, "discarded": false, "folder_id": "work"})
 	seedDetail(t, b, "derived", map[string]any{"status": "in_progress", "v3_derived": true, "discarded": false})
 	seedDetail(t, b, "duplicate", map[string]any{"dream_duplicate_of": "original", "discarded": false})
-	p, err := s.List(t.Context(), call, conversations.Filter{Limit: 10, Statuses: []string{"in_progress"}})
-	if err != nil || len(p.Rows) != 1 || p.Rows[0].ID != "capture" || wireObject(t, conversations.Render(p.Rows[0]))["recording"] != true {
-		t.Errorf("capture %+v %v", p, err)
-	}
-	p, err = s.List(t.Context(), call, conversations.Filter{Limit: 10})
-	if err != nil || len(p.Rows) != 1 || p.Rows[0].ID != "derived" {
-		t.Errorf("default %+v %v", p, err)
-	}
-	if _, err = s.ReadDetail(t.Context(), call, "duplicate", false); !errors.Is(err, ErrMissing) {
+	if _, err := s.ReadDetail(t.Context(), call, "duplicate", false); !errors.Is(err, ErrMissing) {
 		t.Errorf("duplicate detail %v", err)
 	}
 	views, err := s.InFolder(t.Context(), call, "work", folders.Page{Limit: 5})
@@ -93,28 +59,6 @@ func TestRevisionAndSpeakerProjection(t *testing.T) {
 	if err != nil || d.UpdatedAt.IsZero() || len(d.Segments) != 2 || d.Segments[0].SpeakerID != 7 || d.Segments[0].IdentityStatus != "ambiguous" || d.Segments[1].SpeakerID != 0 {
 		t.Errorf("detail %+v %v", d, err)
 	}
-	p, err := s.List(t.Context(), call, conversations.Filter{Limit: 5, IncludeDiscarded: true})
-	if err != nil || len(p.Rows) != 1 || p.Rows[0].UpdatedAt.IsZero() || !p.Rows[0].UpdatedAt.Equal(d.UpdatedAt) {
-		t.Errorf("page %+v %v", p, err)
-	}
-}
-
-func TestLockedAndUnreadableList(t *testing.T) {
-	t.Parallel()
-	b := docstoretest.Open(t)
-	s := New(b.Store, crypt.New(""))
-	call := apitest.CallForTest(t, ownerID)
-	seedDetail(t, b, "locked", map[string]any{"is_locked": true, "data_protection_level": "enhanced", "transcript_segments": "secret", "apps_results": []any{map[string]any{"content": "secret"}}})
-	f := conversations.Filter{Limit: 5, IncludeDiscarded: true}
-	p, err := s.List(t.Context(), call, f)
-	if err != nil || len(p.Rows) != 1 || !p.Rows[0].Locked || p.Rows[0].Protection != "enhanced" || len(p.Rows[0].Segments)+len(p.Rows[0].AppResults) != 0 {
-		t.Errorf("redaction %+v %v", p, err)
-	}
-	seedDetail(t, b, "broken", map[string]any{"transcript_segments": map[string]any{"unknown": true}})
-	p, err = s.List(t.Context(), call, f)
-	if !errors.Is(err, ErrUnsupported) || len(p.Rows) != 0 || p.Scanned != 0 {
-		t.Errorf("partial page %+v %v", p, err)
-	}
 }
 
 func TestLegacyCategory(t *testing.T) {
@@ -126,10 +70,6 @@ func TestLegacyCategory(t *testing.T) {
 	d, err := s.ReadDetail(t.Context(), call, "note", true)
 	if err != nil || d.Title != "Kept" || d.Category != nil {
 		t.Errorf("detail %+v %v", d, err)
-	}
-	p, err := s.List(t.Context(), call, conversations.Filter{Limit: 1, IncludeDiscarded: true})
-	if err != nil || len(p.Rows) != 1 || p.Rows[0].Title != "Kept" || p.Rows[0].Category != nil {
-		t.Errorf("page %+v %v", p, err)
 	}
 }
 
@@ -147,14 +87,6 @@ func TestScanBoundary(t *testing.T) {
 		}
 	}
 	w.End()
-	p, err := s.List(t.Context(), call, conversations.Filter{Limit: 502})
-	if err != nil || len(p.Rows) != 502 || p.Rows[500].ID != "row-001" || p.Rows[501].ID != "row-000" {
-		t.Errorf("boundary %d %v", len(p.Rows), err)
-	}
-	p, err = s.List(t.Context(), call, conversations.Filter{Limit: 1, Offset: 501})
-	if err != nil || len(p.Rows) != 1 || p.Rows[0].ID != "row-000" {
-		t.Errorf("offset %d %v", len(p.Rows), err)
-	}
 	if n, err := s.Count(t.Context(), call, conversations.Filter{IncludeDiscarded: true}); err != nil || n != 502 {
 		t.Errorf("count %d %v", n, err)
 	}
@@ -186,42 +118,46 @@ func TestVisibilityReceipts(t *testing.T) {
 		status int
 		size   int
 	}{
-		{"?start_date=2026-01-01", 200, 3}, {"?statuses=processing,completed", 200, 3}, {"?include_discarded=true", 200, 6}, {"/count", 200, 4}, {"/noise", 404, 0}, {"/active", 404, 0}, {"/expired", 200, 0}, {"/noise?include_discarded=true", 200, 0}, {"/star", 200, 0},
+		{"/count", 200, 4}, {"/noise", 404, 0}, {"/active", 404, 0}, {"/expired", 200, 0}, {"/noise?include_discarded=true", 200, 0}, {"/star", 200, 0},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+tc.suffix, nil)
-		req.Header.Set("Authorization", apitest.Bearer(ownerID))
-		res := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(res, req)
-		if res.Code != tc.status {
-			t.Errorf("%s status %d want %d", tc.suffix, res.Code, tc.status)
+		code, raw := http.StatusOK, []byte(nil)
+		if tc.suffix == "/count" {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+tc.suffix, nil)
+			req.Header.Set("Authorization", apitest.Bearer(ownerID))
+			res := httptest.NewRecorder()
+			kit.Handler().ServeHTTP(res, req)
+			code, raw = res.Code, res.Body.Bytes()
+		} else {
+			// The typed owner view (folders and shares); the detail route reads the components.
+			id, query, _ := strings.Cut(strings.TrimPrefix(tc.suffix, "/"), "?")
+			var discarded *bool
+			if query == "include_discarded=true" {
+				discarded = new(true)
+			}
+			var err error
+			if raw, err = ownerView(t, s, id, time.Unix(100, 0), discarded); errors.Is(err, ErrMissing) {
+				code = http.StatusNotFound
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if code != tc.status {
+			t.Errorf("%s status %d want %d", tc.suffix, code, tc.status)
 			continue
 		}
-		switch {
-		case tc.suffix == "/count":
+		switch tc.suffix {
+		case "/count":
 			var body struct {
 				Count int `json:"count"`
 			}
-			if json.Unmarshal(res.Body.Bytes(), &body) != nil || body.Count != tc.size {
-				t.Errorf("count %s", res.Body.String())
+			if json.Unmarshal(raw, &body) != nil || body.Count != tc.size {
+				t.Errorf("count %s", raw)
 			}
-		case tc.size > 0:
-			var rows []struct {
-				ID        string `json:"id"`
-				Discarded bool   `json:"discarded"`
-			}
-			if json.Unmarshal(res.Body.Bytes(), &rows) != nil || len(rows) != tc.size {
-				t.Errorf("%s size %d", tc.suffix, len(rows))
-			}
-			for _, r := range rows {
-				if r.Discarded != (r.ID == "noise") {
-					t.Errorf("discard %+v", r)
-				}
-			}
-		case tc.suffix == "/noise?include_discarded=true":
+		case "/noise?include_discarded=true":
 			var row struct {
 				Discarded bool `json:"discarded"`
 			}
-			if json.Unmarshal(res.Body.Bytes(), &row) != nil || !row.Discarded {
+			if json.Unmarshal(raw, &row) != nil || !row.Discarded {
 				t.Error("archive lost effective discard")
 			}
 		}

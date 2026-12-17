@@ -752,7 +752,7 @@ void main() {
     expect(
         RecordingUploadTelemetry.failureClass(http.ClientException("Can't assign requested address", uri)), 'network');
     expect(RecordingUploadTelemetry.failureClass(http.ClientException('Broken pipe', uri)), 'network');
-    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'unknown');
+    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'refused');
   });
 
   test('telemetry failure never changes an accepted upload', () async {

@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway"
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy"
+	policy "github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -138,21 +139,35 @@ func TestLunaRequestUsesLaneDefaultsAndStripsUnsupportedParameters(t *testing.T)
 	}
 }
 
-func TestReadinessRequiresEveryActiveProvider(t *testing.T) {
+func TestReadinessWiredProviders(t *testing.T) {
 	t.Parallel()
-	providers := []string{"openai", "gemini", "openrouter", "perplexity", "anthropic"}
-	for _, missing := range providers {
-		credentials := make(map[string]bool)
-		for _, provider := range providers {
-			credentials[provider] = provider != missing
-		}
-		r, err := Load(nil, clock.System{}, credentials)
+	for _, keyed := range []bool{true, false} {
+		r, err := Load(nil, clock.System{}, map[string]bool{"openai": keyed, "gemini": false})
 		if err != nil {
 			t.Fatal(err)
 		}
 		state := r.Ready()
-		if state.MissingCredential != "missing provider configuration for "+missing || state.ChatProvider != "openai" || state.WebSearchProvider != "perplexity" || state.MessagesProvider != "" {
-			t.Fatalf("missing %s: %+v", missing, state)
+		want := "llm gateway active provider is not configured"
+		if !keyed {
+			want = "llm gateway managed chat provider is not configured"
 		}
+		if state.MissingCredential != want || state.ChatProvider != "openai" || state.WebSearchProvider != "" || state.MessagesProvider != "" {
+			t.Fatalf("keyed=%v: %+v", keyed, state)
+		}
+	}
+	for _, stage := range []policy.RolloutStage{policy.StageActive, policy.StageShadow, policy.StageCanary, policy.StageDisabled} {
+		if systemOneActive(policy.OpenRouterSystemOne, "openrouter", stage) != (stage == policy.StageActive) {
+			t.Errorf("stage %s", stage)
+		}
+	}
+}
+
+func TestActiveWebSearchRequiresWiring(t *testing.T) {
+	r, err := Load(nil, clock.System{}, map[string]bool{"openai": true, "gemini": true, "anthropic": true, "openrouter": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ready().MissingCredential == "" {
+		t.Fatal("active web search has no perplexity endpoint")
 	}
 }

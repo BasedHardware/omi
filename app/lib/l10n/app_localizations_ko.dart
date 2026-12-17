@@ -290,7 +290,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '$count개의 대화를 하나로 결합합니다. 모든 내용이 병합되고 재생성됩니다.';
+    return '$count개의 대화를 하나로 결합합니다. 원래 대화는 삭제되며 복원할 수 없습니다.';
   }
 
   @override
@@ -471,7 +471,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get integrations => '연동';
 
   @override
-  String get feedbackBug => '피드백 / 버그';
+  String get suggestFeature => '기능 제안하기';
 
   @override
   String get helpCenter => '고객센터';
@@ -948,16 +948,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit단어 중 $used단어 사용';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit개 중 $used개의 인사이트 획득';
-  }
-
-  @override
   String get visibility => '공개 설정';
 
   @override
@@ -970,10 +960,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get showShortConversationsDesc => '임계값보다 짧은 대화 표시';
 
   @override
-  String get showDiscardedConversations => '폐기된 대화 표시';
+  String get showDiscardedConversations => '필터링된 대화 표시';
 
   @override
-  String get showDiscardedConversationsDesc => '폐기된 것으로 표시된 대화 포함';
+  String get showDiscardedConversationsDesc => '홈에 필터링된 대화와 배경 소음 대화를 표시합니다';
 
   @override
   String get shortConversationThreshold => '짧은 대화 임계값';
@@ -4516,9 +4506,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '특정 데이터 액세스가 구성되지 않았습니다.';
 
   @override
-  String get basicPlanDescription => '300 프리미엄 분 + 무제한 온디바이스';
-
-  @override
   String get minutes => '분';
 
   @override
@@ -5770,9 +5757,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cloudProvider => '클라우드 제공자';
 
   @override
-  String get premiumMinutesInfo => '매월 300분의 프리미엄 시간. 무제한 무료 전사를 원하면 \'기기에서\'를 선택하세요.';
-
-  @override
   String get viewUsage => '사용량 보기';
 
   @override
@@ -5846,9 +5830,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => '배터리 소모가 크게 증가합니다.';
-
-  @override
-  String get premiumMinutesMonth => '매월 300분의 프리미엄 시간. 무제한 무료 전사를 원하면 \'기기에서\'를 선택하세요. ';
 
   @override
   String get audioProcessedLocally => '오디오가 로컬에서 처리됩니다. 오프라인 작동, 더 프라이빗하지만 배터리 사용량이 더 많습니다.';
@@ -7547,6 +7528,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count개 도구가 성공적으로 연결되었습니다';
   }
+
+  @override
+  String get mcpSignInNeeded => '이 연결은 다시 로그인해야 합니다.';
 
   @override
   String get mcpConnectionFailed => 'MCP 서버 연결에 실패했습니다';
@@ -10032,6 +10016,17 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '완료하지 않은 할 일이 $count개 있어요',
+      one: '완료하지 않은 할 일이 1개 있어요',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12399,7 +12394,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get dreamReportEmptyTitle => '아직 실행 기록이 없어요';
 
   @override
-  String get dreamReportEmptyBody => 'Dream은 약 한 시간마다 계정에서 바뀐 내용을 살펴봅니다.';
+  String get dreamReportEmptyBody => '새 활동이 쌓이면 또는 지금 실행을 탭할 때마다 Dream이 백그라운드에서 패스를 실행합니다.';
 
   @override
   String get dreamReportScheduled => '예약';
@@ -15020,6 +15015,19 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '$yearly 연간 결제가 완료되지 않았습니다. $date 이후에 월 $monthly의 월간 요금제로 전환됩니다. 연간 요금제를 유지하려면 카드를 업데이트하거나 $settings에서 취소하세요.';
+  }
+
+  @override
+  String get monthlyMoveTitle => '이제 월간 요금제를 이용 중입니다';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date에 $price가 결제되었으며 매월 갱신됩니다. $settings에서 취소할 수 있습니다. 환불을 원하시면 $email로 문의하세요.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
 
   @override
@@ -15109,12 +15117,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '이번 달 $minutes분을 모두 사용했습니다';
-  }
-
-  @override
-  String get freeCapBody => 'Omi는 계속 녹음 중입니다. 전사를 이어갈 방법을 선택하세요.';
+  String get freeCapBody => 'Omi는 계속 녹음 중입니다.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15127,6 +15130,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '대기 중인 녹음을 전사합니다';
+
+  @override
+  String get planChoiceRowTitle => 'Omi는 계속 녹음 중입니다';
+
+  @override
+  String get planChoiceRowSubtitle => '전사를 이어갈 방법을 선택하세요';
 
   @override
   String get freeCapPhoneSubtitle => '무료. 다시 전환할 때까지 유지됩니다.';
@@ -15205,6 +15214,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => '서버에서 대기 중인 업로드';
+
+  @override
+  String get syncSectionUploaded => '업로드됨';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => '오디오는 기기 또는 휴대전화에 안전하게 저장되어 있습니다';
@@ -15705,7 +15717,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '메모가 홈으로 전송되고 있습니다';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi가 지금 대화를 녹음하고 있습니다. 먼저 녹음을 마친 다음 돌아와서 Omi에게 목소리를 알려주세요.';
+  String get voiceProfileRecordingInProgress =>
+      'Omi가 지금 대화를 녹음하고 있습니다. 홈 맨 위에서 대화를 열고 \'대화 종료\'를 탭한 다음 돌아와서 Omi에게 목소리를 알려주세요.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16161,6 +16174,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => '대화 종료하고 가르치기';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi가 일시정지 상태예요. Omi에게 내 목소리를 가르치려면 녹음을 재개하세요.';
+
+  @override
+  String get voiceProfileCouldNotResume => '녹음을 재개하지 못했어요. 다시 시도하세요.';
 
   @override
   String get voiceProfileCouldNotEnd => '대화를 종료하지 못했어요. 다시 시도하세요.';
@@ -16933,6 +16952,58 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return '준비 중 $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '저장한 파일: $savedString/$totalString개. 읽을 수 없었던 파일: $failedString개.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return '여유 공간이 부족합니다. 이 오디오를 저장하려면 약 ${gigabytesString}GB의 여유 공간이 필요합니다.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 내 계정과 연결할 수 없습니다',
+      one: '녹음 1개를 내 계정과 연결할 수 없습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대폰에서 사용된 다른 계정의 녹음일 수 있습니다.',
+      one: '이 휴대폰에서 사용된 다른 계정의 녹음일 수 있습니다.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => '모두 다운로드';
 
   @override
@@ -17068,4 +17139,194 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => '현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요.';
+
+  @override
+  String get checkingRecording => '녹음 확인 중…';
+
+  @override
+  String get noFailedRecordings => '실패한 녹음이 없습니다';
+
+  @override
+  String get reprocessShort => '재처리';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count개 소스',
+      one: '1개 소스',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => '프로젝트';
+
+  @override
+  String get taskProjectUnknown => '프로젝트를 사용할 수 없습니다';
+
+  @override
+  String get taskProjectNew => '새 프로젝트';
+
+  @override
+  String get taskProjectRename => '프로젝트 이름 변경';
+
+  @override
+  String get taskProjectArchive => '프로젝트 보관';
+
+  @override
+  String get taskProjectRestore => '프로젝트 복원';
+
+  @override
+  String get taskProjectAnchor => '이 프로젝트를 시작하려면 할당되지 않은 작업을 선택하세요.';
+
+  @override
+  String get taskProjectName => '프로젝트 이름';
+
+  @override
+  String get taskProjectMove => '프로젝트로 이동';
+
+  @override
+  String get taskProjectError => '프로젝트를 업데이트하지 못했습니다. 다시 시도해 주세요.';
+
+  @override
+  String get taskProjectLoadError => '프로젝트를 불러오지 못했습니다.';
+
+  @override
+  String get taskProjectPartial => '일부 작업을 이동하지 못했습니다. 프로젝트와 작업이 같은 목표를 공유하는지 확인해 주세요.';
+
+  @override
+  String get taskProjectArchived => '보관됨';
+
+  @override
+  String get taskProjectMismatch => '같은 목표를 가진 열려 있는 프로젝트를 선택하세요.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name에 추가됨';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '새 프로젝트를 만들지 못했습니다. 이 작업에 이미 프로젝트가 있을 수 있습니다.';
+
+  @override
+  String get projectCreateAction => '프로젝트 만들기';
+
+  @override
+  String get projectFirstTask => '첫 작업';
+
+  @override
+  String get projectChooseTask => '기존 작업 선택';
+
+  @override
+  String get projectNoProjects => '아직 프로젝트가 없습니다';
+
+  @override
+  String get projectEmptyHint => '관련 작업을 프로젝트로 묶어 한곳에서 관리하세요.';
+
+  @override
+  String get projectAlreadyExists => '이 이름의 프로젝트가 이미 있습니다.';
+
+  @override
+  String get projectArchivedHint => '작업을 추가하기 전에 이 프로젝트를 복원하세요.';
+
+  @override
+  String get projectSavedTaskRetry => '작업이 저장되었습니다. 다시 시도하여 프로젝트 만들기를 완료하세요.';
+
+  @override
+  String get projectUseTask => '이 작업 사용';
+
+  @override
+  String get projectChooseTitle => '작업 선택';
+
+  @override
+  String get projectCreatedFeedback => '프로젝트가 생성되었습니다';
+
+  @override
+  String get taskProjectPickerTitle => '프로젝트';
+
+  @override
+  String get syncDetailsWaitingToUpload => '업로드 대기 중';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '기기에만 저장됨';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream이 백그라운드에서 계정을 정리합니다. 대화 속 오타와 잘못 알아들은 이름을 수정하고, 중복 항목을 병합하며, 이야기한 내용을 기억과 추천 작업으로 바꿔 줍니다.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      '각 실행은 한 번의 패스입니다. 지난 실행 이후 계정에서 변경된 내용을 점검합니다. Dream이 만든 변경은 최근 변경에서 되돌릴 수 있습니다.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      '작업은 Google Tasks 계정에 동기화됩니다. Google Tasks는 마감 날짜만 유지하고 시간은 유지하지 않으므로, 설정한 시간에는 Omi 자체 알림이 여전히 알려 줍니다.';
+
+  @override
+  String get phoneRecordingsPickerTitle => '기기에 저장된 녹음';
+
+  @override
+  String get phoneRecordingsPickerHint => '클라우드에서 텍스트로 변환할 녹음을 선택하세요. 확인 전에는 아무것도 전송되지 않습니다.';
+
+  @override
+  String get phoneRecordingsSearch => '날짜 또는 시간으로 검색';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi에서 녹음';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개 선택됨',
+      one: '녹음 1개 선택됨',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '클라우드로 $duration 보내기';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 클라우드로 보내시겠습니까?',
+      one: '녹음 1개를 클라우드로 보내시겠습니까?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '저장된 대화 백업';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      '대화는 이미 저장되어 있습니다. 이 휴대전화 사본을 삭제하면 저장 공간이 확보되지만, 기기 내 텍스트 변환에서 놓친 짧은 구간은 복구할 수 없습니다.';
+
+  @override
+  String get storageDeleteBackups => '이 휴대전화에서 백업 삭제';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '대화 백업 $duration을(를) 삭제하시겠습니까?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      '저장된 대화는 그대로 유지됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 삭제 후 이 사본에서 복구할 수 없습니다. 삭제 중에는 동기화가 일시 중지됩니다.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '저장된 대화 백업 $duration도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '연결 기록을 사용할 수 없음';
 }

@@ -9,12 +9,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-func tools() map[string]string {
-	return map[string]string{"get_memories": "memories.read", "search_memories": "memories.read", "create_memories": "memories.write",
-		"get_deleted_conversations": "conversations.read", "get_conversations_by_ids": "conversations.read",
-		"search_conversations": "conversations.read", "search_transcripts": "conversations.read",
-		"create_memory": "memories.write", "edit_memory": "memories.write", "delete_memory": "memories.write", "get_conversations": "conversations.read", "get_conversation_by_id": "conversations.read"}
-}
 func (r *routes) data(p Ports) {
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/{$}", "/v1/mcp/sse"} {
 		r.add("GET", path, public(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 405, Header: map[string]string{"Allow": "POST, HEAD, DELETE"}}))
@@ -98,7 +92,7 @@ func (p Ports) execute(ctx context.Context, c apix.Call, op Operation) (output, 
 }
 func (p Ports) rest(name string) handler {
 	return func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-		scope := tools()[name]
+		scope := p.registry.scope(name)
 		if c.Tenant() == "" || !slices.Contains(c.Principal().Scopes, scope) {
 			return output{}, problem(403, "Insufficient scope: "+scope)
 		}
@@ -167,7 +161,7 @@ func conversationDefaults(args object, app string) {
 }
 
 func (p Ports) runProduct(ctx context.Context, c apix.Call, op Operation) (Result, error) {
-	scope := tools()[op.Name]
+	scope := p.registry.scope(op.Name)
 	if op.AppID == "" && strings.HasPrefix(scope, "memories.") {
 		principal := c.Principal()
 		allowed, err := p.Store(ctx, c, c.Tenant()).MemoryAccess(principal.RateKey, principal.Class == apix.AuthMCPOAuth, scope == "memories.write")

@@ -275,12 +275,14 @@ def test_without_an_open_attempted_invoice_there_is_nothing_to_pay(invoice):
 
 
 def _recovery_issue(subscription=None, previous=None, invoice=None, uid='uid-1'):
-    return billing_recovery.payment_recovery_notification_issue(
+    invoice = _invoice() if invoice is None else invoice
+    issue = billing_recovery.payment_recovery_issue(
         uid,
         subscription or _stripe_sub(),
         {'status': 'active'} if previous is None else previous,
-        _invoice() if invoice is None else invoice,
+        invoice,
     )
+    return issue if issue and billing_recovery.can_notify(issue, invoice) else None
 
 
 def _recovery_eligible(**kwargs):

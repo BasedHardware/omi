@@ -250,3 +250,24 @@ func TestDateValidationDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestMountWithOAuthReadPolicy(t *testing.T) {
+	s := &services{}
+	unit, err := mcprest.Unit(mcprest.Deps{Goals: s, ActionItems: s, KeyUse: s, Limits: s,
+		Key: func(context.Context, apix.Call) (mcprest.KeyRef, bool) { return mcprest.KeyRef{}, false }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := make(apix.Authenticators)
+	auth[apix.AuthMCPKey] = authFunc(func(context.Context, apix.AuthClass, apix.Input) (apix.Principal, *apix.Error) {
+		return apix.Principal{}, mcprest.UnknownKey()
+	})
+	kit := apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, Auth: auth})
+	// API units cannot import each other. Mirror the app-key declaration in mcpoauth.mcpLimit.
+	route := unit.Routes[0]
+	route.Pattern = "/v1/mcp/conversations"
+	route.Policy.RateLimit = apix.RateLimit{Name: "mcp:read", Subject: apix.SubjectAppKey, Max: 300, Window: time.Hour, Outage: apix.OutageRefuse}
+	if err = kit.Server.Mount(apix.Unit{Name: "oauth", Reasons: unit.Reasons, Routes: []apix.Route{route}}); err != nil {
+		t.Fatal(err)
+	}
+}

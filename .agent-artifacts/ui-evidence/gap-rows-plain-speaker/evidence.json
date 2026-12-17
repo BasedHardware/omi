@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-transcript-gap-rows-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: the conversation page at main on an iPhone 17 Pro simulator, light theme, made-up conversation. Unplaced lines read Others, the first real voice is Speaker 3, and no speaker count.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-transcript-gap-rows-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the same made-up conversation. Unplaced lines read Speaker, the first real voice is Speaker 1, and the page counts 3 speakers.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-after-naming-sheet-before.png",
+      "platform": "mobile-ios",
+      "description": "Before the review fix: the naming sheet was opened and closed on an iPhone 17 Pro simulator, light theme, made-up conversation. The header says You + 3 others, the transcript heading says 2 speakers.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-after-naming-sheet-after.png",
+      "platform": "mobile-ios",
+      "description": "After the review fix: the same steps. The header says You + 3 others and the transcript heading still says 4 speakers.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

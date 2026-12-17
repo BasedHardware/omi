@@ -27,7 +27,7 @@ type audioSink interface {
 	Audio(ctx context.Context, uid string, item pushd.AudioItem) error
 }
 
-// speakerLearner runs one aged opcode-105 request.
+// speakerLearner schedules one opcode-105 request for the age gate.
 type speakerLearner interface {
 	Learn(ctx context.Context, uid string, sampleRate int, item pushd.SpeakerItem) error
 }
@@ -38,9 +38,10 @@ type sinks struct {
 	transcripts map[string]transcriptSink
 	audio       map[pushd.AudioKind]audioSink
 	speaker     speakerLearner
-	// custody commits private-cloud windows. It is nil unless PUSHD_CUSTODY=live, which
-	// needs PUSHD_MODE=serve: a shadow pod never writes audio.
-	custody custodian
+	// custody drives private-cloud sessions (custody_session.go). It is empty unless
+	// PUSHD_CUSTODY=live, which needs PUSHD_MODE=serve: a shadow pod never writes audio. A
+	// session is built only when every custody port is present (custodyPorts.complete).
+	custody custodyPorts
 }
 
 // Destination labels for omi_pushd_dispatch_total.

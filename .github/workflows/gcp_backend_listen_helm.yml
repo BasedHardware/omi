@@ -1,5 +1,5 @@
 name: Upgrade Backend Listen Helm Chart
-run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || 'Upgrade Backend Listen Helm Chart' }}
+run-name: ${{ inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || startsWith(inputs.mode, 'listend-dark-') && format('{0} (prod control={1})', inputs.mode, inputs.expected_sha) || 'Upgrade Backend Listen Helm Chart' }}
 
 on:
   # Auto-apply when chart values or templates change on main, so new secret
@@ -34,25 +34,34 @@ on:
         default: ''
         type: string
       mode:
-        description: 'Deploy, rollback, image-only, private-env-migrate, evidence, or a read-only production canary permission check'
+        description: 'Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or dark listend apply/rollback'
         required: true
         default: 'deploy'
         type: choice
         options:
           - deploy
           - rollback
-          - evidence
-          - image-only
           - private-env-migrate
           - canary-permissions
-      evidence_request_id:
-        description: 'Single-use Release evidence request ID; evidence mode only'
+          - weighted
+          - listend-dark-apply
+          - listend-dark-rollback
+      listend_source_sha:
+        description: 'Dark apply only: admitted main SHA for both pinned images'
         required: false
-        default: ''
-      evidence_request:
-        description: 'Nonsecret Release evidence request or admitted image-only proof'
+        type: string
+      listend_image:
+        description: 'Dark apply only: gcr.io/based-hardware/listend@sha256 digest reference'
         required: false
-        default: ''
+        type: string
+      listend_receiver_image:
+        description: 'Dark apply only: paired gcr.io/based-hardware/backend@sha256 digest reference (evidence only)'
+        required: false
+        type: string
+      listend_install_run:
+        description: 'Dark rollback only: GitHub Actions run ID of the initial dark install'
+        required: false
+        type: string
       image_tag:
         description: 'Short-SHA image to deploy (blank keeps the running image). Prod requires an ancestor of main.'
         required: false
@@ -123,14 +132,9 @@ on:
         default: false
         type: boolean
 
-# This path mutates backend-listen, the production NEG coverage exporter, and
-# shared backend-secrets, which are also applied by the full backend deploy.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Listen shares backend-config with full Pusher and backend-secrets with gateway deploys.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}
   cancel-in-progress: false
 
 env:
@@ -177,14 +181,19 @@ jobs:
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
-      - name: Read Listen URL map, backend and NEG permissions
+      - name: Read Listen Compute and decision bucket permissions
         working-directory: .github/listen-canary-control/backend
+        env:
+          LISTEN_CANARY_DECISION_BUCKET: ${{ vars.LISTEN_CANARY_DECISION_BUCKET }}
         run: |
           set -euo pipefail
           code=0
           python3 -m scripts.listen_canary_permissions > "$RUNNER_TEMP/listen-canary-permissions.json" || code=$?
           {
             echo 'Production Listen canary IAM readback'
+            echo
+            echo 'The bucket-scoped row tests list and create. Unconditional grants appear there. Use the reviewed IAM bindings to assess object-prefix conditions.'
+            echo 'Overwrite requires create at bucket scope and delete at object scope. Use the operator records around the run to verify fixture existence.'
             echo
             echo '```json'
             cat "$RUNNER_TEMP/listen-canary-permissions.json"
@@ -193,7 +202,7 @@ jobs:
           exit "$code"
 
   helm-upgrade:
-    if: ${{ inputs.mode != 'canary-permissions' }}
+    if: ${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}
     outputs:
       checked_out_sha: ${{ steps.admit-deploy-source.outputs.checked_out_sha }}
       neg_coverage_exporter_image_digest: ${{ steps.resolve-listen-image.outputs.neg_coverage_exporter_image_digest }}
@@ -204,8 +213,8 @@ jobs:
       contents: 'read'
       id-token: 'write'
 
-    timeout-minutes: ${{ inputs.mode == 'evidence' && 10 || 360 }}
-    runs-on: ${{ (inputs.mode == 'evidence' || inputs.mode == 'image-only') && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    timeout-minutes: 360
+    runs-on: ubuntu-latest
     steps:
       - name: Validate Environment Input
         if: github.event_name == 'workflow_dispatch'
@@ -213,44 +222,45 @@ jobs:
           DISPATCH_MODE: ${{ inputs.mode }}
           DISPATCH_ENVIRONMENT: ${{ inputs.environment }}
           DISPATCH_IMAGE_REFERENCE: ${{ inputs.image_reference }}
+          LISTEN_CANARY_ENABLED: ${{ vars.LISTEN_CANARY_ENABLED }}
+          LISTEN_CANARY_DECISION_BUCKET: ${{ vars.LISTEN_CANARY_DECISION_BUCKET }}
         run: |
           set -euo pipefail
           case "$DISPATCH_ENVIRONMENT" in development|prod) ;; *) exit 1 ;; esac
-          case "$DISPATCH_MODE" in deploy|rollback|image-only|private-env-migrate|evidence) ;; *) exit 1 ;; esac
+          case "$DISPATCH_MODE" in deploy|rollback|private-env-migrate|weighted) ;; *) exit 1 ;; esac
           # Validate the raw dispatch before any checkout, auth or fromJSON expression.
           jq -e --arg mode "$DISPATCH_MODE" --arg env "$DISPATCH_ENVIRONMENT"             '.inputs | .mode == $mode and .environment == $env' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
-          if [[ "$DISPATCH_MODE" == evidence ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
-            jq -e '.inputs | .environment == "prod" and .branch == "main"
-              and (.expected_sha | test("^[0-9a-f]{40}$") and . != ("0" * 40))
-              and (.evidence_request_id | test("^[0-9a-f]{32}$"))
-              and (.control_sha // "") == "" and .helm_revision == ""
-              and .listen_edge_image_digest == "" and .break_glass_lock == "false"
-              and (.evidence_request | fromjson | type == "object" and
-                (if has("image_only") then .overlay_state == "references" else true end))' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+          if [[ "$DISPATCH_MODE" == weighted ]]; then
+            [[ "$DISPATCH_ENVIRONMENT" == prod && "$LISTEN_CANARY_ENABLED" == true &&
+               "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 &&
+               "$LISTEN_CANARY_DECISION_BUCKET" =~ ^[a-z0-9][a-z0-9._-]+[a-z0-9]$ ]]
+            jq -e --arg sha "$GITHUB_SHA" '.inputs | .branch == "main" and .control_sha == $sha
+              and (.expected_sha | test("^[0-9a-f]{40}$")) and (.image_reference | length > 0)
+              and .break_glass_lock == "false" and .listen_edge_image_digest == "" and .helm_revision == ""
+              and .gateway_feature_mode == "chart-default" and .chat_agent_route == "chart-default"
+              and .allow_direct_model_exception == "chart-default" and .stt_service_models == ""
+              and .translation_service_models == ""' "$GITHUB_EVENT_PATH" >/dev/null
           fi
-          # image_reference names one immutable Listen image and never rides with image_tag, so a
-          # tag-bound evidence request leaves it blank. A deploy admits its source after checkout;
-          # evidence and image-only take only the image their request already binds; rollback and
-          # private-env-migrate take none. Prod only: a later chart-only run keeps a serving digest
-          # in prod alone, so a development digest would block those runs.
+          # image_reference names one immutable Listen image and never rides with image_tag, only in prod.
           IMAGE_REFERENCE="${DISPATCH_IMAGE_REFERENCE:-}"
-          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs | (.image_reference // "") == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs.image_reference | (if . == null then "" else . end) == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           if [[ -n "$IMAGE_REFERENCE" ]]; then
             [[ "$DISPATCH_ENVIRONMENT" == prod ]] || exit 1
             [[ "$IMAGE_REFERENCE" =~ ^gcr\.io/[a-z][a-z0-9-]+/backend@sha256:[0-9a-f]{64}$ ]] || exit 1
-            jq -e '.inputs | (.image_tag // "") == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+            jq -e '.inputs.image_tag | . == null or . == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
             case "$DISPATCH_MODE" in
-              deploy) ;;
-              evidence|image-only)
-                jq -e --arg ref "$IMAGE_REFERENCE" '.inputs.evidence_request | fromjson | .image == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1 ;;
+              deploy|weighted) ;;
               *) exit 1 ;;
             esac
+          fi
+          if [[ "$DISPATCH_ENVIRONMENT" == prod && "$DISPATCH_MODE" =~ ^(deploy|weighted|rollback)$ ]]; then
+            # Match the 360-minute job timeout and leave a minute for the receipt.
+            python3 -c 'import time; print(f"LISTEN_JOB_DEADLINE={time.monotonic() + 359 * 60}")' >> "$GITHUB_ENV"
           fi
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          ref: ${{ inputs.control_sha != '' && github.sha || (inputs.mode == 'evidence' && inputs.expected_sha || (github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch)) }}
+          ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || github.event.inputs.branch }}
           fetch-depth: 0
 
       - name: Verify exact listen control SHA
@@ -262,33 +272,14 @@ jobs:
           DEPLOY_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$DEPLOY_ENV" != prod || "$DEPLOY_MODE" != deploy ||
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$DEPLOY_ENV" != prod || ( "$DEPLOY_MODE" != deploy && "$DEPLOY_MODE" != weighted ) ||
                 ! "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ || "$CONTROL_SHA" == 0000000000000000000000000000000000000000 ||
                 "$CONTROL_SHA" != "$GITHUB_SHA" || "$CONTROL_SHA" != "$(git rev-parse HEAD)" ]]; then
             echo "::error title=Listen control mismatch::The production workflow and checkout must match the admitted control SHA."
             exit 1
           fi
-      - name: Validate image-only Listen admission
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}
-        env:
-          DEPLOY_ENV: ${{ inputs.environment }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
-             "$GITHUB_RUN_ATTEMPT" == 1 && "$DEPLOY_ENV" == prod &&
-             "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
-          jq -e --arg control "$GITHUB_SHA" '.inputs | .branch == "main" and .image_tag == ""
-              and ((.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref))
-              and (.expected_sha | test("^[0-9a-f]{40}$")) and .break_glass_lock == "false"
-              and .helm_revision == "" and .listen_edge_image_digest == "" and .evidence_request_id == ""
-              and .gateway_feature_mode == "chart-default" and .chat_agent_route == "chart-default"
-              and .allow_direct_model_exception == "chart-default" and .stt_service_models == ""
-              and .translation_service_models == "" and (.control_sha // "") == ""
-              and (.evidence_request | fromjson | .control_sha == $control
-                  and (.operation == "deploy" or .operation == "rollback"))' "$GITHUB_EVENT_PATH" >/dev/null
-
       - name: Bind shared record token lease rollout inputs
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         shell: bash
         env:
           RECORD_TOKEN_LEASE_MODE: ${{ vars.RECORD_TOKEN_LEASE_MODE || 'off' }}
@@ -359,52 +350,7 @@ jobs:
           echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
           echo "checked_out_sha=$CHECKED_OUT_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout trusted overlay evidence controls
-        if: ${{ inputs.mode == 'evidence' }}
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .github/listen-evidence-control
-          persist-credentials: false
-          # Only the files evidence mode runs or hashes. Python puts .github/scripts first on sys.path, so
-          # nothing else from that directory may reach the runner (the guard below checks the listing).
-          sparse-checkout: |
-            /.github/scripts/listen_helm_env_overrides.py
-            /.github/scripts/listen_overlay_evidence.py
-            /.github/scripts/listen_runtime.py
-            /.github/scripts/listen_runtime_manifest.json
-            /.github/workflows/gcp_backend_listen_helm.yml
-          sparse-checkout-cone-mode: false
-
-      - name: Verify staged evidence scripts before Python
-        if: ${{ inputs.mode == 'evidence' }}
-        working-directory: .github/listen-evidence-control
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=624d778fa07058fce68daa5f56d116615ff6a4bc
-          listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
-          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
-          test "$(LC_ALL=C ls -A .github/scripts | tr '\n' ' ')" = 'listen_helm_env_overrides.py listen_overlay_evidence.py listen_runtime.py listen_runtime_manifest.json '
-          changed=$(git status --porcelain=v1 --untracked-files=all --ignored -- .github/scripts)
-          test -z "$changed"
-
-      - name: Reconstruct evidence runtime before credentials
-        if: ${{ inputs.mode == 'evidence' }}
-        run: |
-          python3 .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"
-          echo "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"
-
-      - name: Reconstruct image-only runtime before credentials
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}
-        run: |
-          python3 .github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"
-          echo "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"
-
       - name: Install Helm
-        if: ${{ inputs.mode != 'evidence' && inputs.mode != 'image-only' }}
         uses: azure/setup-helm@v5
 
       # Prod: GitHub WIF as omi-ci-deployer-prod@ (credential-hygiene WS-C, plan v2 Phase E).
@@ -428,6 +374,8 @@ jobs:
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        with:
+          install_components: ${{ inputs.mode == 'weighted' && 'gke-gcloud-auth-plugin' || '' }}
 
       - name: Get GKE credentials
         uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
@@ -435,48 +383,42 @@ jobs:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
+          use_auth_provider: ${{ inputs.mode == 'weighted' }}
 
-      - name: Authenticate digest inspection for the protected Listen route
-        if: ${{ inputs.mode == 'image-only' || (inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).image_only != null) }}
-        run: gcloud auth configure-docker gcr.io --quiet
-
-      - name: Produce private-overlay effect receipt without mutation
-        if: ${{ inputs.mode == 'evidence' }}
+      - name: Resolve the production Listen slot
+        if: ${{ inputs.environment == 'prod' }}
         env:
-          # Step env is evaluated even when the step is skipped: guard fromJSON, or every deploy and rollback
-          # dispatch with the default empty evidence_request fails template validation before any job runs.
-          LISTEN_PRIVATE_VALUES_YAML: ${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
+          DEPLOY_MODE: ${{ inputs.mode }}
+          LISTEN_CANARY_ENABLED: ${{ vars.LISTEN_CANARY_ENABLED }}
+          MONITOR_GRAFANA_VIEWER_TOKEN: ${{ secrets.MONITOR_GRAFANA_VIEWER_TOKEN }}
+        working-directory: backend
         run: |
           set -euo pipefail
-          umask 077
-          export LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"
-          unset LD_PRELOAD PYTHONHOME PYTHONPATH
-          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job \
-            --root "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/listen-overlay-receipt.json"
-
-      - name: Upload only the sanitized overlay receipt
-        if: ${{ inputs.mode == 'evidence' && success() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: listen-overlay-${{ inputs.evidence_request_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/listen-overlay-receipt.json
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Remove evidence private files
-        if: ${{ inputs.mode == 'evidence' && always() }}
-        run: rm -rf -- "$RUNNER_TEMP/listen-overlay-evidence" "$RUNNER_TEMP/listen-overlay-receipt.json"
+          if release="$(python3 -m scripts.listen_canary_cloud select --mode "$DEPLOY_MODE")"; then
+            echo "LISTEN_RELEASE=$release" >> "$GITHUB_ENV"
+            if [[ "$DEPLOY_MODE" == weighted ]]; then
+              python3 -m pip install -q pyyaml
+              active="$(python3 -m scripts.listen_canary_cloud select --mode deploy)"
+              echo "LISTEN_ACTIVE_RELEASE=$active" >> "$GITHUB_ENV"
+            fi
+          elif [[ "$DEPLOY_MODE" == rollback ]]; then
+            python3 -m scripts.listen_canary_cloud recover
+            echo "LISTEN_WEIGHTED_RECOVERED=true" >> "$GITHUB_ENV"
+          else
+            exit 1
+          fi
 
       - name: Show Helm release history
-        if: ${{ inputs.mode != 'evidence' && inputs.mode != 'private-env-migrate' }}
+        if: ${{ inputs.mode != 'private-env-migrate' }}
         run: |
-          echo "Rollback targets for ${{ vars.ENV }}-omi-backend-listen:"
-          helm -n ${{ vars.ENV }}-omi-backend history ${{ vars.ENV }}-omi-backend-listen --max 20 \
+          release="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}"
+          echo "Rollback targets for $release:"
+          helm -n ${{ vars.ENV }}-omi-backend history "$release" --max 20 \
             || echo "No existing release found"
 
       - name: Resolve backend-listen image tag
         id: resolve-listen-image
-        if: ${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}
+        if: ${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}
         env:
           REQUESTED_TAG: ${{ github.event.inputs.image_tag }}
           REQUESTED_IMAGE_REFERENCE: ${{ github.event.inputs.image_reference }}
@@ -509,10 +451,10 @@ jobs:
             fi
             REQUESTED_TAG="$REQUESTED_COMMIT"
           fi
-          IMAGE="$(kubectl -n ${{ vars.ENV }}-omi-backend get deploy/${{ vars.ENV }}-omi-backend-listen -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+          IMAGE="$(kubectl -n ${{ vars.ENV }}-omi-backend get deploy/"${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
           RUNNING_TAG="${IMAGE##*:}"
           if [[ -z "${REQUESTED_TAG}" ]]; then
-            # Keep the digest installed by the protected image-only route.
+            # Keep the digest already serving.
             if [[ "$IMAGE" =~ ^gcr\.io/based-hardware/backend@(sha256:[0-9a-f]{64})$ &&
                   "${{ github.event.inputs.environment }}" == prod ]]; then
               RUNNING_DIGEST="${BASH_REMATCH[1]}"
@@ -581,32 +523,18 @@ jobs:
           echo "BACKEND_LISTEN_IMAGE_TAG=$RESOLVED_TAG" >> "$GITHUB_ENV"
           echo "neg_coverage_exporter_image_digest=$RESOLVED_DIGEST" >> "$GITHUB_OUTPUT"
 
-      - name: Bind the forward Listen digest source for the index gate
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' && fromJSON(inputs.evidence_request).operation == 'deploy' }}
-        env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: |
-          echo "BACKEND_LISTEN_SOURCE_SHA=$EXPECTED_SHA" >> "$GITHUB_ENV"
-
-      # Plan D D2: the listen-edge image is admitted by digest before anything is
-      # applied. The admission reads only the image config (the same imagetools
-      # inspect deploy-backend-stack uses for service_images): this project's
-      # registry, the listen-edge image, a revision label equal to its
-      # OMI_RELEASE_SHA stamp, and that revision an ancestor of the checked-out
-      # source admitted above — the image_tag rule applied to a digest, so a
-      # digest from an earlier train (or the previous one, for rollback) stays
-      # deployable after main moves on. Blank input skips every listen-edge
-      # step; nothing else in this workflow changes.
       - name: Login to GCR for the listen-edge image read
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
         run: gcloud auth configure-docker --quiet
 
       - name: Set up Docker Buildx for the listen-edge image read
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Admit listen-edge image digest
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
         env:
           LISTEN_EDGE_IMAGE_DIGEST_INPUT: ${{ github.event.inputs.listen_edge_image_digest }}
         run: |
@@ -622,7 +550,7 @@ jobs:
       # privateEnv pattern and hygiene as LISTEN_PRIVATE_VALUES_YAML above:
       # validated before anything is applied, never printed, removed after.
       - name: Materialize private listen-edge values (prod only)
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.environment == 'prod' && github.event.inputs.listen_edge_image_digest != '') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.environment == 'prod' && github.event.inputs.listen_edge_image_digest != '') }}
         env:
           LISTEN_EDGE_PRIVATE_VALUES_YAML: ${{ secrets.LISTEN_EDGE_PRIVATE_VALUES_YAML }}
           VALUES_FILE: ./backend/charts/listen-edge/${{ vars.ENV }}_omi_listen_edge_values.yaml
@@ -677,7 +605,7 @@ jobs:
       # force-syncs it and reports per key only same/changed. No agent or log sees
       # a value. Delete this mode once the secret is retired.
       - name: Install private-env parser before secret injection
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}
+        if: ${{ inputs.mode == 'private-env-migrate' }}
         run: |
           set -euo pipefail
           if [[ "${{ github.event.inputs.environment }}" != prod ]]; then
@@ -687,7 +615,7 @@ jobs:
           python3 -m pip install -q pyyaml
 
       - name: Write private listen values to Secret Manager (no roll)
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}
+        if: ${{ inputs.mode == 'private-env-migrate' }}
         env:
           LISTEN_PRIVATE_VALUES_YAML: ${{ secrets.LISTEN_PRIVATE_VALUES_YAML }}
         run: |
@@ -696,10 +624,10 @@ jobs:
           python3 .github/scripts/listen_private_env.py migrate \
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
             --project "${{ vars.GCP_PROJECT_ID }}" --namespace ${{ vars.ENV }}-omi-backend \
-            --deployment ${{ vars.ENV }}-omi-backend-listen
+            --deployment "$LISTEN_RELEASE"
 
       - name: Apply the listen private-env ExternalSecret (no roll)
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}
+        if: ${{ inputs.mode == 'private-env-migrate' }}
         env:
           ENVIRONMENT: ${{ vars.ENV }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -716,18 +644,18 @@ jobs:
             --show-only templates/listen-private-env.yaml | kubectl -n "$namespace" apply -f -
 
       - name: Force-sync and verify private listen env against live (no roll)
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}
+        if: ${{ inputs.mode == 'private-env-migrate' }}
         run: |
           set -euo pipefail
           VALUES_FILE=./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml
           python3 .github/scripts/listen_private_env.py sync --values-file "$VALUES_FILE" \
             --namespace ${{ vars.ENV }}-omi-backend --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
           python3 .github/scripts/listen_private_env.py guard --values-file "$VALUES_FILE" \
-            --namespace ${{ vars.ENV }}-omi-backend --deployment ${{ vars.ENV }}-omi-backend-listen \
+            --namespace ${{ vars.ENV }}-omi-backend --deployment "$LISTEN_RELEASE" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
 
       - name: Carry forward config this workflow does not own
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         run: |
           set -euo pipefail
           # deploy-backend-config.sh requires these in prod, but only the full backend
@@ -747,7 +675,7 @@ jobs:
           done
 
       - name: Apply non-secret backend runtime config
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         env:
           LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
           LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
@@ -783,13 +711,13 @@ jobs:
           backend/scripts/deploy-backend-config.sh
 
       - name: Ensure dev parity-pack bucket (development only)
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && (github.event.inputs.environment || 'development') == 'development') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' && (github.event.inputs.environment || 'development') == 'development') }}
         run: |
           set -euo pipefail
           python3 backend/scripts/ensure_dev_parity_pack_bucket.py
 
       - name: Resolve optional listen env overrides
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         env:
           VALUES_FILE: ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml
           GATEWAY_FEATURE_MODE: ${{ github.event.inputs.gateway_feature_mode }}
@@ -821,7 +749,7 @@ jobs:
           echo "LISTEN_HELM_ENV_OVERRIDES_ARGV=$ARGV_FILE" >> "$GITHUB_ENV"
 
       - name: Helm diff (dry run)
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         run: |
           set -euo pipefail
           LISTEN_ENV_OVERRIDES=()
@@ -832,7 +760,7 @@ jobs:
           echo "=== Current release values ==="
           # The stored release can carry privateEnv from an earlier run (even when
           # this run has no secret), so its values are always printed redacted.
-          helm -n ${{ vars.ENV }}-omi-backend get values ${{ vars.ENV }}-omi-backend-listen \
+          helm -n ${{ vars.ENV }}-omi-backend get values "${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}" \
             | python3 .github/scripts/listen_helm_env_overrides.py --redact-release-values \
             || echo "No existing release found"
           echo ""
@@ -846,8 +774,9 @@ jobs:
           else
             BACKEND_LISTEN_IMAGE_REFERENCE="gcr.io/${{ vars.GCP_PROJECT_ID }}/backend:${BACKEND_LISTEN_IMAGE_TAG}"
           fi
-          python3 .github/scripts/listen_overlay_evidence.py argv \
+          python3 .github/scripts/listen_helm_argv.py argv \
             --overrides-file "$LISTEN_HELM_ENV_OVERRIDES_ARGV" --output "$ARGV_FILE" \
+            --release "${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}" \
             --image-reference "$BACKEND_LISTEN_IMAGE_REFERENCE" --environment "${{ vars.ENV }}" \
             --project "${{ vars.GCP_PROJECT_ID }}" --runtime-project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"
           mapfile -t DEPLOY_ARGV < "$ARGV_FILE"
@@ -860,7 +789,7 @@ jobs:
       # never reaches K8s, and the deployment's secretKeyRef resolves to an
       # empty value — code reads os.getenv(...) as None.
       - name: Upgrade backend-secrets Helm chart
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         env:
           ENVIRONMENT: ${{ vars.ENV }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -875,16 +804,82 @@ jobs:
       # (the first roll after the privateEnv retirement), the values are
       # identical. Prints names and same/changed only.
       - name: Prove private listen env is unchanged
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}
         run: |
           set -euo pipefail
           python3 .github/scripts/listen_private_env.py guard \
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
-            --namespace ${{ vars.ENV }}-omi-backend --deployment ${{ vars.ENV }}-omi-backend-listen \
+            --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_ACTIVE_RELEASE:-${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}}" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
 
+      # The jittered preStop drain closes Listen sockets over 20..260 s; the LB
+      # must keep a leaving endpoint's sockets that long (chart values comment,
+      # listen_canary_cloud.MIN_LB_DRAINING_SECONDS). Raise, never lower, the
+      # drain on both slots before any pod rolls: the weighted rollout requires
+      # slot B's settings to equal slot A's, and creates slot B from slot A.
+      # Every mode that rolls Listen pods runs it; rollback only warns, so a
+      # rollback gains no new failure mode.
+      - name: Enforce prod listen LB connection draining timeout
+        if: ${{ github.event.inputs.environment == 'prod' && ((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' || inputs.mode == 'rollback') }}
+        continue-on-error: ${{ inputs.mode == 'rollback' }}
+        env:
+          DRAINING_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-49a4-be
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-slot-b-49a4-be \
+            --allow-missing
+
+      - name: Load the pinned artifact action for in-job requests
+        if: ${{ inputs.mode == 'weighted' }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/listen-artifact-uploader.mjs"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 45 \
+            https://raw.githubusercontent.com/actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9/dist/upload/index.js \
+            --output "$bundle"
+          echo "c0e58b240360573e6d6c82ea1bb22deff4f85883e00211a52bd27822c3a22617  $bundle" | sha256sum --check --status
+
+      - name: Run the protected weighted Listen rollout
+        if: ${{ inputs.mode == 'weighted' }}
+        # The JavaScript action runtime supplies the job-scoped artifact service variables.
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: require('./backend/scripts/listen_canary_runner.cjs')()
+        env:
+          LISTEN_CANARY_ENABLED: ${{ vars.LISTEN_CANARY_ENABLED }}
+          LISTEN_CANARY_DECISION_BUCKET: ${{ vars.LISTEN_CANARY_DECISION_BUCKET }}
+          LISTEN_WEIGHTED_IMAGE: ${{ inputs.image_reference }}
+          LISTEN_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          LISTEN_RUNTIME_PROJECT: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          MONITOR_GRAFANA_VIEWER_TOKEN: ${{ secrets.MONITOR_GRAFANA_VIEWER_TOKEN }}
+
+      - name: Upload the weighted Listen terminal receipt
+        if: ${{ always() && inputs.mode == 'weighted' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: listen-canary-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/listen-canary-receipt.json
+          if-no-files-found: warn
+
+      # Helm removes a field only when the previous release manifest carried it, so
+      # a probe handler written to the live Deployment outside the release (a
+      # rollout undo, a manual edit, a restored cluster) survives every upgrade and
+      # the API server rejects the whole object: "may not specify more than 1
+      # handler type". Every retry fails the same way. Reconcile the probe handlers
+      # from this run's chart render before the upgrade applies.
+      - name: Reconcile live probe handlers with the chart render
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install -q pyyaml
+          python3 .github/scripts/reconcile_listen_probe.py reconcile \
+            --argv-file "$RUNNER_TEMP/listen-deploy.argv"
+
       - name: Upgrade backend-listen Helm chart
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         run: |
           set -euo pipefail
           LISTEN_ENV_OVERRIDES=()
@@ -897,12 +892,12 @@ jobs:
           "${DEPLOY_ARGV[@]}"
 
       - name: Roll back backend-listen Helm release
-        if: ${{ inputs.mode != 'evidence' && (github.event.inputs.mode == 'rollback') }}
+        if: ${{ inputs.mode == 'rollback' && env.LISTEN_WEIGHTED_RECOVERED != 'true' }}
         env:
           TARGET_REVISION: ${{ github.event.inputs.helm_revision }}
         run: |
           set -euo pipefail
-          RELEASE=${{ vars.ENV }}-omi-backend-listen
+          RELEASE="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}"
           NS=${{ vars.ENV }}-omi-backend
           BEFORE="$(kubectl -n "$NS" get deploy/"$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
           echo "Image before rollback: $BEFORE"
@@ -918,43 +913,25 @@ jobs:
           echo "Image after rollback: $AFTER"
           helm -n "$NS" history "$RELEASE" --max 10
 
-      - name: Replace only the admitted Listen image
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}
-        env:
-          IMAGE_ONLY_PROOF: ${{ inputs.evidence_request }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: |
-          set -euo pipefail
-          export LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"
-          unset LD_PRELOAD PYTHONHOME PYTHONPATH
-          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/scripts/listen_overlay_evidence.py apply-image-only
-
       - name: Verify rollout
-        if: ${{ inputs.mode != 'evidence' && inputs.mode != 'private-env-migrate' }}
+        if: ${{ inputs.mode != 'private-env-migrate' && inputs.mode != 'weighted' && env.LISTEN_WEIGHTED_RECOVERED != 'true' }}
+        env:
+          LISTEN_SERVICE: backend-listen
         run: |
           # See gcp_backend.yml: 300s cannot cover a full backend-listen roll; a
           # stalled rollout still fails on progressDeadlineSeconds.
-          if ! kubectl -n ${{ vars.ENV }}-omi-backend rollout status deploy/${{ vars.ENV }}-omi-backend-listen --timeout=4200s; then
-            python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service backend-listen || true
+          RELEASE="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-${LISTEN_SERVICE}}"
+          SERVICE="${RELEASE#${{ vars.ENV }}-omi-}"
+          if ! kubectl -n ${{ vars.ENV }}-omi-backend rollout status "deploy/$RELEASE" --timeout=4200s; then
+            python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service "$SERVICE" || true
             exit 1
           fi
-          python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service backend-listen
-
-      - name: Verify admitted Listen digest on every serving pod
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}
-        env:
-          IMAGE_ONLY_PROOF: ${{ inputs.evidence_request }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: |
-          set -euo pipefail
-          export LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"
-          unset LD_PRELOAD PYTHONHOME PYTHONPATH
-          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/scripts/listen_overlay_evidence.py verify-image-only
+          python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service "$SERVICE"
 
       # GKE creates standalone NEGs from the Service annotation but does not
       # attach every newly appearing zone to this manually managed LB backend.
       - name: Reconcile prod listen NEG zones on the LB backend
-        if: ${{ inputs.mode != 'evidence' && (github.event.inputs.environment == 'prod' && (github.event.inputs.mode || 'deploy') == 'deploy' && vars.LISTEN_NEG_RECONCILE_ENABLED != 'false') }}
+        if: ${{ (github.event.inputs.environment == 'prod' && (github.event.inputs.mode || 'deploy') == 'deploy' && vars.LISTEN_NEG_RECONCILE_ENABLED != 'false') }}
         env:
           RECONCILE_PROJECT: ${{ vars.GCP_PROJECT_ID }}
           RECONCILE_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -962,6 +939,10 @@ jobs:
           RECONCILE_BACKEND_SERVICE: custom-domains-api-omi-me-backend-listen-49a4-be
         run: |
           set -euo pipefail
+          if [[ "${LISTEN_RELEASE:-}" == prod-omi-backend-listen-slot-b ]]; then
+            RECONCILE_SERVICE="$LISTEN_RELEASE"
+            RECONCILE_BACKEND_SERVICE=custom-domains-api-omi-me-backend-listen-slot-b-49a4-be
+          fi
           python3 backend/scripts/ops/reconcile_listen_neg_zones.py \
             --project "$RECONCILE_PROJECT" \
             --namespace "$RECONCILE_NAMESPACE" \
@@ -976,7 +957,7 @@ jobs:
       # commit main contains is admissible). mode=rollback touches the listen
       # release only.
       - name: Upgrade listen-edge Helm chart
-        if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && env.LISTEN_EDGE_IMAGE_DIGEST != '') }}
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy' && env.LISTEN_EDGE_IMAGE_DIGEST != '') }}
         run: |
           set -euo pipefail
           PRIVATE_ARGS=()
@@ -996,18 +977,19 @@ jobs:
           python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service listen-edge
 
       - name: Show listen-edge pod status
-        if: ${{ inputs.mode != 'evidence' && (always() && env.LISTEN_EDGE_IMAGE_DIGEST != '') }}
+        if: ${{ (always() && env.LISTEN_EDGE_IMAGE_DIGEST != '') }}
         run: |
           kubectl -n ${{ vars.ENV }}-omi-backend get pods -l app.kubernetes.io/instance=${{ vars.ENV }}-omi-listen-edge --no-headers
 
       - name: Remove private listen-edge values file
-        if: ${{ inputs.mode != 'evidence' && (always() && env.LISTEN_EDGE_PRIVATE_VALUES_FILE != '') }}
+        if: ${{ (always() && env.LISTEN_EDGE_PRIVATE_VALUES_FILE != '') }}
         run: rm -f "$LISTEN_EDGE_PRIVATE_VALUES_FILE"
 
       - name: Show pod status
-        if: ${{ inputs.mode != 'evidence' && (always()) }}
+        if: ${{ (always()) }}
         run: |
-          kubectl -n ${{ vars.ENV }}-omi-backend get pods -l app.kubernetes.io/instance=${{ vars.ENV }}-omi-backend-listen --no-headers
+          release="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}"
+          kubectl -n ${{ vars.ENV }}-omi-backend get pods -l "app.kubernetes.io/instance=$release" --no-headers
 
   deploy-neg-coverage-exporter:
     name: Deploy NEG coverage exporter
@@ -1049,7 +1031,6 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Deploy and verify NEG coverage exporter
-        if: ${{ inputs.mode != 'evidence' }}
         env:
           IMAGE_DIGEST: ${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest }}
         run: |
@@ -1082,8 +1063,78 @@ jobs:
           if ! kubectl -n prod-omi-monitoring rollout status deploy/neg-coverage-exporter --timeout=300s; then
             report_exporter_failure "rollout verification"
           fi
+          if ! kubectl -n prod-omi-monitoring rollout status deploy/neg-coverage-exporter-slot-b --timeout=300s; then
+            report_exporter_failure "slot B rollout verification"
+          fi
           {
             echo "### NEG coverage exporter deployment succeeded"
             echo "- Image: gcr.io/${{ vars.GCP_PROJECT_ID }}/backend@${IMAGE_DIGEST}"
             echo "- Backend-listen rollout completed successfully in the preceding job."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  admit-listend-dark:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a manual main dispatch before checkout
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Admit only the exact dark Helm request
+        env:
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/admit-listend-dark.sh
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ -n "$SOURCE_SHA" ]]; then
+            git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          fi
+
+  apply-listend-dark:
+    needs: admit-listend-dark
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: based-hardware
+      - name: Apply or roll back only the dark listend release
+        env:
+          MODE: ${{ inputs.mode }}
+          IMAGE: ${{ inputs.listend_image }}
+          RECEIVER: ${{ inputs.listend_receiver_image }}
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+          INSTALL_RUN: ${{ inputs.listend_install_run }}
+        run: bash .github/scripts/run-listend-dark-helm.sh "$MODE" "$IMAGE" "$RECEIVER" "$SOURCE_SHA" "$INSTALL_RUN"

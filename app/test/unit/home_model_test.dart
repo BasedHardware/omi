@@ -102,6 +102,18 @@ void main() {
     expect(keys(model), ['live']);
   });
 
+  test('show filtered restores hidden rows while keeping failed and recording rows out', () {
+    final listed = [
+      convo('failed', today, tile: ConversationTileState.failed),
+      convo('hidden', today, homeHidden: true),
+      convo('recording', today, recording: true),
+      convo('done', today),
+    ];
+    expect(keys(buildHome(HomeInputs(now: now, listed: listed))), ['done']);
+    expect(
+        keys(buildHome(HomeInputs(now: now, listed: listed, showFiltered: true))), unorderedEquals(['done', 'hidden']));
+  });
+
   test('failed conversations are in Activity, not Home; neither are hidden or recording documents', () {
     final model = buildHome(HomeInputs(now: now, listed: [
       convo('failed', today, tile: ConversationTileState.failed),
@@ -212,6 +224,19 @@ void main() {
     expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
     expect(prompt(r: true), HomePrompt.review);
     expect(prompt(), isNull);
+  });
+
+  test('the confirmation of an automatic move to monthly waits for a declined charge and outranks the rest', () {
+    HomePrompt? prompt({bool p = false, bool v = false}) => homePrompt(
+        paymentIssue: p,
+        monthlyMove: true,
+        phoneOnlyAlert: true,
+        voiceProfileMissing: v,
+        freeMinutesWarning: true,
+        reviewWaiting: true);
+    expect(prompt(p: true), HomePrompt.payment);
+    expect(prompt(v: true), HomePrompt.monthlyMove);
+    expect(prompt(), HomePrompt.monthlyMove);
   });
 
   test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {

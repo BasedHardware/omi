@@ -43,8 +43,8 @@ of the two Go units is empty. `TestDarkManifest` checks all six exclusions.
 
 `utils/batch_pipeline/pendant_journal_routes.py:55-79` defines the excluded
 `/v1/pendant-journal/stream` upgrade. Authenticate the listen principal separately.
-Require `SocketProtocol` (omi.pendant.journal.v1) or close 1002. Wait at most
-`SocketIdle` (90 seconds) per receive or close 1001. Accept binary messages up to
+Require `omi.pendant.journal.v1` or close 1002. Wait at most
+90 seconds per receive or close 1001. Accept binary messages up to
 `MaxEnvelope` (1,430,869 bytes), otherwise close 1009. Each frame uses
 `ParseEnvelope(data, Socket)`, shared quota and fresh authority. An `Envelope`
 carries a `Source`, generation, transport and either an exclusive End or ordered

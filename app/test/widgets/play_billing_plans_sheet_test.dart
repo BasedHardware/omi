@@ -73,9 +73,7 @@ UserSubscriptionResponse _response({
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       trialEligible: trialEligible,
       playBilling: play,
       prepaidCodeRedeem: prepaidCodeRedeem,
@@ -103,6 +101,7 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     checkoutSessions++;
     await whileCheckoutInFlight?.call();
@@ -1532,9 +1531,7 @@ void main() {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 0,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         playBilling: playConfig,
         prepaidCodeRedeem: true,
       )

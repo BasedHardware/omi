@@ -10,7 +10,7 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 
 | Row | Widget | Shown when |
 | --- | --- | --- |
-| Live | `HomeLiveRowView` | Anything is capturing. At most one, first in Today. The server's conversation in progress is drawn as its own `ConversationListItem` (live tile, "Listening" until titled, its length, no snippet); a call, Transcribe Later or a capture the server has not named yet get their own row. |
+| Live | `HomeLiveRowView` | A connected Omi waiting for audio verification says “Checking recording…” without a live mark. At most one row, first in Today. The server's conversation in progress is drawn as its own `ConversationListItem` (live tile, "Listening" until titled, elapsed window time and latest transcript line); a call, Transcribe Later or a capture the server has not named yet get their own row. |
 | Finishing up… | `HomeFinishingRowView` | After End, until the server's row for it is on Home (listed, or in the processing rows the list has not caught up with) or the finish settles. Follows the live row. Shows only the length and claims no step: the server's row, once there, says its own step in its place. Tapping says it opens when ready. |
 | Conversation | `ConversationListItem` | A listed conversation that is done, transcribing or writing. |
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
@@ -19,7 +19,8 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 One prompt sits above the list at most: payment, then recordings at risk on this phone, then voice profile,
 then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
 the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
-decides for itself.
+decides for itself. Behind `mobile-home-quiet-owner-row-v2` the same row also shows to half of the other
+owners in the same situation ([test](../../product/experiments/home-quiet-owner-row.md)).
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
 owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
@@ -87,7 +88,8 @@ reader leaves, or that fails, closes the plans sheet back to Home
   and never count in the row; its sheet and the Activity log list them as "Too old to
   transcribe" with Save and Delete (no Transcribe or Try Again). Save shares WAV files through the
   system share sheet (one per recording, or Save All in one sheet) and never changes custody. Save All
-  also saves the phone's `owner_unknown` files (REQ-004). Activity's On this phone offers Download all
+  also saves the phone's `owner_unknown` files (REQ-004), never another account's, after one confirm
+  when some can't be matched to the signed-in account. Activity's On this phone offers Download all
   when nothing there can be sent, including when the only available audio has no proven owner.
   Nothing is deleted on its own. Recordings made before 2026-10-22 (the WAL custody migration
   turned that backlog into held recordings; `phoneOnlyAgingBacklogCutoff`) never bring back the

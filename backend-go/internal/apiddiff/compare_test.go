@@ -5,6 +5,12 @@ import (
 	"testing"
 )
 
+func TestCompareCacheControl(t *testing.T) {
+	if got := Compare(Response{CacheControl: "no-store"}, Response{}); !slices.Equal(got, []string{"cache_control"}) {
+		t.Fatalf("missing cache-control: %v", got)
+	}
+}
+
 func TestCompare(t *testing.T) {
 	for _, tc := range []struct {
 		a, b string
@@ -43,6 +49,13 @@ func TestTextNumbersCompareAsBytes(t *testing.T) {
 	a := Response{Media: "text/plain", Body: []byte("1.0")}
 	b := Response{Media: "text/plain", Body: []byte("1e0")}
 	if got := Compare(a, b); !slices.Equal(got, []string{"body"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestRetiredRouteRequiresNoStore(t *testing.T) {
+	python := Response{Status: 410, CacheControl: "no-store"}
+	if got := Compare(python, Response{Status: 410}); !slices.Equal(got, []string{"cache_control"}) {
 		t.Fatal(got)
 	}
 }

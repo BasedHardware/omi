@@ -15,7 +15,7 @@ import (
 )
 
 // Pin the reviewed export independently of the embedded bytes.
-const compiledDigest = "sha256:ba000a8bf7fd906c8753ca23b64ad562c5aba5a983e4f2c62db614ec99f692da"
+const compiledDigest = "sha256:f7cdff4ae6fdde9f3e74113d15789f39695eca9e9a6bf84d87508a4100d9ba56"
 
 type resolver struct {
 	snapshot    *gatewaypolicy.Snapshot
@@ -54,20 +54,39 @@ func (r resolver) Ready() gateway.Readiness {
 			return state
 		}
 		provider := route.Primary.Provider
-		managed := route.Credential.Mode != policy.BYOK
-		if managed {
-			switch {
-			case lane.Surface == policy.AnthropicMessages && provider == "anthropic":
-				state.MessagesProvider = provider
-			case lane.Surface == policy.OpenAIChatCompletions && provider == "openai":
-				state.ChatProvider = provider
-			case lane.Surface == policy.OpenAIChatCompletions && provider == "perplexity":
-				state.WebSearchProvider = provider
+		keyed, wired := r.credentials[provider]
+		if !wired {
+			if route.Rollout.Stage == policy.StageActive {
+				state.MissingCredential = "llm gateway active provider is not configured"
+			}
+			continue
+		}
+		if route.Credential.Mode == policy.BYOK {
+			continue
+		}
+		switch {
+		case lane.Surface == policy.AnthropicMessages && provider == "anthropic":
+			state.MessagesProvider = provider
+		case lane.Surface == policy.OpenAIChatCompletions && provider == "openai":
+			state.ChatProvider = provider
+		case lane.Surface == policy.OpenAIChatCompletions && provider == "perplexity":
+			state.WebSearchProvider = provider
+		case systemOneActive(lane.Surface, provider, route.Rollout.Stage):
+			if !keyed {
+				state.MissingCredential = "llm gateway managed systemone provider is not configured"
 			}
 		}
-		keyed, wired := r.credentials[provider]
-		if state.MissingCredential == "" && (!wired || managed && !keyed) {
-			state.MissingCredential = "missing provider configuration for " + provider
+	}
+	return r.checkManagedKeys(state)
+}
+
+func (r resolver) checkManagedKeys(state gateway.Readiness) gateway.Readiness {
+	for _, check := range []struct{ provider, label string }{
+		{state.MessagesProvider, "messages"}, {state.ChatProvider, "chat"}, {state.WebSearchProvider, "web search"},
+	} {
+		if check.provider != "" && !r.credentials[check.provider] {
+			state.MissingCredential = "llm gateway managed " + check.label + " provider is not configured"
+			break
 		}
 	}
 	return state
@@ -149,4 +168,8 @@ func (r resolver) Price(ref gateway.ProviderRef, receipt rules.Receipt, status r
 		}})
 	return rules.Priced{Status: rules.CostStatus(estimate.Status), MicroUSD: estimate.CostMicroUSD, HasCost: estimate.HasCost,
 		SavingsMicroUSD: estimate.CacheSavingsMicroUSD, HasSavings: estimate.HasSavings, RateCardID: estimate.RateCardID, Basis: estimate.Basis}
+}
+
+func systemOneActive(surface policy.Surface, provider string, stage policy.RolloutStage) bool {
+	return surface == policy.OpenRouterSystemOne && provider == "openrouter" && stage == policy.StageActive
 }
