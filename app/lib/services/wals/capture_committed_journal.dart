@@ -179,6 +179,7 @@ class CaptureCommittedJournal {
     bool shadow = false,
     bool Function()? shouldContinue,
     List<Object?>? releaseIdentities,
+    void Function()? onJournalUnavailable,
   }) async {
     final list = wals is List<Wal> ? wals : wals.toList(growable: false);
     if (list.isEmpty || (shouldContinue != null && !shouldContinue())) return const [];
@@ -224,6 +225,7 @@ class CaptureCommittedJournal {
         return results;
       });
     } catch (_) {
+      onJournalUnavailable?.call();
       return List.filled(list.length, _unknownDecision, growable: false);
     }
   }

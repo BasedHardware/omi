@@ -4463,8 +4463,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // change outside this drain, are seen at the next full scan: at most
     // [drainPendingRescanSeconds] later, and always before the drain ends.
     var excluded = Set<Wal>.identity();
-    // [excluded] by conversation: a batch rechecks only its own skipped siblings.
-    var excludedByConversation = <String, List<Wal>>{};
     int? lastFullScanSeconds;
     while (true) {
       if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
@@ -4500,18 +4498,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         drainPendingFullScansForTesting++;
         lastFullScanSeconds = batchNowSeconds;
         final next = Set<Wal>.identity();
-        final byConversation = <String, List<Wal>>{};
         final admitted = <Wal>[];
         for (final wal in _autoUploadCandidateWals()) {
           if (admits(wal)) {
             admitted.add(wal);
           } else {
             next.add(wal);
-            if (wal.conversationId case final id?) (byConversation[id] ??= []).add(wal);
           }
         }
         excluded = next;
-        excludedByConversation = byConversation;
         return admitted;
       }
 
@@ -4571,16 +4566,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
       final batchConversationId = batch.first.conversationId;
       // The live-capture manifest is immutable: a sibling skipped since the
-      // last scan whose wait has lapsed must join this conversation's
-      // candidates before anything is claimed. Rechecks only this group.
-      if (!scanned && batchConversationId != null) {
-        final skipped = excludedByConversation[batchConversationId];
-        final lapsed = skipped == null
-            ? const <Wal>[]
-            : [
-                for (final wal in skipped)
-                  if (excluded.contains(wal) && admits(wal)) wal
-              ];
+      // last scan whose wait has lapsed (including one stamped with this
+      // conversationId after the scan) must join before anything is claimed.
+      if (!scanned && batchConversationId != null && excluded.isNotEmpty) {
+        final lapsed = [
+          for (final wal in excluded)
+            if (wal.conversationId == batchConversationId && admits(wal)) wal,
+        ];
         if (lapsed.isNotEmpty) {
           excluded.removeAll(lapsed);
           continue;

@@ -554,7 +554,11 @@ class WalCoverageFileStore {
       if (await File(_deltaPath(path)).exists()) {
         // Replay and compact on a worker: only the path crosses isolates.
         compactionsForTesting++;
-        raw = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+        final compacted = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+        raw = compacted.raw;
+        // If compaction couldn't replace the log, it may end in an unterminated
+        // torn line: start the next append on a fresh line.
+        if (!compacted.compacted) _tornLogs.add(key);
       } else {
         final file = File(path);
         raw = await file.exists() ? _text(await file.readAsBytes()) : '';
@@ -607,22 +611,69 @@ class WalCoverageFileStore {
     return null;
   }
 
-  /// [raw] with every [legacy] row it lacks (its own rows win), or null when
-  /// [legacy] adds nothing.
+  /// [raw] merged with [legacy]: adds missing rows, and for same-digest file
+  /// rows keeps the earliest `first`, latest `due`/`nextRecovery`, and sticky
+  /// `retain` so a preferences-fallback reservation survives restart. Returns
+  /// null when [legacy] adds nothing.
   static String? _mergeLegacy(String raw, String legacy) {
     final old = _parse(legacy);
     if (old == null) return null;
     final base = _parse(raw);
     final files = base?.files ?? {}, tickets = base?.tickets ?? {};
-    var added = false;
-    for (final (target, rows) in [(files, old.files), (tickets, old.tickets)]) {
-      for (final MapEntry(:key, :value) in rows.entries) {
-        if (target.containsKey(key)) continue;
-        target[key] = value;
-        added = true;
+    var changed = false;
+    for (final MapEntry(:key, :value) in old.files.entries) {
+      final existing = files[key];
+      if (existing == null) {
+        files[key] = value;
+        changed = true;
+        continue;
+      }
+      if (existing is Map && value is Map && existing['id'] != null && existing['id'] == value['id']) {
+        final merged = _mergeFileRow(existing, value);
+        if (merged != null) {
+          files[key] = merged;
+          changed = true;
+        }
       }
     }
-    return added ? jsonEncode({'files': files, 'tickets': tickets}) : null;
+    for (final MapEntry(:key, :value) in old.tickets.entries) {
+      if (tickets.containsKey(key)) continue;
+      tickets[key] = value;
+      changed = true;
+    }
+    return changed ? jsonEncode({'files': files, 'tickets': tickets}) : null;
+  }
+
+  static Map<String, Object?>? _mergeFileRow(Map<dynamic, dynamic> current, Map<dynamic, dynamic> legacy) {
+    final curFirst = current['first'] is int ? current['first'] as int : 0;
+    final oldFirst = legacy['first'] is int ? legacy['first'] as int : 0;
+    final first = curFirst > 0 && oldFirst > 0 ? min(curFirst, oldFirst) : (curFirst > 0 ? curFirst : oldFirst);
+
+    final curDue = current['due'] is int ? current['due'] as int : 0;
+    final oldDue = legacy['due'] is int ? legacy['due'] as int : 0;
+    final due = max(curDue, oldDue);
+
+    final curNext = current['nextRecovery'] is int ? current['nextRecovery'] as int : 0;
+    final oldNext = legacy['nextRecovery'] is int ? legacy['nextRecovery'] as int : 0;
+    final nextRecovery = max(curNext, oldNext);
+
+    final curRetain = current['retain'] == true;
+    final retain = curRetain || legacy['retain'] == true;
+
+    final curName = current['name'] is String ? current['name'] as String : null;
+    final name = curName ?? (legacy['name'] is String ? legacy['name'] as String : null);
+
+    if (first == curFirst && due == curDue && nextRecovery == curNext && retain == curRetain && name == curName) {
+      return null;
+    }
+    return {
+      'id': current['id'],
+      'first': first,
+      'due': due,
+      if (name != null) 'name': name,
+      if (nextRecovery > 0) 'nextRecovery': nextRecovery,
+      if (retain) 'retain': true,
+    };
   }
 
   /// Synchronous read for [WalCoverageWaits]: memory only. Until [ready] has
@@ -674,8 +725,12 @@ class WalCoverageFileStore {
     if (lines >= maxDeltaLines) {
       try {
         compactionsForTesting++;
-        await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
-        _deltaLines[key] = 0;
+        final compacted = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+        if (compacted.compacted) {
+          _deltaLines[key] = 0;
+        } else {
+          _tornLogs.add(key);
+        }
       } catch (_) {
         // The base and log stay valid; the next load replays and compacts.
       }
@@ -688,7 +743,7 @@ class WalCoverageFileStore {
   /// isolates. Each line is one save; an unreadable line (a torn append) is
   /// skipped. Throws only when a file cannot be read: a failed write (a full
   /// disk) leaves the base and log as they were and still returns the merge.
-  static Future<String> _compactFiles(String path) async {
+  static Future<({String raw, bool compacted})> _compactFiles(String path) async {
     final base = File(path), log = File(_deltaPath(path));
     final stored = await base.exists() ? _parse(_text(await base.readAsBytes())) : null;
     final files = stored?.files ?? {}, tickets = stored?.tickets ?? {};
@@ -715,6 +770,7 @@ class WalCoverageFileStore {
       }
     }
     final raw = jsonEncode({'files': files, 'tickets': tickets});
+    var compacted = false;
     try {
       final tmp = File('$path.tmp');
       await tmp.parent.create(recursive: true);
@@ -723,10 +779,11 @@ class WalCoverageFileStore {
       // Only after the merged base is in place: a crash before this replays the
       // same absolute rows onto it, which changes nothing.
       if (await log.exists()) await log.delete();
+      compacted = true;
     } catch (_) {
       // The base and log stay valid; a later load or compaction retries.
     }
-    return raw;
+    return (raw: raw, compacted: compacted);
   }
 
   /// Durable once the returned future completes with true.

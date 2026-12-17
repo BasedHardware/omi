@@ -247,4 +247,24 @@ void main() {
     await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
     expect(target.status, WalStatus.synced, reason: 'the next flush runs the full pass again');
   });
+
+  test('a journal read failure during evaluateBatch leaves the startup sweep incomplete and keeps retries', () async {
+    final flags = await _hookedFlags();
+    final ledger = await custodyLedger();
+    final target = _wal(root: _root, start: 0, timerStart: 900);
+    await _writeFrames(directory, target);
+    ledger.testWals = [target];
+    await ledger.captureCommits.record('owner', _receipt(0, 100));
+
+    // Journal becomes unreadable AFTER activeStreams() succeeds, right before evaluateBatch().
+    flags.onCheck = () => interruptedJournal().writeAsStringSync('');
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
+    expect(flags.onCheck, isNull);
+    expect(target.status, WalStatus.miss);
+
+    interruptedJournal().deleteSync();
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
+    expect(target.status, WalStatus.synced,
+        reason: 'evaluateBatch read failure must not mark the startup sweep complete');
+  });
 }

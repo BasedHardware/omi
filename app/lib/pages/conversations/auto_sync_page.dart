@@ -572,33 +572,43 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   List<RecordingBlock>? _dayItemsBlocks;
   DateTime? _dayItemsToday;
   int? _nextPlausibilityBoundarySec;
+  int? _prevPlausibilityBoundarySec;
   List<_DayItem> _dayItemsCache = const [];
 
   /// Flattens newest-first recordings into day labels and rows. Sync progress
   /// rebuilds this page many times a second; the memoized blocks list keeps its
   /// identity while its recordings are unchanged, so the rows are reused until
-  /// the list or the calendar day changes, or the clock reaches a recording
-  /// that was too far in the future to date.
+  /// the list or the calendar day changes, or the clock crosses any recording's
+  /// future-plausibility threshold in either direction.
   List<_DayItem> _dayItems(List<RecordingBlock> blocks) {
     final now = clock.now();
     final today = DateTime(now.year, now.month, now.day);
     final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
-    final boundary = _nextPlausibilityBoundarySec;
-    if (identical(blocks, _dayItemsBlocks) && today == _dayItemsToday && (boundary == null || nowSeconds < boundary)) {
+    final nextBoundary = _nextPlausibilityBoundarySec;
+    final prevBoundary = _prevPlausibilityBoundarySec;
+    if (identical(blocks, _dayItemsBlocks) &&
+        today == _dayItemsToday &&
+        (nextBoundary == null || nowSeconds < nextBoundary) &&
+        (prevBoundary == null || nowSeconds >= prevBoundary)) {
       return _dayItemsCache;
     }
     AutoSyncPage.dayFlattenings++;
     _dayItemsBlocks = blocks;
     _dayItemsToday = today;
     _nextPlausibilityBoundarySec = null;
+    _prevPlausibilityBoundarySec = null;
     final days = <DateTime?, List<(RecordingBlock, DateTime?)>>{};
     for (final block in blocks) {
       final start = recordingDisplayDate(block.startSeconds, nowSeconds: nowSeconds);
+      final datedAt = block.startSeconds - deviceCaptureFutureToleranceSeconds;
       if (start == null && block.startSeconds > nowSeconds) {
         // Undated only because the phone clock has not caught up: it gets a day once now passes this.
-        final datedAt = block.startSeconds - deviceCaptureFutureToleranceSeconds;
         final next = _nextPlausibilityBoundarySec;
         if (next == null || datedAt < next) _nextPlausibilityBoundarySec = datedAt;
+      } else if (start != null) {
+        // If a backward same-day clock correction moves now below datedAt, this row becomes undated.
+        final prev = _prevPlausibilityBoundarySec;
+        if (prev == null || datedAt > prev) _prevPlausibilityBoundarySec = datedAt;
       }
       final day = start == null ? null : DateTime(start.year, start.month, start.day);
       days.putIfAbsent(day, () => []).add((block, start));

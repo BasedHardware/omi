@@ -17,7 +17,6 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       return;
     }
     final rows = Set<Wal>.identity()..addAll(durableWals);
-    final retried = <Wal>[];
     final retry = _captureCommitRetry[this];
     if (retry != null && retry.isNotEmpty) {
       for (final wal in retry.toList()) {
@@ -25,14 +24,17 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           retry.remove(wal);
         } else if (!wal.isSyncing) {
           retry.remove(wal);
-          retried.add(wal);
           rows.add(wal);
         }
       }
     }
     if (rows.isEmpty) return;
-    // A pass that went stale or could not read the journal settled nothing: keep its retries.
-    if (!await _persistCaptureCommits(generation, affected: rows.contains)) retried.forEach(_retryCaptureCommit);
+    // A pass that went stale or could not read the journal settled nothing: keep every row (retried and newly durable).
+    if (!await _persistCaptureCommits(generation, affected: rows.contains)) {
+      for (final wal in rows) {
+        if (_isTrackedWal(wal)) _retryCaptureCommit(wal);
+      }
+    }
   }
 
   void _retryCaptureCommit(Wal wal) => (_captureCommitRetry[this] ??= Set<Wal>.identity()).add(wal);
@@ -75,8 +77,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     final streams = await captureCommits.activeStreams(owner);
     // An unread journal proves nothing yet: the next flush runs the full pass again.
     if (!current() || streams == null) return false;
-    if (affected == null) _captureCommitSwept[this] = true;
-    if (streams.isEmpty) return true;
+    if (streams.isEmpty) {
+      if (affected == null) _captureCommitSwept[this] = true;
+      return true;
+    }
     // Each candidate is validated once here; its identity is revalidated after
     // every await below before any custody change.
     final identities = <Object?>[];
@@ -108,18 +112,24 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
 
     final pending = judgeable(_commitCandidateDiskWals());
     final candidates = [...pending, if (includeReleased) ...judgeable(_transcriptReleasedWals())];
-    if (candidates.isEmpty) return true;
+    if (candidates.isEmpty) {
+      if (affected == null) _captureCommitSwept[this] = true;
+      return true;
+    }
 
     final release = await ClientRefactorFlags.custodyRelease();
     if (!current()) return false;
+    var journalUnavailable = false;
     final decisions = await captureCommits.evaluateBatch(
       owner,
       candidates,
       shadow: !release,
       shouldContinue: current,
       releaseIdentities: identities,
+      onJournalUnavailable: () => journalUnavailable = true,
     );
-    if (!current() || decisions.length != candidates.length) return false;
+    if (!current() || journalUnavailable || decisions.length != candidates.length) return false;
+    if (affected == null) _captureCommitSwept[this] = true;
     final verified = <Wal, Object>{};
     var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
     var evidenceChanged = false;

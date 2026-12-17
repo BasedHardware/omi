@@ -104,6 +104,51 @@ void main() {
     expect(highlightKeys().single, isA<GlobalKey>());
   });
 
+  testWidgets('clearing search, editing a segment in place, and reopening the same query avoids duplicate GlobalKeys',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    TranscriptSegment line(String id, String text) => TranscriptSegment(
+        id: id, text: text, speaker: 'SPEAKER_00', isUser: false, personId: null, start: 0, end: 1, translations: []);
+    final segments = [line('s0', 'plain words'), line('s1', 'has needle here')];
+    Future<void> pump(String query) => tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: TranscriptWidget(
+              segments: segments,
+              contentVersion: identityHashCode(segments),
+              searchQuery: query,
+              currentResultIndex: 0,
+              bottomMargin: 0,
+            ),
+          ),
+        ));
+    Set<Key?> highlightKeys() => {
+          for (final text in tester.widgetList<Text>(find.text('needle')))
+            tester
+                .widget<Container>(find.ancestor(of: find.byWidget(text), matching: find.byType(Container)).first)
+                .key,
+        };
+
+    await pump('needle');
+    await tester.pumpAndSettle();
+    expect(find.text('needle'), findsOneWidget);
+
+    // Clear search, edit segment 0 in place, then reopen the exact same query.
+    await pump('');
+    await tester.pumpAndSettle();
+    segments[0].text = 'edited needle into first row';
+    await pump('needle');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull, reason: 'reopening search after clear + in-place edit must not collide');
+    expect(find.text('needle'), findsNWidgets(2));
+    final keys = highlightKeys();
+    expect(keys, hasLength(2));
+    expect(keys.whereType<GlobalKey>(), hasLength(2));
+  });
+
   test('SyncedHistoryPager.holds is identity membership, kept across append and reset', () async {
     final rows = [for (var i = 0; i < 250; i++) _wal(i)];
     final pager = SyncedHistoryPager(() {})..observe(_Cold(rows));

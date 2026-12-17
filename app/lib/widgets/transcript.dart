@@ -412,7 +412,12 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
 
   void _rebuildMatchKeys() {
     _matchKeys.clear();
-    if (widget.searchQuery.isEmpty) return;
+    if (widget.searchQuery.isEmpty) {
+      _matchOffsetKey = null;
+      _matchOffsetCache = const [0];
+      _matchedTexts = const [];
+      return;
+    }
     final offsets = _matchOffsets();
     for (var i = 0; i < offsets.last; i++) {
       _matchKeys.add(GlobalKey());
@@ -500,10 +505,12 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       });
     }
 
-    if (widget.searchQuery.isNotEmpty && widget.searchQuery == oldWidget.searchQuery) {
+    if (widget.searchQuery.isNotEmpty) {
       if (_segmentTextsEditedInPlace()) _segmentEditRevision++;
-      // New lines or an edited line move the results: one key per result, never one shared by two.
-      if (_matchOffsets().last != _matchKeys.length) _rebuildMatchKeys();
+      if (widget.searchQuery == oldWidget.searchQuery) {
+        // New lines or an edited line move the results: one key per result, never one shared by two.
+        if (_matchOffsets().last != _matchKeys.length) _rebuildMatchKeys();
+      }
     }
 
     if (widget.searchQuery != oldWidget.searchQuery) {

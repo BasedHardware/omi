@@ -393,5 +393,66 @@ void main() {
       expect(reloaded.isPaced(owner, 'audio_a.bin'), isTrue);
       expect(reloaded.isPaced(owner, claims[0]['name']!), isTrue);
     });
+
+    test('a torn log left behind by failed compaction starts the next append on a fresh line', () async {
+      final first = waitsOn(store());
+      await first.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      // Crash leaves an unterminated malformed trailing line in the delta log.
+      final log = deltaLog()!;
+      log.writeAsStringSync('[["f","${'c' * 64}",{"id":"x","fir', mode: FileMode.append);
+
+      // Block startup compaction by placing a directory at the base .tmp path.
+      final basePath = log.path.replaceFirst(RegExp(r'\.jsonl$'), '.json');
+      final blocker = Directory('$basePath.tmp')..createSync(recursive: true);
+
+      final loaded = waitsOn(store());
+      await loaded.ready(owner);
+      expect(loaded.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(deltaLog(), isNotNull, reason: 'compaction failed so the torn log remains on disk');
+
+      // Space returns: reserveRecovery appends onto the existing torn log and must start on a fresh line.
+      blocker.deleteSync();
+      now = now.add(const Duration(hours: 24));
+      expect(await loaded.reserveRecovery(owner, a), isTrue);
+
+      final afterRestart = waitsOn(store());
+      await afterRestart.ready(owner);
+      expect(await afterRestart.reserveRecovery(owner, a), isFalse,
+          reason: 'the recovery checkpoint landed on its own line and survived restart');
+    });
+
+    test('preferences fallback after failed migration preserves newer daily recovery reservation on restart', () async {
+      // Seed overdue A on disk and unrelated B in preferences.
+      final seeded = waitsOn(store());
+      await seeded.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 60);
+      final compact = waitsOn(store());
+      await compact.ready(owner); // compacts A into base file
+      expect(deltaLog(), isNull);
+      final basePath = baseFile().path;
+
+      // Put unrelated B into legacy preferences so load enters migration.
+      final legacyOnly = WalCoverageWaits(() => now, (k) => legacy[k] ?? '', (k, v) async {
+        legacy[k] = v;
+        return true;
+      });
+      await legacyOnly.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 60);
+
+      // Block base rewrite so migration fails and stays unmigrated, falling back to preferences.
+      final blocker = Directory('$basePath.tmp')..createSync(recursive: true);
+
+      final duringOutage = waitsOn(store());
+      await duringOutage.ready(owner);
+      now = now.add(const Duration(hours: 24));
+      expect(await duringOutage.reserveRecovery(owner, a), isTrue,
+          reason: 'preferences fallback persists the newer daily reservation');
+
+      // Restart once disk writes work again: merge must keep A's newer nextRecovery from prefs.
+      blocker.deleteSync();
+      final restarted = waitsOn(store());
+      await restarted.ready(owner);
+      expect(await restarted.reserveRecovery(owner, a), isFalse,
+          reason: 'same-digest nextRecovery from preferences fallback survived reconciliation');
+      expect(restarted.hasTrackedName(owner, 'audio_b.bin'), isTrue);
+    });
   });
 }

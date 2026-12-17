@@ -438,9 +438,10 @@ void main() {
         return LocalWalSyncImpl(_NoopListener(), uploadGate: gate, now: () => now);
       }
 
-      Future<Wal> readyWal(String name, int ts, String conv) async {
+      Future<Wal> readyWal(String name, int ts, String? conv) async {
         await File('${tempDir.path}/$name').writeAsBytes(List<int>.filled(32, 1));
-        return makeWal(timerStart: ts, filePath: name, conversationId: conv, recordingSessionId: 's-$conv');
+        return makeWal(
+            timerStart: ts, filePath: name, conversationId: conv, recordingSessionId: conv == null ? null : 's-$conv');
       }
 
       List<Wal> pacedWals(int count) => [
@@ -487,6 +488,39 @@ void main() {
         for (final upload in live.where((upload) => upload.claim)) {
           expect(upload.files, unorderedEquals(['audio_live_a.bin', 'audio_live_b.bin']),
               reason: 'an immutable live-capture claim never covers part of the conversation');
+        }
+      });
+
+      test('a skipped sibling stamped with a conversationId mid-drain joins before its sibling claims', () async {
+        final sync = newSync();
+        final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+        final first = await readyWal('audio_first_stamp.bin', nowSeconds - 10, 'c-first');
+        final ready = await readyWal('audio_unstamped_a.bin', nowSeconds - 60, null);
+        final sibling = await readyWal('audio_unstamped_b.bin', nowSeconds - 50, null);
+        for (var i = 0; i <= walRecordWaitLongAfterAnswers; i++) {
+          sibling.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: true);
+        }
+        expect(sibling.recordWaitHolds(nowSeconds), isTrue);
+        sync.testWals = [first, ready, sibling];
+        onUpload = () {
+          if (uploaded.length == 1) {
+            ready.conversationId = 'c-stamped';
+            sibling.conversationId = 'c-stamped';
+            sibling.clearRecordWait();
+          }
+        };
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+
+        await sync.syncAll();
+
+        expect(uploads.first.files, ['audio_first_stamp.bin']);
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, lessThanOrEqualTo(2));
+        final live = uploads.where((upload) => upload.conversation == 'c-stamped').toList();
+        expect(
+            live.expand((upload) => upload.files), unorderedEquals(['audio_unstamped_a.bin', 'audio_unstamped_b.bin']));
+        for (final upload in live.where((upload) => upload.claim)) {
+          expect(upload.files, unorderedEquals(['audio_unstamped_a.bin', 'audio_unstamped_b.bin']),
+              reason: 'a sibling stamped after the initial scan still joins before claimLiveCapture');
         }
       });
 
