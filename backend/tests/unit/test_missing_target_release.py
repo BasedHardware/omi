@@ -327,6 +327,8 @@ def test_a_chain_is_finished_before_a_later_one_starts(monkeypatch):
     report = run(lane, window=1, wait=lambda seconds: (seen.extend(pending(lane)), serve(lane)))
     assert seen == ['a0', 'a1', 'a2', 'a0', 'a1', 'b0', 'b1', 'b2', 'b0', 'b1']
     assert (report['cards'], report['short_cards'], report['drained']) == (2, 0, True)
+    # The first chain is over 72 hours old. Only the second owes an automatic overview.
+    assert report['cards_by_state'] == {'historical': 1, 'titled': 1}
 
 
 def test_an_unreadable_held_neighbour_counts_nothing_and_stops_nothing(monkeypatch):
