@@ -37,14 +37,18 @@ func TestModulateHintCodesMatchPython(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := func(pattern string) string {
+	comment := regexp.MustCompile(`(?m)#.*$`)
+	// block returns the first group of pattern in text with # comments removed, so a quoted
+	// word in a comment is never read as a code.
+	block := func(text, pattern string) string {
 		t.Helper()
-		found := regexp.MustCompile(pattern).FindSubmatch(src)
+		found := regexp.MustCompile(pattern).FindStringSubmatch(text)
 		if found == nil {
 			t.Fatalf("%s not found in stt_provider_policy.py", pattern)
 		}
-		return string(found[1])
+		return comment.ReplaceAllString(found[1], "")
 	}
+	python := string(src)
 	quoted := regexp.MustCompile(`'([^']+)'`)
 	codes := func(text string) []string {
 		var out []string
@@ -53,13 +57,18 @@ func TestModulateHintCodesMatchPython(t *testing.T) {
 		}
 		return out
 	}
-	modulate := codes(block(`(?s)\nMODULATE_SUPPORTED_LANGUAGES: [^\n]*= frozenset\(\s*\{(.*?)\}\s*\)`))
-	model := block(`(?s)\nPARAKEET_MODEL_BY_SURFACE: .*?STTServingSurface\.PRERECORDED: '([^']+)'`)
-	parakeet := codes(block(`(?s)\nPARAKEET_SUPPORTED_LANGUAGES_BY_MODEL: .*?'` + regexp.QuoteMeta(model) +
-		`': frozenset\(\s*\{(.*?)\}\s*\)`))
+	// Each mapping is read only up to its closing brace at column 0.
+	dict := func(name string) string {
+		t.Helper()
+		return block(python, `(?s)\n`+name+`: [^\n]*= \{(.*?)\n\}`)
+	}
+	modulate := codes(block(python, `(?s)\nMODULATE_SUPPORTED_LANGUAGES: [^\n]*= frozenset\(\s*\{(.*?)\}\s*\)`))
+	model := block(dict("PARAKEET_MODEL_BY_SURFACE"), `STTServingSurface\.PRERECORDED: '([^']+)'`)
+	parakeet := codes(block(dict("PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL"),
+		`(?s)'`+regexp.QuoteMeta(model)+`': frozenset\(\s*\{(.*?)\}\s*\)`))
 	aliases := map[string]string{}
 	pairs := regexp.MustCompile(`'([^']+)': '([^']+)'`)
-	for _, m := range pairs.FindAllStringSubmatch(block(`(?s)\nMODULATE_LANGUAGE_HINT_ALIASES: [^\n]*= \{(.*?)\n\}`), -1) {
+	for _, m := range pairs.FindAllStringSubmatch(dict("MODULATE_LANGUAGE_HINT_ALIASES"), -1) {
 		aliases[m[1]] = m[2]
 	}
 	if len(modulate) == 0 || len(parakeet) == 0 || len(aliases) == 0 {

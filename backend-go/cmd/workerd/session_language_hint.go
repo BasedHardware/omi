@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -53,26 +54,30 @@ func hintFallbackLabels(reason hintFallback) []string {
 	return []string{"stt_prerecorded", "language_hint", "auto_detect", string(reason), "degraded"}
 }
 
-// hint returns the Request.LanguageHint for one vendor chunk, or "".
-func (g languageGate) hint(ctx context.Context, a queue.Admitting, route session.Route, language string) string {
+// hint returns the Request.LanguageHint for one vendor chunk, or "". It returns
+// docstore.ErrOwnerDeleting when the deletion fence refuses the owner: the caller must
+// then send nothing, and no fallback is counted.
+func (g languageGate) hint(ctx context.Context, a queue.Admitting, route session.Route, language string) (string, error) {
 	hint := speech.ModulateLanguageHint(language)
 	if route != session.Modulate || hint == "" || g.prefs == nil {
-		return ""
+		return "", nil
 	}
 	read, cancel := context.WithTimeout(ctx, languagePrefsTimeout)
 	defer cancel()
 	single, err := g.prefs.SingleLanguage(read, a)
 	switch {
+	case errors.Is(err, docstore.ErrOwnerDeleting):
+		return "", err
 	case err == nil && single:
-		return hint
+		return hint, nil
 	case err == nil || ctx.Err() != nil || a.Err() != nil:
 		// Not single-language, or the call itself ended and SendReserved refuses it.
-	case errors.Is(read.Err(), context.DeadlineExceeded):
+	case errors.Is(read.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		g.fallback(hintTimeout)
 	default:
 		g.fallback(hintUnavailable)
 	}
-	return ""
+	return "", nil
 }
 
 func (g languageGate) fallback(reason hintFallback) {
