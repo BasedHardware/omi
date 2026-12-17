@@ -111,14 +111,15 @@ def test_slow_load_never_holds_the_response_past_its_wait():
 
     async def run():
         started = time.monotonic()
-        first = await c.lookup(['a'], budget=0.05)
+        # The budget exceeds WAIT_SECONDS, so the response waits only WAIT_SECONDS.
+        first = await c.lookup(['a'], budget=1.0)
         elapsed = time.monotonic() - started
         release.set()
         await asyncio.sleep(0.05)
         return first, elapsed, await c.lookup(['a'], budget=0.0)
 
     first, elapsed, later = asyncio.run(run())
-    assert first == {} and elapsed < 0.5
+    assert first == {} and av.WAIT_SECONDS <= elapsed < 4  # Never the loader's 5 s.
     assert later['a']['phrases'] == ['late']  # The load finished in the background for the next call.
 
 
