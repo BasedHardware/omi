@@ -47,6 +47,7 @@ from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MO
 from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
 from utils.other.trial_decline_deferred_push import mode as trial_decline_push_mode
 from utils.other.trial_decline_deferred_push import run_trial_decline_deferred_push
+from utils.other.wear_reactivation import run_wear_reactivation_pass
 from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY_PASS_TIMEOUT_SECONDS
 from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
@@ -564,13 +565,11 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
 
 
 async def _run_push_passes(run_locked: bool) -> None:
-    """The silent-device pass, the deferred trial decline pass, the summary-ready pass, the
-    first-week silence pass, then the skip-day silence pass, one after the other in one task.
-
-    Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
-    that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
-    never hold more than 8 workers between them. The skip-day pass skips a tick whose first-week
-    pass timed out, for the same reason. The run lock is held up to the five timeouts.
+    """The silent-device, trial decline, summary-ready, first-week, skip-day and wear reactivation
+    passes, one after the other in one task, each off by env or Omi rule. Neither a failure nor a
+    hang costs the recap. A pass that timed out may still hold its 8 workers, so the trial pass
+    skips a tick after a silent-device timeout and the last two after a first-week timeout. The
+    reactivation pass is last: any other wear push of the day is claimed when it looks.
     """
     if not run_locked:
         return  # no pass without the job's run lock
@@ -589,6 +588,7 @@ async def _run_push_passes(run_locked: bool) -> None:
         logger.warning('skip_day_silence_push pass skipped reason=first_week_pass_timed_out')
         return
     await run_skip_day_silence_pass(run_locked)
+    await run_wear_reactivation_pass(run_locked)
 
 
 async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
