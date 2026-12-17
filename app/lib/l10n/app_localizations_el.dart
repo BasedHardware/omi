@@ -975,10 +975,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get showShortConversationsDesc => 'Εμφάνιση συνομιλιών συντομότερων από το όριο';
 
   @override
-  String get showDiscardedConversations => 'Εμφάνιση Απορριφθεισών Συνομιλιών';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Συμπερίληψη συνομιλιών που επισημάνθηκαν ως απορριφθείσες';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Όριο Σύντομης Συνομιλίας';
@@ -17709,4 +17709,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Διαγράφει επίσης $duration από τα αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν στη συνέχεια.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

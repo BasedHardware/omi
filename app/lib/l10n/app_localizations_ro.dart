@@ -974,10 +974,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get showShortConversationsDesc => 'Afișează conversații mai scurte decât pragul';
 
   @override
-  String get showDiscardedConversations => 'Afișează conversații eliminate';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include conversații marcate ca eliminate';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Prag conversații scurte';
@@ -17653,4 +17653,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Șterge și copiile de rezervă salvate ale conversațiilor ($duration). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

@@ -967,10 +967,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get showShortConversationsDesc => 'แสดงบทสนทนาที่สั้นกว่าเกณฑ์';
 
   @override
-  String get showDiscardedConversations => 'แสดงบทสนทนาที่ถูกทิ้ง';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'รวมบทสนทนาที่ถูกทำเครื่องหมายว่าทิ้ง';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'เกณฑ์บทสนทนาสั้น';
@@ -17492,4 +17492,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'จะลบข้อมูลสำรองบทสนทนาที่บันทึกไว้ $duration ด้วย ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้อีกต่อไป';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

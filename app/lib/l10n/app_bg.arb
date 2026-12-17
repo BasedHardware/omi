@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Контролирайте кои разговори се появяват във вашия списък",
     "showShortConversations": "Показвай кратки разговори",
     "showShortConversationsDesc": "Показвай разговори по-къси от прага",
-    "showDiscardedConversations": "Показвай изхвърлени разговори",
-    "showDiscardedConversationsDesc": "Включи разговори, маркирани като изхвърлени",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Праг за кратък разговор",
     "shortConversationThresholdSubtitle": "Разговорите по-къси от това ще бъдат скрити, освен ако не са активирани по-горе",
     "durationThreshold": "Праг на продължителност",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Изтриване на резервните копия от този телефон",
     "storageDeleteBackupsTitle": "Изтриване на {duration} резервни копия на разговори?",
     "storageDeleteBackupsMessage": "Запазените разговори остават. Кратките пропуски, които транскрипцията на устройството е пропуснала, не могат да бъдат възстановени от тези копия след това. Синхронизирането временно спира, докато се изтриват.",
-    "storageDeleteAllBackupsNote": "Също така изтрива {duration} резервни копия на запазени разговори. Кратките пропуски, които транскрипцията на устройството е пропуснала, не могат да бъдат възстановени след това."
+    "storageDeleteAllBackupsNote": "Също така изтрива {duration} резервни копия на запазени разговори. Кратките пропуски, които транскрипцията на устройството е пропуснала, не могат да бъдат възстановени след това.",
+    "diagnosticsHistoryUnavailable": "Connection history unavailable"
 }

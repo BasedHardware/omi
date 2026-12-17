@@ -976,10 +976,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get showShortConversationsDesc => 'Afficher les conversations plus courtes que le seuil';
 
   @override
-  String get showDiscardedConversations => 'Afficher les conversations ignorées';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inclure les conversations marquées comme ignorées';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Seuil de conversation courte';
@@ -17739,4 +17739,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Supprime également $duration de sauvegardes de conversations enregistrées. Les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées par la suite.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

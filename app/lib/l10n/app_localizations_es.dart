@@ -971,10 +971,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar conversaciones más cortas que el umbral';
 
   @override
-  String get showDiscardedConversations => 'Mostrar conversaciones descartadas';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Incluir conversaciones marcadas como descartadas';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Umbral de conversación corta';
@@ -17638,4 +17638,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'También elimina $duration de copias de seguridad de conversaciones guardadas. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar más adelante.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

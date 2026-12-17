@@ -960,10 +960,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get showShortConversationsDesc => '임계값보다 짧은 대화 표시';
 
   @override
-  String get showDiscardedConversations => '폐기된 대화 표시';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => '폐기된 것으로 표시된 대화 포함';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => '짧은 대화 임계값';
@@ -17326,4 +17326,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return '저장된 대화 백업 $duration도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

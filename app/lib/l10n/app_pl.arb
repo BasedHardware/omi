@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kontroluj, które rozmowy pojawiają się na Twojej liście",
     "showShortConversations": "Pokaż krótkie rozmowy",
     "showShortConversationsDesc": "Wyświetl rozmowy krótsze niż próg",
-    "showDiscardedConversations": "Pokaż odrzucone rozmowy",
-    "showDiscardedConversationsDesc": "Uwzględnij rozmowy oznaczone jako odrzucone",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Próg krótkiej rozmowy",
     "shortConversationThresholdSubtitle": "Rozmowy krótsze niż ten próg będą ukryte, chyba że włączysz powyższą opcję",
     "durationThreshold": "Próg czasu trwania",
@@ -5275,5 +5275,6 @@
     "storageDeleteBackups": "Usuń kopie z tego telefonu",
     "storageDeleteBackupsTitle": "Usunąć kopie rozmów ({duration})?",
     "storageDeleteBackupsMessage": "Twoje zapisane rozmowy pozostaną. Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać z tych kopii. Synchronizacja jest wstrzymywana na czas usuwania.",
-    "storageDeleteAllBackupsNote": "Spowoduje to również usunięcie zapisanych kopii rozmów ({duration}). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać."
+    "storageDeleteAllBackupsNote": "Spowoduje to również usunięcie zapisanych kopii rozmów ({duration}). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.",
+    "diagnosticsHistoryUnavailable": "Connection history unavailable"
 }

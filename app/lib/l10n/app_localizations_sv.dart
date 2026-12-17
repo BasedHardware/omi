@@ -972,10 +972,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get showShortConversationsDesc => 'Visa konversationer som är kortare än tröskelvärdet';
 
   @override
-  String get showDiscardedConversations => 'Visa kasserade konversationer';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkludera konversationer markerade som kasserade';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Kort konversationströskel';
@@ -17592,4 +17592,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Raderar även säkerhetskopior av sparade konversationer ($duration). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

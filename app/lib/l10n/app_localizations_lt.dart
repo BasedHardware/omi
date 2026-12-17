@@ -971,10 +971,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get showShortConversationsDesc => 'Rodyti pokalbius, trumpesnius už ribą';
 
   @override
-  String get showDiscardedConversations => 'Rodyti atmestus pokalbius';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Įtraukti pokalbius, pažymėtus kaip atmesti';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Trumpo pokalbio riba';
@@ -17603,4 +17603,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Taip pat ištrins $duration išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

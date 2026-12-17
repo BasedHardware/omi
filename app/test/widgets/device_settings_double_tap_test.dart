@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -109,6 +110,38 @@ void main() {
     SharedPreferences.setMockInitialValues({'doubleTapAction': 1});
     await SharedPreferencesUtil.init();
   });
+
+  for (final brightness in [true, false]) {
+    testWidgets('device level preview restores the confirmed value after a failed write (LED: $brightness)',
+        (tester) async {
+      final initial = brightness ? 30.0 : 3.0;
+      final show = brightness ? showLedBrightnessSheet : showMicGainSheet;
+      double? readBack;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                      onPressed: () =>
+                          show(context, initial: initial, onChanged: (_) {}, onChangeEnd: (_) async => readBack),
+                      child: const Text('Open'),
+                    ))),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      Slider slider() => tester.widget<Slider>(find.byType(Slider));
+      for (final actual in [null, initial + 1]) {
+        readBack = actual;
+        slider().onChanged!(initial + 2);
+        await tester.pump();
+        expect(slider().value, initial + 2);
+        slider().onChangeEnd!(initial + 2);
+        await tester.pumpAndSettle();
+        expect(slider().value, actual ?? initial);
+      }
+    });
+  }
 
   testWidgets('Offline Sync in Device Settings guides disconnected users to connect', (tester) async {
     final provider = _StubDeviceProvider(connected: false);

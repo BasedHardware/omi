@@ -969,10 +969,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get showShortConversationsDesc => 'Prikaži pogovore krajše od praga';
 
   @override
-  String get showDiscardedConversations => 'Prikaži zavrnjene pogovore';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Vključi pogovore označene kot zavrnjeni';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Prag kratke pogovora';
@@ -17602,4 +17602,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Izbriše tudi shranjene varnostne kopije pogovorov ($duration). Kratkih presledkov, ki jih prepis v napravi ni zajel, kasneje ni več mogoče obnoviti.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

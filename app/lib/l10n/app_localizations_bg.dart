@@ -974,10 +974,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get showShortConversationsDesc => 'Показвай разговори по-къси от прага';
 
   @override
-  String get showDiscardedConversations => 'Показвай изхвърлени разговори';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Включи разговори, маркирани като изхвърлени';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Праг за кратък разговор';
@@ -17637,4 +17637,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Също така изтрива $duration резервни копия на запазени разговори. Кратките пропуски, които транскрипцията на устройството е пропуснала, не могат да бъдат възстановени след това.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

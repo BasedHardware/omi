@@ -966,10 +966,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get showShortConversationsDesc => 'הצג שיחות קצרות מהסף';
 
   @override
-  String get showDiscardedConversations => 'הצג שיחות מושלכות';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'כלול שיחות המסומנות כמושלכות';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'סף שיחה קצרה';
@@ -17441,4 +17441,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'פעולה זו מוחקת גם גיבויי שיחות שנשמרו באורך $duration. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור לאחר מכן.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

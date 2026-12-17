@@ -970,10 +970,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get showShortConversationsDesc => 'Kuva künnisest lühemaid vestlusi';
 
   @override
-  String get showDiscardedConversations => 'Kuva hüljatud vestlused';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Kaasa hüljatuna märgitud vestlused';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Lühikese vestluse künnis';
@@ -17573,4 +17573,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Kustutab ka $duration salvestatud vestluste varukoopiaid. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem enam taastada.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

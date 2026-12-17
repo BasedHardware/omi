@@ -968,10 +968,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get showShortConversationsDesc => 'थ्रेसहोल्ड से छोटी बातचीत दिखाएं';
 
   @override
-  String get showDiscardedConversations => 'रद्द की गई बातचीत दिखाएं';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'रद्द के रूप में चिह्नित बातचीत शामिल करें';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'लघु वार्तालाप थ्रेसहोल्ड';
@@ -17559,4 +17559,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'सहेजी गई बातचीत के बैकअप का $duration भी हट जाएगा। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में वापस नहीं मिल सकेंगे।';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

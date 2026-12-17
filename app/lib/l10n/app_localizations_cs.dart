@@ -970,10 +970,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get showShortConversationsDesc => 'Zobrazit konverzace kratší než prahová hodnota';
 
   @override
-  String get showDiscardedConversations => 'Zobrazit zahozené konverzace';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Zahrnout konverzace označené jako zahozené';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Prahová hodnota krátkých konverzací';
@@ -17571,4 +17571,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Také smaže $duration záloh uložených konverzací. Krátké mezery, které přepis v zařízení nezachytil, už nebude možné obnovit.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

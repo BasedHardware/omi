@@ -970,10 +970,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar conversas menores que o limite';
 
   @override
-  String get showDiscardedConversations => 'Mostrar conversas descartadas';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'Incluir conversas marcadas como descartadas';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'Limite de conversa curta';
@@ -17618,4 +17618,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Também exclui $duration de backups de conversas salvas. As pequenas lacunas que a transcrição no dispositivo não capturou não poderão ser recuperadas depois.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

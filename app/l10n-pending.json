@@ -1,0 +1,19 @@
+{
+  "strings": [
+    {
+      "key": "showDiscardedConversations",
+      "en": "Show Filtered Conversations",
+      "description": "Conversation Display switch that includes filtered recordings on Home"
+    },
+    {
+      "key": "showDiscardedConversationsDesc",
+      "en": "Include filtered and background-noise conversations on Home",
+      "description": "Explains which conversations the Home visibility switch adds"
+    },
+    {
+      "key": "diagnosticsHistoryUnavailable",
+      "en": "Connection history unavailable",
+      "description": "Device Diagnostics when connection history cannot be read or collection is disabled"
+    }
+  ]
+}

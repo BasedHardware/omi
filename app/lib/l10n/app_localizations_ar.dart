@@ -965,10 +965,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get showShortConversationsDesc => 'عرض المحادثات الأقصر من الحد الأدنى';
 
   @override
-  String get showDiscardedConversations => 'إظهار المحادثات المهملة';
+  String get showDiscardedConversations => 'Show Filtered Conversations';
 
   @override
-  String get showDiscardedConversationsDesc => 'تضمين المحادثات المميزة كمهملة';
+  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
 
   @override
   String get shortConversationThreshold => 'حد المحادثة القصيرة';
@@ -17471,4 +17471,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'يؤدي هذا أيضًا إلى حذف $duration من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 }

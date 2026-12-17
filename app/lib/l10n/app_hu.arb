@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Szabályozd, mely beszélgetések jelenjenek meg a listában",
     "showShortConversations": "Rövid beszélgetések megjelenítése",
     "showShortConversationsDesc": "Küszöbértéknél rövidebb beszélgetések megjelenítése",
-    "showDiscardedConversations": "Elvetett beszélgetések megjelenítése",
-    "showDiscardedConversationsDesc": "Elvetettként megjelölt beszélgetések hozzáadása",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Rövid beszélgetés küszöbérték",
     "shortConversationThresholdSubtitle": "Ennél rövidebb beszélgetések el lesznek rejtve, ha fent nincs engedélyezve",
     "durationThreshold": "Időtartam küszöbérték",
@@ -5333,5 +5333,6 @@
     "storageDeleteBackups": "Biztonsági mentések törlése erről a telefonról",
     "storageDeleteBackupsTitle": "Töröljük a beszélgetések biztonsági mentéseit ({duration})?",
     "storageDeleteBackupsMessage": "A mentett beszélgetések megmaradnak. Az eszközön készült átirat által kihagyott rövid kimaradt részek ezután nem lesznek helyreállíthatók ezekből a másolatokból. A szinkronizálás szünetel a törlés alatt.",
-    "storageDeleteAllBackupsNote": "Emellett a mentett beszélgetések biztonsági mentéseit is törli ({duration}). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók."
+    "storageDeleteAllBackupsNote": "Emellett a mentett beszélgetések biztonsági mentéseit is törli ({duration}). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók.",
+    "diagnosticsHistoryUnavailable": "Connection history unavailable"
 }

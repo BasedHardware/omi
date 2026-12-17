@@ -102,8 +102,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool showDiscardedConversations = false;
 
   HomeEmptyExplanation homeEmptyExplanation = HomeEmptyExplanation.none;
-  bool showShortConversations = false;
-  int shortConversationThreshold = 0; // in seconds
   bool showStarredOnly = false; // filter to show only starred conversations
   /// Daily Recaps is its own pushed page (`DailyRecapsPage`); the list never enters a recap mode.
   /// Kept (always false) only for home/page.dart's tab-tap reset until that call site is removed.
@@ -111,7 +109,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool hasDailySummaries = false; // whether user has any daily summaries
   bool get hasActiveHomeFilter => showStarredOnly || selectedFolderId != null || selectedStartDate != null;
 
-  bool get showsDefaultHome => showsPendingFinishOnHome && !showShortConversations && !showDiscardedConversations;
+  bool get showsDefaultHome => showsPendingFinishOnHome && !showDiscardedConversations;
 
   /// Saved list preferences filter conversations, while a pending Finish is an activity row.
   bool get showsPendingFinishOnHome => !hasActiveSearch && !hasActiveHomeFilter && !isSelectionModeActive;
@@ -399,8 +397,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       'discardedOnly' => HomeEmptyExplanation.discardedOnly,
       _ => HomeEmptyExplanation.none,
     };
-    showShortConversations = prefs.showShortConversations;
-    shortConversationThreshold = prefs.shortConversationThreshold;
   }
 
   void _setupMergeListener() {
@@ -707,36 +703,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     PlatformManager.instance.analytics.showDiscardedMemoriesToggled(showDiscardedConversations);
-  }
-
-  void toggleShortConversations() {
-    showShortConversations = !showShortConversations;
-    SharedPreferencesUtil().showShortConversations = showShortConversations;
-
-    // Clear and refresh to reflect the change
-    groupedConversations = {};
-    notifyListeners();
-
-    if (hasActiveSearch) {
-      searchConversations(previousQuery, showShimmer: true);
-    } else {
-      fetchConversations();
-    }
-  }
-
-  void setShortConversationThreshold(int seconds) {
-    shortConversationThreshold = seconds;
-    SharedPreferencesUtil().shortConversationThreshold = seconds;
-
-    // Clear and refresh to reflect the change
-    groupedConversations = {};
-    notifyListeners();
-
-    if (hasActiveSearch) {
-      searchConversations(previousQuery, showShimmer: true);
-    } else {
-      fetchConversations();
-    }
   }
 
   /// Clear transient Home filters and reload the list for the pending Finish row.
@@ -1420,14 +1386,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       // When showDiscardedConversations is false, hide discarded conversations
       if (convo.deleted || convo.isMergedDonor || (!showDiscardedConversations && convo.discarded)) {
         return false;
-      }
-
-      // Filter out short conversations unless explicitly showing them
-      if (!showShortConversations) {
-        final durationSeconds = convo.getDurationInSeconds();
-        if (durationSeconds < shortConversationThreshold) {
-          return false;
-        }
       }
 
       // Filter by starred status if enabled

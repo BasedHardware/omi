@@ -300,8 +300,8 @@
     "visibilitySubtitle": "Steuern Sie, welche Unterhaltungen in Ihrer Liste erscheinen",
     "showShortConversations": "Kurze Unterhaltungen anzeigen",
     "showShortConversationsDesc": "Unterhaltungen anzeigen, die kürzer als der Schwellenwert sind",
-    "showDiscardedConversations": "Verworfene Unterhaltungen anzeigen",
-    "showDiscardedConversationsDesc": "Als verworfen markierte Unterhaltungen einschließen",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Schwellenwert für kurze Unterhaltungen",
     "shortConversationThresholdSubtitle": "Unterhaltungen, die kürzer als dies sind, werden ausgeblendet, sofern oben nicht aktiviert",
     "durationThreshold": "Dauerschwellenwert",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Backups von diesem Telefon löschen",
     "storageDeleteBackupsTitle": "{duration} an Unterhaltungs-Backups löschen?",
     "storageDeleteBackupsMessage": "Ihre gespeicherten Unterhaltungen bleiben erhalten. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht mehr aus diesen Kopien wiederherstellen. Die Synchronisierung wird beim Löschen angehalten.",
-    "storageDeleteAllBackupsNote": "Löscht auch {duration} an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen."
+    "storageDeleteAllBackupsNote": "Löscht auch {duration} an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.",
+    "diagnosticsHistoryUnavailable": "Connection history unavailable"
 }

@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "Kontroliraj koji razgovori se pojavljuju u tvojoj listi",
     "showShortConversations": "Prikaži kratke razgovore",
     "showShortConversationsDesc": "Prikaži razgovore kraće od praga",
-    "showDiscardedConversations": "Prikaži odbijene razgovore",
-    "showDiscardedConversationsDesc": "Uključi razgovore označene kao odbijeni",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Prag kratkog razgovora",
     "shortConversationThresholdSubtitle": "Razgovori kraći od toga će biti skriveni osim ako nisu omogućeni gore",
     "durationThreshold": "Prag trajanja",
@@ -12714,5 +12714,6 @@
     "storageDeleteBackups": "Obriši sigurnosne kopije s ovog telefona",
     "storageDeleteBackupsTitle": "Obrisati {duration} sigurnosnih kopija razgovora?",
     "storageDeleteBackupsMessage": "Spremljeni razgovori ostaju. Kratke praznine koje je transkripcija na uređaju propustila kasnije se neće moći vratiti iz tih kopija. Sinkronizacija se pauzira dok se one brišu.",
-    "storageDeleteAllBackupsNote": "Ovo također briše {duration} sigurnosnih kopija spremljenih razgovora. Kratke praznine koje je transkripcija na uređaju propustila kasnije se neće moći vratiti."
+    "storageDeleteAllBackupsNote": "Ovo također briše {duration} sigurnosnih kopija spremljenih razgovora. Kratke praznine koje je transkripcija na uređaju propustila kasnije se neće moći vratiti.",
+    "diagnosticsHistoryUnavailable": "Connection history unavailable"
 }
