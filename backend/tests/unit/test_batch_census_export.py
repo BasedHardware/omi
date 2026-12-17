@@ -121,12 +121,22 @@ class FakeQuery:
 
 
 class FakeClient:
-    def __init__(self, counts=None, oldest=None, *, count_errors=None, clock_errors=None, partition_counts=None):
+    def __init__(
+        self,
+        counts=None,
+        oldest=None,
+        *,
+        count_errors=None,
+        clock_errors=None,
+        partition_counts=None,
+        commit_error=None,
+    ):
         self.counts = counts or {}
         self.oldest = oldest or {}
         self.count_errors = count_errors or {}
         self.clock_errors = clock_errors or {}
         self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
+        self.commit_error = commit_error
         self.calls = []
         self.transaction_events = []
         self.transaction_rpc_calls = []
@@ -157,6 +167,8 @@ class FakeFirestoreApi:
     def commit(self, *, request, metadata, retry, timeout):
         self.store.transaction_events.append('commit')
         self.store.transaction_rpc_calls.append(('commit', request, metadata, retry, timeout))
+        if self.store.commit_error is not None:
+            raise self.store.commit_error
 
     def rollback(self, *, request, metadata, retry, timeout):
         self.store.transaction_events.append('rollback')
@@ -280,6 +292,29 @@ def test_partition_failure_discards_partial_total_and_does_not_retry():
     assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts)
     assert client.transaction_events == ['begin', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
+
+
+def test_commit_failure_rolls_back_after_all_four_ranges():
+    from database.batch_census_export import CensusOperationError
+
+    client = FakeClient(
+        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7]},
+        commit_error=RuntimeError('private commit detail'),
+    )
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert len([call for call in client.calls if call[0] == 'count']) == batch_census_export.COUNT_PARTITION_CAP
+    assert client.transaction_events == ['begin', 'commit', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit', 'rollback']
+    assert all(call[1]['transaction'] == b'snapshot' for call in client.transaction_rpc_calls[1:])
+    assert all(call[3] is None for call in client.transaction_rpc_calls)
+    assert all(
+        call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
+    )
 
 
 def test_one_failing_stock_does_not_blind_the_others(monkeypatch):
@@ -719,7 +754,7 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     worker_seconds = sum(
         (
             batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-            + 2 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
             if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
             else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
         )
@@ -729,7 +764,7 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     max_stock_seconds = max(
         (
             batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-            + 2 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
             if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
             else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
         )
@@ -737,8 +772,9 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
         for entry in ENTRIES
     )
     schedule_bound = worker_seconds / sweep.CONCURRENCY + (1 - 1 / sweep.CONCURRENCY) * max_stock_seconds
-    assert worker_seconds == 6_510
-    assert schedule_bound == 1_717.5
+    assert worker_seconds == 6_525
+    assert schedule_bound == 1_721.25
+    assert int(census['attempt_deadline'][:-1]) - schedule_bound == 78.75
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 
 

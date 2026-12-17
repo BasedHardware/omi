@@ -332,9 +332,10 @@ environments:
       - name: batch-stock-census
         region: us-central1
         # 61 production stocks use at most 70 non-retrying count RPCs (58 once,
-        # three in four ranges capped at 10s), six transaction RPCs capped at 5s,
-        # and 48 oldest-clock projections. Four workers bound read work at 6510
-        # worker-seconds and list scheduling at 1718s, leaving 82s below deadline.
+        # three in four ranges capped at 10s), nine transaction RPCs capped at 5s
+        # (begin, commit and rollback on each stock), and 48 oldest-clock reads.
+        # Four workers bound read work at 6525 worker-seconds and list scheduling
+        # at 1721.25s, leaving 78.75s below the 1800s deadline.
         schedule: "*/10 * * * *"
         time_zone: UTC
         state: ENABLED
