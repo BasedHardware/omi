@@ -14,6 +14,7 @@ from config.stt_cap_dispatch import execution_admission_configured as stt_cap_di
 from utils.stt_cap_dispatch import LiveAdmission, current_live_admission, suppress_socket_audio
 from utils.manual_speaker_assignments import acknowledged_teaching, manual_rejected_speakers
 from utils.other.live_audio_archive import LiveAudioArchive
+from utils.pusher_protocol import AudioBackpressure
 from utils.sync.live_cap_hold import LiveHeldAudio
 from utils.sync.live_cap_capacity import StorageQuotaExceeded
 from utils.sync.cap_hold_lifecycle import SHUTDOWN_DELIVERY_SECONDS
@@ -22,7 +23,6 @@ from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
-from config.listen_background_stt import enabled as background_stt_enabled, selected as background_stt_selected
 from routers.listen.edge import (
     BATCHES,
     DECODE_FAILED,
@@ -318,15 +318,7 @@ class ListenReceiver(ReplayFilterMixin):
         self.channel_configs = channel_configs
         self.channel_id_to_index = channel_id_to_index
         self.stt_socket: Any = None
-        self.background_stt = (
-            BackgroundSTT(self)
-            if background_stt_enabled()
-            and not getattr(host, 'use_custom_stt', False)
-            and not getattr(host, 'is_multi_channel', False)
-            and not getattr(getattr(host, 'request', None), 'onboarding_mode', False)
-            and background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
-            else None
-        )
+        self.background_stt = BackgroundSTT.for_receiver(self)
         # Providers whose socket already died this session; a failover must not
         # reselect one, or a dead primary would be chosen again immediately.
         self._stt_failed_providers: set[str] = set()
@@ -2507,12 +2499,12 @@ class ListenReceiver(ReplayFilterMixin):
             if payload.get('mobile_batch_capability_v1') is True:
                 # Client renews its bounded authorization lease. No audio is
                 # consumed here; legacy state reports keep their current shape.
-                await self.host.refresh_mobile_batch_admission()
+                local_preview = self.host.refresh_mobile_batch_admission()
                 await self.host.asend_event(
                     MessageServiceStatusEvent(
                         status='mobile_batch_admission',
-                        mobile_standard_batch=self.host.mobile_standard_batch,
-                        local_preview=True if getattr(self.host, 'local_preview_batch', False) else None,
+                        mobile_standard_batch=local_preview,
+                        local_preview=True if local_preview else None,
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )
@@ -3026,6 +3018,8 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         except Exception as error:
             mark_listen_internal_error(self.host.state)
+            if isinstance(error, AudioBackpressure):
+                self.raw_archive.note_background_stt_risk()
             record_listen_receive_failure(operation, error, self.host)
             logger.error('Listen receive failure type=%s', type(error).__name__)
         finally:

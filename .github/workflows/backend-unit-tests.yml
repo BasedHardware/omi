@@ -53,9 +53,7 @@ on:
       - '.github/scripts/verify_backend_release_admission.py'
       - '.github/scripts/verify_release_eligibility.py'
       - '.github/scripts/listen_helm_env_overrides.py'
-      - '.github/scripts/listen_overlay_evidence.py'
-      - '.github/scripts/listen_runtime.py'
-      - '.github/scripts/listen_runtime_manifest.json'
+      - '.github/scripts/listen_helm_argv.py'
       - '.github/workflows/sync_ledger_fence_cutover.yml'
       - '.github/workflows/**'
       - 'scripts/changed-files'
@@ -249,7 +247,9 @@ jobs:
       # One plan per run so every shard consumes the same changed-path list.
       # Main pushes select from the diff since the last green main run plus
       # a rotating 1/8 slice of the suite instead of --all every push. Backend
-      # merge groups run all shards. The queue lookup resolves guardrails,
+      # merge groups run all shards, except a group that edits no Python,
+      # shell, lock or CI file, which selects from the group diff
+      # (merge_group_fast_lane.py). The queue lookup resolves guardrails,
       # including ci:full on any PR in the exact group.
       - id: unit-plan
         if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
@@ -263,6 +263,9 @@ jobs:
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          MERGE_GROUP_DIFF_BASE: ${{ steps.merge-group-diff.outputs.group_base }}
+          MERGE_GROUP_CHANGED_FILES: ${{ steps.merge-group-diff.outputs.changed_files_file }}
+          MERGE_GROUP_FAST_LANE: ${{ vars.BACKEND_UNIT_MERGE_GROUP_FAST_LANE }}
           MAIN_SELECTION: ${{ vars.BACKEND_UNIT_MAIN_SELECTION }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/actions/ci-tier/plan_backend_unit_selection.sh
@@ -340,7 +343,15 @@ jobs:
     # check, so this ceiling stays a hang bound, not the gate.
     timeout-minutes: 35
     strategy:
-      fail-fast: false
+      # Merge groups stop at the first failed shard. The queue reads only the
+      # Backend unit suite gate, which waited for every sibling shard, so a
+      # failed group reported a median 10 min (p90 24 min) after its first
+      # failing shard: 131 failed merge-group runs, 2026-12-12..12-14. Every
+      # group stacked behind a bad entry waits out that window before the
+      # queue can eject it and rebuild. Cancelled siblings still fail the gate
+      # (the matrix result is 'failure'). Pull requests, main and nightly keep
+      # every shard running so authors see every failing file in one run.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       # The planner emits at most eight indexes; this bound also keeps the
       # static CI budget inventory conservative for the dynamic matrix.
       max-parallel: 8
@@ -411,6 +422,11 @@ jobs:
           uv venv .venv
           uv pip sync pylock.toml --python .venv/bin/python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Verify production LLM cache policies and prefix floors
+        if: matrix.shard == 1
+        working-directory: backend
+        run: python -m scripts.check_gateway_cache_contract
 
       - name: Identify native audio package cache
         id: native-audio-image
@@ -503,6 +519,8 @@ jobs:
       - name: Run authoritative backend unit contract
         working-directory: backend
         env:
+          # On an audio cache miss, sudo install can create ~/.cache as root.
+          GOCACHE: ${{ runner.temp }}/go-build
           # Publish failing node IDs in this shard's summary when it finishes.
           BACKEND_UNIT_SHARD_SUMMARY: "1"
           # Regression budget: a shard carries its weighted LPT share and
@@ -554,6 +572,10 @@ jobs:
           UNIT_SHARD_COUNT: ${{ needs.ci-tier.outputs.unit_shard_count }}
           UNIT_SHARD: ${{ matrix.shard }}
         run: |
+          if ! go_cache=$(go env GOCACHE) || ! mkdir -p "$go_cache" 2>/dev/null || [[ ! -w "$go_cache" || ! -x "$go_cache" ]]; then
+            echo "::error::Go build cache is not writable (GOCACHE=${go_cache:-$GOCACHE})" >&2
+            exit 1
+          fi
           step_started=$SECONDS
           if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]] || [[ "$UNIT_MODE" == "merge_group" && "${{ github.event_name }}" == "merge_group" ]]; then
             bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"

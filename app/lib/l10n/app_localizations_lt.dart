@@ -971,10 +971,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get showShortConversationsDesc => 'Rodyti pokalbius, trumpesnius už ribą';
 
   @override
-  String get showDiscardedConversations => 'Rodyti atmestus pokalbius';
+  String get showDiscardedConversations => 'Rodyti filtruotus pokalbius';
 
   @override
-  String get showDiscardedConversationsDesc => 'Įtraukti pokalbius, pažymėtus kaip atmesti';
+  String get showDiscardedConversationsDesc => 'Įtraukti filtruotus ir fono triukšmo pokalbius pradžios ekrane';
 
   @override
   String get shortConversationThreshold => 'Trumpo pokalbio riba';
@@ -12593,7 +12593,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ciklų dar nėra';
 
   @override
-  String get dreamReportEmptyBody => 'Dream maždaug kartą per valandą peržiūri, kas pasikeitė jūsų paskyroje.';
+  String get dreamReportEmptyBody =>
+      'Dream etapą atlieka fone, kai susikaupia nauja veikla, arba bet kada, kai bakstelėsite „Vykdyti dabar“.';
 
   @override
   String get dreamReportScheduled => 'Suplanuota';
@@ -15451,6 +15452,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Įkėlimai laukia serveryje';
 
   @override
+  String get syncSectionUploaded => 'Įkelta';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Jūsų garso įrašai saugūs jūsų įrenginyje arba telefone';
 
   @override
@@ -16430,6 +16434,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Baigti pokalbį ir mokyti';
+
+  @override
+  String get voiceProfileOmiPaused => 'Jūsų Omi pristabdytas. Tęskite įrašymą, kad išmokytumėte Omi savo balso.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nepavyko tęsti įrašymo. Bandykite dar kartą.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Nepavyko užbaigti pokalbio. Bandykite dar kartą.';
@@ -17511,4 +17521,89 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projektas';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Laukia įkėlimo';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tik įrenginyje';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream tvarko jūsų paskyrą fone. Jis ištaiso rašybos klaidas ir klaidingai išgirstus vardus jūsų pokalbiuose, sujungia dubliuotus įrašus ir tai, apie ką kalbate, paverčia prisiminimais ir siūlomomis užduotimis.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Kiekvienas vykdymas yra vienas etapas: viena patikra, kas paskyroje pasikeitė nuo paskutiniojo. Bet kokį Dream atliktą pakeitimą galite atšaukti skiltyje „Naujausi pakeitimai“.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Įrenginio įrašai';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pasirinkite įrašus, kuriuos transkribuoti debesyje. Nieko nesiunčiama, kol nepatvirtinsite.';
+
+  @override
+  String get phoneRecordingsSearch => 'Ieškoti pagal dieną ar laiką';
+
+  @override
+  String get phoneRecordingFromOmi => 'Iš Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pasirinkta $count įrašų',
+      one: 'Pasirinktas 1 įrašas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Siųsti $duration į debesį';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Siųsti $count įrašus į debesį?',
+      one: 'Siųsti 1 įrašą į debesį?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Išsaugotų pokalbių atsarginės kopijos';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Jūsų pokalbiai jau išsaugoti. Ištrynus šias telefono kopijas atlaisvinsite vietos, tačiau trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, atkurti nebus galima.';
+
+  @override
+  String get storageDeleteBackups => 'Ištrinti šio telefono atsarginę kopiją';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Ištrinti $duration pokalbių atsarginių kopijų?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Išsaugoti pokalbiai išliks. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau iš šių kopijų atkurti nebus galima. Sinchronizavimas pristabdomas, kol jos ištrinamos.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Taip pat ištrins $duration išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Ryšio istorija nepasiekiama';
 }

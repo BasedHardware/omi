@@ -251,7 +251,9 @@ func policy(path string) apix.Policy {
 		if path == user+"task-presence" {
 			p.RateLimit.Name = "conversations:task-presence"
 			p.RateLimit.Max = 120
-			p.Effect = apix.EffectPureRead
+			// The only write is Python's 15-second result cache entry in Redis.
+			p.Effect = apix.EffectReadWithCache
+			p.JSONBody = true
 		}
 	}
 	return p

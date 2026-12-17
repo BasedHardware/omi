@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Analytics only: the app no longer re-sends an identical analytics identify and caps repeated diagnostic events per hour and day. Nothing users see changes."
+}

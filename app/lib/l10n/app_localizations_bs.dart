@@ -970,10 +970,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get showShortConversationsDesc => 'Prikaži razgovore kraće od praga';
 
   @override
-  String get showDiscardedConversations => 'Prikaži odbijene razgovore';
+  String get showDiscardedConversations => 'Prikaži filtrirane razgovore';
 
   @override
-  String get showDiscardedConversationsDesc => 'Uključi razgovore označene kao odbijeni';
+  String get showDiscardedConversationsDesc =>
+      'Uključi filtrirane razgovore i razgovore s bukom u pozadini na početnom ekranu';
 
   @override
   String get shortConversationThreshold => 'Prag kratkog razgovora';
@@ -12597,7 +12598,8 @@ class AppLocalizationsBs extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Još nema prolaza';
 
   @override
-  String get dreamReportEmptyBody => 'Dream otprilike jednom na sat pregleda šta se promijenilo u vašem računu.';
+  String get dreamReportEmptyBody =>
+      'Dream pokreće prolaz u pozadini kada se nakupi nova aktivnost, ili svaki put kada dodirnete Pokreni sada.';
 
   @override
   String get dreamReportScheduled => 'Zakazano';
@@ -15457,6 +15459,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Otpremanja koja čekaju na serveru';
 
   @override
+  String get syncSectionUploaded => 'Otpremljeno';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaš audio je siguran na vašem uređaju ili telefonu';
 
   @override
@@ -16429,6 +16434,12 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Završi razgovor i nauči';
+
+  @override
+  String get voiceProfileOmiPaused => 'Vaš Omi je pauziran. Nastavite snimanje da naučite Omi svoj glas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nije moguće nastaviti snimanje. Pokušajte ponovo.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Nije moguće završiti razgovor. Pokušajte ponovo.';
@@ -17510,4 +17521,89 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekat';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeka otpremanje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Samo na uređaju';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream posprema vaš račun u pozadini. Ispravlja tipfelere i pogrešno prepoznata imena u vašim razgovorima, spaja duplikate i pretvara ono o čemu razgovarate u uspomene i predložene zadatke.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Svako pokretanje je jedan prolaz: jedna provjera šta se promijenilo u vašem računu od prošlog puta. Svaku promjenu koju Dream napravi možete opozvati u Nedavnim promjenama.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaši zadaci se sinhronizuju sa vašim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, tako da vas podsjetnici aplikacije Omi i dalje obavještavaju u vrijeme koje ste postavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Snimke na uređaju';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Odaberite snimke za transkripciju u oblaku. Ništa se ne šalje dok ne potvrdite.';
+
+  @override
+  String get phoneRecordingsSearch => 'Pretraži po danu ili vremenu';
+
+  @override
+  String get phoneRecordingFromOmi => 'Sa Omi uređaja';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Odabrano je $count snimaka',
+      one: 'Odabrana je 1 snimka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Pošalji $duration u oblak';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Poslati $count snimaka u oblak?',
+      one: 'Poslati 1 snimku u oblak?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sačuvane rezervne kopije razgovora';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaši razgovori su već sačuvani. Brisanje ovih kopija sa telefona oslobađa prostor, ali kratke praznine koje je transkripcija na uređaju preskočila više nije moguće vratiti.';
+
+  @override
+  String get storageDeleteBackups => 'Izbriši rezervne kopije sa ovog telefona';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Izbrisati $duration rezervnih kopija razgovora?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Vaši sačuvani razgovori ostaju. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti iz ovih kopija. Sinhronizacija se pauzira dok se one brišu.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Takođe briše $duration rezervnih kopija sačuvanih razgovora. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Historija konekcije nije dostupna';
 }

@@ -974,10 +974,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get showShortConversationsDesc => 'Afișează conversații mai scurte decât pragul';
 
   @override
-  String get showDiscardedConversations => 'Afișează conversații eliminate';
+  String get showDiscardedConversations => 'Afișează conversațiile filtrate';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include conversații marcate ca eliminate';
+  String get showDiscardedConversationsDesc =>
+      'Include conversațiile filtrate și cele cu zgomot de fundal pe ecranul principal';
 
   @override
   String get shortConversationThreshold => 'Prag conversații scurte';
@@ -12626,7 +12627,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Încă nu există rulări';
 
   @override
-  String get dreamReportEmptyBody => 'Dream verifică ce s-a schimbat în contul tău aproximativ o dată pe oră.';
+  String get dreamReportEmptyBody =>
+      'Dream efectuează o verificare în fundal odată ce se acumulează activitate nouă, sau ori de câte ori apeși Rulează acum.';
 
   @override
   String get dreamReportScheduled => 'Programată';
@@ -15493,6 +15495,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Încărcări în așteptare pe server';
 
   @override
+  String get syncSectionUploaded => 'Încărcate';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audioul tău este în siguranță pe dispozitiv sau pe telefon';
 
   @override
@@ -16475,6 +16480,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Încheie conversația și învață-o pe Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi este în pauză. Reia înregistrarea pentru a-i învăța vocea ta lui Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Înregistrarea nu a putut fi reluată. Încearcă din nou.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Conversația nu a putut fi încheiată. Încearcă din nou.';
@@ -17561,4 +17572,89 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proiect';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'În așteptarea încărcării';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Doar pe dispozitiv';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream îți pune contul la punct în fundal. Corectează greșelile de tastare și numele auzite greșit în conversațiile tale, unește duplicatele și transformă ceea ce discuți în amintiri și sarcini sugerate.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Fiecare rulare este o verificare: o singură trecere prin schimbările din contul tău de la ultima dată. Poți anula orice modificare făcută de Dream în Modificări recente.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Sarcinile tale se sincronizează cu contul tău Google Tasks. Google Tasks păstrează data scadenței, dar nu și ora, așa că memento-urile proprii ale Omi te anunță în continuare la ora pe care ai setat-o.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Înregistrări de pe dispozitiv';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Alege înregistrările de transcris în cloud. Nimic nu se trimite până când nu confirmi.';
+
+  @override
+  String get phoneRecordingsSearch => 'Caută după zi sau oră';
+
+  @override
+  String get phoneRecordingFromOmi => 'De la Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count înregistrări selectate',
+      one: '1 înregistrare selectată',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Trimite $duration în cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Trimiți $count înregistrări în cloud?',
+      one: 'Trimiți 1 înregistrare în cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Copii de rezervă ale conversațiilor salvate';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Conversațiile tale sunt deja salvate. Ștergerea acestor copii de pe telefon eliberează spațiu, dar scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate.';
+
+  @override
+  String get storageDeleteBackups => 'Șterge copiile de rezervă de pe acest telefon';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Ștergi copiile de rezervă ale conversațiilor ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Conversațiile salvate rămân. Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior din aceste copii. Sincronizarea se întrerupe temporar în timpul ștergerii.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Șterge și copiile de rezervă salvate ale conversațiilor ($duration). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Istoricul conexiunii nu este disponibil';
 }

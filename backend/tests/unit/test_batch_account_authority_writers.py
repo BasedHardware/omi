@@ -140,7 +140,7 @@ KNOWN_RAW = {
         1,
         'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
     ),
-    ('database/users.py', '_s4_get_user_subscription_uncached._provision_default', 'users', 'set'): (
+    ('database/users.py', '_read_user_subscription_and_promo_uncached._provision_default', 'users', 'set'): (
         1,
         'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),
@@ -151,6 +151,10 @@ KNOWN_RAW = {
     ('database/users.py', 'set_default_task_integration', 'users', 'set'): (
         1,
         'Integration preference can provision a profile and remains observed.',
+    ),
+    ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
+        1,
+        'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
     ),
     ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
         1,

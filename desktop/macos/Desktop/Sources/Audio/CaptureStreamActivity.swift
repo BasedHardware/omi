@@ -6,6 +6,8 @@ import Foundation
 final class CaptureStreamActivity: @unchecked Sendable {
   private let lock = NSLock()
   private var lastFrameAt: TimeInterval?
+  /// When the driver started; the reference for staleness until its first frame.
+  private var armedAt: TimeInterval?
   private let now: @Sendable () -> TimeInterval
   static let freshnessWindow: TimeInterval = 5
 
@@ -26,7 +28,28 @@ final class CaptureStreamActivity: @unchecked Sendable {
     }
   }
 
+  /// A driver that just started owes its first frame within the freshness window.
+  func arm() {
+    lock.withLock {
+      lastFrameAt = nil
+      armedAt = now()
+    }
+  }
+
+  /// An armed driver that has delivered no PCM for longer than the freshness window —
+  /// since its last frame, or since it started if none ever arrived. A stopped (reset)
+  /// driver is never stalled: it is not expected to deliver anything.
+  var isStalled: Bool {
+    lock.withLock {
+      guard let reference = lastFrameAt ?? armedAt else { return false }
+      return now() - reference > Self.freshnessWindow
+    }
+  }
+
   func reset() {
-    lock.withLock { lastFrameAt = nil }
+    lock.withLock {
+      lastFrameAt = nil
+      armedAt = nil
+    }
   }
 }

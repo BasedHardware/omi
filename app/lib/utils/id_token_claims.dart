@@ -6,6 +6,9 @@
 
 import 'dart:convert';
 
+/// Don't hand a cached bearer from the previous login to the park uploader.
+bool idTokenMatchesOwner(String token, String uid) => _claims(token)?.sub == uid;
+
 /// True when [stored] is for the same account as [next] and expires later.
 bool idTokenOutlives(String stored, String next) {
   final a = _claims(stored);

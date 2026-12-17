@@ -971,10 +971,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get showShortConversationsDesc => 'Паказаць размовы, карацейшыя за парог';
 
   @override
-  String get showDiscardedConversations => 'Паказаць адхіленыя размовы';
+  String get showDiscardedConversations => 'Паказаць адфільтраваныя размовы';
 
   @override
-  String get showDiscardedConversationsDesc => 'Ўключыць размовы, адзначаныя як адхіленыя';
+  String get showDiscardedConversationsDesc =>
+      'Уключыць адфільтраваныя размовы і размовы з фонавым шумам на галоўным экране';
 
   @override
   String get shortConversationThreshold => 'Парог коротка размоў';
@@ -12605,7 +12606,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Запускаў пакуль няма';
 
   @override
-  String get dreamReportEmptyBody => 'Dream правярае змены ў вашым акаўнце прыблізна раз на гадзіну.';
+  String get dreamReportEmptyBody =>
+      'Dream запускае праход у фонавым рэжыме, калі назбіраецца новая актыўнасць, або ўсякі раз, калі націснеце \"Запусціць зараз\".';
 
   @override
   String get dreamReportScheduled => 'Па раскладзе';
@@ -15467,6 +15469,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Загрузкі, якія чакаюць на серверы';
 
   @override
+  String get syncSectionUploaded => 'Запампавана';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваш аўдыё ў бяспецы на вашай прыладзе або тэлефоне';
 
   @override
@@ -16444,6 +16449,12 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Завяршыць размову і навучыць';
+
+  @override
+  String get voiceProfileOmiPaused => 'Ваш Omi прыпынены. Аднавіце запіс, каб навучыць Omi вашаму голасу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не ўдалося аднавіць запіс. Паспрабуйце яшчэ раз.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.';
@@ -17522,4 +17533,89 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Праект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чакае загрузкі';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Толькі на прыладзе';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream наводзіць парадак у вашым акаўнце ў фонавым рэжыме. Ён выпраўляе памылкі друку і памылкова пачутыя імёны ў размовах, аб\'ядноўвае дублікаты і ператварае тое, пра што вы размаўляеце, ва ўспаміны і прапанаваныя задачы.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Кожны запуск — гэта адзін праход: адна праверка таго, што змянілася ў акаўнце з апошняга разу. Любое змяненне, якое робіць Dream, можна скасаваць у Апошніх змяненнях.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Вашы задачы сінхранізуюцца з вашым акаўнтам Google Tasks. Google Tasks захоўвае дату выканання, але не час, таму ўласныя напаміны Omi ўсё роўна нагадаюць вам у зададзены час.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Запісы на прыладзе';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Выберыце запісы для расшыфроўкі ў воблаку. Нічога не будзе адпраўлена, пакуль вы не пацвердзіце.';
+
+  @override
+  String get phoneRecordingsSearch => 'Пошук па дні або часу';
+
+  @override
+  String get phoneRecordingFromOmi => 'З Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Выбрана $count запісаў',
+      one: 'Выбраны 1 запіс',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Адправіць $duration у воблака';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Адправіць $count запісаў у воблака?',
+      one: 'Адправіць 1 запіс у воблака?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Захаваныя рэзервовыя копіі размоў';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Вашы размовы ўжо захаваны. Выдаленне гэтых копій з тэлефона вызваліць месца, але кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо не атрымаецца аднавіць.';
+
+  @override
+  String get storageDeleteBackups => 'Выдаліць рэзервовыя копіі з гэтага тэлефона';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Выдаліць $duration рэзервовых копій размоў?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Вашы захаваныя размовы застануцца. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, пасля ўжо нельга будзе аднавіць з гэтых копій. Падчас выдалення сінхранізацыя прыпыняецца.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Таксама выдаляе $duration рэзервовых копій захаваных размоў. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо нельга будзе аднавіць.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Гісторыя падключэння недаступная';
 }

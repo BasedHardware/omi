@@ -583,6 +583,7 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
         # 2026-11-20: the cap is live-resolved (prod fresh-service default 35) so a capacity
         # revision's cap survives the next train; test_cloud_run_live_caps.py runs the resolver.
         '--max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}',
+        '--no-cpu-throttling',
     ):
         assert flag in integration_flags, flag
         assert flag not in backend_flags, flag
@@ -591,10 +592,6 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
         # integration-specific flags must stay off it.
         if not flag.startswith('--max-instances='):
             assert flag not in sync_flags, flag
-    assert '--no-cpu-throttling' in integration_flags
-    assert '--no-cpu-throttling' not in backend_flags
-    # Sync's serving loops need allocated CPU in prod; keep request-based CPU in dev.
-    assert ("${{ inputs.runtime_env == 'prod' && '--no-cpu-throttling' || '--cpu-throttling' }}") in sync_flags
     assert '--cpu=2' in integration_flags
     assert '--cpu=2' in sync_flags
     # Backend's own prod shape (dev branch empty: dev keeps inheriting).
@@ -1022,27 +1019,48 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
     # builder runner.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
-    # David 2026-12-09 (#27655, SCA-2918): the locked-closure owner list mounts version 2 (the first measured owner)
-    # on every closure loader.
-    locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '2')
+    # David 2026-12-09 (#27655, SCA-2918): the locked-closure owner list mounts one version on every closure loader;
+    # version 3 is version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3
+    # plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
+    locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '4')
     recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
     # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
     batch_step0 = {
         ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
         ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
     }
+    # #28052: the Superwall custom store events key, version 1, on the roles that report Stripe lifecycle
+    # events (the API webhook, the first-report task handler); the projection pump inherits it from integration.
+    superwall_key = ('SUPERWALL_CUSTOM_STORE_API_KEY', 'SUPERWALL_CUSTOM_STORE_API_KEY', '1')
+    # #28412 parked language pilot (Chief of Staff acting for Nik, 2026-12-17): one owner uid, version 1, on the
+    # recovery role only.
+    parked_language_owners = (
+        'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
+        'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
+        '1',
+    )
     pinned = {
         ('services', 'backend'): {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
             settle_older,
             locked_owners,
             recovery_dsn,
+            superwall_key,
         }
         | batch_step0,
         **{
             ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
+            for name in ('backend-sync', 'backend-sync-backfill')
         },
+        ('services', 'backend-integration'): {
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+            superwall_key,
+            parked_language_owners,
+        }
+        | batch_step0,
+        ('services', 'backend-projection-pump'): {settle_older, locked_owners, superwall_key},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):

@@ -21,7 +21,10 @@ from llm_gateway.gateway.metrics import observe_gateway_config_identity
 from llm_gateway.gateway.accounting_sink import drain_accounting_persistence_tasks
 from llm_gateway.routers import anthropic_messages, embeddings, health, metrics, openai_compatible, systemone
 from llm_gateway.routers.dependencies import close_provider_registry, get_gateway_config
+from utils.llm.vertex_policy_metrics import initialize_forbidden_flash_children
 
+# The desktop proxy also imports gateway providers. Only the gateway serves this alert baseline.
+initialize_forbidden_flash_children()
 logger = logging.getLogger(__name__)
 
 

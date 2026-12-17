@@ -16,6 +16,7 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from config import prepaid_year
+from config.subscription_promo import promo_subscription_payload
 from utils import late_subscription_event
 import functools
 import os
@@ -68,6 +69,7 @@ from utils.billing_flags import (
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
+from utils.batch_pipeline import go_paid_release
 from utils.notifications import send_subscription_paid_personalized_notification
 from utils.notification_dispatch import (
     NotificationIntent,
@@ -129,6 +131,7 @@ from utils import monthly_switch, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
+from utils import superwall_revenue
 import os
 import logging
 
@@ -180,6 +183,8 @@ class CreateCheckoutRequest(BaseModel):
     trial_days: Optional[int] = Field(None, ge=1, le=30)
     # The currency the app displayed for this price. Checkout refuses a different one.
     currency: Optional[str] = Field(None, pattern=r'^[A-Za-z]{3}$')
+    # True: the app started this checkout from a Superwall paywall. False: from its own. Absent: older build.
+    superwall_paywall: Optional[bool] = None
 
 
 class UpgradeSubscriptionRequest(BaseModel):
@@ -472,10 +477,13 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                     new_subscription = _build_subscription_from_stripe_object(stripe_sub.to_dict())
                     if new_subscription is None:
                         return False
+                    # workerd reads the stored plan, never a promotion.
+                    stored = go_paid_release.stored_plan(uid)
                     users_db.update_user_subscription(
                         uid,
                         _subscription_write_data(new_subscription, stripe_sub.to_dict()),
                     )
+                    go_paid_release.after_paid_save(uid, f'checkout:{session.get("id")}', stored, new_subscription)
                     logger.info(f"Subscription for user {uid} updated from session {session.id}.")
         except FirestoreNotFound:
             logger.warning(
@@ -1059,6 +1067,10 @@ def create_checkout_session_endpoint(
             checkout_options['coupon_id'] = new_owner_coupon_id
         if checkout_currency is not None:
             checkout_options['local_currency_code'] = checkout_currency
+        # Metadata only: a checkout that no Superwall paywall sold gets today's call unchanged.
+        superwall_metadata = superwall_revenue.checkout_metadata(uid, x_app_platform, request.superwall_paywall)
+        if superwall_metadata:
+            checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(
             uid,
             request.price_id,
@@ -1131,6 +1143,12 @@ def _store_modified_subscription(
     new_subscription = _build_subscription_from_stripe_object(updated_sub_dict)
     if new_subscription:
         users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
+        go_paid_release.after_paid_save(
+            uid,
+            f'plan-change:{new_subscription.stripe_subscription_id}:{price_id}:{new_subscription.current_period_end}',
+            current_subscription,
+            new_subscription,
+        )
         set_credits_invalidation_signal(uid)
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
@@ -1792,6 +1810,10 @@ async def stripe_webhook(
         background_tasks.tasks.insert(0, BackgroundTask(observe_verified_event, event))
     else:
         await observe_verified_event(event)
+    # Last, after the response and every other background task: tells Superwall about a
+    # subscription its paywall sold. Reads no entitlement state and cannot fail the webhook.
+    if background_tasks is not None and superwall_revenue.wants(event):
+        background_tasks.add_task(superwall_revenue.report_stripe_event, event)
     return result
 
 
@@ -1974,14 +1996,29 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
     return await _write_cancel_grace_end(event, uid, subscription_obj, current, rebuilt)
 
 
+def _promo_fallback_subscription(uid: str, now: int) -> Optional[Subscription]:
+    """Restore an unexpired ``subscription_promo`` floor when a paid Stripe subscription ends."""
+    promo = users_db.get_user_subscription_promo(uid)
+    payload = promo_subscription_payload(promo, now=datetime.fromtimestamp(now, tz=timezone.utc))
+    if payload is None:
+        return None
+    plan = PlanType(payload['plan'])
+    return Subscription(**payload, limits=get_plan_limits(plan))
+
+
 async def _write_cancel_grace_end(
     event: dict, uid: str, subscription_obj: dict, current: Subscription, basic: Subscription
 ) -> dict:
-    """Store ``basic`` (or the same plan to an earlier date) over the grace ``current``; the transaction rechecks
-    the row and deletion authority."""
+    """Store ``basic`` (or an unexpired promo fallback / shortened paid grace) over ``current``;
+    the transaction rechecks the row and deletion authority."""
+    target = basic
+    if not is_paid_plan(target.plan):
+        promo_fallback = await run_blocking(db_executor, _promo_fallback_subscription, uid, int(time.time()))
+        if promo_fallback is not None:
+            target = promo_fallback
     try:
         outcome = await run_blocking(
-            db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
+            db_executor, users_db.update_user_subscription, uid, target.model_dump(), expected_stripe_grace=current
         )
     except FirestoreNotFound:
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
@@ -1992,7 +2029,11 @@ async def _write_cancel_grace_end(
         raise HTTPException(status_code=503, detail='Subscription term changed while ending invoice grace')
     if outcome == 'applied':
         await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-        change = f'Shortened (to {basic.current_period_end})' if is_paid_plan(basic.plan) else 'Ended'
+        change = (
+            f'Shortened (to {basic.current_period_end})'
+            if is_paid_plan(basic.plan)
+            else ('Restored promo after ending' if is_paid_plan(target.plan) else 'Ended')
+        )
         logger.info(
             f"{change} paid-through grace for user {uid}: {event['type']} {event['data']['object'].get('id')} "
             f"for canceled sub {subscription_obj.get('id')}."
@@ -2266,6 +2307,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 # after the authoritative write so stale deletion is not churn.
                 billing_owner_confirmed = False
                 previous_paid_id = None
+                previous_subscription = None
                 try:
                     owner = await run_blocking(db_executor, users_db.get_user_profile, uid)
                     if owner:
@@ -2345,6 +2387,20 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if decision.next_state is None:
                     raise ValueError('Subscription transition requires a projected state')
                 new_subscription = decision.next_state
+                projected_stripe_subscription = new_subscription
+                if (
+                    not is_paid_plan(new_subscription.plan)
+                    and subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+                    and not _cancel_grace_window_open(graced, now)
+                ):
+                    promo_fallback = await run_blocking(db_executor, _promo_fallback_subscription, uid, now)
+                    if promo_fallback is not None:
+                        logger.info(
+                            f"Restoring unexpired promo plan {promo_fallback.plan.value} for user {uid} "
+                            f"until {promo_fallback.current_period_end} after terminal Stripe sub "
+                            f"{subscription_obj.get('id')}."
+                        )
+                        new_subscription = promo_fallback
                 adopted_active_paid = decision.adopted_active_paid
                 if adopted_active_paid and new_subscription.stripe_subscription_id == subscription_obj.get('id'):
                     logger.info(
@@ -2387,6 +2443,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             event.get('data', {}).get('previous_attributes'),
                         ),
                     )
+                    await run_blocking(
+                        db_executor,
+                        go_paid_release.after_paid_save,
+                        uid,
+                        f'subscription:{event.get("id")}',
+                        previous_subscription,
+                        new_subscription,
+                    )
                     event_subscription_id = subscription_obj.get('id')
                     if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES and isinstance(
                         event_subscription_id, str
@@ -2406,7 +2470,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid,
                             subscription_obj,
                             event.get('data', {}).get('previous_attributes'),
-                            new_subscription,
+                            projected_stripe_subscription,
                             billing_owner_confirmed,
                             event.get('created'),
                         )

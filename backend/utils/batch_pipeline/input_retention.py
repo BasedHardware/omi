@@ -48,6 +48,9 @@ def staged_enqueue(job: dict) -> float | None:
     return staged_at(job) or _clock(job.get('enqueued_at'))
 
 
+INPUT_AGE_DELETED_FIELD = 'input_age_deleted'
+
+
 def age_deleted(job: dict) -> bool:
     """Whether the staging bucket still deletes this input by age.
 
@@ -58,6 +61,15 @@ def age_deleted(job: dict) -> bool:
     return (
         isinstance(uri, str) and uri.startswith(f'gs://{STAGING_BUCKET}/') and '/session-staging/' in urlsplit(uri).path
     )
+
+
+def sync_input_age_deleted(job: dict) -> dict:
+    """Keep the sparse indexed age-deletion marker aligned with ``audio_uri``."""
+    if age_deleted(job):
+        job[INPUT_AGE_DELETED_FIELD] = True
+    else:
+        job.pop(INPUT_AGE_DELETED_FIELD, None)
+    return job
 
 
 def invalid_staged_clock(job: dict) -> bool:

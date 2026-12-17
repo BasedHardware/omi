@@ -97,6 +97,13 @@ _EPOCH_READ_SITES = {
 }
 
 
+@dataclass
+class _PendingSeal:
+    due: datetime
+    timeout_rollover: bool = False
+    attempts: int = 0
+
+
 @dataclass(frozen=True)
 class _LifecyclePlan:
     """``action``: None, 'close', 'rollover' (row missing), 'rotate' or a ConversationLifecycleAction."""
@@ -131,8 +138,7 @@ class LiveConversationController:
         self._last_recording_session_lease_renewal: datetime | None = None
         self._rotation_retry_at: datetime | None = None
         self._producer_skips: dict[str, None] = {}  # insertion-ordered, last 64 rows
-        # Retired recording -> (failed seal attempts, next attempt). Kept until a seal is admitted.
-        self._unsealed_rotations: dict[str, tuple[int, datetime]] = {}
+        self._unsealed_rotations: dict[str, _PendingSeal] = {}
         self._rotation_pointer_confirmed = False
         self._rotation_pointer_uncertain = False
         self._rotation_pointer_attempted = False
@@ -178,6 +184,7 @@ class LiveConversationController:
         if not existing_protocol and not eligible:
             return True
         if conversation_id not in self._batch_producer_tokens and len(self._batch_producer_tokens) >= 64:
+            logger.warning('event=listen_batch_reconnect code=1013 reason=rotation_limit')
             raise WebSocketException(code=1013, reason='Recording session rotation limit; reconnect')
         token = self._batch_producer_tokens.get(conversation_id) or uuid.uuid4().hex
         result = await self.host.persistence.call(
@@ -194,6 +201,7 @@ class LiveConversationController:
         )
         if result == 'busy':
             # A competing socket gets no ingress binding and cannot finalize the winner.
+            logger.warning('event=listen_batch_reconnect code=1013 reason=producer_busy')
             raise WebSocketException(code=1013, reason='Recording producer is still draining; retry')
         if result != 'claimed':
             return False
@@ -332,6 +340,7 @@ class LiveConversationController:
         ):
             return False
         # A batch-only socket needs durable custody. Reconnecting allows live STT admission.
+        logger.warning('event=listen_batch_reconnect code=1013 reason=capture_policy_changed')
         self.host.state.close_code = 1013
         self.host.state.active = False
         await self.host.request.websocket.close(code=1013, reason='Capture policy changed; reconnect')
@@ -751,7 +760,7 @@ class LiveConversationController:
     ) -> bool | None:
         """Open the next recording generation.
 
-        ``supersede`` names a live recording a v3 rotation retires: the create never resumes a
+        ``supersede`` names a live recording a rollover retires: the create never resumes a
         continuation (that would return the same row) and moves the origin's pointer to the successor.
         """
         request = self.host.request
@@ -1015,6 +1024,7 @@ class LiveConversationController:
         if source == ConversationSource.desktop and meeting:
             await self.host.persistence.call(redis_db.set_conversation_meeting_id, conversation_id, meeting['id'])
         if not await self._claim_batch_producer(conversation_id, {**payload, **(self.host.batch_record_capture or {})}):
+            logger.warning('event=listen_batch_reconnect code=1013 reason=ownership_changed')
             raise WebSocketException(code=1013, reason='Recording ownership changed; retry')
         await self._persist_policy_and_arm_quiet_check(conversation_id)
         if pointer_required:
@@ -1253,7 +1263,7 @@ class LiveConversationController:
 
     async def _finalize_isolated(
         self, finalize: Callable[[str], Awaitable[bool]], conversation_id: str, *, stage: str
-    ) -> None:
+    ) -> bool:
         """Finalize one earlier conversation without letting its failure end the live session.
 
         process_pending runs as a supervised finite task, so an exception escaping it is a
@@ -1269,6 +1279,7 @@ class LiveConversationController:
         try:
             if await finalize(conversation_id):
                 outcome = 'accepted'
+                return True
         except asyncio.CancelledError:
             outcome = 'cancelled'
             raise
@@ -1277,8 +1288,7 @@ class LiveConversationController:
             failure = classify_finalization_failure(error, conversation_id)
             if failure.conversation_at_size_limit:
                 outcome = 'oversized_close_attempted'
-                await self._close_oversized(conversation_id, stage=stage)
-                return
+                return await self._close_oversized(conversation_id, stage=stage)
             # Bounded tokens, never the message: Firestore names the rejected
             # document by its path, which carries the uid.
             logger.error(
@@ -1294,7 +1304,9 @@ class LiveConversationController:
                 record_stale_recovery_outcome(outcome)
                 logger.info('Listen stale recovery outcome=%s conversation=%s', outcome, conversation_id)
 
-    async def _close_oversized(self, conversation_id: str, *, stage: str) -> None:
+        return False
+
+    async def _close_oversized(self, conversation_id: str, *, stage: str) -> bool:
         """Terminalize a row whose finalization can never commit because it is at the 1 MiB ceiling.
 
         Retrying is pointless (the binding write grows the document) and the row
@@ -1318,7 +1330,7 @@ class LiveConversationController:
                 type(error).__name__,
                 classify_finalization_failure(error, conversation_id).reason,
             )
-            return
+            return False
         logger.warning(
             'Listen pending finalization hit the document size limit stage=%s conversation=%s close=%s',
             stage,
@@ -1326,7 +1338,7 @@ class LiveConversationController:
             outcome,
         )
         if outcome != 'closed':
-            return
+            return False
         record_fallback(
             component='conversation_finalization',
             from_mode='listen_finalization',
@@ -1336,6 +1348,7 @@ class LiveConversationController:
             log=logger,
         )
         self.on_conversation_processed(conversation_id)
+        return True
 
     async def recover_stale_in_progress(self) -> None:
         """Recover one durable page; refusals never pin the reconnect queue."""
@@ -1397,7 +1410,7 @@ class LiveConversationController:
             max_age=max_age,
         )
 
-    async def _rotate_v3_recording(self, previous_id: str) -> None:
+    async def _rotate_recording(self, previous_id: str, *, timeout_rollover: bool = False) -> None:
         """Move live audio to a successor first, then seal the previous recording.
 
         The order of rollover_after_transcript_decode_failure: once the binding switches, the
@@ -1455,7 +1468,7 @@ class LiveConversationController:
         archive = getattr(getattr(self.host, 'receiver', None), 'raw_archive', None)
         if archive is not None:
             await archive.retarget(previous_id, successor)
-        self._unsealed_rotations[previous_id] = (0, self.clock())
+        self._unsealed_rotations[previous_id] = _PendingSeal(self.clock(), timeout_rollover)
         self._rotation_retry_at = None
         await self._seal_rotated()
 
@@ -1500,19 +1513,23 @@ class LiveConversationController:
     async def _seal_rotated(self, *, final: bool = False) -> None:
         """Seal retired recordings until a seal is admitted, with bounded backoff.
 
-        After ROTATION_SEAL_ATTEMPTS, or at teardown (``final``), the row is left in_progress for
-        recover_stale_in_progress on a later listen connection (rows quiet for an hour). The quiet
-        check its create armed does not admit it: v3 recordings carry terminal_no_derived_effects.
+        Token-free rotations can hand off to stale recovery after ROTATION_SEAL_ATTEMPTS.
+        A reconnect producer fences that recovery, so keep retrying its seal while connected.
         """
         archive = getattr(getattr(self.host, 'receiver', None), 'raw_archive', None)
-        for conversation_id, (attempts, due) in list(self._unsealed_rotations.items()):
-            if not final and self.clock() < due:
+        for conversation_id, pending in list(self._unsealed_rotations.items()):
+            if not final and self.clock() < pending.due:
                 continue
             sealed = False
             try:
                 if archive is not None:
                     await archive.finish_recording(conversation_id)
-                sealed = await self._seal_rotated_recording(conversation_id)
+                if pending.timeout_rollover:
+                    sealed = await self._finalize_isolated(
+                        self.process_conversation, conversation_id, stage='lifecycle_rollover'
+                    )
+                else:
+                    sealed = await self._seal_rotated_recording(conversation_id)
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -1520,22 +1537,25 @@ class LiveConversationController:
                 logger.warning('event=v3_recording_rotation outcome=seal_failed type=%s', type(error).__name__)
             if sealed:
                 self._unsealed_rotations.pop(conversation_id, None)
+                self._batch_producer_tokens.pop(conversation_id, None)
+                if pending.timeout_rollover:
+                    continue
                 record_rotation('rotated')
                 if (cohort := getattr(getattr(self.host, 'receiver', None), 'edge_vad_cohort', None)) is not None:
                     VAD_ROTATIONS.labels(cohort).inc()
                 continue
-            attempts += 1
-            if final or attempts >= ROTATION_SEAL_ATTEMPTS:
-                # This socket stops owning it; listen stale recovery seals it on a later connection.
+            pending.attempts += 1
+            owned_timeout = pending.timeout_rollover and self.batch_producer_token(conversation_id) is not None
+            if final or (pending.attempts >= ROTATION_SEAL_ATTEMPTS and not owned_timeout):
                 self._unsealed_rotations.pop(conversation_id, None)
-                self._batch_producer_tokens.pop(conversation_id, None)
+                # Teardown still calls archive.close() and needs the token to retry a failed drain.
+                if not owned_timeout:
+                    self._batch_producer_tokens.pop(conversation_id, None)
                 record_rotation('handed_off')
                 continue
             record_rotation('seal_retry')
-            self._unsealed_rotations[conversation_id] = (
-                attempts,
-                self.clock() + timedelta(seconds=ROTATION_SEAL_BACKOFF_SECONDS * 2 ** (attempts - 1)),
-            )
+            backoff = min(pending.attempts, ROTATION_SEAL_ATTEMPTS - 1)
+            pending.due = self.clock() + timedelta(seconds=ROTATION_SEAL_BACKOFF_SECONDS * 2 ** (backoff - 1))
 
     async def drain_rotations(self) -> None:
         """Teardown: one last seal attempt for every retired recording; the rest wait for stale recovery."""
@@ -1550,10 +1570,7 @@ class LiveConversationController:
             conversation_id,
             {v3_policy.ROTATION_CAP_FIELD: rotation_seconds()[1]},
         )
-        if not await self.process_conversation(conversation_id):
-            return False
-        self._batch_producer_tokens.pop(conversation_id, None)
-        return True
+        return await self.process_conversation(conversation_id)
 
     async def lifecycle_loop(self) -> None:
         while self.host.state.active:
@@ -1672,16 +1689,23 @@ class LiveConversationController:
             background_stt.note_coverage(conversation_id, plan.row if plan.action is None else None)
         if plan.action == 'close':
             self.host.state.active = False
+            logger.warning('event=listen_batch_reconnect code=1013 reason=producer_fenced')
             self.host.state.close_code = 1013
             return False
         if plan.notify_close:
             await self._notify_recording_close(conversation_id)
         if plan.action == 'rotate':
             logger.info('event=v3_recording_rotation conversation=%s', conversation_id)
-            await self._rotate_v3_recording(conversation_id)
+            await self._rotate_recording(conversation_id)
         elif plan.action in {'rollover', ConversationLifecycleAction.create_new}:
             await self.create_new_in_progress_conversation(rollover=True)
         elif plan.action == ConversationLifecycleAction.process_and_create_new:
+            if server_batch_owned(plan.row or {}) and getattr(self.host, 'server_batch_only', False) is True:
+                # A socket-wide close cannot fence receive_data during the dispatch awaits.
+                # Switch first, then drain only the retired binding, without a v3 duration-cap stamp.
+                if self._rotation_retry_at is None or self.clock() >= self._rotation_retry_at:
+                    await self._rotate_recording(conversation_id, timeout_rollover=True)
+                return True
             await self.host.transcripts.flush_speaker_assignments(conversation_id)
             await self._finalize_isolated(self.process_conversation, conversation_id, stage='lifecycle_rollover')
             await self.create_new_in_progress_conversation(rollover=True)

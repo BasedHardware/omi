@@ -23,7 +23,7 @@ class PartialSpeakerAssignmentException implements Exception {
 
 typedef RecordingAssignmentCall = Future<ApiResult<int>> Function(
     String conversationId, List<Map<String, dynamic>> selections,
-    {required String personId, required bool wholeRecording, String? episodeId});
+    {required String personId, required bool wholeRecording, String? episodeId, Map<String, String>? tappedLine});
 
 Future<ApiResult<RecordingTranscript>> getRecordingTranscript(String conversationId) => executeApi(
       request: ApiRequest(
@@ -36,10 +36,15 @@ Future<ApiResult<RecordingTranscript>> getRecordingTranscript(String conversatio
 /// Detail corrections and their undo must not teach a voice. The legacy
 /// bulk endpoint always opts in, so this path cannot fall back to it.
 Future<ApiResult<int>> correctRecordingLabels(String conversationId, List<Map<String, dynamic>> selections,
-        {required String personId, required bool wholeRecording, String? episodeId, ApiSend? send}) =>
+        {required String personId,
+        required bool wholeRecording,
+        String? episodeId,
+        Map<String, String>? tappedLine,
+        ApiSend? send}) =>
     assignRecordingSpeakers(conversationId, selections,
         personId: personId,
         wholeRecording: wholeRecording,
+        tappedLine: tappedLine,
         // The episode mutation is retired. The recording endpoint resolves member IDs.
         send: send,
         useForSpeechTraining: false);
@@ -48,6 +53,7 @@ Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<S
     {required String personId,
     required bool wholeRecording,
     String? episodeId,
+    Map<String, String>? tappedLine,
     ApiSend? send,
     bool useForSpeechTraining = true}) async {
   final url = episodeId == null
@@ -63,6 +69,8 @@ Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<S
         'use_for_speech_training': useForSpeechTraining,
         'is_user': personId == 'user',
         'person_id': personId == 'user' || personId.isEmpty ? null : personId,
+        // The line the sheet was opened on: whole voice then keeps other listed lines named to someone else.
+        if (tappedLine != null) 'tapped_line': tappedLine,
       }),
     ),
     send: send,

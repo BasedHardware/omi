@@ -146,8 +146,8 @@ func TestReasonsAreDeclaredOnceAndNeverReuseAShellReason(t *testing.T) {
 		}
 		seen[reason] = true
 	}
-	if len(seen) != 16 {
-		t.Errorf("%d reasons, want 16: a new reason needs a row in the README", len(seen))
+	if len(seen) != 15 {
+		t.Errorf("%d reasons, want 15: a new reason needs a row in the README", len(seen))
 	}
 	if len(updates.Feeds()) != 2 || len(updates.PointerModes()) != 2 {
 		t.Error("the Feed and PointerMode sets changed")

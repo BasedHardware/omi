@@ -30,6 +30,12 @@ pytestmark = pytest.mark.integration
 PRIVACY_CALLER = 'database.batch_pipeline_privacy:read'
 
 
+@pytest.fixture(autouse=True)
+def ordinary_intake_for_synthetic_audio(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.fixture
 def sync_http(tmp_path, monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
@@ -71,7 +77,7 @@ def sync_http(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
     monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
-    monkeypatch.setattr(sync.auth, 'verify_token', lambda token: uid if token == 'synthetic-token' else None)
+    monkeypatch.setattr(sync.auth, 'verify_token', lambda token, **_: uid if token == 'synthetic-token' else None)
 
     app = FastAPI()
     app.include_router(sync.router)

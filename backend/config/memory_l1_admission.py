@@ -17,6 +17,16 @@ cannot be identified still extracts.
 
 Kill switch: ``EPISODE_COMPOSER_REUSE`` (default on). An explicit false
 word restores one L1 call per processed conversation.
+
+Two memory guards live beside it, each default on with its own kill switch:
+
+- ``MEMORY_SOURCE_GUARD_ENABLED``: a ``voice_work`` card (dictation to agents,
+  design specs) yields no personal memory; a candidate that names no person and
+  prescribes ("the game should...") is dropped; a residence, origin, tenure,
+  employer, age or marital fact needs two transcript segments, or one owner
+  segment of at least three seconds.
+- ``MEMORY_CLAIM_DEDUPE_ENABLED``: a candidate that restates, or changes only the
+  number in, a claim already in the owner's recent memories is dropped.
 """
 
 from __future__ import annotations
@@ -42,3 +52,17 @@ L1_FIRST_DAY_SECONDS = 24 * 60 * 60
 def noise_skip_enabled() -> bool:
     """Kill switch: skip L1 for noise rows and short owner speech. On unless explicitly false."""
     return default_on(COMPOSER_REUSE_ENV)
+
+
+MEMORY_SOURCE_GUARD_ENV = 'MEMORY_SOURCE_GUARD_ENABLED'
+MEMORY_CLAIM_DEDUPE_ENV = 'MEMORY_CLAIM_DEDUPE_ENABLED'
+
+
+def memory_source_guard_enabled() -> bool:
+    """Kill switch: voice-work skip, spec drop and identity corroboration. On unless explicitly false."""
+    return default_on(MEMORY_SOURCE_GUARD_ENV)
+
+
+def memory_claim_dedupe_enabled() -> bool:
+    """Kill switch: drop restated or number-changed claims of recent memories. On unless explicitly false."""
+    return default_on(MEMORY_CLAIM_DEDUPE_ENV)

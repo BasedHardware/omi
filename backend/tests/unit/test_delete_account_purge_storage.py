@@ -148,10 +148,10 @@ def test_purge_runs_all_backends_before_firestore_wipe(users_service):
         _stop(patchers)
 
     # Pinecone: one batched call per namespace (no per-item loop to abandon on a transient failure)
-    m["delete_conversation_vectors_batch"].assert_called_once_with("uid1", ["c1", "c2"])
-    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"])
-    m["delete_action_item_vectors_batch"].assert_called_once_with("uid1", ["a1", "a2"])
-    m["delete_screen_activity_vectors"].assert_called_once_with("uid1", ["s1"])
+    m["delete_conversation_vectors_batch"].assert_called_once_with("uid1", ["c1", "c2"], bypass_kill_switch=True)
+    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"], bypass_kill_switch=True)
+    m["delete_action_item_vectors_batch"].assert_called_once_with("uid1", ["a1", "a2"], bypass_kill_switch=True)
+    m["delete_screen_activity_vectors"].assert_called_once_with("uid1", ["s1"], bypass_kill_switch=True)
     # GCS + Firestore
     m["delete_all_conversation_recordings"].assert_called_once_with("uid1")
     m["delete_user_data"].assert_called_once_with("uid1")
@@ -260,6 +260,6 @@ def test_enumeration_failure_is_isolated(users_service):
     finally:
         _stop(patchers)
     # conversation enumeration is a required purge input, so it blocks the irreversible wipe.
-    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"])
+    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"], bypass_kill_switch=True)
     m["delete_all_conversation_recordings"].assert_called_once_with("uid1")
     m["delete_user_data"].assert_not_called()

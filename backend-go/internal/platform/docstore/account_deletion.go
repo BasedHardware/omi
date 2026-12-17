@@ -27,6 +27,21 @@ func (s *Store) ChangeDeletion(ctx context.Context, live Live, change func(Delet
 				return err
 			}
 		}
+		// Match Python's batch_privacy_late_intents: the completed wipe and
+		// its post-window erasure obligation must survive or abort together.
+		if marker["wipe_status"] == "completed" {
+			updated, ok := marker["wipe_updated_at"].(time.Time)
+			if !ok || updated.IsZero() {
+				return errors.New("docstore: missing wipe completion time")
+			}
+			intent := s.client.Collection("batch_privacy_late_sweeps").NewDoc()
+			if err := tx.Create(Ref{"batch_privacy_late_sweeps/" + intent.ID}, map[string]any{
+				"uid": tx.owner, "reason": "account_deleted", "conversation_id": "",
+				"changed_at": ServerTimestamp, "execute_at": updated.Add(10 * time.Minute),
+			}); err != nil {
+				return err
+			}
+		}
 		if gate != nil {
 			return tx.Set(Ref{"legal_hold_deletion_gates/" + tx.owner}, gate)
 		}
@@ -39,7 +54,9 @@ func (s *Store) deletionTx(ctx context.Context, live Live, fn func(*Tx, Deletion
 	if _, err := Doc("users", uid); err != nil {
 		return err
 	}
-	return classify(s.client.RunTransaction(ctx, func(_ context.Context, raw *firestore.Transaction) error {
+	var response firestore.CommitResponse
+	var rotated map[string]struct{}
+	err := s.client.RunTransaction(ctx, func(_ context.Context, raw *firestore.Transaction) error {
 		if err := live.Err(); err != nil {
 			return err
 		}
@@ -56,8 +73,16 @@ func (s *Store) deletionTx(ctx context.Context, live Live, fn func(*Tx, Deletion
 		if err := live.Err(); err != nil {
 			return err
 		}
-		return tx.rotatePrivacyTokens()
-	}))
+		if err := tx.rotatePrivacyTokens(); err != nil {
+			return err
+		}
+		rotated = tx.privacyPaths
+		return live.Err()
+	}, firestore.WithCommitResponseTo(&response))
+	if err == nil {
+		s.notifyPrivacyCommits(ctx, rotated, &response)
+	}
+	return classify(err)
 }
 
 // HoldClear treats malformed hold authority as a refusal.

@@ -3,7 +3,9 @@ package batchfollow
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -45,10 +47,11 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	}
 	token := digest("session\x00" + row.ID + "\x00" + rowID)[:32]
 	var task *EnrichmentTask
-	var replay, settled bool
+	var replay bool
+	var settled session.SummaryDisposition
 	err = s.Docs.Fenced(ctx, a, row.UID, func(tx *docstore.Tx) error {
 		task = nil
-		replay, settled = false, false
+		settled = session.SummaryDeferred
 		current, old, readErr := s.summaryInputs(tx, conversation, ref, row.ID)
 		if readErr != nil {
 			return readErr
@@ -56,39 +59,91 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		replay = old["go_session_summary"] == row.ID
 		// The consumer can finish before the SQL acceptance receipt commits.
 		if replay && old["dormant"] == true && old["summary_seen"] == true {
-			settled = true
+			settled = session.SummaryAlreadyAccepted
+			return nil
+		}
+		// Only the same session or the finalization owner keeps dormancy
+		// closed. A new session can reopen an ordinary Python settlement.
+		if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
+			settled = session.SummaryParked
 			return nil
 		}
 		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, token, now)
 		if patchErr != nil {
 			return patchErr
 		}
-		if patch["task_token"] == token {
-			due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
-			task = &EnrichmentTask{Dispatch: dispatchOf(patch), Name: "sr-" + rowID + "-" + token, RowID: rowID, Token: token, DueAt: due}
-		}
-		return nil
+		task, patchErr = summaryWake(patch, rowID)
+		return patchErr
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		s.count("read") // The deletion marker blocked the callback.
 		return session.SummaryDeferred, session.ErrDeleted
 	}
-	if err == nil && settled {
-		return session.SummaryAlreadyAccepted, nil
-	}
-	if err != nil || task == nil {
+	if err != nil {
+		warnSummary(ctx, err)
 		return session.SummaryDeferred, err
+	}
+	if task == nil {
+		return settled, nil
 	}
 	return s.dispatchSummary(ctx, a, task, replay)
 }
 
+// Repair can rotate the token before the SQL receipt commits. Confirm the
+// current named wake without changing the outbox or reusing an obsolete token.
+func summaryWake(patch document, rowID string) (*EnrichmentTask, error) {
+	token := field[string](patch, "task_token")
+	if token == "" {
+		return nil, session.ErrInvalid
+	}
+	name := "sr-" + rowID + "-" + token
+	// Repair can advance the generation without rotating the token. An old
+	// task name can still return a conflict after that task was deleted.
+	if generation := field[int64](patch, "wake_generation"); generation > 0 {
+		name += "-repair-" + strconv.FormatInt(generation, 10)
+	}
+	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
+	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+}
+
+func warnSummary(ctx context.Context, err error) {
+	cause := "transaction"
+	switch {
+	case errors.Is(err, session.ErrDeleted):
+		return
+	case errors.Is(err, session.ErrInvalid):
+		cause = "missing_token"
+	case errors.Is(err, errTaskForbidden):
+		cause = "task_forbidden"
+	case errors.Is(err, errTaskUnavailable):
+		cause = "task_unavailable"
+	case errors.Is(err, ErrConfiguration):
+		cause = "task_configuration"
+	case errors.Is(err, context.DeadlineExceeded):
+		cause = "deadline"
+	case errors.Is(err, context.Canceled):
+		cause = "cancelled"
+	}
+	slog.WarnContext(ctx, "go_batch_summary", "cause", cause)
+}
+
 func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, task *EnrichmentTask, replay bool) (session.SummaryDisposition, error) {
 	if s.Tasks == nil || s.Tasks.Client == nil || !task.Dispatch.valid() {
+		slog.WarnContext(ctx, "go_batch_summary", "cause", "unconfigured")
 		return session.SummaryUnconfigured, nil
 	}
 	payload := taskPayload{Kind: "sync_reprocess", Key: task.RowID, Token: task.Token}
 	// A previous attempt may have crashed after staging but before sending.
-	if err := s.Tasks.send(ctx, a, task.Dispatch, task.Name, task.DueAt, payload); err != nil {
+	err := s.Tasks.send(ctx, a, task.Dispatch, task.Name, task.DueAt, payload)
+	// Python can promote a row to a queue outside workerd's grant. A 403
+	// confirms no wake was created there. Keep the row and its binding intact:
+	// the configured consumer claims the same token under the same lease fence.
+	if errors.Is(err, errTaskForbidden) && s.Policy.Default.valid() && s.Tasks.parent(task.Dispatch.Queue) != s.Tasks.parent(s.Policy.Default.Queue) {
+		slog.WarnContext(ctx, "go_batch_summary", "cause", "stored_dispatch_forbidden")
+		err = s.Tasks.send(ctx, a, s.Policy.Default, task.Name, task.DueAt, payload)
+	}
+	if err != nil {
+		warnSummary(ctx, err)
 		return session.SummaryDeferred, err
 	}
 	if replay {
@@ -98,12 +153,6 @@ func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, t
 }
 
 func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
-	// Python settles without a Go session ID. Only a matching session is a replay.
-	previous := field[string](old, "go_session_summary")
-	keepDormant := previous == row.ID || old["finalization_owner_parked"] == true
-	if outboxParked(old) || (old["dormant"] == true && keepDormant) {
-		return document{}, nil
-	}
 	if old["go_session_summary"] == row.ID {
 		// Bind a previously unconfigured row without renewing its version or due time.
 		if old["task_token"] == token && old["dispatch"] == nil && s.Policy.Default.valid() {
@@ -127,6 +176,11 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	// The SQL gate has already waited the entire quiet interval.
 	patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
 	patch["go_session_summary"], patch["task_token"] = row.ID, token
+	kind, _ := row.Kind.Normalize()
+	if kind == session.ExternalUpload && !row.LastChunkAt.IsZero() {
+		patch["batch_rollout_engine"] = "go"
+		patch["batch_rollout_accepted_at"] = epochSeconds(row.LastChunkAt)
+	}
 	s.count("write")
 	if err := tx.Set(ref, patch); err != nil {
 		return nil, err

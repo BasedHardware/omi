@@ -776,6 +776,52 @@ class TestKeywordSearchAndHybrid:
         assert [row["memory_id"] for row in results] == [short_term.memory_id, long_term.memory_id]
         assert [row["tier"] for row in results] == [MemoryTier.short_term.value, MemoryTier.long_term.value]
 
+    def test_similarity_ranked_search_orders_by_cosine_not_keyword_position(self, mock_typesense, monkeypatch):
+        # Prod repro 2026-12-14: "where David lives" ranked a Korea memory first because
+        # every memory shares the keyword "David" and keyword ids lead the hybrid order.
+        korea = _long_term_item(
+            memory_id="mem_korea",
+            content="David likes Korea and considers it a good destination for digital nomads",
+        )
+        home = _long_term_item(memory_id="mem_home", content="David is currently based in New York City")
+        keyword_only = _long_term_item(memory_id="mem_keyword_only", content="David drinks oat milk")
+
+        monkeypatch.setattr(
+            "utils.memory.atom_keyword_index.keyword_search_memory_ids",
+            lambda *args, **kwargs: [korea.memory_id, keyword_only.memory_id],
+        )
+        _patch_product_search_items(monkeypatch, [korea, home, keyword_only])
+
+        def _vector_query(*args, **kwargs):
+            return _VectorResult(
+                hits=[
+                    _VectorHit(memory_id=home.memory_id, score=0.6017),
+                    _VectorHit(memory_id=korea.memory_id, score=0.41),
+                ]
+            )
+
+        def search(**kwargs):
+            return search_canonical_memories(
+                CANONICAL_UID,
+                "where David lives",
+                limit=5,
+                vector_query=_vector_query,
+                db_client=_data_protection_db(),
+                **kwargs,
+            )
+
+        hybrid = search()
+        # Hybrid order lets a keyword-only hit outrank the closest memory.
+        assert hybrid[0]["memory_id"] != home.memory_id
+        assert all("vector_score" not in row for row in hybrid)
+
+        ranked = search(similarity_ranked=True)
+        assert [(row["memory_id"], row["vector_score"]) for row in ranked] == [
+            (home.memory_id, 0.6017),
+            (korea.memory_id, 0.41),
+            (keyword_only.memory_id, 0.0),
+        ]
+
     def test_search_applies_item_filter_before_result_limit(self, mock_typesense, monkeypatch):
         facts = [
             _long_term_item(memory_id=f"mem_fact_{index}").model_copy(
@@ -928,6 +974,8 @@ class TestKeywordSearchAndHybrid:
         assert read_batches == [(alias.memory_id,), (survivor.memory_id,)]
 
     def test_memory_service_search_hybrid_for_canonical(self, mock_typesense, monkeypatch):
+        from utils.memory.memory_service import memories_db
+
         _, docs_store = mock_typesense
         item = _long_term_item()
         upsert_atom_keyword_doc(item)
@@ -952,9 +1000,14 @@ class TestKeywordSearchAndHybrid:
         def _empty_vector(*args, **kwargs):
             return _EmptyVectorResult()
 
+        recent = MagicMock(return_value=[])
+        monkeypatch.setattr(memories_db, "HISTORICAL_SEARCH_WINDOW", 32)
+        monkeypatch.setattr(memories_db, "recent_search_memories", recent)
+        monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
         with patch("database.vector_db.query_memory_vector_candidates", side_effect=_empty_vector):
             matches = MemoryService().search(CANONICAL_UID, NEEDLE, limit=5)
 
+        recent.assert_called_once_with(CANONICAL_UID, budget=ANY, firestore_client=None)
         assert len(matches) == 1
         assert matches[0].memory.id == item.memory_id
 

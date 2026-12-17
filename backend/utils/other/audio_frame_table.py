@@ -5,11 +5,13 @@ PCM concatenation, never elapsed wall time. A media upload alone is not proof.
 """
 
 import hashlib
+from importlib import import_module
 import json
 import math
 import os
 import threading
 import time
+import zlib
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,10 +20,9 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from prometheus_client import Counter
 
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
-from utils import encryption
-from config.refactor_modes import default_off, default_on
+from config.refactor_modes import default_off, default_on, inventory_manifest_body_cache_enabled
 from utils.other.audio_raw_read_metrics import CoverageMismatch
-from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, avoided
+from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, admission_reuse_enabled, avoided, discovery_fields
 from utils.pusher_audio_window import AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 
 FRAME_SCHEMA = 'audio_frames_v1'
@@ -113,6 +114,19 @@ def resampled_samples(samples: int, rate: int, output_rate: int = 16000) -> int:
     return ((samples - 1) * output_rate // rate + 1) if samples else 0
 
 
+def _inventory_lookup(partition, name, generation, metageneration, checksum, encrypted, size):
+    # Large frame tables otherwise evict the start of a scan before its
+    # next pass. Never decompress external bytes or retain decrypted data.
+    compact = encrypted == 'false' and default_on('PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED')
+    cache_key = (*partition, name, generation, metageneration, checksum, encrypted, size, compact)
+    with _inventory_lock:
+        cached_body = _inventory_bodies.get(cache_key)
+    if cached_body is not None and compact:
+        cached_body = zlib.decompress(cached_body)
+    _INVENTORY_CACHE.labels(event='hit' if cached_body is not None else 'miss').inc()
+    return cache_key, cached_body
+
+
 def _listed_manifest_bytes(
     blob, listed, deadline, *, partition: tuple[str, str], reuse_inventory_body=False, memo=None
 ):
@@ -144,10 +158,9 @@ def _listed_manifest_bytes(
     cache_key = None
     cached_body = None
     if reuse_inventory_body:
-        cache_key = (*partition, blob.name, generation, metageneration, checksum, encrypted)
-        with _inventory_lock:
-            cached_body = _inventory_bodies.get(cache_key)
-        _INVENTORY_CACHE.labels(event='hit' if cached_body is not None else 'miss').inc()
+        cache_key, cached_body = _inventory_lookup(
+            partition, blob.name, generation, metageneration, checksum, encrypted, size
+        )
     memo_key = None
     memo_hit = False
     if memo is not None and default_on('PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED') and not reuse_inventory_body:
@@ -156,6 +169,13 @@ def _listed_manifest_bytes(
         memo_hit = cached_body is not None
     try:
         if cached_body is not None:
+            # list_packs already completed this operation's unique manifest
+            # lookup. Revalidate the encoded bytes against that exact snapshot
+            # below. A remembered key from a request memo still needs a GET.
+            if reuse_inventory_body and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED'):
+                io_timeout(deadline)
+                avoided('listed_inventory_manifest', 'payload', payload_bytes=len(cached_body))
+                return cached_body, metadata, None, None
             # Read the live object's metadata without selecting an older generation.
             if reuse_inventory_body:
                 REPLACEMENT_CALLS.labels('pusher_inventory_manifest', 'metadata').inc()
@@ -201,6 +221,7 @@ def _manifest(
     require_listed=False,
     expected_media=None,
     expected_gap_count=None,
+    expected_version=None,
 ) -> dict:
     if not path.startswith(f'audio-outbox/{uid}/'):
         raise ValueError('frame manifest owner mismatch')
@@ -225,6 +246,8 @@ def _manifest(
         if require_listed:
             raise PreconditionFailed('known manifest no longer matches the listing')
         blob.reload(timeout=io_timeout(deadline), retry=None)
+        if expected_version is not None and (blob.generation, blob.metageneration) != expected_version:
+            raise PreconditionFailed('custody manifest changed after admission inventory')
         pinned = int(generation or blob.generation)
         if pinned <= 0:
             raise ValueError('frame manifest requires generation')
@@ -246,6 +269,30 @@ def _manifest(
             encoded = memo.get(memo_key)
             if encoded is not None:
                 avoided('manifest_memo', 'payload', payload_bytes=len(encoded))
+        # Framed media names its exact manifest. Regional receipts also pin its
+        # generation. The reload above still proves existence and current metadata.
+        if (
+            listed is None
+            and memo is None
+            and expected_media is not None
+            and admission_reuse_enabled()
+            and inventory_manifest_body_cache_enabled()
+            and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED')
+            and type(metageneration) is int
+            and metageneration > 0
+            and type(blob.size) is int
+            and 0 < blob.size <= MAX_MANIFEST_BYTES
+            and manifest_metadata.get('encrypted') in ('true', 'false')
+            and checksum
+            and checksum == manifest_metadata.get('sha256')
+        ):
+            download_kwargs['if_metageneration_match'] = metageneration
+            cache_key, encoded = _inventory_lookup(
+                (bucket.name, uid), path, pinned, metageneration, checksum, manifest_metadata['encrypted'], blob.size
+            )
+            if encoded is not None:
+                avoided('pinned_manifest', 'payload', payload_bytes=len(encoded))
+                cache_key = None
         if encoded is None:
             try:
                 encoded = blob.download_as_bytes(**download_kwargs)
@@ -264,6 +311,7 @@ def _manifest(
                     require_frame_schema=require_frame_schema,
                     expected_media=expected_media,
                     expected_gap_count=expected_gap_count,
+                    expected_version=expected_version,
                 )
     else:
         encoded, manifest_metadata, cache_key, memo_key = observed
@@ -271,7 +319,7 @@ def _manifest(
     if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError('frame manifest exceeds read bound')
     if manifest_metadata.get('encrypted') == 'true':
-        raw = encryption.decrypt_audio_file(raw, uid)
+        raw = import_module('utils.encryption').decrypt_audio_file(raw, uid)
     if hashlib.sha256(raw).hexdigest() != (digest or manifest_metadata.get('sha256')):
         raise ValueError('frame manifest checksum mismatch')
     manifest = json.loads(raw)
@@ -293,9 +341,11 @@ def _manifest(
             raise CoverageMismatch('capture gap count differs from frame table')
     if memo is not None and memo_key is not None:
         memo.put(memo_key, encoded, len(encoded))
-    if cache_key is not None:
+    # An unframed LIST may populate only after inventory verifies the gap count.
+    if cache_key is not None and (expected_gap_count is not None or listed is None):
+        body = zlib.compress(encoded, level=1) if cache_key[-1] else encoded
         with _inventory_lock:
-            _inventory_bodies[cache_key] = encoded
+            _inventory_bodies[cache_key] = body
     return manifest
 
 
@@ -319,14 +369,19 @@ def committed_frames(bucket, blob, uid: str, *, deadline=None, memo=None) -> tup
     if (regional := canonical_regional_bucket()) and bucket.name == regional:
         return _regional_frames(bucket, blob, uid, deadline, memo)
     metadata = blob.metadata or {}
-    manifest = _manifest(bucket, uid, metadata['custody_manifest_path'], deadline=deadline, memo=memo)
-    if manifest['media'] != {
-        'bucket': bucket.name,
-        'path': blob.name,
-        'generation': str(blob.generation),
-        'sha256': metadata['sha256'],
-    }:
-        raise ValueError('capture frame media mismatch')
+    manifest = _manifest(
+        bucket,
+        uid,
+        metadata['custody_manifest_path'],
+        deadline=deadline,
+        memo=memo,
+        expected_media={
+            'bucket': bucket.name,
+            'path': blob.name,
+            'generation': str(blob.generation),
+            'sha256': metadata['sha256'],
+        },
+    )
     rate = int(manifest['capture']['sample_rate'])
     return manifest['frames'], rate
 
@@ -376,6 +431,28 @@ def unframed_frames(
     return manifest['frames'], rate
 
 
+def admission_frames(bucket, uid, ref, chunk):
+    """Recheck the address established by this admission's unique inventory."""
+    name, generation, metageneration = chunk['admission_manifest']
+    metadata = chunk['metadata']
+    manifest = _manifest(
+        bucket,
+        uid,
+        name,
+        require_frame_schema=False,
+        expected_version=(generation, metageneration),
+        expected_media={
+            'bucket': bucket.name,
+            'path': ref['path'],
+            'generation': str(ref['generation']),
+            'sha256': metadata['sha256'],
+        },
+        expected_gap_count=int(metadata['gap_count']),
+    )
+    avoided('admission_manifest', 'list')
+    return manifest['frames']
+
+
 def media_name(blob_name: str, uid: str) -> str:
     """The writer's shared name for a raw-live pack and its custody manifest."""
     prefix = f'raw-live/{uid}/'
@@ -422,7 +499,9 @@ def remember_gapped_manifest(memo, bucket, blob, uid, manifest):
         memo.put(key, candidate, 10 * 1024)
 
 
-def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=None) -> tuple[list[dict], int]:
+def gapped_frames(
+    bucket, blob, uid: str, *, deadline=None, metadata=None, memo=None, reuse_inventory_body=False
+) -> tuple[list[dict], int]:
     """The writer's own frame positions for one gapped, unframed pack.
 
     ``commit_capture`` names the manifest directory exactly like the media
@@ -457,7 +536,9 @@ def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=
             return frames
 
     candidates = []
-    for index, candidate in enumerate(bucket.list_blobs(prefix=prefix, timeout=io_timeout(deadline), retry=None)):
+    for index, candidate in enumerate(
+        bucket.list_blobs(prefix=prefix, timeout=io_timeout(deadline), retry=None, **discovery_fields())
+    ):
         io_timeout(deadline)
         if index >= MAX_FRAMES:
             raise TimeoutError('capture manifest listing budget exhausted')
@@ -469,7 +550,23 @@ def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=
         raise ValueError('gapped capture has no unique custody manifest')
     manifest = candidates[0]
     frames = unframed_frames(
-        bucket, blob, uid, manifest.name, deadline=deadline, metadata=metadata, listed_manifest=manifest, memo=memo
+        bucket,
+        blob,
+        uid,
+        manifest.name,
+        deadline=deadline,
+        metadata=metadata,
+        listed_manifest=manifest,
+        memo=memo,
+        # Only this exhausted one-pack LIST proves uniqueness. A request's
+        # remembered key above must still pass its live precondition.
+        reuse_inventory_body=(
+            reuse_inventory_body
+            and memo is None
+            and inventory_manifest_body_cache_enabled()
+            and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED')
+            and default_on('PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED')
+        ),
     )
     remember_gapped_manifest(memo, bucket, blob, uid, manifest)
     return frames
@@ -492,9 +589,8 @@ def receipt_frames(
         deadline=deadline,
         memo=memo,
         require_frame_schema=not unframed,
+        expected_media={key: receipt[key] for key in ('bucket', 'path', 'generation', 'sha256')},
     )
-    if manifest['media'] != {key: receipt[key] for key in ('bucket', 'path', 'generation', 'sha256')}:
-        raise ValueError('frame receipt media mismatch')
     rate = int(receipt['sample_rate'])
     if validate_frames(manifest['frames'], rate, allow_empty=unframed) != receipt['samples']:
         raise ValueError('frame receipt sample mismatch')

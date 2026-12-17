@@ -526,7 +526,17 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/conversations/historical_batch.py': [
+        ('stamp_batch', 'summary_due_at', 'None', ('processing_tier', 'summary_due_at', 'terminal_no_derived_effects')),
+        (
+            'stamp_batch',
+            'summary_first_pending_at',
+            'None',
+            ('summary_blocked_reason', 'summary_first_pending_at', 'summary_title_provenance'),
+        ),
+    ],
     'utils/conversations/v3/service.py': [
+        ('_plan_projection.build', 'status', "'completed'", ('status', 'tile_state')),
         ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
         ('_plan_projection.build', 'status', "prior['status']", ('status',)),
         # Unmatched native Finish tiles stay addressable with their stale work settled.
@@ -1038,6 +1048,18 @@ FIELD_SITES = {
             'state',
             "'result_ready'",
             ('merge_pending', 'ready_at', 'recovery_state', 'result', 'state'),
+        ),
+        (
+            'RecoveryStore.unpark_empty_asr.commit',
+            'state',
+            "'quarantined'",
+            ('empty_asr_unparked_at', 'held_deadline_at', 'recovery_state', 'state'),
+        ),
+        (
+            'RecoveryStore.unpark_language.commit',
+            'state',
+            "'quarantined'",
+            ('held_deadline_at', 'language_unparked_at', 'recovery_state', 'state'),
         ),
         ('SilenceDispositionStore.complete_silence.commit', 'state', "'completed'", ('completed_at', 'state')),
         (
@@ -2253,7 +2275,7 @@ FIELD_SITES = {
             'cancel_import_job_if_active.apply',
             'status',
             "_CANCELLED; literal aliases=[('_CANCELLED', ('cancelled',))]",
-            ('error', 'status'),
+            ('cancellation_pending', 'error', 'status'),
         )
     ],
     'database/mcp_conversation_pages.py': [
@@ -3558,6 +3580,7 @@ FIELD_SITES = {
                 'token',
             ),
         ),
+        ('Scheduler.enqueue_in_transaction', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         (
             'Scheduler.redrive_in_transaction',
             'state',
@@ -3692,6 +3715,7 @@ FIELD_SITES = {
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
+        ('_scoped_processing_steps', 'status', 'ConversationStatus.failed', ('status',)),
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
@@ -3964,7 +3988,12 @@ FIELD_SITES = {
     'utils/imports/limitless.py': [
         ('process_limitless_import', 'status', 'ImportJobStatus.failed.value', ('completed_at', 'error', 'status')),
         ('process_limitless_import', 'status', 'ImportJobStatus.failed.value', ('completed_at', 'error', 'status')),
-        ('process_limitless_import', 'status', 'ImportJobStatus.processing.value', ('started_at', 'status')),
+        (
+            'process_limitless_import',
+            'status',
+            'ImportJobStatus.processing.value',
+            ('started_at', 'status', 'worker_id'),
+        ),
         (
             'process_limitless_import',
             'status',
@@ -3980,7 +4009,12 @@ FIELD_SITES = {
             'ImportJobStatus.completed.value',
             ('completed_at', 'conversations_created', 'conversations_skipped', 'error', 'status'),
         ),
-        ('process_transcript_import', 'status', 'ImportJobStatus.processing.value', ('started_at', 'status')),
+        (
+            'process_transcript_import',
+            'status',
+            'ImportJobStatus.processing.value',
+            ('started_at', 'status', 'worker_id'),
+        ),
     ],
     'utils/integration_telemetry.py': [
         (
@@ -4012,6 +4046,7 @@ FIELD_SITES = {
     'utils/mcp_server/handlers/memories.py': [
         ('create_memories', 'status', "'created'", ('index', 'memory_id', 'status')),
         ('create_memories', 'status', "'duplicate'", ('index', 'memory_id', 'status')),
+        ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
@@ -4067,6 +4102,7 @@ FIELD_SITES = {
                 'participants',
                 'participants_included',
                 'person_ids',
+                'revision',
                 'shown_on_home',
                 'source',
                 'status',
@@ -4836,6 +4872,10 @@ FIELD_SITES = {
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
     ],
+    'utils/conversations/pre_pairing_quarantine.py': [
+        # Pre-pairing quarantine settles a V3-derived row in one pass with zero derived effects.
+        ('stamp_quarantine', 'status', "'completed'", ('status',)),
+    ],
 }
 
 # Phase 3 baseline reviewed against origin/main 148bf4c1c57073dba4ec9a750415f2c72f5adb87.
@@ -4916,6 +4956,10 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/conversations/process_conversation.py', '_store_budget_waiting'): 'unclassified',
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'): 'owner',
         ('utils/conversations/process_conversation.py', '_process_conversation_steps'): 'unclassified',
+        (
+            'utils/conversations/process_conversation.py',
+            '_scoped_processing_steps',
+        ): 'known_extra_writer: summary_cap_in_memory',
         ('scripts/staging/replay.py', 'StagingFirestoreSeeder.seed_capture'): 'unclassified',
         ('utils/dream_canary.py', 'seed'): 'unclassified',
         ('utils/imports/limitless.py', 'process_limitless_import'): 'unclassified',

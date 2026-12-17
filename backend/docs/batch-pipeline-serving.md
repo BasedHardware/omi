@@ -65,13 +65,9 @@ typical-cohort receipt. Roll back new-admission isolation with `=off`; accepted
 work retains its saved policy. The workspace preflight vendors the pure source
 and verifies its bytes against the serving release before applying exclusion.
 
-On production `backend-integration` and `backend-sync`,
-`BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised 20-second
-reconciliation loop. Sync has CPU allocated between requests and, under its
-two-worker profile, starts the loops only in its elected local maintenance
-process. Backfill stays off because it has request-based CPU and a zero minimum.
-The loop recovers leases/retries, drains ordered log entries, projects C's durable
-outbox and refreshes queue-age metrics. Configure
+On the selected always-CPU backend host, `BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised
+20-second reconciliation loop. It recovers leases/retries, drains ordered log
+entries, projects C's durable outbox and refreshes queue-age metrics. Configure
 an explicit prod/dev runtime stage, customer data-plane project, shared encryption
 secret and `BUCKET_BATCH_PIPELINE` durable artifact bucket. This bucket must not
 inherit the legacy syncing bucket's one-day lifecycle for pending objects.
@@ -168,7 +164,12 @@ RPC gates, so already accepted work drains after rollback.
   retry_after:{segment_id:seconds}}`. Rechecks current fresh restrictions or
   reserves the full-content audio upper bound with the existing stable-content
   backfill quota guard, immediately before GPU compute. The seal is lease-token
-  fenced and required for completion.
+  fenced and required for completion. A worker with Parakeet phrase boosting armed
+  sends `X-Omi-Phrase-Vocabulary: 1` and may also get
+  `vocabularies:{owner_id:{hash,phrases[<=100]}}` for owners with an allowed lease
+  (SCA-9157). It is a hint, never part of the receipt: loads run off the admission
+  executor, wait at most 0.25 s after every decision is final, and a miss omits the
+  owner. Without the header the response and its reads are unchanged.
 - `POST /complete`: `{stage,token,result:{segment_id,result_uri,outcome}}`;
   returns `{accepted:bool}`. Exact duplicate completion is idempotent.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
@@ -246,8 +247,10 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
 capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
-failover-only. `failover_only` is a per-table choice; since 2026-11-27 the prod table starts languages
-Parakeet cannot serve on Soniox. If no capable route is healthy, the unit still takes its first capable vendor
+failover-only. `failover_only` is a per-table choice. Since 2026-12-14 (`cjk-soniox-1214`, SCA-4917) the
+prod table starts CJK and code-switched audio (`und`, which is how `multi`/unknown units reach vendor selection,
+plus `zh`, `ja`, `ko`, `yue`, `vi`, `th`) on Soniox, and every other language Parakeet cannot serve on Modulate
+(the provider stage's strict-VAD speech floor applies to both vendors). If no capable route is healthy, the unit still takes its first capable vendor
 route and the provider stage holds it with its audio. Selection never mints a vendor intent.
 
 | Lever | Effect |
@@ -255,6 +258,7 @@ route and the provider stage holds it with its audio. Selection never mints a ve
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
+| `BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false` | Serves `BATCH_VENDOR_ROUTE_TABLE_PREVIOUS` (`soniox-unsupported-1127`: every language Parakeet cannot serve on Soniox) instead of the table; unset previous keeps the table. |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
 whole document and serves last-known-good (legacy mode `on` on a cold start). Write that ramp
@@ -338,7 +342,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | Consumer | Deployed host / setting |
 | --- | --- |
 | `routers/sync.py` → `intake.accept_upload` → `database.batch_pipeline_intake.admit` → `config.batch_pipeline.enabled_for` | Cloud Run `backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`, and the same backend image on GKE `backend-listen`; identical David-only gate on each |
-| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Cloud Run `backend-integration` (minimum three, CPU throttling disabled) and prod `backend-sync` (minimum zero, CPU throttling disabled); Sync's two-worker profile starts loops only in its elected local maintenance process. `backend-sync-backfill` stays off with request-based CPU and minimum zero |
+| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Only Cloud Run `backend-integration`; existing deployment has minimum three instances and CPU throttling disabled. Other CPU hosts keep the pump off |
 | `compute_client.from_env` | Dedicated GPU worker; HTTPS base `https://backend-sync-hhibjajaja-uc.a.run.app`, exact same OIDC audience |
 | `routers/batch_pipeline.verify_worker` → spend admission | Only Cloud Run `backend-sync` is configured to accept `batch-pipeline-worker@based-hardware.iam.gserviceaccount.com` with that audience |
 | `diarizer.batch_pipeline_runtime` | Separate prod worker chart, fixed4 with scaler off until qualification. The prepared OD/Spot cutover has each HPA1–12 on fresh admissible queued-unit counts (total2–24), requiring a measured target and approval; worker's own upload-admission gate stays false. |

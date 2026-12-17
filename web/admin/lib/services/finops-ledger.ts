@@ -90,7 +90,16 @@ WITH latest AS (
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.fixed_cloud_usd_7d') AS FLOAT64) AS fixed_cloud_usd_7d,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_credit_usd_day') AS FLOAT64) AS trial_credit_usd_day,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_variable_margin_pct') AS FLOAT64) AS trial_adjusted_variable_margin_pct,
-    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_variable_margin_pct_7d') AS FLOAT64) AS trial_adjusted_variable_margin_pct_7d
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_variable_margin_pct_7d') AS FLOAT64) AS trial_adjusted_variable_margin_pct_7d,
+    -- Monthly software profit (reader-first: null on a margin_daily view that predates the columns).
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.real_prod_cogs_usd') AS FLOAT64) AS real_prod_cogs_usd,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.real_prod_cogs_usd_7d') AS FLOAT64) AS real_prod_cogs_usd_7d,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.monthly_software_profit_usd') AS FLOAT64) AS monthly_software_profit_usd,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.monthly_software_profit_usd_7d') AS FLOAT64) AS monthly_software_profit_usd_7d,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.monthly_software_profit_median_usd_7d') AS FLOAT64) AS monthly_software_profit_median_usd_7d,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_pct') AS FLOAT64) AS trial_adjusted_gross_margin_pct,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_pct_7d') AS FLOAT64) AS trial_adjusted_gross_margin_pct_7d,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(m), '$.trial_adjusted_gross_margin_median_pct_7d') AS FLOAT64) AS trial_adjusted_gross_margin_median_pct_7d
   FROM \`based-hardware.omi_finops.margin_daily\` AS m
   WHERE ${WINDOW}
 ), matched_plans AS (
@@ -112,7 +121,12 @@ SELECT TO_JSON_STRING(STRUCT(
           variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
           variable_margin_pct_7d, all_in_margin_pct_7d,
           fixed_cloud_usd, fixed_cloud_usd_7d, trial_credit_usd_day,
-          trial_adjusted_variable_margin_pct, trial_adjusted_variable_margin_pct_7d
+          trial_adjusted_variable_margin_pct, trial_adjusted_variable_margin_pct_7d,
+          real_prod_cogs_usd, real_prod_cogs_usd_7d,
+          monthly_software_profit_usd, monthly_software_profit_usd_7d,
+          monthly_software_profit_median_usd_7d,
+          trial_adjusted_gross_margin_pct, trial_adjusted_gross_margin_pct_7d,
+          trial_adjusted_gross_margin_median_pct_7d
         FROM margin ORDER BY day) AS margin,
   ARRAY(SELECT AS STRUCT day, segment, component, usd, run_id
         FROM matched_plans ORDER BY day, segment, component) AS plans,
@@ -162,6 +176,16 @@ export interface LedgerMarginDay {
   trialCreditUsdDay?: number | null;
   trialAdjustedVariableMarginPct?: number | null;
   trialAdjustedVariableMarginPct7d?: number | null;
+  /** Real Prod COGS for the day. Null when the view has no such column. */
+  realProdCogsUsd?: number | null;
+  realProdCogsUsd7d?: number | null;
+  /** (trial-adjusted revenue − Real Prod COGS) × 30.44. Null when the view has no such column. */
+  monthlySoftwareProfitUsd?: number | null;
+  monthlySoftwareProfitUsd7d?: number | null;
+  monthlySoftwareProfitMedianUsd7d?: number | null;
+  trialAdjustedGrossMarginPct?: number | null;
+  trialAdjustedGrossMarginPct7d?: number | null;
+  trialAdjustedGrossMarginMedianPct7d?: number | null;
 }
 
 export interface LedgerPlanCost {
@@ -254,6 +278,20 @@ export function parseMarginDaily(rows: Raw[]): LedgerMarginDay[] {
         ),
         trialAdjustedVariableMarginPct7d: num(
           r.trial_adjusted_variable_margin_pct_7d
+        ),
+        realProdCogsUsd: num(r.real_prod_cogs_usd),
+        realProdCogsUsd7d: num(r.real_prod_cogs_usd_7d),
+        monthlySoftwareProfitUsd: num(r.monthly_software_profit_usd),
+        monthlySoftwareProfitUsd7d: num(r.monthly_software_profit_usd_7d),
+        monthlySoftwareProfitMedianUsd7d: num(
+          r.monthly_software_profit_median_usd_7d
+        ),
+        trialAdjustedGrossMarginPct: num(r.trial_adjusted_gross_margin_pct),
+        trialAdjustedGrossMarginPct7d: num(
+          r.trial_adjusted_gross_margin_pct_7d
+        ),
+        trialAdjustedGrossMarginMedianPct7d: num(
+          r.trial_adjusted_gross_margin_median_pct_7d
         ),
       },
     ];

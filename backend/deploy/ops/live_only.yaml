@@ -120,7 +120,6 @@ prod:
     DEMAND_PROCESSING_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
     DREAM_AGENT_FULL_CONTEXT_UIDS: [backend-sync, backend-sync-backfill]
     DREAM_AGENT_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
-    FAIR_USE_EXEMPT_UIDS: [backend-sync, backend-sync-backfill]
     OMI_MESSAGING_CHANNELS_UIDS: [backend]
     STT_CAP_RECOVERY_COHORT: [backend-sync-backfill]
     SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]

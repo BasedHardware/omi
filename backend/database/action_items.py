@@ -859,6 +859,12 @@ def get_action_items_by_conversation(
     return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields)
 
 
+def has_completed_action_item(uid: str) -> bool:
+    """Whether the owner ever completed a task: one limit-1 read on the single-field ``completed`` index."""
+    query = db.collection('users').document(uid).collection(action_items_collection)
+    return bool(query.where(filter=FieldFilter('completed', '==', True)).select([]).limit(1).get())
+
+
 def get_action_items_count_by_conversation(uid: str, conversation_id: str) -> Dict[str, int]:
     """Return total / completed / incomplete action-item counts for one conversation.
 

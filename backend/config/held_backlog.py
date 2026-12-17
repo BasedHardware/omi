@@ -2,7 +2,9 @@
 
 The provider backlog gate releases speech the server held for days or weeks. On the legacy path each
 released piece becomes a conversation with a stand-in title, and its enrichment row is parked by the
-72 h age gate, so it never gets a summary and Home files it as noise. The experiment nominates a candidate. Only a budgeted claim may bypass the gate.
+72 h age gate, so it never gets a summary and Home files it as noise. The experiment nominates a
+candidate. Only a claim that commits a prepaid charge may bypass the gate, and that lease buys one
+bounded, first-party, summary-only attempt (``ProcessingTrigger.HELD_BACKLOG_SUMMARY``).
 
 The marker is durable provenance on the enrichment outbox row, stamped by the projection that
 created the conversation from a held result: the result took a backlog gate token
@@ -13,8 +15,6 @@ are hidden and their builder writes the visible notes.
 """
 
 import math
-import os
-import re
 from typing import Any, TypeGuard
 
 from config import reliability_experiments
@@ -24,11 +24,31 @@ FLAG = reliability_experiments.HELD_BACKLOG_SUMMARIES_FLAG_KEY
 # A ready transcript that waited this long for merge was held by the server, not late from the device.
 MERGE_HELD_SECONDS = 24 * 3600
 
+# One charged attempt is bounded, so its price is a ceiling rather than an average. The claim refuses a
+# longer recording before charging. The callback refuses a longer transcript before any model call. The
+# relevance and notes dispatches each have an output cap, make no agentic, escalated, rerouted or
+# SDK-retried call, and run only on the priced managed route.
+MAX_DURATION_SECONDS = 2 * 3600
+MAX_TRANSCRIPT_CHARS = 200_000
+MAX_OUTPUT_TOKENS = 8_192
+MAX_DISCARD_OUTPUT_TOKENS = 2_048
+PRICED_ROUTE = ('gpt-6-luna', 'openai')
+# The worst case of one attempt at those bounds, at list rates (config/rate_card_v*.json): the relevance
+# check and the notes call, each with one gateway retry, plus 20% for the small title and speaker calls.
+# Each charge stores the price it paid. tests/unit/test_enrichment_held_backlog.py recomputes the bound.
+ATTEMPT_MICRO_USD = 150_000
+# Charges per conversation revision. A timeout, crash or rollback never refunds a charge.
+MAX_CHARGED_ATTEMPTS = 2
 
-def worker_release_sha() -> str | None:
-    """Bind the cost proof to the claiming worker's release stamp, even for jobs admitted on older builds."""
-    sha = os.getenv('OMI_BACKEND_RELEASE_SHA', '')
-    return sha if re.fullmatch('[a-f0-9]{40}', sha) else None
+
+class OverBound(RuntimeError):
+    """The transcript exceeds the bound its charge priced. Raised before any model call."""
+
+
+def check_transcript(conversation: Any) -> None:
+    segments = getattr(conversation, 'transcript_segments', None) or []
+    if sum(len(getattr(segment, 'text', None) or '') for segment in segments) > MAX_TRANSCRIPT_CHARS:
+        raise OverBound('held summary transcript exceeds its priced bound')
 
 
 def finite_number(value: object) -> TypeGuard[int | float]:

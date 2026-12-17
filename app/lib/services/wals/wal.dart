@@ -93,6 +93,7 @@ class WalUploadRejection {
   static const invalidCaptureTime = 'invalid_capture_time';
   static const tooLarge = 'too_large';
   static const serverRefused = 'server_refused';
+  static const audioDecodeFailed = 'audio_decode_failed';
   static const invalidFile = 'invalid_file';
   static const emptyClip = 'empty_clip';
   static const malformedMultipart = 'malformed_multipart';
@@ -103,6 +104,7 @@ class WalUploadRejection {
         invalidCaptureTime,
         tooLarge,
         serverRefused,
+        audioDecodeFailed,
         invalidFile,
         malformedMultipart,
         tooManyParts,
@@ -170,7 +172,7 @@ class WalStats {
 
 class Wal implements CustodyIndexRow {
   @override
-  String get custodyPath => filePath ?? getFileName();
+  String get custodyPath => audioReclaimed ? '' : filePath ?? getFileName();
 
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.
@@ -178,6 +180,9 @@ class Wal implements CustodyIndexRow {
 
   /// The exact file validated by the loader, including backup recovery.
   String? loadedIndexSource;
+
+  /// [walRowKey]'s last key and the identity fields it was built from (runtime only).
+  Object? rowKeyMemo;
 
   // Persisted object fields follow replacement semantics (see persistentFingerprint).
   // Subscribers track identity: device timestamps and paths can change.
@@ -330,6 +335,7 @@ class Wal implements CustodyIndexRow {
   /// the app cache only so recent conversations play from the phone. Never custody: never
   /// uploaded, stamped, judged for transcript coverage or adopted as an orphan; it ages out with
   /// the 7-day retention policy and is deleted at sign-out.
+  @override
   final bool playbackCopy;
 
   bool _holdForUser;
@@ -398,11 +404,46 @@ class Wal implements CustodyIndexRow {
     }
   }
 
+  // A missing path without this marker is still a damaged custody reference.
+  bool _audioReclaimed = false;
+  bool get audioReclaimed => _audioReclaimed;
+
+  void markAudioReclaimed() {
+    _changing();
+    _audioReclaimed = true;
+    _filePath = null;
+    _changed();
+  }
+
   String? _filePath;
   String? get filePath => _filePath;
+  String? _basenameOf;
+  String _basename = '';
+
+  /// Test-only: how many times a [fileBasename] was computed rather than reused.
+  static int basenameComputations = 0;
+
+  /// The last segment of [filePath], or [getFileName] without one. Memoized per path
+  /// string: every deletion compares it against each tracked row on the UI isolate.
+  String get fileBasename {
+    final path = _filePath;
+    if (path == null || path.isEmpty) return getFileName() as String;
+    if (!identical(path, _basenameOf)) {
+      basenameComputations++;
+      _basename = path.split('/').last;
+      _basenameOf = path;
+    }
+    return _basename;
+  }
+
+  /// Bumped on any row's [filePath] change: file-reference counts are only good until then.
+  static int filePathWrites = 0;
+
   set filePath(String? value) {
     if (_filePath == value) return;
+    filePathWrites++;
     _changing();
+    _audioReclaimed = false;
     _filePath = value;
     _changed();
   }
@@ -990,6 +1031,7 @@ class Wal implements CustodyIndexRow {
   /// Why the server refused the last upload attempt, as a bounded
   /// [WalUploadRejection] token; null when the row was never refused.
   String? _uploadRejectionReason;
+  @override
   String? get uploadRejectionReason => _uploadRejectionReason;
   set uploadRejectionReason(String? value) {
     if (_uploadRejectionReason == value) return;
@@ -999,6 +1041,7 @@ class Wal implements CustodyIndexRow {
   }
 
   int _uploadRejectionStatusCode;
+  @override
   int get uploadRejectionStatusCode => _uploadRejectionStatusCode;
   set uploadRejectionStatusCode(int value) {
     if (_uploadRejectionStatusCode == value) return;
@@ -1043,7 +1086,8 @@ class Wal implements CustodyIndexRow {
   bool refusalRetryDue(int nowSeconds) {
     if (status != WalStatus.uploadRejected ||
         uploadRejectionReason == WalUploadRejection.tooLarge ||
-        uploadRejectionReason == WalUploadRejection.tooManyParts) {
+        uploadRejectionReason == WalUploadRejection.tooManyParts ||
+        uploadRejectionReason == WalUploadRejection.audioDecodeFailed) {
       return false;
     }
     final pastFirstWeek = uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
@@ -1411,6 +1455,7 @@ class Wal implements CustodyIndexRow {
       uploadRefusalLastAttemptAt: json['upload_refusal_last_attempt_at'] ?? 0,
       clockRecoveryValidBatches: json['clock_recovery_valid_batches'] ?? 0,
     )
+      .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
       ..repairLegacyImportedCustody();
   }
@@ -1433,6 +1478,7 @@ class Wal implements CustodyIndexRow {
       if (onDeviceUploadFailure != null) 'on_device_upload_failure': onDeviceUploadFailure,
       if (capturedOnDeviceOnly != null) 'captured_on_device_only': capturedOnDeviceOnly,
       'file_path': filePath,
+      if (audioReclaimed) 'audio_reclaimed': true,
       'seconds': seconds,
       'device': device,
       'device_model': deviceModel,
@@ -1521,6 +1567,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, onDeviceUploadFailure?.hashCode ?? 0);
     h = _mixFingerprint(h, capturedOnDeviceOnly == null ? -1 : (capturedOnDeviceOnly! ? 1 : 0));
     h = _mixFingerprint(h, filePath?.hashCode ?? 0);
+    if (audioReclaimed) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, seconds);
     h = _mixFingerprint(h, device.hashCode);
     h = _mixFingerprint(h, deviceModel?.hashCode ?? 0);

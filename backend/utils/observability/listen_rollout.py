@@ -21,6 +21,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
 from utils.stt.pod_drain import is_draining
+from utils.ws_drain import LISTEN_DRAIN
 
 # Leave room for the cross-pod write to arrive before settling an on-time resume.
 REPORTING_OFFSET_SECONDS = 150
@@ -237,7 +238,7 @@ class Socket:
             return
         self.end_seen = True
         _OBSERVED.labels(BACKEND, REVISION).inc()
-        if code == 1012 and is_draining():
+        if code == 1012 and (is_draining() or LISTEN_DRAIN.draining):
             outcome = 'planned_drain' if self.capture else 'planned_unclassified'
         else:
             outcome = 'ended' if self.capture and code is not None else 'unclassified'

@@ -509,8 +509,16 @@ class WalSyncs implements IWalSync {
     return wal.codec.estimatedRecordingBytes(seconds: wal.seconds, sampleRate: wal.sampleRate, channels: wal.channel);
   }
 
-  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
-    await _phoneSync.deleteAllSyncedWals(onProgress: onProgress);
+  Future<void> deleteAllSyncedWals({
+    WalDeleteProgress? onProgress,
+    bool includeUnconfirmed = false,
+    int? nowSeconds,
+  }) async {
+    await _phoneSync.deleteAllSyncedWals(
+      onProgress: onProgress,
+      includeUnconfirmed: includeUnconfirmed,
+      nowSeconds: nowSeconds,
+    );
     await _sdcardSync.deleteAllSyncedWals();
     await _flashPageSync.deleteAllSyncedWals();
     await _storageSync.deleteAllSyncedWals();
@@ -528,11 +536,14 @@ class WalSyncs implements IWalSync {
     bool includeAccepted = true,
     bool phone = true,
     bool device = true,
+    bool Function(Wal wal)? phoneWhere,
   }) async {
     Object? firstError;
     StackTrace? firstStack;
     for (final leg in <Future<void> Function()>[
-      if (phone) () => _phoneSync.deleteAllPendingWals(onProgress: onProgress, includeAccepted: includeAccepted),
+      if (phone)
+        () => _phoneSync.deleteAllPendingWals(
+            onProgress: onProgress, includeAccepted: includeAccepted, where: phoneWhere),
       if (device) ...[
         _sdcardSync.deleteAllPendingWals,
         _flashPageSync.deleteAllPendingWals,
@@ -585,6 +596,7 @@ class WalSyncs implements IWalSync {
   Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
     // A Manage Storage clear owns the stores; the caller retries after release.
     if (_clearHolds > 0) return null;
+    final phoneUploadCancellation = _uploadCancellation;
     _isCancelled = false;
     final manual = _manualRetry;
     _manualRetry = false;
@@ -637,7 +649,9 @@ class WalSyncs implements IWalSync {
       deviceStack = stack;
       DebugLogManager.logWarning('Device download incomplete; attempting phone backlog', {'error': '$error'});
     }
-    if (_isCancelled) return resp;
+    // A park can cancel while device custody is being read. Let that read
+    // settle, then fence the later historical phone upload.
+    if (_isCancelled || phoneUploadCancellation != _uploadCancellation) return resp;
 
     // Phase 2: Upload all phone files to cloud (includes SD card and flash page downloads)
     Logger.debug("WalSyncs: Phase 2 - Uploading phone files to cloud");
@@ -813,6 +827,14 @@ class WalSyncs implements IWalSync {
     _storageSync.cancelSync();
     _sdcardSync.cancelSync();
     _flashPageSync.cancelSync();
+    _phoneSync.cancelSync();
+  }
+
+  /// Stops only the phone-WAL upload owned by a parked-uplink transition.
+  /// The shared generation fences coordinator admission and later phone phases
+  /// after device custody work; those pendant drains remain available to finish.
+  void cancelPhoneUploadPass() {
+    _uploadCancellation++;
     _phoneSync.cancelSync();
   }
 

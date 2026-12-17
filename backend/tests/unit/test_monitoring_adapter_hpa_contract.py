@@ -11,15 +11,21 @@ import pytest
 import yaml
 
 from scripts.diff_prod_adapter import (
+    ADMISSIBLE_QUERY,
+    ADMISSIBLE_QUERY_60,
     API_SERVICES,
     CLAIMABLE_RULE,
+    CLAIMABLE_RULE_60,
     CLAIMABLE_RULE_LIVE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
     ENGINE_TO_API_POD_RATIO_RULE,
     HELD_BACK_RULE_NAMES,
-    LISTEN_REQUESTS_QUERIES,
+    LISTEN_REQUESTS_ALL_CODES,
+    LISTEN_REQUESTS_BOTH_BACKENDS,
+    LISTEN_REQUESTS_SERIES,
+    LISTEN_REQUESTS_UPGRADES_ONLY,
     LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
     RECORD_SEAL_RULE,
@@ -59,12 +65,20 @@ def test_prod_render_matches_reviewed_adapter_config():
     assert normalized_config(_values_config()) == expected_config(_live_config())
 
 
-def test_live_capture_carries_the_deployed_listen_query_form():
-    # Guards the fixture itself: a fixture re-saved from the rendered side
-    # would already carry the after form and mask a missing transition.
+def test_live_capture_carries_the_pre_filter_listen_query_form():
+    # Guards the fixture itself: the 2026-12-10 capture predates #27963.
     live = _live_config()
     requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][0]
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_ALL_CODES
+
+
+def test_prod_render_reverts_the_serving_upgrades_only_listen_query():
+    # Since 2026-12-13T18:06Z prod serves the 101-only form; the SCA-8045 revert
+    # render must pass the gate against that live state.
+    live = _live_config()
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    requests['metricsQuery'] = LISTEN_REQUESTS_UPGRADES_ONLY
+    assert normalized_config(_values_config()) == expected_config(live)
 
 
 def test_prod_adapter_preserves_live_engine_rules_verbatim():
@@ -183,8 +197,12 @@ def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     supplied_index = {rule['name']['as']: rule for rule in supplied['external']}
     live_index = {rule['name']['as']: rule for rule in _live_config()['externalRules']}
     # Preserve age and capacity rules and align the GPU busy rule with the worker chart.
-    for name in ('omi_batch_pipeline_ready_age_seconds', 'omi_batch_pipeline_admissible_ready_units'):
-        assert values_index[name] == live_index[name] == supplied_index[name]
+    age = 'omi_batch_pipeline_ready_age_seconds'
+    assert values_index[age] == live_index[age] == supplied_index[age]
+    admissible = 'omi_batch_pipeline_admissible_ready_units'
+    assert values_index[admissible] == supplied_index[admissible]
+    assert values_index[admissible]['metricsQuery'] == ADMISSIBLE_QUERY
+    assert live_index[admissible]['metricsQuery'] == ADMISSIBLE_QUERY_60
     assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
     assert live_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
     assert supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
@@ -206,16 +224,39 @@ def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     capacity_query = supplied_index['omi_batch_pipeline_admissible_ready_units']['metricsQuery']
     assert 'max by (namespace, worker_release, priority)' in capacity_query
     assert 'count by (namespace, worker_release)' in capacity_query and '== 3' in capacity_query
-    assert 'capacity_refreshed_at_seconds < 60' in capacity_query
+    assert 'capacity_refreshed_at_seconds < 120' in capacity_query
     assert 'or vector(0)' not in capacity_query
 
 
-def test_diff_upgrades_the_deployed_listen_query_to_the_approved_form():
+def test_diff_targets_the_both_backends_listen_query():
     expected = expected_config(_live_config())
     requests = next(
         rule for rule in expected['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod'
     )
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][1]
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_BOTH_BACKENDS
+    assert requests['seriesQuery'] == LISTEN_REQUESTS_SERIES
+
+
+def test_prod_render_moves_the_serving_all_codes_listen_query_to_both_backends():
+    # The SCA-8045 all-codes form serves since 2026-12-15T15:53Z; the SCA-8856 render
+    # must pass the gate against that live state.
+    live = _live_config()
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    requests['metricsQuery'] = LISTEN_REQUESTS_ALL_CODES
+    assert normalized_config(_values_config()) == expected_config(live)
+
+
+def test_listen_requests_rule_never_drops_out_of_discovery():
+    # The adapter lists a rule only while its series query matches a series, so a sparse
+    # LB series made the HPA metric NotFound; the replica count is always present.
+    rule = next(
+        rule
+        for rule in yaml.safe_load(ADAPTER.read_text())['rules']['external']
+        if rule['name']['as'] == 'backend_listen_requests_per_pod'
+    )
+    assert rule['seriesQuery'] == LISTEN_REQUESTS_SERIES
+    assert rule['metricsQuery'] == LISTEN_REQUESTS_BOTH_BACKENDS
+    assert rule['metricsQuery'].endswith(' or vector(0)')
 
 
 def test_diff_rejects_unexpected_live_transition_query():
@@ -544,13 +585,13 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
     assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in primary
     assert 'omi_batch_pipeline_admissible_ready_units' in fallback
     assert 'omi_batch_pipeline_claimable_ready_units' not in fallback
-    assert 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in fallback
+    assert 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120' in fallback
     assert 'and on (namespace, worker_release)' in fallback and '== 3' in fallback
     assert fallback.count('priority=~"fresh|recent|deep"') == 2
     assert 'vector(0)' not in query
 
 
-@pytest.mark.parametrize('existing', [None, CLAIMABLE_RULE_LIVE, CLAIMABLE_RULE])
+@pytest.mark.parametrize('existing', [None, CLAIMABLE_RULE_LIVE, CLAIMABLE_RULE_60, CLAIMABLE_RULE])
 def test_claimable_upgrade_accepts_only_reviewed_rules(existing):
     live = _live_config()
     if existing is not None:
@@ -640,7 +681,7 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
         case(source('a', census=601) + surge, 53377),
         case(source('a', census=120) + surge, 53377),
         case(source('a', census=None) + source('b', refreshed=None) + surge + capacity('b'), 53377),
-        case(source('a') + capacity('a', (3, 193, 4), refreshed=540)),
+        case(source('a') + capacity('a', (3, 193, 4), refreshed=480)),
         case(source('a') + capacity('b', (3, 193))),
         case([]),
     ]

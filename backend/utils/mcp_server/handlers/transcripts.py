@@ -9,6 +9,7 @@ around them with ``get_conversation_by_id`` ``offset``.
 
 import logging
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
@@ -117,6 +118,7 @@ def search_transcripts(
 
     matches: List[Dict[str, Any]] = []
     examined = 0
+    scanned_through: Optional[datetime] = None
     next_cursor = cursor
     stopped_early = False
     start_ts = start_dt.timestamp() if start_dt else None
@@ -131,6 +133,7 @@ def search_transcripts(
             _record_partial('capacity_full')
             break
         if not _searchable(row, start_ts, end_ts, scoped=bool(conversation_id)):
+            scanned_through = _older(scanned_through, row)
             examined += 1
             next_cursor = row_cursor or next_cursor
             continue
@@ -141,6 +144,7 @@ def search_transcripts(
                 stopped_early = True
                 break
             matches.append(match)
+        scanned_through = _older(scanned_through, row)
         examined += 1
         next_cursor = row_cursor or next_cursor
 
@@ -156,7 +160,23 @@ def search_transcripts(
         # Cursor exhaustion (complete) and coverage differ: unreadable records were never searched.
         'search_coverage': 'literal_transcript_scan' + ('' if complete and not unreadable else '_partial'),
     }
+    if not complete and not conversation_id:
+        # The scan runs newest first: everything older than this was not searched by this call.
+        result['scanned_through'] = scanned_through
+        if not matches:
+            result['warning'] = (
+                'No match in the conversations scanned so far, which stop at scanned_through. Older '
+                'conversations were not searched: continue with next_cursor before concluding the words '
+                'were never said.'
+            )
     return localize_timestamps(result, zone)
+
+
+def _older(current: Optional[datetime], row: Optional[Dict[str, Any]]) -> Optional[datetime]:
+    created = row.get('created_at') if row else None
+    if not isinstance(created, datetime):
+        return current
+    return created if current is None or created < current else current
 
 
 # Matching time after the scan's read budget, like chat's transcript search (4s reads, 6s overall).

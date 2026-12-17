@@ -5,6 +5,7 @@ Provides shared executors with strict separation (bulkhead pattern):
   small session/code cache reads. Must never starve — gates every request.
 - quiet_replay_executor: bounded quiet-check replay leaves, separate from the DB coordinator.
 - db_executor: Firestore CRUD and Redis data mutations. High volume, moderate latency.
+- mcp_auth_executor: hosted MCP POST authentication, isolated from tool calls and batch sweeps.
 - conversation_list_executor: deadline-bounded conversation list scans and row preparation.
 - record_barrier_executor: pusher recording custody transactions, isolated from
   integrations and webhook DB work even during Firestore retries.
@@ -25,6 +26,8 @@ Provides shared executors with strict separation (bulkhead pattern):
 - storage_executor: audio file precaching, GCS operations.
 - pinecone_shutdown: lazy single-worker mutation settlement, isolated from
   provider calls and the event loop's default executor during termination.
+- batch_vocabulary_executor: phrase-boost vocabulary loads for /authorize-compute
+  (SCA-9157), four workers, apart from db_executor so a slow load never queues spend admission.
 - cimd_executor: hosted-MCP OAuth client-metadata (CIMD) lookups — DNS,
   connect, and body reads to arbitrary unauthenticated-supplied hosts, all
   inside one hard monotonic deadline. Bulkheaded so hostile client_id floods
@@ -288,6 +291,13 @@ critical_executor = MonitoredThreadPoolExecutor(
 db_executor = MonitoredThreadPoolExecutor(
     name="db", max_workers=int(os.getenv('PUSHER_DB_EXECUTOR_WORKERS', '32')), thread_name_prefix="db"
 )
+mcp_auth_executor = MonitoredThreadPoolExecutor(
+    name="mcp_auth",
+    max_workers=int(os.getenv('MCP_AUTH_EXECUTOR_WORKERS', '4')),
+    max_queue_size=int(os.getenv('MCP_AUTH_EXECUTOR_QUEUE', '4')),
+    wait_on_saturation=True,
+    thread_name_prefix="mcp_auth",
+)
 # List row decoding can outlive the HTTP request and cannot be cancelled once
 # it enters a synchronous Firestore or correction-overlay call. Keep those
 # abandoned reads away from the DB pool used to finalize their successful prefix.
@@ -328,6 +338,9 @@ gateway_settlement_executor = MonitoredThreadPoolExecutor(
 llm_executor = MonitoredThreadPoolExecutor(name="llm", max_workers=6, thread_name_prefix="llm")
 # Batch policy HTTP leaves only; coordinators stay in async Pump code.
 admission_executor = MonitoredThreadPoolExecutor(name="admission", max_workers=4, thread_name_prefix="admission")
+batch_vocabulary_executor = MonitoredThreadPoolExecutor(
+    name="batch_vocabulary", max_workers=4, thread_name_prefix="batch-vocabulary"
+)
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
 # The from-segments route bounds its auth dependency by the request deadline. A
@@ -381,6 +394,16 @@ record_language_executor = MonitoredThreadPoolExecutor(
     max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="record-language",
+)
+# Strict local intake VAD has a hard caller deadline, but running Python/native VAD
+# work cannot be stopped when that deadline expires. Keep abandoned scans away from
+# the record language pool so repeated timeouts cannot starve ordinary record work.
+intake_vad_executor = MonitoredThreadPoolExecutor(
+    name="intake_vad",
+    max_workers=4,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="intake-vad",
 )
 postprocess_executor = MonitoredThreadPoolExecutor(
     name="postprocess",
@@ -459,10 +482,18 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
+# Labels-only speaker rerun offers (utils/conversations/speaker_label_rerun.py): one Redis count and one named
+# Cloud Task per timed-out End or v3 summary, off the resolver's thread so a slow Redis or Cloud Tasks never
+# lengthens the pass. A full queue drops the offer (ExecutorSaturatedError), counted as outcome saturated.
+speaker_label_offer_executor = MonitoredThreadPoolExecutor(
+    name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
     db_executor,
+    mcp_auth_executor,
     conversation_list_executor,
     free_allowance_executor,
     read_cache_shadow_executor,
@@ -472,6 +503,7 @@ _ALL_EXECUTORS = [
     llm_executor,
     stripe_executor,
     admission_executor,
+    batch_vocabulary_executor,
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,
@@ -479,6 +511,7 @@ _ALL_EXECUTORS = [
     ios_from_segments_executor,
     macos_from_segments_executor,
     record_language_executor,
+    intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
@@ -490,6 +523,7 @@ _ALL_EXECUTORS = [
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
+    speaker_label_offer_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve
