@@ -16,7 +16,7 @@ import stripe
 from config import prepaid_code_redeem
 from database import promotion_redemptions as redemptions_db
 from database import users as users_db
-from utils import local_currency, monthly_coupon
+from utils import local_currency, monthly_coupon, subscription_mutation
 from utils import stripe as stripe_utils
 from utils.log_sanitizer import sanitize
 
@@ -150,6 +150,14 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
     if not subscription_id:
         raise RedemptionError(400, 'Start your plan first, then redeem your code.')
 
+    try:
+        with subscription_mutation.exclusive(subscription_id):
+            return _redeem_on_subscription(uid, code, subscription_id)
+    except subscription_mutation.Unavailable as error:
+        raise RedemptionError(503, str(error)) from error
+
+
+def _redeem_on_subscription(uid: str, code: str, subscription_id: str) -> dict:
     subscription = stripe.Subscription.retrieve(subscription_id).to_dict()
     if subscription.get('status') not in REDEEMABLE_STATUSES or subscription.get('cancel_at_period_end'):
         raise RedemptionError(400, 'Start your plan first, then redeem your code.')

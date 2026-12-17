@@ -9,6 +9,7 @@ import stripe
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import payment, redeem_code
 from utils import prepaid_code_redemption as prepaid
@@ -41,7 +42,7 @@ def price(pid):
 
 
 @pytest.fixture
-def case(monkeypatch):
+def case(subscription_locks, monkeypatch):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', MONTH)
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', YEAR)
     monkeypatch.setenv('STRIPE_PLUS_MONTHLY_PRICE_ID', PLUS)
@@ -254,3 +255,43 @@ def test_existing_discount_ids_are_expanded_before_scheduling(case, monkeypatch)
     monkeypatch.setattr(stripe.Subscription, 'retrieve', read)
     assert_refused(case, case.client.post(CHANGE, json={'price_id': YEAR}))
     assert read.call_args.kwargs == {'expand': ['discounts']}
+
+
+@pytest.mark.parametrize('first', [CHANGE, REDEEM])
+def test_trial_change_and_redemption_serialize_before_stripe_write(case, first):
+    case.sub.update(status='trialing', trial_end=int(time.time()) + 86400)
+    requests = {CHANGE: {'price_id': YEAR}, REDEEM: {'code': 'TEST'}}
+    other = REDEEM if first == CHANGE else CHANGE
+    competing = []
+
+    def write(sid, **params):
+        # The winner has read monthly with no discount but has not written yet.
+        competing.append(case.client.post(other, json=requests[other]))
+        if first == CHANGE:
+            case.sub['items']['data'][0]['price'] = price(YEAR)
+        else:
+            case.sub['discount'] = {'coupon': case.coupon}
+        return stripe.Subscription.construct_from(case.sub, 'fake')
+
+    case.modify.side_effect = write
+    response = case.client.post(first, json=requests[first])
+    assert response.status_code == 200, response.text
+    assert [r.status_code for r in competing] == [503]
+    # After release the loser sees the winner's new price or discount.
+    retry = case.client.post(other, json=requests[other])
+    assert retry.status_code == 400
+    assert retry.json() == {'detail': 'This code is for a different plan.'}
+    case.modify.assert_called_once()
+    assert case.claim.call_count == (first == REDEEM)
+    assert case.deactivate.call_count == (first == REDEEM)
+
+
+@pytest.mark.parametrize('path', [CHANGE, REDEEM])
+def test_no_stripe_write_if_subscription_lock_unavailable(case, subscription_locks, path):
+    subscription_locks.lock.side_effect = ConnectionError()
+    response = case.client.post(path, json={'price_id': YEAR} if path == CHANGE else {'code': 'TEST'})
+    assert response.status_code == 503
+    case.modify.assert_not_called()
+    case.schedule.assert_not_called()
+    case.claim.assert_not_called()
+    case.deactivate.assert_not_called()

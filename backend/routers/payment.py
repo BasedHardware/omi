@@ -126,7 +126,7 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_coupon, monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
@@ -1220,6 +1220,20 @@ def upgrade_subscription_endpoint(
     if not is_paid_plan(current_subscription.plan):
         raise HTTPException(status_code=400, detail="Can only upgrade paid plan subscriptions.")
 
+    try:
+        with subscription_mutation.exclusive(current_subscription.stripe_subscription_id):
+            return _change_plan(request, uid, http_request, current_subscription, currency_binding)
+    except subscription_mutation.Unavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+def _change_plan(
+    request: UpgradeSubscriptionRequest,
+    uid: str,
+    http_request: Optional[Request],
+    current_subscription: Subscription,
+    currency_binding: Optional[tuple[PlanType, str, str]],
+):
     try:
         # Retrieve current subscription to get current price ID
         stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id).to_dict()

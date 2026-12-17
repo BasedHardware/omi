@@ -16,6 +16,7 @@ import stripe
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
@@ -33,7 +34,7 @@ class Request:
 
 
 @pytest.fixture
-def lane(monkeypatch):
+def lane(subscription_locks, monkeypatch):
     state = SimpleNamespace(
         event=None,
         current=None,

@@ -11,6 +11,8 @@ from tests.support.billing_stripe import read_subscription_endpoint
 import pytest
 import stripe as real_stripe
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -504,7 +506,7 @@ def test_is_prepaid_subscription_reads_only_the_redemption_marker():
 
 
 @pytest.fixture
-def payment_router(monkeypatch):
+def payment_router(subscription_locks, monkeypatch):
     from routers import payment
 
     row = Subscription(

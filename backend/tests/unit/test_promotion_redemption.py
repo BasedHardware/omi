@@ -13,10 +13,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import utils.promotion_redemption as redemption  # noqa: E402
 from utils.promotion_redemption import RedemptionError, redeem_promotion_code  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("subscription_locks")
 
 YEARLY = {'id': 'price_year', 'product': 'prod_unlimited', 'currency': 'usd', 'unit_amount': 26991}
 MONTHLY = {
