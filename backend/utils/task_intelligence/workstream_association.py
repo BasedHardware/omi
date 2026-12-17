@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any, Optional, Protocol, cast
 
+from config.llm_spend import pinecone_enabled
 import database.recurrence_inbox as recurrence_inbox_db
 import database.workstreams as workstreams_db
 from database.durable_queue import ProcessOutcome, drain_isolated
@@ -39,6 +40,7 @@ from utils.llm.gateway_client import invoke_chat_structured_gateway
 from utils.metrics import TASK_WORKSTREAM_ASSOCIATION_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.task_intelligence import candidate_service
+from utils.retrieval.token_overlap import rank_by_overlap
 from utils.task_intelligence.workstream_index import rebuild_workstream_association_index
 
 ASSOCIATION_POLICY_VERSION = 'association.v1'
@@ -85,6 +87,36 @@ def _default_adjudicator(request: AssociationAdjudicationInput) -> AssociationJu
     return AssociationJudgment.model_validate(result)
 
 
+_LEXICAL_WORKSTREAM_SCAN = 100
+
+
+def retrieve_workstream_candidate_ids(
+    uid: str, summary: str, *, account_generation: int = 0, limit: int = ASSOCIATION_TOP_K
+) -> list[str]:
+    """Vector candidates, or with Pinecone off the open workstreams ranked by term overlap."""
+    if pinecone_enabled():
+        return query_workstream_association_candidates(uid, summary, account_generation=account_generation, limit=limit)
+    if not summary.strip():
+        return []
+    open_workstreams = workstreams_db.list_open_workstreams(
+        uid, limit=_LEXICAL_WORKSTREAM_SCAN, account_generation=account_generation
+    )
+    ranked = rank_by_overlap(
+        summary,
+        open_workstreams,
+        lambda item: f'{item.objective} {item.current_state_summary}',
+        limit=limit,
+    )
+    ids = [item.workstream_id for item, _score in ranked]
+    # Few open workstreams: let the adjudicator see the newest ones even without shared terms.
+    for item in open_workstreams:
+        if len(ids) >= limit:
+            break
+        if item.workstream_id not in ids:
+            ids.append(item.workstream_id)
+    return ids
+
+
 def _association_idempotency_key(evidence: AssociationEvidence, workstream_id: str) -> str:
     refs = [
         {
@@ -113,7 +145,7 @@ def associate_workflow_evidence(
     *,
     account_generation: Optional[int] = None,
     firestore_client: Any = None,
-    retrieve_ids: Callable[..., list[str]] = query_workstream_association_candidates,
+    retrieve_ids: Callable[..., list[str]] = retrieve_workstream_candidate_ids,
     hydrate: Callable[..., Optional[Workstream]] = workstreams_db.get_workstream,
     purge_stale: Callable[..., bool] = delete_workstream_association_vector,
     adjudicate: AssociationAdjudicator = _default_adjudicator,
