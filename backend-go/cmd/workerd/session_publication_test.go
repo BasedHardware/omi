@@ -277,9 +277,9 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		return err
 	})
 	publishDiscovered()
-	released, setupErr := db.Raw.Doc(heldDoc).Get(ctx)
-	if setupErr != nil || released.Data()["status"] != "processing" {
-		t.Fatalf("released chunk placeholder: %v %v", setupErr, released.Data())
+	released, releaseErr := db.Raw.Doc(heldDoc).Get(ctx)
+	if releaseErr != nil || released.Data()["status"] != "processing" {
+		t.Fatalf("released chunk placeholder: %v %v", releaseErr, released.Data())
 	}
 }
 
