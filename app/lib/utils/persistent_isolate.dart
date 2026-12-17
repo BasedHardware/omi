@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/utils/isolate_parent_exit.dart';
+
 /// One long-lived background isolate that runs synchronous [work] closures in
 /// FIFO order.
 ///
@@ -18,7 +20,8 @@ import 'package:flutter/foundation.dart';
 /// same captures are allowed. A closure whose captures cannot be sent runs
 /// inline instead, counted in [fallbacksForTesting] (tests keep it at zero). An
 /// error thrown by [work] is rethrown to the caller and never retried. If the
-/// isolate dies, pending calls fail and the next call spawns a new one.
+/// isolate dies, pending calls fail and the next call spawns a new one. The
+/// worker exits once the isolate that spawned it exits.
 class PersistentIsolate {
   PersistentIsolate(this.debugName);
 
@@ -100,7 +103,7 @@ class PersistentIsolate {
       try {
         isolate = await Isolate.spawn(
           _workerMain,
-          control.sendPort,
+          (control.sendPort, Isolate.current),
           onExit: control.sendPort,
           errorsAreFatal: false,
           debugName: debugName,
@@ -148,9 +151,12 @@ class _Worker {
   bool dead = false;
 }
 
-void _workerMain(SendPort control) {
+void _workerMain((SendPort, Isolate) start) {
+  final (control, parent) = start;
   final requests = RawReceivePort(null, 'PersistentIsolate.requests');
+  sendWhenParentExits(parent, requests.sendPort);
   requests.handler = (Object? message) {
+    if (message == parentExitedMessage) Isolate.exit();
     final (work, reply) = message as (Object? Function(), SendPort);
     Object? result;
     try {
