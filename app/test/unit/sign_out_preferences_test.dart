@@ -109,8 +109,37 @@ void main() {
     }
   });
 
+  for (final pending in [false, true]) {
+    test('onboarding resets device and account settings, keeping only a pending WAL owner (pending=$pending)',
+        () async {
+      final prefs = await SharedPreferences.getInstance();
+      if (pending) await prefs.setString(WalFileManager.ownerStampPendingKey, 'user-123');
+      await SharedPreferencesUtil().clear();
+      await prefs.reload();
+      expect(prefs.getKeys(), pending ? {WalFileManager.ownerStampPendingKey} : isEmpty);
+      expect(WalFileManager.pendingOwnerStamp, pending ? 'user-123' : '');
+    });
+  }
+
   // #28819 residual: the sign-out wipe must never leave a moment with the kept keys gone from disk.
   for (var survives = 1; survives <= 3; survives++) {
+    test('onboarding keeps the pending owner if interrupted after $survives removals', () async {
+      final store = _DyingStore({
+        'flutter.uid': 'user-123',
+        'flutter.${WalFileManager.ownerStampPendingKey}': 'user-123',
+        'flutter.givenName': 'Ada',
+        'flutter.deviceName': 'Omi',
+        'flutter.onboardingCompleted': true,
+      });
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init();
+      store.writesBeforeDeath = survives;
+
+      await expectLater(SharedPreferencesUtil().clear(), throwsA(isA<StateError>()));
+      expect(store.data['flutter.${WalFileManager.ownerStampPendingKey}'], 'user-123');
+    });
+
     test('a process death after $survives disk write(s) of the sign-out wipe keeps the kept keys', () async {
       final store = _DyingStore({
         'flutter.uid': 'user-123',
