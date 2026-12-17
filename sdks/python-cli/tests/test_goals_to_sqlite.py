@@ -93,8 +93,6 @@ class TestGoalsToSQLite(unittest.TestCase):
         self.assertIsNone(g2sql.utc_stamp(None))
 
     def test_derive_status_precedence(self):
-        # Inactive takes strict precedence
-        self.assertEqual(g2sql.derive_status({"is_active": False, "is_achieved": True}), (0, 0))
         self.assertEqual(g2sql.derive_status({"is_active": "0", "is_completed": True}), (0, 0))
         # Inactive takes precedence even if progress reached 100%
         self.assertEqual(
@@ -151,6 +149,93 @@ class TestGoalsToSQLite(unittest.TestCase):
         # Missing target / qualitative
         goal_qual = {"title": "Learn chess"}
         self.assertIsNone(g2sql.calc_progress_pct(goal_qual, 0))
+
+        # Descending target: min 5 / target 2 / current 4 is one third of the way.
+        descending = {"min_value": 5, "target_value": 2, "current_value": 4, "goal_type": "numeric"}
+        self.assertEqual(g2sql.calc_progress_pct(descending, 0), 33.3)
+
+    def test_real_goal_list_export_shapes(self):
+        """Rows shaped like `omi --json goal list --include-inactive`."""
+        achieved = {
+            "id": "g-achieved",
+            "title": "Ship the CLI",
+            "status": "achieved",
+            "goal_type": "numeric",
+            "metric": {"type": "numeric", "current": 4, "target": 10, "min": 0, "max": 10},
+            "current_value": 4,
+            "target_value": 10,
+            "min_value": 0,
+            "max_value": 10,
+            "is_active": False,
+            "created_at": "2026-01-15T12:00:00Z",
+            "updated_at": "2026-02-01T12:00:00Z",
+        }
+        qualitative = {
+            "id": "g-qual",
+            "title": "Read nightly",
+            "status": "background",
+            "goal_type": "scale",
+            "metric": None,
+            "target_value": 0.0,
+            "current_value": 0.0,
+            "min_value": 0.0,
+            "max_value": 10.0,
+            "unit": None,
+            "is_active": True,
+        }
+        abandoned = {
+            "id": "g-abandoned",
+            "title": "Old habit",
+            "status": "abandoned",
+            "goal_type": "numeric",
+            "current_value": 2,
+            "target_value": 10,
+            "is_active": False,
+        }
+        paused = {
+            "id": "g-paused",
+            "title": "Paused reading",
+            "status": "paused",
+            "goal_type": "numeric",
+            "current_value": 1,
+            "target_value": 10,
+            "is_active": True,
+        }
+        descending = {
+            "id": "g-desc",
+            "title": "Lower screen time",
+            "status": "focused",
+            "goal_type": "numeric",
+            "metric": {"type": "numeric", "current": 4, "target": 2, "min": 5, "max": 5},
+            "min_value": 5,
+            "target_value": 2,
+            "current_value": 4,
+            "is_active": True,
+        }
+        reached = dict(descending)
+        reached["id"] = "g-desc-done"
+        reached["current_value"] = 2
+        reached["metric"] = {"type": "numeric", "current": 2, "target": 2, "min": 5, "max": 5}
+
+        src = self.tmp / "real.json"
+        src.write_text(
+            json.dumps([achieved, qualitative, abandoned, paused, descending, reached]),
+            encoding="utf-8",
+        )
+        db = self.tmp / "real.sqlite"
+        g2sql.load(str(db), [str(src)])
+        conn = sqlite3.connect(str(db))
+        rows = {
+            row[0]: row[1:]
+            for row in conn.execute("SELECT id, is_active, is_completed, progress_pct FROM goals")
+        }
+        conn.close()
+        self.assertEqual(rows["g-achieved"], (0, 1, 100.0))
+        self.assertEqual(rows["g-qual"], (1, 0, None))
+        self.assertEqual(rows["g-abandoned"], (0, 0, 20.0))
+        self.assertEqual(rows["g-paused"][0:2], (1, 0))
+        self.assertEqual(rows["g-desc"], (1, 0, 33.3))
+        self.assertEqual(rows["g-desc-done"], (1, 1, 100.0))
 
     def test_rows_from_envelopes(self):
         for key in ("goals", "items", "data", "results"):

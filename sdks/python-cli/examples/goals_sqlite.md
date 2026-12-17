@@ -74,9 +74,9 @@ The database creates a single table `goals` with secondary indexes on `is_active
 | `min_value` | `REAL` | | Minimum range value for scale goals |
 | `max_value` | `REAL` | | Maximum range value for scale goals |
 | `unit` | `TEXT` | | Metric unit label (e.g. `books`, `km`, `hours`) |
-| `is_active` | `INTEGER` | Yes | Active status flag (`1` for active, `0` for inactive) |
-| `is_completed` | `INTEGER` | Yes | Completed status flag (`1` for completed, `0` for open) |
-| `progress_pct` | `REAL` | | Computed completion percentage (e.g. `75.5`) |
+| `is_active` | `INTEGER` | Yes | `0` when `status` is `achieved` or `abandoned`; `1` for `background`, `focused`, and `paused` |
+| `is_completed` | `INTEGER` | Yes | `1` when `status` is `achieved`, or when an open goal's current value has reached its target (including a target below `min_value`). `0` for `abandoned`, for `paused` / `background` / `focused` goals that have not reached the target, and for qualitative goals that are not achieved |
+| `progress_pct` | `REAL` | | `100` when `is_completed` is 1. `NULL` for a qualitative goal (`metric` null) that is not achieved. Otherwise the share of the distance from `min_value` to `target_value`, clamped to 0–100 and rounded to one decimal (a descending goal with min 5, target 2, current 4 is `33.3`). Averages stay on a 0–100 scale |
 | `created_at` | `TEXT` | Yes | Creation timestamp in UTC (`YYYY-MM-DD HH:MM:SS`) |
 | `updated_at` | `TEXT` | | Last update timestamp in UTC (`YYYY-MM-DD HH:MM:SS`) |
 | `raw_json` | `TEXT` | | Full verbatim source JSON object |
@@ -119,6 +119,8 @@ GROUP BY goal_type;
 ```
 
 ### 3. Completed Milestones
+
+`is_completed` follows the export's `status`, not `is_active`. A goal the user marked `achieved` is stored with `is_completed = 1` and `progress_pct = 100` even though the API sets `is_active` to false for achieved goals, so this query returns those rows from a real `omi --json goal list --include-inactive` export:
 
 ```sql
 SELECT

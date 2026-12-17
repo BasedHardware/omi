@@ -11,7 +11,6 @@ from pathlib import Path
 import sqlite3
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-import uuid
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
@@ -120,80 +119,126 @@ def normalize_bool_flag(value: Any) -> Optional[bool]:
     return None
 
 
-def derive_status(goal: Dict[str, Any]) -> Tuple[int, int]:
-    """Derive (is_active_int, is_completed_int) with strict inactive precedence."""
-    active_flag = normalize_bool_flag(goal.get("is_active"))
-    if active_flag is False:
-        return 0, 0
+_COMPLETED_STATUSES = {"achieved", "completed", "done"}
+_ABANDONED_STATUSES = {"abandoned", "inactive", "archived"}
+_OPEN_STATUSES = {"paused", "background", "focused"}
 
-    achieved_flag = normalize_bool_flag(goal.get("is_achieved"))
-    completed_flag = normalize_bool_flag(goal.get("is_completed"))
-    if achieved_flag is True or completed_flag is True:
-        return 1, 1
-    if achieved_flag is False or completed_flag is False:
-        return 1, 0
 
-    # For goals with no explicit achievement flag, derive completion from target or boolean state
+def is_qualitative(goal: Dict[str, Any]) -> bool:
+    """True when the export explicitly carries metric=null.
+
+    Real `omi --json goal list` output sets metric to null (and target/current
+    to 0, max to 10) for a qualitative goal. A missing metric key is not
+    qualitative: older fixtures omit it.
+    """
+    return "metric" in goal and goal.get("metric") is None
+
+
+def _clamp_pct(raw: float) -> Optional[float]:
+    """Clamp a progress ratio onto the 0-100 scale used by the average query."""
+    if not math.isfinite(raw):
+        return None
+    return round(min(max(raw, 0.0), 100.0), 1)
+
+
+def _metric_reached(goal: Dict[str, Any]) -> bool:
+    """True when current has reached the target, including a descending target."""
+    if is_qualitative(goal):
+        return False
     goal_type = str(goal.get("goal_type") or "").strip().lower()
     if goal_type == "boolean":
-        c = parse_float(goal.get("current_value"))
-        if c is not None and c >= 1.0:
-            return 1, 1
-        return 1, 0
+        current = parse_float(goal.get("current_value"))
+        return current is not None and current >= 1.0
 
-    curr = parse_float(goal.get("current_value"))
+    current = parse_float(goal.get("current_value"))
     target = parse_float(goal.get("target_value"))
     min_v = parse_float(goal.get("min_value"))
     max_v = parse_float(goal.get("max_value"))
+    if current is None:
+        return False
     base = min_v if min_v is not None else 0.0
-    denom = None
     if target is not None and target != base:
-        denom = target - base
-    elif max_v is not None and max_v != base:
-        denom = max_v - base
+        return current >= target if target > base else current <= target
+    if max_v is not None and max_v > base:
+        return (current - base) >= (max_v - base)
+    # Legacy exports with no metric object treat 0/0 as already complete.
+    return target == 0.0 and current == 0.0
 
-    if curr is not None and denom is not None and denom > 0:
-        if (curr - base) >= denom:
-            return 1, 1
 
-    if target == 0.0 and curr == 0.0:
-        return 1, 1
+def derive_status(goal: Dict[str, Any]) -> Tuple[int, int]:
+    """Derive (is_active, is_completed) from the export's status field.
 
-    return 1, 0
+    `achieved` is completed even when `is_active` is false. `abandoned` is
+    inactive and not completed. `paused`, `background`, and `focused` stay
+    open (active) and complete only when the metric has reached its target.
+    `is_achieved` / `is_completed` are a fallback for fixtures that predate
+    the status field; the API does not emit them.
+    """
+    raw_status = str(goal.get("status") or "").strip().lower()
+    if raw_status in _COMPLETED_STATUSES:
+        return 0, 1
+    if raw_status in _ABANDONED_STATUSES:
+        return 0, 0
+
+    if raw_status in _OPEN_STATUSES:
+        active = 1
+    else:
+        active_flag = normalize_bool_flag(goal.get("is_active"))
+        if active_flag is False:
+            return 0, 0
+        active = 1
+        if not raw_status:
+            achieved_flag = normalize_bool_flag(goal.get("is_achieved"))
+            completed_flag = normalize_bool_flag(goal.get("is_completed"))
+            if achieved_flag is True or completed_flag is True:
+                return 1, 1
+            if achieved_flag is False or completed_flag is False:
+                return 1, 0
+
+    if is_qualitative(goal):
+        return active, 0
+    if _metric_reached(goal):
+        return active, 1
+    return active, 0
 
 
 def calc_progress_pct(goal: Dict[str, Any], is_completed: int) -> Optional[float]:
-    """Calculate progress percentage (0.0 to 100.0+) or None if qualitative and uncompleted."""
+    """Progress on a 0-100 scale, or None for an unachieved qualitative goal.
+
+    Ascending goals measure current from min toward target. Descending goals
+    (target below min) measure the drop from min toward target: min 5 / target
+    2 / current 4 is 33.3. The value is clamped to 0-100 so the average-progress
+    query stays on that scale. A completed goal, including status achieved, is 100.
+    """
     if is_completed == 1:
         return 100.0
 
     goal_type = str(goal.get("goal_type") or "").strip().lower()
     if goal_type == "boolean":
-        c = parse_float(goal.get("current_value"))
-        return 100.0 if (c is not None and c >= 1.0) else 0.0
+        current = parse_float(goal.get("current_value"))
+        return 100.0 if (current is not None and current >= 1.0) else 0.0
 
-    curr = parse_float(goal.get("current_value"))
+    if is_qualitative(goal):
+        return None
+
+    current = parse_float(goal.get("current_value"))
     target = parse_float(goal.get("target_value"))
     min_v = parse_float(goal.get("min_value"))
     max_v = parse_float(goal.get("max_value"))
-
-    if curr is None:
+    if current is None:
         return None
 
     base = min_v if min_v is not None else 0.0
-    denom = None
     if target is not None and target != base:
-        denom = target - base
-    elif max_v is not None and max_v != base:
-        denom = max_v - base
-
-    if denom is not None and denom > 0:
-        pct = round(((curr - base) / denom) * 100.0, 2)
-        return pct
-
-    if target == 0.0 and curr == 0.0:
+        if target > base:
+            raw = ((current - base) / (target - base)) * 100.0
+        else:
+            raw = ((base - current) / (base - target)) * 100.0
+        return _clamp_pct(raw)
+    if max_v is not None and max_v > base:
+        return _clamp_pct(((current - base) / (max_v - base)) * 100.0)
+    if target == 0.0 and current == 0.0:
         return 100.0
-
     return None
 
 
