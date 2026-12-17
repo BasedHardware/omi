@@ -416,3 +416,54 @@ def test_header_key_audit_failure_still_accepts(caplog, monkeypatch):
         assert admin_key_module.has_valid_admin_key(ADMIN_KEY, _request()) is True
 
     assert [r.getMessage() for r in caplog.records] == ['ADMIN_KEY auth audit attribution failed']
+
+
+@pytest.fixture
+def broken_loggers(monkeypatch):
+    """Both audit loggers raise on every call, including the failure fallback."""
+    warnings = {}
+    for name, module_logger in (('endpoints', endpoints.logger), ('admin_key', admin_key_module.logger)):
+        warnings[name] = MagicMock(side_effect=RuntimeError('logger down'))
+        monkeypatch.setattr(module_logger, 'warning', warnings[name])
+    return warnings
+
+
+def test_persistent_logger_failure_never_fails_impersonation(broken_loggers):
+    token = ADMIN_KEY + 'target-uid'
+    assert endpoints.verify_token(token, request=_request()) == 'target-uid'
+    assert endpoints.verify_token(token) == 'target-uid'
+    assert broken_loggers['endpoints'].call_count == 4
+
+
+def test_persistent_logger_failure_never_fails_header_key(broken_loggers):
+    assert admin_key_module.has_valid_admin_key(ADMIN_KEY, _request()) is True
+    assert admin_key_module.has_valid_admin_key(ADMIN_KEY) is True
+    assert broken_loggers['admin_key'].call_count == 4
+
+
+def test_persistent_logger_failure_never_fails_fastapi_dependencies(broken_loggers):
+    from fastapi import Depends, FastAPI, Header, HTTPException
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get('/impersonated')
+    def impersonated(uid: str = Depends(endpoints.get_current_user_uid_for_deletion_status)):
+        return {'uid': uid}
+
+    def admin_only(request: Request, x_admin_key: str = Header(None)) -> None:
+        if not admin_key_module.has_valid_admin_key(x_admin_key, request):
+            raise HTTPException(status_code=403, detail='Invalid admin key')
+
+    @app.get('/admin', dependencies=[Depends(admin_only)])
+    def admin():
+        return {'ok': True}
+
+    client = TestClient(app, raise_server_exceptions=True)
+    response = client.get('/impersonated', headers={'Authorization': 'Bearer ' + ADMIN_KEY + 'target-uid'})
+    assert (response.status_code, response.json()) == (200, {'uid': 'target-uid'})
+    response = client.get('/admin', headers={'X-Admin-Key': ADMIN_KEY})
+    assert (response.status_code, response.json()) == (200, {'ok': True})
+    assert client.get('/admin', headers={'X-Admin-Key': 'wrong-key-of-some-length'}).status_code == 403
+    assert broken_loggers['endpoints'].call_count == 2
+    assert broken_loggers['admin_key'].call_count == 2

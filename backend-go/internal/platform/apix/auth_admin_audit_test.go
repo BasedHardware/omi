@@ -167,6 +167,30 @@ func TestAdminImpersonationAuditFallsBackToRemoteAddrAndTruncates(t *testing.T) 
 	}
 }
 
+// A long uid authenticates whole; only its copy in the audit record is capped.
+func TestAdminImpersonationAuditCapsLoggedUID(t *testing.T) {
+	t.Parallel()
+	admin, capture := auditedAdmin(t, true)
+	uid := strings.Repeat("u", 300)
+	in := apix.Input{Header: func(name string) string {
+		if name == "Authorization" {
+			return "Bearer " + testAdminKey + uid
+		}
+		return ""
+	}}
+	p, refused := admin.Authenticate(t.Context(), apix.AuthAdminKeyUID, in)
+	if refused != nil {
+		t.Fatalf("refused: %+v", refused)
+	}
+	if p.Class != apix.AuthAdminKeyUID || p.Tenant != uid {
+		t.Fatalf("principal %v tenant %d bytes, want the full 300-byte uid", p.Class, len(p.Tenant))
+	}
+	rec := onlyRecord(t, capture)
+	if logged := rec.attrs["impersonated_uid"]; logged != uid[:128] {
+		t.Errorf("impersonated_uid %d bytes, want the first 128", len(logged))
+	}
+}
+
 // A spoofed X-Forwarded-For entry never becomes client_ip: with one trusted proxy hop the
 // client address is the entry that proxy appended, and the whole header stays apart.
 func TestAdminAuditClientIPTrustsOnlyConfiguredProxyHops(t *testing.T) {

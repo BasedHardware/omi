@@ -25,6 +25,7 @@ const (
 	auditAddressMax      = 64
 	auditForwardedForMax = 256
 	auditPathMax         = 256
+	auditUIDMax          = 128
 )
 
 // AdminKey is the one comparer for the shared admin key. It authenticates two classes:
@@ -84,7 +85,7 @@ func (a *AdminKey) Authenticate(ctx context.Context, class AuthClass, in Input) 
 		p, refused := a.impersonate(in.Header("Authorization"))
 		if refused == nil {
 			a.record(ctx, in, "ADMIN_KEY auth used to impersonate", "admin_key_impersonation",
-				slog.String("impersonated_uid", p.Tenant))
+				slog.String("impersonated_uid", auditText(p.Tenant, auditUIDMax)))
 		}
 		return p, refused
 	case AuthNone, AuthFirebaseUser, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth, AuthInternalOIDC,

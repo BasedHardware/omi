@@ -91,7 +91,10 @@ def log_admin_key_use(
             message, args = 'ADMIN_KEY header auth used audit=%s', (audit,)
         log.warning(message, *args, extra=fields)
     except Exception:
-        log.warning('ADMIN_KEY auth audit attribution failed')
+        try:
+            log.warning('ADMIN_KEY auth audit attribution failed')
+        except Exception:
+            pass
 
 
 def has_valid_admin_key(secret_key: str | None, request: Any = None) -> bool:
