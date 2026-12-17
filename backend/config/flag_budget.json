@@ -1419,6 +1419,16 @@
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
     },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_PORT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Chart-set port of the live /v2/embedding MPS client in batch L4 pods; unset serves none; SCA-5987"
+    },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Required device cap of the live embedding MPS client (2560M per the dev L4 Bench B); SCA-5987"
+    },
     "BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED": {
       "owner": "batch-pipeline",
       "review_by": "2027-02-01",

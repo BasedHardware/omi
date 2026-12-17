@@ -37,9 +37,9 @@ from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTO
 from database.guarded_scan import COLLECTORS as SCAN_LOOP_COLLECTORS
 from utils.observability import exception_events
 from database.batch_pipeline_staging import RESULT_RESERVATION_COLLECTORS
-from config.batch_pipeline import worker_pipeline_depth, worker_processes
+from config.batch_pipeline import WORKER_PROCESSES_MAX, worker_pipeline_depth, worker_processes
 from config.go_batch import compute_endpoint
-from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
+from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, MPS_MEMORY_LIMIT, mps_daemon
 from config.batch_pipeline_providers import provider_config
 from config.batch_pipeline_leader import leader_lease_enabled
 from config.firestore_read_levers import lever_enabled
@@ -484,6 +484,62 @@ class WorkerProcess:
             return 0, b''
 
 
+# Live speaker embedding (SCA-5987): with this port set, the supervisor also runs
+# diarizer.live_embedding_app as one more MPS client of the pod's daemon. It is a
+# child like the pumps: its exit restarts the pod, and pod /health, /ready and
+# /metrics include it, so the Service that sends it callers' traffic only lists
+# a pod once its model has loaded. It needs the MPS daemon and a device cap.
+LIVE_EMBEDDING_PORT_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT'
+LIVE_EMBEDDING_MEMORY_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT'
+# Serving on after SIGTERM while the endpoint removal reaches every caller's node.
+LIVE_EMBEDDING_DRAIN_SECONDS = 10.0
+
+
+def live_embedding_config() -> tuple[int, str, float] | None:
+    """(port, device cap, drain seconds), or None when the pod serves no embedding."""
+    raw = os.getenv(LIVE_EMBEDDING_PORT_ENV, '').strip()
+    if not raw:
+        return None
+    port = int(raw)
+    if not CHILD_PORT_BASE + WORKER_PROCESSES_MAX <= port <= 65535:
+        raise RuntimeError(f'{LIVE_EMBEDDING_PORT_ENV} must not collide with the pump ports')
+    limit = os.getenv(LIVE_EMBEDDING_MEMORY_ENV, '').strip().upper()
+    if not MPS_MEMORY_LIMIT.fullmatch(limit):
+        raise RuntimeError(f'{LIVE_EMBEDDING_MEMORY_ENV} must cap the embedding client, like 2560M')
+    return port, limit, LIVE_EMBEDDING_DRAIN_SECONDS
+
+
+class EmbeddingProcess(WorkerProcess):
+    """The live embedding server; SIGTERM waits ``drain_seconds`` so endpoints drop the pod first."""
+
+    def __init__(self, index: int, port: int, process: Any, drain_seconds: float = 0.0):
+        super().__init__(index, port, process)
+        self.drain_seconds = drain_seconds
+        self._stop: threading.Timer | None = None
+
+    @classmethod
+    def spawn_server(cls, index: int, port: int, limit: str, drain_seconds: float) -> 'EmbeddingProcess':
+        env = {key: value for key, value in os.environ.items() if key != PROCESS_INDEX_ENV}
+        env.update(
+            {
+                'PORT': str(port),
+                # MPS enforces the device cap per client; the app bounds torch's allocator to match.
+                'CUDA_MPS_PINNED_DEVICE_MEM_LIMIT': f'0={limit}',
+                'LIVE_EMBEDDING_MEMORY_LIMIT': limit,
+            }
+        )
+        process = subprocess.Popen([sys.executable, '-m', 'diarizer.live_embedding_app'], env=env)
+        logger.info('event=live_embedding outcome=spawned port=%d limit=%s', port, limit)
+        return cls(index, port, process, drain_seconds)
+
+    def terminate(self) -> None:
+        if self.process.poll() is not None or self._stop is not None:
+            return
+        self._stop = threading.Timer(self.drain_seconds, super().terminate)
+        self._stop.daemon = True
+        self._stop.start()
+
+
 class SupervisorState:
     def __init__(self, children: list):
         self.children = children
@@ -575,6 +631,7 @@ def supervise_processes(
     port: int,
     spawn: Callable[[int], Any] = WorkerProcess.spawn,
     poll_seconds: float = 1.0,
+    extra: Callable[[int], Any] | None = None,
 ) -> int:
     """Run ``count`` worker processes until SIGTERM or the first child exit.
 
@@ -590,6 +647,8 @@ def supervise_processes(
     try:
         for index in range(count):
             state.children.append(spawn(index))
+        if extra is not None:
+            state.children.append(extra(count))
         server = pod_server(state, port)
         while not stop.is_set() and exited is None:
             state.ticked_at = time.monotonic()
@@ -628,16 +687,25 @@ def main() -> None:
     processes = worker_processes()
     if processes > 1 and PROCESS_INDEX_ENV not in os.environ:
         logger.info('event=batch_worker outcome=supervising processes=%d', processes)
+        embedding = live_embedding_config()
         with mps_daemon(processes) as mps_env:
+            # Sharing the L4 without MPS would time-slice the live server behind whole pump kernels.
+            if embedding is not None and not mps_env:
+                raise RuntimeError('live embedding requires the pod MPS daemon; unset its port to serve none')
             previous = {key: os.environ.pop(key) for key in MPS_DIRECTORY_ENV if key in os.environ}
             try:
                 os.environ.update(mps_env)
-                code = supervise_processes(processes, int(os.getenv('PORT', '8080')))
+                extra = {}
+                if embedding is not None:
+                    extra['extra'] = lambda index: EmbeddingProcess.spawn_server(index, *embedding)
+                code = supervise_processes(processes, int(os.getenv('PORT', '8080')), **extra)
             finally:
                 for key in MPS_DIRECTORY_ENV:
                     os.environ.pop(key, None)
                 os.environ.update(previous)
         raise SystemExit(code)
+    if PROCESS_INDEX_ENV not in os.environ and live_embedding_config() is not None:
+        raise RuntimeError('live embedding runs under the multi-process supervisor; set processes >= 2')
     # Namespace validation is mandatory before either cloud client is touched.
     namespace = os.environ['BATCH_PIPELINE_NAMESPACE']
     store = FirestoreStore(namespace)
