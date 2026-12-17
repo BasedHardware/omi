@@ -265,22 +265,9 @@ class AppProvider extends BaseProvider {
     return searchQuery.isNotEmpty;
   }
 
-  void searchApps(String query) async {
-    searchQuery = query.toLowerCase();
-
-    if (query.trim().isEmpty && !_hasServerSideFilters()) {
-      // Emptying the box is a search change like any other. Without its own
-      // revision, a request already in flight would still count as current and
-      // would land its results on top of the cleared list.
-      _latestSearchRevision++;
-      searchResults = [];
-      isSearching = false;
-      filterApps();
-      notifyListeners();
-      return;
-    }
-
-    await performServerSearch();
+  void searchApps(String query) {
+    searchQuery = query.trim().isEmpty ? '' : query;
+    unawaited(applyFilters());
   }
 
   bool _hasServerSideFilters() {
@@ -340,7 +327,7 @@ class AppProvider extends BaseProvider {
   Future<void> _runOneSearch(int revisionBeingSearched) async {
     // Read the query and filters this request is for before awaiting, so a change
     // made while it is in flight cannot be mistaken for what it asked the server.
-    final queryBeingSearched = searchQuery;
+    final queryBeingSearched = searchQuery.toLowerCase();
 
     // Nothing to ask the server: an empty box with no filter narrowing it. Reached
     // when clearing the box supersedes a request that was already in flight;
@@ -366,8 +353,10 @@ class AppProvider extends BaseProvider {
         return;
       }
 
-      searchResults = result.apps;
-      filteredApps = result.apps;
+      searchResults = List.of(result.apps);
+      final comparator = _getSortComparator();
+      if (comparator != null) searchResults.sort(comparator);
+      filteredApps = searchResults;
 
       // Track search if there was a query
       if (queryBeingSearched.isNotEmpty) {
@@ -404,6 +393,10 @@ class AppProvider extends BaseProvider {
     if (isSearchActive() || _hasServerSideFilters()) {
       await performServerSearch();
     } else {
+      // Reset can supersede an in-flight server filter just like clearing the search field.
+      _latestSearchRevision++;
+      searchResults = [];
+      isSearching = false;
       filterApps();
       notifyListeners();
     }
@@ -891,7 +884,7 @@ class AppProvider extends BaseProvider {
       });
     }
 
-    bool matchesSearch = searchQuery.isEmpty || app.name.toLowerCase().contains(searchQuery);
+    bool matchesSearch = searchQuery.isEmpty || app.name.toLowerCase().contains(searchQuery.toLowerCase());
 
     return matchesBaseFilters && matchesSearch;
   }

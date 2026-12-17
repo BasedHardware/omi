@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -25,6 +27,9 @@ type sessionGPU struct {
 	objects     batchobjects.SessionObjects
 	lease       time.Duration
 	maxAttempts int
+	language    languageGate
+	vendorSlots *prometheus.GaugeVec
+	slotSeconds *prometheus.CounterVec
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
@@ -141,6 +146,7 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 	}
 	receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
 	if state == session.Failed {
+		s.store.ObserveGPUFailure()
 		s.deadLetter(ctx, a, key, receipt)
 	}
 	return nil

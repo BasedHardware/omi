@@ -831,7 +831,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         if (!filtered) SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
 
         if (filtered) ...[
-          if (results.isEmpty)
+          if (results.isEmpty && !provider.hasMore && !provider.loadMoreFailed)
             SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildNoMatchesContent(provider))),
           for (final group in [open, done])
             if (group.isNotEmpty) ...[
@@ -887,9 +887,19 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         ],
 
         // A page that failed to load says so where the list ends, one quiet line to retry (T1).
-        if (!isSearching && provider.loadMoreFailed)
+        if (provider.loadMoreFailed)
           SliverToBoxAdapter(
             child: OmiLoadMoreFailed(key: const Key('tasks_load_more_failed'), onRetry: provider.loadMoreActionItems),
+          )
+        else if (filtered && provider.hasMore)
+          SliverToBoxAdapter(
+            child: provider.isFetching
+                ? const Center(child: OmiSpinner())
+                : OmiButton.secondary(
+                    key: const Key('tasks_show_more'),
+                    label: context.l10n.chatBlockShowMore,
+                    onPressed: provider.loadMoreActionItems,
+                  ),
           ),
 
         // Bottom padding so the last row scrolls clear of the nav bar

@@ -970,10 +970,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get showShortConversationsDesc => 'থ্রেশহোল্ডের চেয়ে সংক্ষিপ্ত কথোপকথন প্রদর্শন করুন';
 
   @override
-  String get showDiscardedConversations => 'বর্জিত কথোপকথন দেখান';
+  String get showDiscardedConversations => 'ফিল্টার করা কথোপকথন দেখান';
 
   @override
-  String get showDiscardedConversationsDesc => 'পরিত্যক্ত হিসাবে চিহ্নিত কথোপকথন অন্তর্ভুক্ত করুন';
+  String get showDiscardedConversationsDesc => 'হোমে ফিল্টার করা এবং পটভূমির শব্দের কথোপকথন অন্তর্ভুক্ত করুন';
 
   @override
   String get shortConversationThreshold => 'সংক্ষিপ্ত কথোপকথন থ্রেশহোল্ড';
@@ -17563,4 +17563,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'এছাড়াও $duration সময়ের সংরক্ষিত কথোপকথন ব্যাকআপ মুছে ফেলা হবে। ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো পরে আর উদ্ধার করা যাবে না।';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'সংযোগের ইতিহাস উপলব্ধ নয়';
 }

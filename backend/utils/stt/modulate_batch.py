@@ -5,6 +5,7 @@ so ``modulate_batch_async`` holds a socket for the transcription, never an execu
 2xx body is parsed by ``utils.stt.pre_recorded.modulate_batch_words``, as the sync client does.
 """
 
+import asyncio
 from io import BytesIO
 import logging
 import os
@@ -15,6 +16,9 @@ import httpx
 
 from config.prerecorded_stt import PrerecordedSTTService, require_provider_environment
 from config.prerecorded_vendor import vendor_fail_fast_enabled
+from config.stt_provider_policy import modulate_language_hint
+from utils.observability.fallback import record_fallback
+from utils.observability.reasons import FallbackReason
 from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
@@ -95,6 +99,7 @@ async def modulate_batch_async(
     audio_bytes: bytes,
     *,
     language: Optional[str] = None,
+    language_hint: Optional[str] = None,
     diarize: bool = True,
     client: Any = None,
     mark_fallback: bool = False,
@@ -124,6 +129,9 @@ async def modulate_batch_async(
 
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
     data = {'speaker_diarization': str(diarize).lower()}
+    hint = modulate_language_hint(language_hint)
+    if hint:
+        data['language'] = hint
     config = modulate_config(custom_terms)
     if config:
         data['config'] = config
@@ -183,3 +191,89 @@ async def modulate_batch_async(
         return words, detected
     except Exception:
         raise ModulateBatchError('invalid_response', posted=True) from None
+
+
+SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS = 0.75
+
+
+def single_language_hint_for_user(
+    uid: str | None,
+    language: str | None,
+    *,
+    component: str,
+    timeout: float | None = SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
+) -> str | None:
+    """Gate a Modulate batch language hint on the owner's cached single_language_mode preference.
+
+    Velma-2 treats ``language`` as a hard instruction (dropping other languages in mixed audio), so
+    hints require both a non-Parakeet hintable code and explicit ``single_language_mode=True``.
+    Reads the existing 120s-TTL preference cache with a bounded timeout and fails open to auto-detect.
+    """
+    hint = modulate_language_hint(language)
+    if not uid or hint is None:
+        return None
+    try:
+        from database.users import get_user_transcription_preferences
+        from utils.executors import db_executor
+
+        if timeout is not None and timeout <= 0:
+            raise TimeoutError()
+        future = db_executor.submit(get_user_transcription_preferences, uid)
+        try:
+            prefs = future.result(timeout=timeout)
+        except TimeoutError:
+            future.cancel()
+            raise
+        return hint if prefs.get('single_language_mode') is True else None
+    except TimeoutError:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.TIMEOUT.value,
+            outcome='degraded',
+        )
+        return None
+    except Exception:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.UNAVAILABLE.value,
+            outcome='degraded',
+        )
+        return None
+
+
+async def single_language_hint_for_user_async(uid: str | None, language: str | None, *, component: str) -> str | None:
+    """Async variant of ``single_language_hint_for_user`` off the event loop with a bounded timeout."""
+    hint = modulate_language_hint(language)
+    if not uid or hint is None:
+        return None
+    try:
+        from database.users import get_user_transcription_preferences
+        from utils.executors import db_executor, run_blocking
+
+        prefs = await asyncio.wait_for(
+            run_blocking(db_executor, get_user_transcription_preferences, uid),
+            timeout=SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
+        )
+        return hint if prefs.get('single_language_mode') is True else None
+    except asyncio.TimeoutError:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.TIMEOUT.value,
+            outcome='degraded',
+        )
+        return None
+    except Exception:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.UNAVAILABLE.value,
+            outcome='degraded',
+        )
+        return None

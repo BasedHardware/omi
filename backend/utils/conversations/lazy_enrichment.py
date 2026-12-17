@@ -5,6 +5,7 @@ import hashlib
 import json
 import time
 
+from config import historical_tier
 from utils.sync import processing_hold
 
 from database import conversations as conversations_db
@@ -26,7 +27,13 @@ def enrich_settled(uid: str, conversation_id: str, language: str) -> None:
     from utils.conversations.process_conversation import apply_settled_enrichment
 
     row = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not row or row.get('deleted') or row.get('discarded') or is_silent_redrive(row):
+    if (
+        not row
+        or row.get('deleted')
+        or row.get('discarded')
+        or is_silent_redrive(row)
+        or historical_tier.is_historical(row)
+    ):
         return
     if not python_owns_finalization(row):
         raise processing_hold.ProcessingDeferred(FINALIZATION_OWNER_REFUSAL, time.time() + 120)

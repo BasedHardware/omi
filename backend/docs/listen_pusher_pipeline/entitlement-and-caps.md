@@ -356,3 +356,32 @@ The [durability runbook](../runbooks/cap-hold-durability.md) owns the two-attemp
 retained uncertainty, kill switches, three new group indexes, deployment order,
 15-second SIGKILL residual window and measured cost increase. Enforcement flags
 remain off; this source change does not activate the cap cohort.
+
+## Paid-plan release of parked Go chunks
+
+workerd parks a free owner's Go session chunks at admission and re-reads the plan only
+for new chunks. When a Stripe checkout, subscription event, immediate plan change or
+Google Play grant stores a plan that workerd will read as paid (a paid plan with a future
+`current_period_end`, trial included) over one it read as unpaid, comparing the stored
+`users/{uid}.subscription` before and after the write (workerd never reads a promotion),
+`utils/batch_pipeline/go_paid_release.py` records an intent in `go_paid_releases`
+(one Firestore create, 3 s timeout) and returns; a background task then calls workerd
+`POST /internal/batch/session-paid-release` (workerd checks the owner HMAC; 2 s identity
+token, 5 s call). The intent is recorded right after the subscription write, before any
+other post-write step, so a webhook that fails later and is retried against the stored paid
+plan still owes the release. workerd reads the plan itself and, only when it sees the owner
+as paid, runs `ProcessHeld` paced oldest first at 4 seconds of audio per second. An unpaid
+owner gets `unpaid` and nothing is recorded, so the free allowance is untouched; an erased
+or deleting owner gets 410, which ends the intent. The key
+(`paid-release:<checkout|subscription|plan-change|play source>`) makes a retry return its
+first state; released chunks are no longer held, so a later key finds `none`.
+A failed call stays in `go_paid_releases` for its own leased loop
+(`reconcile_go_paid_releases`, every 60 s), started only where the Go session transport is
+configured, which retries with backoff up to the 6-day park window. A 404 (workerd without
+the route) is retried, not done.
+Owners who were already paid when this shipped go through `scripts/go_paid_release_backfill.py`,
+which calls the same `after_paid_save` with key `paid-release:backfill:<uid>` and refuses an
+owner workerd would not read as paid. Its default dry run sends `dry_run: true`: workerd runs
+the same statement in a transaction it rolls back and answers what it would release.
+Released chunks sort ahead of live audio while they drain, so `--apply` takes one owner at
+a time and waits out each paced release before the next.

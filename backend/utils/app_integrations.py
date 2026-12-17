@@ -1,5 +1,6 @@
 from utils.generated_compute import generated_compute_allowed, generated_compute_scope
 from config import historical_tier
+from config.llm_spend import pinecone_enabled
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -54,6 +55,7 @@ from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
+from utils.conversations.search import keyword_search_conversation_ids
 from utils.apps import get_available_apps
 from utils.notifications import send_notification
 from utils.notification_dispatch import (
@@ -462,6 +464,13 @@ def _retrieve_contextual_memories(uid: str, user_context):
     # reader (the dispatch boundary swallows the exception and drops the notification).
     user_context = user_context if isinstance(user_context, Mapping) else {}
     question = user_context.get('question')
+    if not pinecone_enabled():
+        # Pinecone Exit: the keyword index answers; no embedding and no ns1 metadata query.
+        if not isinstance(question, str) or not question.strip():
+            return []
+        conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
+        convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
+        return [c for c in convos if not c.get('is_locked')]
     with generated_compute_scope(uid):
         vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")

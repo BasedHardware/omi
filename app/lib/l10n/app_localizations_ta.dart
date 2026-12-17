@@ -975,10 +975,11 @@ class AppLocalizationsTa extends AppLocalizations {
   String get showShortConversationsDesc => 'வாளிப்பு குறைவான உரையாடல்களைக் காட்டவும்';
 
   @override
-  String get showDiscardedConversations => 'தள்ளப்பட்ட உரையாடல்களைக் காட்டவும்';
+  String get showDiscardedConversations => 'வடிகட்டப்பட்ட உரையாடல்களைக் காட்டுங்கள்';
 
   @override
-  String get showDiscardedConversationsDesc => 'தள்ளப்பட்ட பிற உரையாடல்களை அடக்கவும்';
+  String get showDiscardedConversationsDesc =>
+      'முகப்பில் வடிகட்டப்பட்ட உரையாடல்களையும், பின்னணி சத்த உரையாடல்களையும் சேர்க்கவும்';
 
   @override
   String get shortConversationThreshold => 'குறு உரையாடல் வாளிப்பு';
@@ -17722,4 +17723,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'சேமித்த உரையாடல் காப்புப்பிரதிகளும் ($duration) நீக்கப்படும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் மீட்டெடுக்க முடியாது.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'இணைப்பு வரலாறு கிடைக்கவில்லை';
 }

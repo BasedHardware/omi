@@ -2037,16 +2037,16 @@ abstract class AppLocalizations {
   /// **'Display conversations shorter than the threshold'**
   String get showShortConversationsDesc;
 
-  /// No description provided for @showDiscardedConversations.
+  /// Conversation Display switch that includes filtered recordings on Home
   ///
   /// In en, this message translates to:
-  /// **'Show Discarded Conversations'**
+  /// **'Show Filtered Conversations'**
   String get showDiscardedConversations;
 
-  /// No description provided for @showDiscardedConversationsDesc.
+  /// Explains which conversations the Home visibility switch adds
   ///
   /// In en, this message translates to:
-  /// **'Include conversations marked as discarded'**
+  /// **'Include filtered and background-noise conversations on Home'**
   String get showDiscardedConversationsDesc;
 
   /// No description provided for @shortConversationThreshold.
@@ -30632,6 +30632,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Also deletes {duration} of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.'**
   String storageDeleteAllBackupsNote(String duration);
+
+  /// Device Diagnostics when connection history cannot be read or collection is disabled
+  ///
+  /// In en, this message translates to:
+  /// **'Connection history unavailable'**
+  String get diagnosticsHistoryUnavailable;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

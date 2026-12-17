@@ -33,14 +33,10 @@ scoped Flex and use legacy Flex-first for configured lanes. Legacy Flex-first
 can fall back to Standard on non-timeout failures. To roll a lane back to
 Standard, exclude it from `LLM_GATEWAY_FLEX_FIRST_LANES`. Set the lane list to
 `off` to disable every listed lane and turn off the separate outline Flex arm
-for an all-Standard rollback. The outline experiments default off.
-Release owns enabling `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=on` in the backend and
-gateway and `OMI_OUTLINE_CACHE_PREFIX=on` in the backend after Margin GO and the
-paired replay. Enable each arm independently, starting on the approved replay
-cohort. Before expanding to eligible live outlines, confirm foreground p95/p99,
-the close + 2h deadline, and net spend against matched Standard traffic. Margin
-checks the first full 24-hour cohort window before authorizing expansion.
-Set either key to `off` to roll its arm back.
+for an all-Standard rollback. `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` (backend and
+gateway) and `OMI_OUTLINE_CACHE_PREFIX` (backend) served on in production and
+graduated to a code default of on on 2026-12-17 (David approval). Set either key
+to `off` to roll its arm back without a redeploy.
 
 V3 summaries have their own gateway switch, `LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX`
 (SCA-6906). It defaults off, so turning outline Flex on in the gateway leaves
@@ -131,11 +127,15 @@ an authorized provider-backed replay.
 The replay models an explicit recording-detail open after a terminal
 background outline timeout. The builder publishes a deterministic fallback
 outside the result cache. A later explicit open runs Standard in a separate
-request with `OMI_V3_SUMMARY_FIRST_OPEN_GATING=off`. The route probe covers both
+request. The route probe covers both
 the detail GET and the summary stream. It verifies that Standard fills the
 outline cache, retains the conversation ID and projected title, and rearms
 notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
+
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` is retired (2026-12-17): the backend no longer
+reads it, and setting it has no effect. `OMI_V3_UNOPENED_DELAY` (SCA-3655) replaces
+it. Ignore any later instruction in this runbook to enable it.
 
 The summary timeout cases spend the Standard reserve after the timed-out Flex
 attempt and publish the Standard answer. The timed-out Flex attempt stays in the

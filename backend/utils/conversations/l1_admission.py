@@ -2,8 +2,12 @@
 
 ``skip_reason`` is pure: no IO, no environment read beyond the kill switch, no
 mutation. ``skip`` reads the account's sign-up time, and only when the row would
-be dropped for short owner speech. The verdicts mirror the deterministic noise
-decision the Home row contract already makes (``utils.conversations.home_step``):
+be dropped for short owner speech. It then reads the owner's MCP/Chat activity
+markers (``OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED``): an owner who uses neither reads
+no new memories, so a non-curated row is skipped as ``inactive_owner``.
+
+The verdicts mirror the deterministic noise decision the Home row contract
+already makes (``utils.conversations.home_step``):
 a server minimum, a media/noise content kind, or content the relevance rules
 settled as content-free. The presentation-only parts of that contract
 (processing age, stand-in titles) are not repeated here.
@@ -19,6 +23,7 @@ from typing import Any
 from prometheus_client import Counter
 from utils.observability.reasons import MemoryL1Reason, ReasonFamily, reason_label
 
+from config.on_demand_gates import CHAT, MCP, memory_l1_active_only_enabled
 from config.memory_l1_admission import (
     L1_FIRST_DAY_MIN_OWNER_WORDS,
     L1_FIRST_DAY_SECONDS,
@@ -31,6 +36,7 @@ from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations.minimum_derived import is_server_minimum
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.conversations.relevance_rules import transcript_word_count
+from utils.feature_activity import recently_active
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -38,6 +44,7 @@ logger = logging.getLogger(__name__)
 NOISE = 'noise'
 SHORT_OWNER_SPEECH = 'short_owner_speech'
 VOICE_WORK = 'voice_work'
+INACTIVE_OWNER = 'inactive_owner'
 
 SKIPPED = Counter(
     'omi_memory_l1_skipped_total',
@@ -144,11 +151,18 @@ def _first_day(uid: str, conversation: Any) -> bool:
     return 0 <= age < L1_FIRST_DAY_SECONDS
 
 
+def _inactive_owner(uid: str, conversation: Any) -> bool:
+    """An owner with no hosted-MCP or Chat use in 14 days reads no new memories; a kept row still extracts."""
+    return memory_l1_active_only_enabled() and not _curated(conversation) and not recently_active(uid, (MCP, CHAT))
+
+
 def skip(uid: str, conversation: Any) -> bool:
     """Count, log and report whether this conversation's L1 call must be skipped."""
     reason = skip_reason(conversation)
     if reason == SHORT_OWNER_SPEECH and _first_day(uid, conversation):
         reason = skip_reason(conversation, min_owner_words=L1_FIRST_DAY_MIN_OWNER_WORDS)
+    if reason is None and _inactive_owner(uid, conversation):
+        reason = INACTIVE_OWNER
     if reason is None:
         return False
     SKIPPED.labels(reason=reason_label(ReasonFamily.MEMORY_L1, reason, MemoryL1Reason)).inc()

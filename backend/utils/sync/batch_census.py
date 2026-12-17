@@ -50,6 +50,7 @@ OUTCOME_OK = 'ok'
 OUTCOME_PARTIAL = 'partial'
 OUTCOME_DISABLED = 'disabled'
 CONCURRENCY = 4
+SNAPSHOT_CONCURRENCY = 6
 
 
 def _canonical_status(error: BaseException) -> str | None:
@@ -179,7 +180,7 @@ async def snapshot(
     firestore_client: Any = None,
     now: float | None = None,
     timeout: float | None = None,
-    concurrency: int = CONCURRENCY,
+    concurrency: int = SNAPSHOT_CONCURRENCY,
     entries: tuple[CensusEntry, ...] = ENTRIES,
 ) -> dict[str, Any]:
     """One census pass. Returns counts-only metadata; no uid or content."""

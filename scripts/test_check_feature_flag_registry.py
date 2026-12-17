@@ -1004,6 +1004,15 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags(rows)
         self.assertEqual([], self.errors())
 
+    def test_graduating_an_extended_row_may_drop_its_extension(self) -> None:
+        rows = self.backlog_base(count=1, extension=extension())
+        row = {
+            key: value for key, value in rows[0].items() if key not in {"extension", "ramp", "review_by"}
+        }
+        row.update(lifecycle="config_switch", decision="keep", terminal="keep")
+        self.write_flags([row])
+        self.assertNotIn(f"{row['key']}: second extension refused: ramp or retire", self.errors())
+
     def test_original_dates_cannot_be_moved_later_even_with_extension(self) -> None:
         rows = self.backlog_base(count=1, ramp=ramp_plan(done_by="2026-11-01"))
         key = rows[0]["key"]

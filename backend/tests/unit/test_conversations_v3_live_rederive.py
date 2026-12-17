@@ -1873,8 +1873,9 @@ async def test_live_rederive_timing_reaches_the_outline_and_planner(owner, stric
     assert outcome == 'committed'
     if historical:
         assert len(outlined) == 1
-        assert 'Find the sit-downs first' in outlined[0][0][1]
-        assert '10 min without speech' in outlined[0][1][1]
+        prompt = '\n'.join(text for _, text in outlined[0])  # the cache prefix splits the rules across messages
+        assert 'Find the sit-downs first' in prompt
+        assert '10 min without speech' in prompt
         assert report['windows_after'] == 1 and report['rows_retired'] == 1
         assert conversations(strict)['c2']['sync_merged_into'] == 'c1'
     else:

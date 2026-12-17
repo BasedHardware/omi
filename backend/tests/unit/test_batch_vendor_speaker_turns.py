@@ -78,7 +78,7 @@ def test_provider_payload_carries_vendor_turns_unless_killed(monkeypatch, switch
     if switch:
         monkeypatch.setenv(flags.VENDOR_SPEAKER_TURNS_ENV, switch)
 
-    async def vendor(service, wav, duration, language, custom_terms=None):
+    async def vendor(service, wav, duration, language, custom_terms=None, *, language_hint=None):
         return [{'text': w['word'], 'timestamp': w['timestamp'], 'speaker': w['speaker']} for w in UTTERANCES], 'en'
 
     monkeypatch.setattr(provider_stt, '_vendor_words', vendor)
@@ -91,7 +91,7 @@ def test_provider_payload_carries_vendor_turns_unless_killed(monkeypatch, switch
 
 
 def test_any_defaulted_vendor_speaker_abstains_the_whole_unit(monkeypatch):
-    async def vendor(service, wav, duration, language, custom_terms=None):
+    async def vendor(service, wav, duration, language, custom_terms=None, *, language_hint=None):
         raw = [{'text': w['word'], 'timestamp': w['timestamp'], 'speaker': w['speaker']} for w in UTTERANCES]
         return [{**word, 'speaker_fallback': True} for word in raw], 'en'
 
