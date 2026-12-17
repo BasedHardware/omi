@@ -81,7 +81,38 @@ class UiSyncFileIoTest(unittest.TestCase):
         self.assertEqual(rules("int f(File f) => f.lengthSync();\n", path)["ui-sync-file-io"], [1])
 
     def test_sync_call_in_service_is_out_of_scope(self):
-        self.assertNotIn("ui-sync-file-io", rules("void f(Directory d) { d.listSync(); }\n"))
+        path = "app/lib/services/notifications/x.dart"
+        self.assertNotIn("ui-sync-file-io", rules("void f(Directory d) { d.listSync(); }\n", path))
+
+    def test_sync_call_in_wal_and_capture_services_fails(self):
+        # The WAL and capture services run on the UI isolate (M8: 91.7% of the foreground main thread).
+        for path in ("app/lib/services/wals/local_wal_sync.dart", "app/lib/services/capture/capture_controller.dart"):
+            self.assertEqual(rules("bool f(File f) => f.existsSync();\n", path)["ui-sync-file-io"], [1])
+
+
+class Sqlite3ImportTest(unittest.TestCase):
+    def test_sqlite3_import_fails_anywhere(self):
+        text = "import 'package:flutter/widgets.dart';\nimport 'package:sqlite3/sqlite3.dart';\n"
+        self.assertEqual(rules(text)["sqlite3-import"], [2])
+
+    def test_other_imports_and_mentions_pass(self):
+        text = "import 'package:sqflite/sqflite.dart';\n// package:sqlite3/ is for workers\nconst s = 'package:sqlite3/';\n"
+        self.assertNotIn("sqlite3-import", rules(text))
+
+
+class ProxyHookAllowanceTest(unittest.TestCase):
+    def test_proxy_hook_notify_allowance_fails(self):
+        text = """
+class DetailProvider extends ChangeNotifier {
+  // omi-perf-allow: proxy-hook-notify -- page derives from upstream
+  void setProviders(AppProvider app) { notifyListeners(); }
+}
+"""
+        self.assertEqual(rules(text)["proxy-hook-allowance"], [3])
+
+    def test_other_allowances_pass(self):
+        text = "// omi-perf-allow: sync-file-io -- worker isolate only\nvoid f() {}\n"
+        self.assertNotIn("proxy-hook-allowance", rules(text))
 
 
 class PeriodicTest(unittest.TestCase):

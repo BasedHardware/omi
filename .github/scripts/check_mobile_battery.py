@@ -16,7 +16,17 @@ Rules (whole tree, not a diff ratchet):
                          WalFileManager._sqliteIsolate or PersistentIsolate.request.
                          Sending a closure deep-copies everything it captures.
   ui-sync-file-io        A synchronous File/Directory call in app/lib/pages,
-                         widgets, providers or ui: it blocks frames.
+                         widgets, providers, ui, services/wals or
+                         services/capture (the WAL and capture services run on
+                         the UI isolate): it blocks frames. Worker-only files
+                         are allowlisted by name.
+  sqlite3-import         An import of package:sqlite3 outside the designated
+                         worker files: the UI isolate never opens SQLite.
+  proxy-hook-allowance   An `omi-perf-allow: proxy-hook-notify` comment. Those
+                         exempt a root MultiProvider proxy hook from
+                         check_mobile_ui_isolate.py's re-notify check; a root
+                         hook that notifies on every upstream tick rebuilds
+                         every listener (M7's 342 ms detail hang).
   periodic-without-pause A Timer.periodic or Stream.periodic whose field is not
                          cancelled by a lifecycle handler of its class
                          (didChangeAppLifecycleState, a method taking an
@@ -61,9 +71,15 @@ RULES = {
     "a poll that keeps running while locked wakes the CPU and radio",
     "hot-path-work": "precompute or cache outside the per-packet/per-row path; jsonEncode or hashing per lookup "
     "cost 11-35% of CPU on a phone with 6,800 recordings",
+    "sqlite3-import": "reach the WAL index through WalFileManager's worker isolates (persistent_isolate.dart); "
+    "the UI isolate never opens SQLite",
+    "proxy-hook-allowance": "return early from the proxy hook when the open item did not change; never exempt a "
+    "root provider hook from the re-notify check",
 }
 
-UI_PATH = re.compile(r"^app/lib/(?:(?:pages|widgets|providers|ui)/.*|.*_provider\.dart)$")
+UI_PATH = re.compile(r"^app/lib/(?:(?:pages|widgets|providers|ui|services/wals|services/capture)/.*|.*_provider\.dart)$")
+SQLITE_IMPORT = re.compile(r"^\s*import\s+['\"]package:sqlite3/", re.M)
+PROXY_ALLOWANCE = re.compile(r"omi-perf-allow:[^\n]*\bproxy-hook-notify\b")
 SYNC_CALL = re.compile(rf"\.(?:{SYNC_IO_METHODS}|typeSync|isDirectorySync|isFileSync|isLinkSync|resolveSymbolicLinksSync)\s*\(")
 ISOLATE_CALL = re.compile(
     r"(?<![\w.])(?P<name>offUiIsolate|Isolate\.run|compute|_sqliteIsolate)\s*(?:<[^>()]*(?:<[^>()]*>[^>()]*)*>)?\s*\("
@@ -219,6 +235,9 @@ def find_hits(text: str, path: str, banned_calls: list[str] = ()) -> dict[str, l
         "ui-sync-file-io": [m.start() for m in SYNC_CALL.finditer(masked)] if UI_PATH.match(path) else [],
         "periodic-without-pause": _periodic_hits(masked),
         "hot-path-work": _hot_hits(masked, list(banned_calls)),
+        # Imports and allow comments are read from the raw text: the mask blanks strings and comments.
+        "sqlite3-import": [m.start() for m in SQLITE_IMPORT.finditer(text)],
+        "proxy-hook-allowance": [m.start() for m in PROXY_ALLOWANCE.finditer(text)],
     }
     return {rule: sorted(_line(text, offset) for offset in offsets) for rule, offsets in hits.items() if offsets}
 

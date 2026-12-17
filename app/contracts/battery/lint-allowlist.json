@@ -428,6 +428,24 @@
       "reason": "2 s registration poll only while the Ray-Ban setup sheet waits for the Meta AI callback."
     },
     {
+      "rule": "proxy-hook-allowance",
+      "path": "app/lib/pages/conversation_detail/conversation_detail_provider.dart",
+      "count": 1,
+      "reason": "ConversationDetailProvider.setProviders re-notifies on every AppProvider/ConversationProvider tick (Neon RC3; the foreground budget citation_repair_passes_on_unrelated_notify fails on it). Remove this entry with the fix; no new allowance may be added."
+    },
+    {
+      "rule": "sqlite3-import",
+      "path": "app/lib/services/pendant_journal/store.dart",
+      "count": 1,
+      "reason": "PendantJournalStore: no app/lib caller today (tests only). Delete it, or open it on a worker isolate, before wiring it in."
+    },
+    {
+      "rule": "sqlite3-import",
+      "path": "app/lib/services/wals/wal_sqlite_store.dart",
+      "count": 1,
+      "reason": "Designated worker file: the WAL index store, opened only on the wal_sqlite worker and reader isolates."
+    },
+    {
       "rule": "ui-sync-file-io",
       "path": "app/lib/pages/conversation_detail/widgets/create_template_bottom_sheet.dart",
       "count": 1,
@@ -444,6 +462,60 @@
       "path": "app/lib/providers/voice_recorder_provider.dart",
       "count": 10,
       "reason": "Voice recorder file handling during an explicit recording session (open, append, stat one file). Move to async I/O when this provider is next touched."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/live_wal_receipt.dart",
+      "count": 1,
+      "reason": "Worker: the receipt envelope read runs inside offUiIsolate (dedicated receipt index isolate)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/local_wal_sync.dart",
+      "count": 7,
+      "reason": "UI isolate today: receipt typeSync and file/sidecar deleteSync in the orphan receipt cleanup (lines ~3065-3082), existsSync before an upload and before playback (~4524, ~5005). Neon RC1: move to the worker or async."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/mobile_batch_buffer.dart",
+      "count": 7,
+      "reason": "2 on a worker (listSync + lengthSync in _retainedBatchAudioUsage via offUiIsolate); 5 on the UI isolate: the writer openSync and journal writeAsStringSync per new file (locked-minute batch_sync_fs_calls, budget 0, failing), and the per-frame writeFromSync and flushSync of the append itself (budgeted as batch_fd_sync_calls)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/orphan_audio_classifier.dart",
+      "count": 6,
+      "reason": "Mixed: the header parser (openSync) runs only in the forced offUiIsolate classifier; acknowledgeReclaimUnlink and unchanged() stamp checks (statSync/typeSync) run on the UI isolate during a reclaim."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/orphan_dry_run_counts.dart",
+      "count": 1,
+      "reason": "Census projection: one sidecar typeSync per audio file while bucketing the orphan census."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/storage_packet_spool.dart",
+      "count": 1,
+      "reason": "SD-card storage packet spool: one writeFromSync per packet during a device storage transfer, not during live capture."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/wal_orphan_reclaim.dart",
+      "count": 3,
+      "reason": "Foreground ledger-owned reclaim on the UI isolate: one sidecar typeSync and unlink per candidate (never follows a link for deletion)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/wal_sqlite_index.dart",
+      "count": 13,
+      "reason": "Worker: every operation in this file runs on the wal_sqlite worker or reader isolate (file header comment)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/wal_sqlite_store.dart",
+      "count": 1,
+      "reason": "Worker: the -wal sidecar existsSync on open; the store is opened only on the wal_sqlite worker and reader isolates (foreground budget ui_sqlite_opens = 0)."
     }
   ]
 }
