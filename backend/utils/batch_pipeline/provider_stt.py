@@ -718,6 +718,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     from utils.batch_pipeline.word_validation import validate_words
     from utils.dream_vocabulary import batch_custom_terms
     from utils.stt.allowance_session import Operation, current, track
+    from utils.stt.modulate_batch import single_language_hint_for_user_async
 
     pcm, duration, spans = inspected
     if service not in _CALLABLE_SERVICES:
@@ -726,10 +727,15 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
     terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
+    vendor_language = (
+        await single_language_hint_for_user_async(item.owner_id, language, component='batch_provider_stt')
+        if service == 'modulate'
+        else language
+    )
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
+            response = await _vendor_words(service, _wav(pcm), duration, vendor_language, terms)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:

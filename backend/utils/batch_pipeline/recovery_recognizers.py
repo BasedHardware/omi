@@ -51,6 +51,7 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
     """Use the sync client directly, with no whole-upload coordinator or retries."""
     # Preserve the existing deferred STT boundary: its transitive encryption
     # module requires runtime secrets and cannot join credential-free imports.
+    from utils.stt.modulate_batch import single_language_hint_for_user
     from utils.stt.pre_recorded import prerecorded_from_bytes, modulate_prerecorded_from_bytes
     from utils.stt.parakeet_request_metrics import parakeet_caller
 
@@ -73,8 +74,9 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
         # language model cannot recover unsupported-language speech by repadding.
         # Use an independent multilingual provider within the SAME paid intent;
         # attempts=2 disables Modulate's recursive retry branches too.
+        hint_language = single_language_hint_for_user(binding.owner_id, binding.language, component='batch_recovery')
         dispatch = lambda: modulate_prerecorded_from_bytes(
-            output, language=binding.language, return_language=True, attempts=2
+            output, language=hint_language, return_language=True, attempts=2
         )
     else:
         dispatch = lambda: prerecorded_from_bytes(output, language=binding.language, return_language=True, attempts=2)

@@ -332,17 +332,11 @@ def soniox_accepts_language_hint(language: str | None) -> bool:
 
 # Velma-2 batch accepts an optional ISO 639-1 ``language`` hint
 # (docs.modulate.ai/api/velma_2_stt_batch.yaml) and rejects invalid codes with
-# HTTP 400. Restrict hints to the verified Modulate codes that batch Parakeet
-# cannot serve (the condition that routes a unit to Velma in the first place):
-# Parakeet-served declarations (such as an app-language ``en``/``pt``/``es`` pin
-# on a multilingual-profile user or a fleet-off fallback) stay on Velma
-# auto-detect across batch, recovery, redrive, and fast-finish.
-_PARAKEET_BATCH_LANGUAGES: Final[frozenset[str]] = PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL[
-    PARAKEET_MODEL_BY_SURFACE[STTServingSurface.PRERECORDED]
-]
-MODULATE_SUPPORTED_LANGUAGE_HINTS: Final[frozenset[str]] = (
-    MODULATE_SUPPORTED_LANGUAGES - _PARAKEET_BATCH_LANGUAGES - {'multi'}
-)
+# HTTP 400. Restrict hints to verified Modulate codes that batch Parakeet
+# cannot serve (checked via ``parakeet_supports_language(PRERECORDED, code)``
+# rather than maintaining a second frozenset): Parakeet-served declarations
+# (such as an app-language ``en``/``pt``/``es`` pin or a fleet-off fallback)
+# stay on Velma auto-detect across batch, recovery, redrive, and fast-finish.
 MODULATE_LANGUAGE_HINT_ALIASES: Final[Mapping[str, str]] = {
     'iw': 'he',  # Legacy ISO 639-1 Hebrew (Android Locale)
     'in': 'id',  # Legacy ISO 639-1 Indonesian
@@ -360,7 +354,11 @@ def modulate_language_hint(language: str | None) -> str | None:
     if not code:
         return None
     mapped = MODULATE_LANGUAGE_HINT_ALIASES.get(code, code)
-    return mapped if mapped in MODULATE_SUPPORTED_LANGUAGE_HINTS else None
+    if mapped == 'multi' or mapped not in MODULATE_SUPPORTED_LANGUAGES:
+        return None
+    if parakeet_supports_language(STTServingSurface.PRERECORDED, mapped):
+        return None
+    return mapped
 
 
 def modulate_supports_language(language: str | None) -> bool:
