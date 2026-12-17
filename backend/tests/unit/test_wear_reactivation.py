@@ -476,10 +476,11 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
     assert len(exposures) == 1
     assert exposures[0][1]['$feature_flag'] == 'wear-reactivation-v1'
     assert exposures[0][1]['$feature_flag_response'] == exposures[0][1]['$feature/wear-reactivation-v1'] == 'test'
-    assert exposures[0][1]['$insert_id']
+    assert exposures[0][1]['$insert_id'] and exposures[0][1]['channel'] == 'push'
     result = world.named(push.RESULT_EVENT)[0][1]
     assert (result['step'], result['step_id'], result['outcome'], result['arm']) == (1, 'whats_new', 'sent', 'test')
     assert result['$feature/wear-reactivation-v1'] == 'test' and result['silent_days'] == 3
+    assert result['channel'] == 'push'
     # The 24 to 72 h push is held back, as after any wear push.
     assert world.redis.ttl(f'users:{TEST_UID}:silent_device_push') > 6 * 86400
 
@@ -515,6 +516,7 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
     assert uid == TEST_UID and at == recorded
     assert properties['steps'] == 5 and properties['arm'] == 'test' and properties['last_step_id'] == 'daily_recap'
     assert properties['silent_days'] == (recorded - lapse).days and properties['hours_since_last_step'] == 48
+    assert properties['channel'] == 'push'
     assert world.step(TEST_UID) == 0
     assert world.next_at(TEST_UID) == recorded.replace(microsecond=0) + timedelta(hours=72)
     assert world.run()['sweep_unchanged'] == 1 and len(world.named(push.RECORDED_EVENT)) == 1

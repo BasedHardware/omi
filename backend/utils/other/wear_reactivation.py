@@ -81,6 +81,8 @@ CONTROL_PERCENT = 10
 EXPOSURE_EVENT = '$feature_flag_called'
 RESULT_EVENT = 'Wear Reactivation Push Result'
 RECORDED_EVENT = 'Wear Reactivation Recorded'
+# The email sequence reports under the same key with channel 'email'.
+CHANNEL = 'push'
 FEATURE_PROPERTY = f'$feature/{REACTIVATION_FLAG_KEY}'
 
 # Steps per UTC day, both arms together: the launch's first day, and the most the rule's payload
@@ -351,6 +353,7 @@ def _report_recorded(uid: str, arm_name: str, stored: state.Owner, last_end: int
     """The owner recorded again after a step: the sequence's outcome, timed at the recording."""
     properties: Dict[str, Any] = {
         FEATURE_PROPERTY: arm_name,
+        'channel': CHANNEL,
         'arm': arm_name,
         'steps': stored.step,
         'last_step_id': step_for(stored.step).slug,
@@ -436,6 +439,7 @@ def _result(uid: str, arm_name: str, number: int, step: Step, outcome: str, sile
         properties={
             FEATURE_PROPERTY: arm_name,
             'experiment': REACTIVATION_FLAG_KEY,
+            'channel': CHANNEL,
             'arm': arm_name,
             'step': number,
             'step_id': step.slug,
@@ -544,6 +548,7 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
             '$feature_flag': REACTIVATION_FLAG_KEY,
             '$feature_flag_response': arm_name,
             FEATURE_PROPERTY: arm_name,
+            'channel': CHANNEL,
             'step': number,
             'silent_days': silent_days,
             'push_tokens': len(tokens),

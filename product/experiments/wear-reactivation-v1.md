@@ -102,7 +102,8 @@ errors and lost push tokens stay flat.
 
 ## Events
 
-Server, distinct id = uid.
+Server, distinct id = uid. All three carry `channel` = `push`; the email sequence reports under the
+same key with `channel` = `email`.
 
 - `$feature_flag_called`, once per owner, both arms, at their first step and before anything is
   sent: `$feature_flag`, `$feature_flag_response`, `$feature/wear-reactivation-v1`, `step`,
