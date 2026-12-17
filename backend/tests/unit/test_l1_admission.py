@@ -197,3 +197,45 @@ def test_extract_memories_reaches_the_model_on_the_first_day(monkeypatch, pc):
     _signed_up(monkeypatch, conversation, before=timedelta(minutes=5))
     pc.extract_memories('synthetic', conversation)
     inner.assert_called_once()
+
+
+def _long_row(cid: str):
+    conversation = _existing_desktop(cid)
+    conversation.transcript_segments = [segment('owner', L1_MIN_OWNER_WORDS + 10)]
+    return conversation
+
+
+def test_owner_without_mcp_or_chat_activity_is_skipped(monkeypatch):
+    seen = []
+    monkeypatch.setattr(l1_admission, 'recently_active', lambda uid, features: seen.append(features) or False)
+    assert l1_admission.skip('synthetic', _long_row('inactive')) is True
+    assert seen == [('mcp', 'chat')]
+
+
+def test_active_owner_still_extracts(monkeypatch):
+    monkeypatch.setattr(l1_admission, 'recently_active', lambda uid, features: True)
+    assert l1_admission.skip('synthetic', _long_row('active')) is False
+
+
+def test_kept_row_extracts_for_an_inactive_owner(monkeypatch):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    conversation = _long_row('starred')
+    conversation.starred = True
+    assert l1_admission.skip('synthetic', conversation) is False
+
+
+def test_activity_gate_kill_switch_restores_eager_extraction(monkeypatch):
+    monkeypatch.setenv('OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED', 'false')
+    read = MagicMock(return_value=False)
+    monkeypatch.setattr(l1_admission, 'recently_active', read)
+    assert l1_admission.skip('synthetic', _long_row('switch-off')) is False
+    read.assert_not_called()
+
+
+def test_noise_row_skips_without_reading_activity(monkeypatch):
+    read = MagicMock(return_value=True)
+    monkeypatch.setattr(l1_admission, 'recently_active', read)
+    conversation = _existing_desktop('noise-before-activity')
+    conversation.content_kind = 'noise'
+    assert l1_admission.skip('synthetic', conversation) is True
+    read.assert_not_called()

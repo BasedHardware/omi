@@ -10,6 +10,7 @@ from typing import Any, List, Optional, Set
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.conversation import Conversation
 from models.other import Person
@@ -326,7 +327,7 @@ def search_conversations_text(
             keyword_ids = keyword_search_conversation_ids(
                 uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at
             )
-            index_available = getattr(vector_db, 'index', None) is not None
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
             query_vector = vector_db.embeddings.embed_query(query) if index_available else None
             vector_ids = vector_db.query_vectors(
                 query=query,

@@ -107,6 +107,7 @@ def needs_open_reconcile(row, *, promote_llm=False):
 def live_title_candidate(row):
     return (
         row.get('v3_derived') is True
+        and not historical_tier.is_historical(row)
         and not is_pre_pairing_quarantined(row)
         and row.get('status') == 'in_progress'
         and row.get('tile_state') == 'live'

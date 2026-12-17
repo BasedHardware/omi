@@ -1,0 +1,80 @@
+"""Exercise the REST grant, registry and mixed search under one request clock."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+
+@pytest.mark.parametrize('canonical_seconds, expected_timeout', [(15, 4), (20, None)])
+def test_mcp_keyword_scan_uses_remaining_request_time(monkeypatch, canonical_seconds, expected_timeout):
+    from google.api_core.exceptions import DeadlineExceeded
+
+    from config.request_clock import started_at
+    from routers import mcp
+    from utils.mcp_server.handlers import memories
+    from utils.memory.memory_service import MemoryService, MemorySearchMatch
+    from utils.other import timeout
+    from utils.other.list_budget import ListReadBudget
+
+    monkeypatch.setenv('HTTP_GET_TIMEOUT', '30')
+    monkeypatch.delenv('OMI_LIST_READ_BUDGET_SECONDS', raising=False)
+    monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(timeout, 'time', SimpleNamespace(monotonic=lambda: clock.now, time=lambda: 1000.0))
+    factory = ListReadBudget.for_request
+    monkeypatch.setattr(
+        ListReadBudget, 'for_request', lambda request, **kw: factory(request, **dict(kw, clock=lambda: clock.now))
+    )
+
+    def auth():
+        assert started_at.get() == 1000.0
+        clock.now += 5
+        return SimpleNamespace(uid='owner')
+
+    def canonical(*args, **kwargs):
+        clock.now += canonical_seconds
+        memory = SimpleNamespace(
+            id='canonical', content='tea', category=mcp.MemoryCategory.interesting, model_dump=dict
+        )
+        return [MemorySearchMatch(memory, 0.8)]
+
+    def slow_stream(*, timeout, retry):
+        clock.now += timeout
+        raise DeadlineExceeded('slow keyword source')
+
+    db = Mock()
+    scan = (
+        db.collection.return_value.document.return_value.collection.return_value.order_by.return_value.limit.return_value
+    )
+    scan.stream.side_effect = slow_stream
+    service = MemoryService(db_client=db)
+    service._canonical.search = Mock(side_effect=canonical)
+    service.history.search = Mock(side_effect=AssertionError('historical vector search'))
+    monkeypatch.setattr(memories, 'MemoryService', Mock(return_value=service))
+    for module in (mcp, memories):
+        monkeypatch.setattr(
+            module, 'authorize_memory_external_default_memory_read', Mock(return_value=SimpleNamespace(allowed=True))
+        )
+
+    app = FastAPI()
+    app.add_middleware(timeout.TimeoutMiddleware, methods_timeout={'GET': 30})
+    app.include_router(mcp.router)
+    app.dependency_overrides[mcp.get_mcp_memory_default_memory_read_context] = auth
+    with TestClient(app) as client:
+        response = client.get('/v1/mcp/memories/search', params={'query': 'tea'})
+        assert response.status_code == 200
+        assert [row['id'] for row in response.json()] == ['canonical']
+        assert clock.now < 130
+        if expected_timeout is None:
+            scan.stream.assert_not_called()
+        else:
+            assert scan.stream.call_args.kwargs['timeout'] == expected_timeout
+        service.history.search.assert_not_called()
+
+        service._canonical.search.side_effect = HTTPException(503, 'unavailable')
+        scan.stream.reset_mock()
+        assert client.get('/v1/mcp/memories/search', params={'query': 'tea'}).status_code == 503
+        scan.stream.assert_not_called()
