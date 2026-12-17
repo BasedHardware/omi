@@ -19,11 +19,12 @@ import (
 
 // WaitPolicy mirrors the switches of the backend-sync service being replaced.
 type WaitPolicy struct {
-	redis              *redisx.Client
-	precheck, recovery float64
-	packet             int
-	seconds            int
-	conversation       bool
+	redis                          *redisx.Client
+	precheck, recovery             float64
+	packet                         int
+	seconds                        int
+	conversation, coverage, settle bool
+	ttl                            time.Duration
 }
 
 // NewWaitPolicy snapshots the Python rollout settings at startup.
@@ -43,10 +44,20 @@ func NewWaitPolicy(redis *redisx.Client, lookup func(string) (string, bool)) Wai
 	switch value("SYNC_RECORD_COVERAGE_WAIT_MEMO") {
 	case "false", "0", "off":
 	default:
+		w.coverage = true
 		w.precheck = percent("SYNC_RECORD_COVERAGE_PRECHECK_PERCENT")
 	}
 	if n, err := strconv.Atoi(value("SYNC_RECORD_COVERAGE_WAIT_RETRY_AFTER_SECONDS")); err == nil {
 		w.seconds = min(1800, max(30, n))
+	}
+	w.ttl = 6 * time.Hour
+	if n, err := strconv.Atoi(value("SYNC_RECORD_COVERAGE_WAIT_TTL_SECONDS")); err == nil {
+		w.ttl = time.Duration(max(30, min(n, 21600))) * time.Second
+	}
+	switch value("RECORD_WAL_HANDOFF_SETTLE_ENABLED") {
+	case "false", "0", "off", "no":
+	default:
+		w.settle = true
 	}
 	switch value("RECORD_WAL_HANDOFF_ENABLED") {
 	case "false", "0", "off", "no":
@@ -100,28 +111,47 @@ func (s *Store) Retry(ctx context.Context, c apix.Call, q api.Probe) (int, error
 		}
 		return 0, nil
 	}
-	if !s.Waits.conversation {
-		return 0, nil
+	a, err := s.RecordMemo(ctx, c, q.Conversation)
+	if a.Wait != "" {
+		return 30, nil
 	}
-	path := "sync:record_wait:v1:" + uid + ":" + q.Conversation
-	raw := s.Waits.get(ctx, "cache:"+base64.StdEncoding.EncodeToString([]byte(path)))
-	var memo map[string]any
-	if err := json.Unmarshal([]byte(raw), &memo); err != nil {
-		return 0, err
+	return 0, err
+}
+
+func conversationKey(uid, cid string) string {
+	return "cache:" + base64.StdEncoding.EncodeToString([]byte("sync:record_wait:v1:"+uid+":"+cid))
+}
+
+// RecordMemo never repeats a conversation hint across an accepted handoff.
+func (s *Store) RecordMemo(ctx context.Context, c apix.Call, cid string) (api.RecordAnswer, error) {
+	var answer api.RecordAnswer
+	if !s.Waits.conversation || cid == "" {
+		return answer, nil
 	}
-	if memo["reason"] != "record_jobs_missing" && memo["reason"] != "reservation_pending" {
-		return 0, nil
+	raw := s.Waits.get(ctx, conversationKey(c.Tenant(), cid))
+	var memo struct {
+		Reason string `json:"reason"`
 	}
-	var wait int
+	valid := json.Unmarshal([]byte(raw), &memo) == nil
+	if !valid || (memo.Reason != "record_jobs_missing" && memo.Reason != "reservation_pending") {
+		return answer, nil
+	}
+	uid := c.Tenant()
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		wait = 0
-		doc, err := read(tx, "users", uid, "conversations", q.Conversation)
-		if err == nil && (doc["record_wal_handoff_present"] == nil || doc["record_wal_handoff_present"] == false) {
-			wait = 30
+		answer = api.RecordAnswer{}
+		doc, err := read(tx, "users", uid, "conversations", cid)
+		if err == nil && !denied(doc, "record_wal_handoff_present") {
+			answer = api.RecordAnswer{Wait: memo.Reason, Path: "conversation", Memo: "hit"}
 		}
 		return err
 	})
-	return wait, probeError(err)
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return api.RecordAnswer{}, probeError(err)
+	}
+	if err != nil {
+		answer = api.RecordAnswer{}
+	}
+	return answer, nil
 }
 
 // Recovery resolves the recording session only when there is no explicit
