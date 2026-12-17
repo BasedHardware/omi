@@ -687,7 +687,8 @@ extension UnacknowledgedDiskWals on LocalWalSyncImpl {
 }
 
 extension NativeCustodyInventory on LocalWalSyncImpl {
-  /// The first row whose file path is [name], looking at active, then foreign, then retired rows. Native
+  /// The first row whose file path, or its basename (a row may keep an old container's absolute
+  /// path), is [name], looking at active, then foreign, then retired rows. Native
   /// intake asks once per audio file on disk, so the rows are indexed by path once and the index is reused
   /// until a row joins or leaves any of the three lists or any row's persisted field changes.
   Wal? nativeWalForFileName(String name) {
@@ -703,8 +704,7 @@ extension NativeCustodyInventory on LocalWalSyncImpl {
       final byPath = <String, Wal>{};
       for (final list in [_wals, _foreignWals, _retiredWals]) {
         for (final wal in list) {
-          final filePath = wal.filePath;
-          if (filePath != null) byPath.putIfAbsent(filePath, () => wal);
+          if (wal.filePath != null) byPath.putIfAbsent(wal.fileBasename, () => wal);
         }
       }
       _walsByFilePath[this] = cached = (key: key, byPath: byPath);
