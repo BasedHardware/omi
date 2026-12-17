@@ -1031,6 +1031,15 @@ async def accept_upload(
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response('go_byok')
+            if (
+                (intake_context or {}).get('origin') == 'cap_hold'
+                and conversation_id
+                and (not target or target.get('deleted'))
+            ):
+                # Go's SessionWriter.Initialize treats a missing or merged-donor target row as
+                # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
+                # Keep the hold intact instead of handing it to Go.
+                return sync_unavailable_response('go_missing_target')
             record_owner = target.get('record_lane_owner')
             if record_owner:
                 if replay_eligible and go_session_intake.external_record_enabled(uid, policy):

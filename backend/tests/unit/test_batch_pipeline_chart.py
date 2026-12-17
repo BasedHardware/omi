@@ -908,6 +908,16 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
     assert env[env_name] == ('false' if kill else 'true')
 
 
+@pytest.mark.parametrize('arguments,expected', [((), ''), (('--set', 'parakeetPhraseBoostingEnabled=true'), 'true')])
+def test_phrase_boosting_ships_unset_and_arms_only_from_the_top_level_value(arguments, expected):
+    # SCA-9157: unset is off; worker-env-primary moves the top-level value on the primary only.
+    result = render(*enabled_arguments(), *arguments)
+    assert result.returncode == 0, result.stderr
+    deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
+    env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'] == expected
+
+
 @pytest.mark.parametrize(
     'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
 )
@@ -1388,6 +1398,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
     'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS': {'value': '0'},
+    'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED': {'value': 'true'},
 }
 
 

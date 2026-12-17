@@ -102,6 +102,18 @@ void main() {
     expect(keys(model), ['live']);
   });
 
+  test('show filtered restores hidden rows while keeping failed and recording rows out', () {
+    final listed = [
+      convo('failed', today, tile: ConversationTileState.failed),
+      convo('hidden', today, homeHidden: true),
+      convo('recording', today, recording: true),
+      convo('done', today),
+    ];
+    expect(keys(buildHome(HomeInputs(now: now, listed: listed))), ['done']);
+    expect(
+        keys(buildHome(HomeInputs(now: now, listed: listed, showFiltered: true))), unorderedEquals(['done', 'hidden']));
+  });
+
   test('failed conversations are in Activity, not Home; neither are hidden or recording documents', () {
     final model = buildHome(HomeInputs(now: now, listed: [
       convo('failed', today, tile: ConversationTileState.failed),

@@ -13,6 +13,7 @@ from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config import historical_tier
 from config.batch_pipeline import (
     projection_source_deleted_enabled,
     batch_held_dead_letter_enabled,
@@ -599,6 +600,7 @@ class ProjectionSession:
         outputs = [(assigned, created), *assigned.get('_sync_size_rollover_rows', [])]
         output_ids = [row['id'] for row, _ in outputs if row.get('id')]
         repeat_only = assigned.get('_sync_lineage_repeat_only', False)
+        historical = all(historical_tier.is_historical(row) and not row.get('idle_backlog') for row, _ in outputs)
         silent = (self.job.get('speech_redrive') or {}).get('silent') is True
         if silent and assigned.get('id') and not superseded:
             # Same assignment transaction: even a previously queued enrichment
@@ -624,12 +626,15 @@ class ProjectionSession:
             ),
             'language': assigned.get('language') or self.binding.language or 'en',
             'persisted_at': self.now,
-            **({'silent_redrive': True} if silent else {}),
+            # Both follow-up workers use this receipt to suppress bridge retractions on replay.
+            **({'silent_redrive': True} if silent or historical else {}),
             'audio_required': bool(survivors and self.binding.private_cloud_sync_enabled),
             'incoming_segment_count': self.incoming_segment_count,
             'speech_seconds': 0.0 if superseded else self.speech_seconds,
             'enrichment_required': bool(
-                assigned.get('id') and (not repeat_only or assigned.get('_sync_lineage_completion_pending'))
+                assigned.get('id')
+                and (not repeat_only or assigned.get('_sync_lineage_completion_pending'))
+                and not historical
             ),
         }
         from database.batch_pipeline_source_reuse import claim

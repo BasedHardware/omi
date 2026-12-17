@@ -482,6 +482,13 @@ _add(
         },
     )
 )
+# Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.go_paid_release.due',
+        neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
@@ -940,6 +947,7 @@ _add(
     )
 )
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
+_add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.action_items.get_scores',
@@ -4702,6 +4710,14 @@ _add(
             'now': (1_700_000_000.0, 'sample moment; resolves relative age cutoffs only'),
             'timeout': (60.0, 'per-RPC budget; does not change the query shape'),
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.batch_census_export._partitioned_count',
+        covered_by=('database.batch_census_export.sample_entry',),
+        reason='The exporter driver exercises the four snapshot count ranges through this helper; '
+        'each aggregation shape is observed inside the helper.',
     )
 )
 _add(

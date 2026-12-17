@@ -5,7 +5,6 @@ import math
 from datetime import datetime, timedelta, timezone
 
 from config import historical_tier
-from config.llm_spend import v3_summary_first_open_gating_enabled
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
@@ -96,10 +95,7 @@ def needs_open_reconcile(row, *, promote_llm=False):
         and (
             row.get('status') == 'in_progress'
             or row.get('v3_unlocked')
-            or (
-                row.get('v3_process_failure_reason') == 'outline'
-                and (promote_llm or v3_summary_first_open_gating_enabled())
-            )
+            or (row.get('v3_process_failure_reason') == 'outline' and promote_llm)
         )
     )
 
@@ -107,6 +103,7 @@ def needs_open_reconcile(row, *, promote_llm=False):
 def live_title_candidate(row):
     return (
         row.get('v3_derived') is True
+        and not historical_tier.is_historical(row)
         and not is_pre_pairing_quarantined(row)
         and row.get('status') == 'in_progress'
         and row.get('tile_state') == 'live'

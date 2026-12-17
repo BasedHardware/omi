@@ -969,10 +969,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get showShortConversationsDesc => 'Прикажи разговоре краће од прага';
 
   @override
-  String get showDiscardedConversations => 'Прикажи одбачене разговоре';
+  String get showDiscardedConversations => 'Прикажи филтриране разговоре';
 
   @override
-  String get showDiscardedConversationsDesc => 'Укључи разговоре означене као одбачени';
+  String get showDiscardedConversationsDesc =>
+      'Укључи филтриране разговоре и разговоре са позадинском буком на почетном екрану';
 
   @override
   String get shortConversationThreshold => 'Праг кратког разговора';
@@ -17584,4 +17585,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Овиме се бришу и сачуване резервне копије разговора ($duration). Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Историја повезивања није доступна';
 }

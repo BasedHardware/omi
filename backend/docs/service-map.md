@@ -81,6 +81,7 @@ backend (main.py)
   ├── ──────► parakeet (parakeet/)
   ├── ──────► modulate / soniox (managed API)
   ├── ──────► nllb-translation (nllb_translation/)
+  ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
   └── ──────► llm-gateway (llm_gateway/main.py)
 
 pusher

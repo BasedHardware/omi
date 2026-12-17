@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kiểm soát cuộc trò chuyện nào xuất hiện trong danh sách của bạn",
     "showShortConversations": "Hiển thị cuộc trò chuyện ngắn",
     "showShortConversationsDesc": "Hiển thị cuộc trò chuyện ngắn hơn ngưỡng",
-    "showDiscardedConversations": "Hiển thị cuộc trò chuyện đã hủy",
-    "showDiscardedConversationsDesc": "Bao gồm cuộc trò chuyện được đánh dấu là đã hủy",
+    "showDiscardedConversations": "Hiển thị các cuộc trò chuyện đã lọc",
+    "showDiscardedConversationsDesc": "Bao gồm các cuộc trò chuyện đã lọc và các cuộc trò chuyện có tiếng ồn nền trên Trang chủ",
     "shortConversationThreshold": "Ngưỡng cuộc trò chuyện ngắn",
     "shortConversationThresholdSubtitle": "Cuộc trò chuyện ngắn hơn sẽ bị ẩn trừ khi được bật ở trên",
     "durationThreshold": "Ngưỡng thời lượng",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Xóa bản sao lưu khỏi điện thoại này",
     "storageDeleteBackupsTitle": "Xóa {duration} bản sao lưu cuộc trò chuyện?",
     "storageDeleteBackupsMessage": "Các cuộc trò chuyện đã lưu của bạn vẫn được giữ nguyên. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục từ các bản sao này về sau. Việc đồng bộ tạm dừng trong khi xóa.",
-    "storageDeleteAllBackupsNote": "Đồng thời xóa {duration} bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau."
+    "storageDeleteAllBackupsNote": "Đồng thời xóa {duration} bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau.",
+    "diagnosticsHistoryUnavailable": "Lịch sử kết nối không khả dụng"
 }

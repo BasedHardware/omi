@@ -45,6 +45,14 @@ RECONCILIATION_COOLDOWN_SECONDS = 1800
 _backlog_runner: Callable[[str], Awaitable[bool | None]] | None = None
 
 
+class HeldAdmissionDeferred(RuntimeError):
+    """Per-hold admission refusal (privacy fence or unsupported Go missing target); keep audio held."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 def register_backlog_runner(runner: Callable[[str], Awaitable[bool | None]]) -> None:
     global _backlog_runner
     _backlog_runner = runner
@@ -571,6 +579,10 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                     return False
                 await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
                 return True
+            if admitted.outcome in ('privacy_blocked', 'deferred') and not admitted.retry_owner:
+                # Hold stays held (never erased), lease releases in finally, and the backlog
+                # worker advances past this item instead of deadlocking the owner's queue.
+                raise HeldAdmissionDeferred(admitted.outcome)
             if admitted.outcome not in ('admitted', 'already_admitted'):
                 return False
             await run_blocking(

@@ -590,6 +590,7 @@ BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
 BACKGROUND_FLEX_MIN_ATTEMPT_MS = 12_000
 BACKGROUND_FLEX_MAX_ATTEMPTS = 2
 BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
+# Outline Flex is default on (graduated 2026-12-17); off/false/0/no rolls it back.
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
@@ -609,7 +610,7 @@ def _switched_on(name: str) -> bool:
 
 def _background_flex_applies(resolved, route, credentials, max_attempts):
     if route.lane_id == 'omi:auto:conversation-v3-outline':
-        if not _switched_on(OUTLINE_FLEX_SWITCH):
+        if not _enabled(OUTLINE_FLEX_SWITCH):
             return False
     elif route.lane_id == V3_SUMMARY_LANE:
         if not _switched_on(SUMMARY_FLEX_SWITCH):
