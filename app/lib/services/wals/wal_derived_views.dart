@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart' show walIsConversationCopy;
 
 import 'wal.dart';
 
@@ -54,6 +55,8 @@ List<Wal> _pendingWorkRows(Iterable<Wal> rows, bool Function(String) hidden, int
     rows.where((w) => !w.serverHeld && w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), hidden);
 
 List<Wal> _visibleSyncRows(List<Wal> pending, bool Function(String) hidden) {
+  // Phone-only backlogs (the common case) have no device row to hide or fold into.
+  if (!pending.any(_onDevice)) return pending;
   final visible = pending.where((w) => !(_onDevice(w) && hidden(w.id))).toList();
   final sources = visible.where(_onDevice).toList();
   return visible.where((w) {
@@ -207,6 +210,8 @@ class WalDerivedViews {
     final old = _entries.remove(w);
     if (old == null) return;
     _countPhone(old, -1);
+    _missingSeconds -= old.missingSeconds;
+    if (old.membership[4]) _noteMissing(w, leaves: true);
     if (old.held != null) heldRevision++;
     _heldEpochs.remove(w);
     _unindexId(old.id, w);
@@ -235,6 +240,55 @@ class WalDerivedViews {
   // SyncRunTracker also reads completed rows, even when pending membership is unchanged.
   int recordingRevision = 0;
   int missingRevision = 0;
+
+  /// [missingMembers]' seconds, without copies of saved conversations ([walIsConversationCopy]).
+  int get missingNonConversationSeconds => _missingSeconds;
+  int _missingSeconds = 0;
+
+  // Missing rows applied or removed since [takeMissingChanges]; unseeded or overflowed means "all".
+  // Insertion order preserves missing-member order for tied timestamps in [_BacklogBlocks].
+  final _missingDelta = LinkedHashSet<Wal>.identity();
+  bool _missingDeltaOverflow = true;
+  static const _missingDeltaLimit = 256;
+
+  /// The missing rows (current or former) changed since the last call, or null when the caller
+  /// must rescan [missingMembers]: the first call, and after more than 256 changes.
+  Set<Wal>? takeMissingChanges() {
+    final overflow = _missingDeltaOverflow;
+    _missingDeltaOverflow = false;
+    final changes = overflow ? null : (LinkedHashSet<Wal>.identity()..addAll(_missingDelta));
+    _missingDelta.clear();
+    return changes;
+  }
+
+  /// Whether [w] is in [missingMembers].
+  bool isMissing(Wal w) => _entries[w]?.membership[4] ?? false;
+
+  /// [missingMembers] on device storage (SD card, flash page), in [missingMembers] order.
+  Iterable<Wal> get missingOnDeviceMembers =>
+      _missingOnDevice ??= LinkedHashSet<Wal>.identity()..addAll(_buckets[4].members.where(_onDevice));
+  LinkedHashSet<Wal>? _missingOnDevice;
+
+  void _noteMissing(Wal w, {required bool leaves, bool joins = false}) {
+    if (!_missingDeltaOverflow) {
+      _missingDelta.add(w);
+      if (_missingDelta.length > _missingDeltaLimit) {
+        _missingDeltaOverflow = true;
+        _missingDelta.clear();
+      }
+    }
+    final onDevice = _missingOnDevice;
+    if (onDevice == null) return;
+    if (leaves || !_onDevice(w)) {
+      onDevice.remove(w);
+    } else if (joins) {
+      onDevice.add(w);
+    } else if (!onDevice.contains(w)) {
+      // Moved to device storage while missing: only a rescan keeps [missingMembers] order.
+      _missingOnDevice = null;
+    }
+  }
+
   final _entries = HashMap<Wal, _ViewEntry>.identity();
   final _order = HashMap<Wal, int>.identity();
   final _dirty = LinkedHashSet<Wal>.identity();
@@ -353,6 +407,7 @@ class WalDerivedViews {
     final next = _ViewEntry(w);
     if (old != null) _countPhone(old, -1);
     _countPhone(next, 1);
+    _missingSeconds += next.missingSeconds - (old?.missingSeconds ?? 0);
     if (old?.held != next.held || (next.held != null && !_heldEpochs.containsKey(w))) {
       heldRevision++;
       if (next.held != null) {
@@ -395,6 +450,8 @@ class WalDerivedViews {
       }
     }
     _entries[w] = next;
+    final wasMissing = old?.membership[4] ?? false;
+    if (wasMissing || next.membership[4]) _noteMissing(w, leaves: !next.membership[4], joins: !wasMissing);
     // These lists also key the Offline Sync recording cache. Progress
     // (bytes, speed, ETA) changes neither membership nor recording boundaries.
     final changed = old == null ||
@@ -615,6 +672,7 @@ class _ViewEntry {
         expires = w.pendingWorkExpiresAt,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         held = walIsUserHeldCandidate(w) ? (w.filePath, w.ownerUid, w.seconds) : null,
+        missingSeconds = w.status == WalStatus.miss && !walIsConversationCopy(w) ? w.seconds : 0,
         membership = [
           // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
@@ -647,5 +705,6 @@ class _ViewEntry {
   final int? expires;
   final String? hiddenId;
   final (String?, String?, int)? held;
+  final int missingSeconds;
   final List<bool> membership;
 }
