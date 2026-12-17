@@ -211,6 +211,9 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
         if external:
             batch_rollout.go_external_submit_deadline.inc()
         return None
+    except go_session.AdmissionPrivacyBlocked:
+        # Same refusal as the Python privacy preflight. No success receipt or reroute.
+        raise BatchPrivacyBlocked('recording_privacy_changed') from None
 
 
 def _refuse_denied_recording_policy(user):
@@ -287,11 +290,7 @@ async def admit_session_upload(
                     from utils.batch_pipeline.recovery_disposition import inspect_audio
 
                     item = replace(seed, capture_at=capture, duration_seconds=unit.duration_seconds)
-                    _, duration, spans = await run_blocking(sync_executor, inspect_audio, item, unit.wav)
-                    # inspect_audio validates with the decoder's EOF tolerance but returns raw
-                    # spans. Go accounts on the exact WAV clock, including the last sample.
-                    if spans and spans[-1]['end'] > duration:
-                        spans[-1] = {**spans[-1], 'end': duration}
+                    _, _, spans = await run_blocking(sync_executor, inspect_audio, item, unit.wav)
                     seconds = sum(span['end'] - span['start'] for span in spans)
                     evidence_fields = {
                         'vendor_spans': spans,
@@ -328,9 +327,8 @@ async def admit_session_upload(
             return sync_unavailable_response('go_content_missing')
         try:
             receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal)
-        except go_session.AdmissionPrivacyBlocked:
-            # Same refusal as the Python privacy preflight. No success receipt or reroute.
-            raise BatchPrivacyBlocked('recording_privacy_changed') from None
+        except BatchPrivacyBlocked:
+            raise
         except Exception:
             batch_rollout.go_intake_error.inc()
             raise
