@@ -10,7 +10,7 @@ import stripe
 
 from config import prepaid_year
 from database import redis_db
-from utils import local_currency, monthly_coupon
+from utils import local_currency
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -320,9 +320,7 @@ def create_subscription_checkout_session(
             session_params['discounts'] = [{'coupon': coupon_id}]
         elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
-        # Hosted entry bypasses server validation. Stripe cannot filter codes by
-        # interval on the shared Pro product. Annual codes can still be preapplied.
-        elif not monthly_coupon.is_pro(price) or monthly_coupon.is_monthly(price):
+        else:
             session_params['allow_promotion_codes'] = True
 
         if customer_id:

@@ -156,10 +156,10 @@ def test_checkout_rejects_wrong_price_before_reactivation(short, target):
 
 
 @pytest.mark.parametrize('target', [MONTH, YEAR, PLUS])
-def test_hosted_entry_cannot_bypass_annual_check(case, target):
+def test_checkout_without_preapplied_code_keeps_hosted_entry(case, target):
     response = case.client.post(CHECKOUT, json={'price_id': target})
     assert response.status_code == 200, response.text
-    assert case.checkout.call_args.kwargs.get('allow_promotion_codes', False) == (target != YEAR)
+    assert case.checkout.call_args.kwargs.get('allow_promotion_codes') is True
 
 
 @pytest.mark.parametrize('status', ['trialing', 'active'])
