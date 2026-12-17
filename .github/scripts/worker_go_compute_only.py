@@ -174,8 +174,8 @@ def server_preview(run, name, live, target_env):
     )
 
 
-def require_forward_allowed(run):
-    # SCA-9157: the inverse stays open so a rollback never waits on the canary.
+def require_no_active_canary(run):
+    # SCA-9157: every direction, like the depth and env-primary writers; scale -pb to 0 first.
     require_pb_inactive([run(PB_TARGET, "get", "--ignore-not-found")], "Go compute env")
 
 
@@ -338,17 +338,17 @@ def main():
         if args.command == "observe":
             emit({name: inspect(name, obj)[0] for name, obj in read_both(kubectl).items()})
         elif args.command == "preview":
-            require_forward_allowed(kubectl)
+            require_no_active_canary(kubectl)
             emit(plan(kubectl, "forward"))
         elif args.command == "inverse-preview":
+            require_no_active_canary(kubectl)
             emit(plan(kubectl, "inverse", read_journal(args.journal)))
         else:
             admitted = json.loads(args.admitted.read_text())
             lock = args.journal.with_name(args.journal.name + ".lock")
             with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if args.command == "forward":
-                    require_forward_allowed(kubectl)
+                require_no_active_canary(kubectl)
                 apply(kubectl, args.command, admitted, args.journal)
     except json.JSONDecodeError:
         print("Invalid JSON in Kubernetes response or receipt", file=sys.stderr)
