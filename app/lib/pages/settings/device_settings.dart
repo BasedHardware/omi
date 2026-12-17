@@ -569,7 +569,9 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           onTap: () {
             // Saved phone audio remains accessible even with a separate wearable backlog.
             final sync = context.read<SyncProvider?>();
-            if (sync != null && sync.allWals.any((w) => w.storage == WalStorage.disk)) {
+            // Older history in wal_index.sqlite is saved phone audio too.
+            if (sync != null &&
+                (sync.allWals.any((w) => w.storage == WalStorage.disk) || sync.syncedHistory?.hasRows == true)) {
               openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
             } else {
               openDeviceOfflineSync(context, provider);
