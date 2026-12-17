@@ -76,6 +76,8 @@ rules:
     # session to prod-omi-backend-listen, so the rule sums both backends (SCA-8856). The series
     # query is the always-present replica count: the adapter drops a rule whose series query
     # matches nothing, which left the HPA metric NotFound when the old backend went quiet.
+    # Rollout order: the stackdriver exporter values (listend filter) go live first; until then
+    # `or vector(0)` would hide the missing listend samples as a near-zero request rate.
     - name:
         as: "backend_listen_requests_per_pod"
       seriesQuery: 'kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}'
