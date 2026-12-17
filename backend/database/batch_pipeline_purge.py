@@ -598,5 +598,6 @@ def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[A
 row_belongs = _belongs
 row_references = _references
 delete_job = _delete_job
+detach_job = _detach_job  # The scheduler's deleted-head retirement reuses this unlink (SCA-9622).
 erase_artifact = _erase_artifact
 erase_result = _erase_result
