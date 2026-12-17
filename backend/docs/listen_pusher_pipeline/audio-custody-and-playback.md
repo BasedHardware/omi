@@ -17,11 +17,10 @@ encrypted and allows retained decode to reuse a body after its own unique per-pa
 
 `BATCH_COLDLINE_DECODE_REUSE_ENABLED` reuses verified lengths and hashes after fresh versioned
 listing in a 4 MiB per-process memo without audio. Overlaps and seal tail prechecks still decode.
-`PRIVATE_SYNC_ADMISSION_REUSE_ENABLED` lets fresh admission reuse the unique manifest address,
-rechecking live versions instead of listing per fragment. Framed and receipt reads reuse
-verified encoded bodies after metadata reload. Gapped Coldline packs older than 30 days
-can reuse their verified whole-pack length and digest for bounded slices only when both
-versions of the media and manifest still match. Disabling restores the previous reads. `BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED` also allows 4 MiB of pinned object bytes
+`PRIVATE_SYNC_ADMISSION_REUSE_ENABLED` checks a unique manifest by version instead of listing per fragment.
+Framed and receipt reads reuse encoded bodies after metadata reload. Coldline fragments over
+30 days old reuse verified length and digest only with matching media and manifest versions.
+`BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED` also allows 4 MiB of pinned object bytes
 per walk for repeated fragments. Each still resolves frame evidence and compares actual overlaps.
 Disabling either Coldline switch restores independent fragment downloads.
 `BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED=false` also restores metadata reloads.
