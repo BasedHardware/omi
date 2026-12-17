@@ -134,6 +134,10 @@ class ApprovalRecordMismatch(ValueError):
     """The current Multica record no longer matches the pinned approval."""
 
 
+class FrozenSourceSnapshotUnproven(RuntimeError):
+    """A live source document cannot be proven to match its epoch version."""
+
+
 def multica_json(args: list[str], *, lookup: str) -> Any:
     cli_path = os.getenv('MULTICA_CLI_PATH')
     if not cli_path:
@@ -336,6 +340,7 @@ class Reconciler:
         source: Any,
         now: datetime,
         *,
+        source_frozen_no_pitr: bool = False,
         now_fn: Callable[[], datetime] | None = None,
         report: Report | None = None,
         delete_object_fn: Callable[[str, str], None] | None = None,
@@ -344,6 +349,7 @@ class Reconciler:
         approval_readback_fn: Callable[[dict[str, Any]], None] | None = None,
     ):
         self.target, self.source, self.now = target, source, now
+        self.source_frozen_no_pitr = source_frozen_no_pitr
         self._now_fn = now_fn or (lambda: self.now)
         self.report = report if report is not None else Report()
         self._delete_object_fn = delete_object_fn or (lambda uid, uri: delete_batch_object(uid, uri, timeout=5))
@@ -392,6 +398,11 @@ class Reconciler:
         return ref.get(**kwargs)
 
     def at_epoch(self, path: str, kind: str, fields: tuple[str, ...]) -> Any:
+        if self.source_frozen_no_pitr:
+            snapshot = self.get(self.source.document(path), kind, fields)
+            if snapshot.exists and (snapshot.update_time is None or time_key(snapshot.update_time) > time_key(EPOCH)):
+                raise FrozenSourceSnapshotUnproven('live source document has no update time at or before the epoch')
+            return snapshot
         self.report.read(kind)
         # EPOCH is a whole minute after the frozen source write boundary.
         return sweeps._historical_scope(  # pyright: ignore[reportPrivateUsage]
@@ -508,23 +519,31 @@ class Reconciler:
         artifact_id = intent['artifact_id']
         path = f'{namespace}_artifacts/{artifact_id}'
         target = self.get(self.target.document(path), 'target_receipt', RECEIPT_FIELDS)
-        if not target.exists:
-            return result('retained', 'target_receipt_missing')
-        live = data(target)
-        binding.update(
-            {
-                'target_receipt_exists': True,
-                'target_receipt_update_time': stamp(target.update_time) if target.update_time else None,
-                'segment_id': live.get('segment_id'),
-                'storage_uri_sha256': digest(live['uri']) if isinstance(live.get('uri'), str) and live['uri'] else None,
-                'storage_generation': parse_pinned_generation(live.get('uri')),
-                'original_record_lane_owner': live.get('record_lane_owner'),
-                'original_record_origin': live.get('record_origin'),
-            }
-        )
+        # Cleanup deletes the object and then its receipt (SCA-8001), as erasure and the account purge do:
+        # every path that removes a receipt removes its object first. A target receipt gone after a valid
+        # source receipt is therefore proof of cleanup, like a cleaned receipt (``_already_cleaned``).
+        deleted = not target.exists
+        live = {} if deleted else data(target)
+        if not deleted:
+            binding.update(
+                {
+                    'target_receipt_exists': True,
+                    'target_receipt_update_time': stamp(target.update_time) if target.update_time else None,
+                    'segment_id': live.get('segment_id'),
+                    'storage_uri_sha256': (
+                        digest(live['uri']) if isinstance(live.get('uri'), str) and live['uri'] else None
+                    ),
+                    'storage_generation': parse_pinned_generation(live.get('uri')),
+                    'original_record_lane_owner': live.get('record_lane_owner'),
+                    'original_record_origin': live.get('record_origin'),
+                }
+            )
         source = self.at_epoch(path, 'source_receipt', RECEIPT_FIELDS)
         if not source.exists:
+            if deleted:
+                return result('retained', 'target_receipt_missing')
             return result('retained', 'source_receipt_missing', receipt=target)
+        receipt = None if deleted else target
         original = data(source)
         binding.update(
             {
@@ -547,20 +566,22 @@ class Reconciler:
             or not sweeps._document_id(segment)  # pyright: ignore[reportPrivateUsage]
             or not isinstance(uri, str)
             or not uri
-            or not same_fields(live, original, RECEIPT_IDENTITY)
+            or (not deleted and not same_fields(live, original, RECEIPT_IDENTITY))
             or original.get('shadow')
             or live.get('shadow')
             or not isinstance(pending, datetime)
             or pending.utcoffset() is None
             or not time_key(source.create_time) <= time_key(intent['changed_at']) <= time_key(pending)
         ):
-            return result('retained', 'receipt_identity_or_window_unproven', receipt=target)
+            return result('retained', 'receipt_identity_or_window_unproven', receipt=receipt)
         if live.get('cleanup_hold'):
-            return result('retained', 'receipt_cleanup_hold', receipt=target)
-        versions = (stamp(target.update_time), stamp(source.create_time), stamp(source.update_time))
-        cleaned = sweeps._already_cleaned(live, key)  # pyright: ignore[reportPrivateUsage]
+            return result('retained', 'receipt_cleanup_hold', receipt=receipt)
+        versions = (stamp(source.create_time), stamp(source.update_time))
+        if not deleted:
+            versions = (stamp(target.update_time), *versions)
+        cleaned = deleted or sweeps._already_cleaned(live, key)  # pyright: ignore[reportPrivateUsage]
         if live.get('uri') != uri and not cleaned:
-            return result('retained', 'receipt_object_conflict', versions, receipt=target)
+            return result('retained', 'receipt_object_conflict', versions, receipt=receipt)
 
         lane = original.get('record_lane_owner')
         basis = 'source_receipt_lane'
@@ -579,24 +600,25 @@ class Reconciler:
                 versions += (stamp(job.update_time),)
                 basis = 'source_job_lane'
         if lane is not None and (not isinstance(lane, str) or lane not in LANES):
-            return result('retained', 'receipt_lane_conflict', versions, receipt=target)
+            return result('retained', 'receipt_lane_conflict', versions, receipt=receipt)
         if (lane is not None and live.get('record_lane_owner') not in (None, lane)) or (
             original.get('record_origin') is not None
             and live.get('record_origin') not in (None, original['record_origin'])
         ):
-            return result('retained', 'receipt_provenance_conflict', versions, receipt=target)
+            return result('retained', 'receipt_provenance_conflict', versions, receipt=receipt)
         if cleaned:
             if intent.get('needs_postgres'):
-                return result('retained', 'residual_owner_purge', versions, receipt=target)
-            return result('terminal_review', 'receipt_cleanup_proven', versions, receipt=target)
+                return result('retained', 'residual_owner_purge', versions, receipt=receipt)
+            proven = 'receipt_deleted_after_cleanup' if deleted else 'receipt_cleanup_proven'
+            return result('terminal_review', proven, versions, receipt=receipt)
         if lane is None:
-            return result('retained', 'receipt_lane_unknown', versions, receipt=target)
+            return result('retained', 'receipt_lane_unknown', versions, receipt=receipt)
         if lane != 'batch_live_v1':
             if intent.get('needs_postgres'):
-                return result('retained', 'residual_owner_purge', versions, receipt=target)
-            return result('terminal_review', basis, versions, receipt=target)
+                return result('retained', 'residual_owner_purge', versions, receipt=receipt)
+            return result('terminal_review', basis, versions, receipt=receipt)
         if live.get('record_origin') is False or original.get('record_origin') is False:
-            return result('retained', 'receipt_provenance_conflict', versions, receipt=target)
+            return result('retained', 'receipt_provenance_conflict', versions, receipt=receipt)
         patch = {}
         if live.get('record_lane_owner') is None:
             patch['record_lane_owner'] = lane
@@ -1221,6 +1243,11 @@ def run(reconciler: Reconciler, manifest: list[dict] | None, apply: bool) -> tup
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--migration-epoch', required=True, choices=('2026-12-05T23:37:00Z',))
+    parser.add_argument(
+        '--source-frozen-no-pitr',
+        action='store_true',
+        help='for a frozen source with no PITR, use live epoch point reads and require existing versions at or before the epoch',
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--dry-run', action='store_true', help='explicitly select the default read-only mode')
     modes.add_argument('--apply', action='store_true')
@@ -1325,6 +1352,7 @@ def main(argv=None) -> int:
                 target,
                 source,
                 now,
+                source_frozen_no_pitr=args.source_frozen_no_pitr,
                 now_fn=lambda: datetime.now(timezone.utc),
                 approval_readback_fn=approval_readback_fn,
             )
@@ -1343,7 +1371,13 @@ def main(argv=None) -> int:
                 rpc_deadline.bind_firestore_client(firestore.Client(project=PROJECT, database=database))
                 for database in (TARGET, SOURCE)
             )
-            reconciler = Reconciler(target, source, now, now_fn=lambda: datetime.now(timezone.utc))
+            reconciler = Reconciler(
+                target,
+                source,
+                now,
+                source_frozen_no_pitr=args.source_frozen_no_pitr,
+                now_fn=lambda: datetime.now(timezone.utc),
+            )
             summary, custody_plan = run_custody_plan(reconciler, max_reads=args.max_reads)
             write_custody_plan(args.write_custody_plan, custody_plan)
         else:
@@ -1352,7 +1386,13 @@ def main(argv=None) -> int:
                 rpc_deadline.bind_firestore_client(firestore.Client(project=PROJECT, database=database))
                 for database in (TARGET, SOURCE)
             )
-            reconciler = Reconciler(target, source, now, now_fn=lambda: datetime.now(timezone.utc))
+            reconciler = Reconciler(
+                target,
+                source,
+                now,
+                source_frozen_no_pitr=args.source_frozen_no_pitr,
+                now_fn=lambda: datetime.now(timezone.utc),
+            )
             summary, ready = run(reconciler, manifest, args.apply)
             if args.write_plan and ready:
                 write_plan(args.write_plan, ready)

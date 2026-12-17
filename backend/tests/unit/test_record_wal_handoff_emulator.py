@@ -196,6 +196,7 @@ async def test_registered_handoff_status_restart_and_actual_original_erasure(wor
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'synthetic-wal-private')
     monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'synthetic-wal-private')
     objects = LocalStorageClient(tmp_path / 'durable-storage')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: objects)

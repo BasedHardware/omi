@@ -35,39 +35,13 @@ Python's stored writes.
 
 ## Run
 
-For the pinned SCA-6042 hold-ON fixture measurement, use the [paired R7 replay adapter](R7-ADAPTER.md).
+The live Python ordinary-sync replay driver (`backend/testing/finalization_replay/`),
+`./tools/replay/test.sh`, `oracle-diag.sh`, `r7-adapter.sh`, and `make oracle-diag`
+were retired when `ordinary_sync` Go rollout work was paused. Offline observation
+comparison (`go run ./tools/replay -corpus ... -observations ... -output ...`) and
+`verify.py` remain available for imported observation bundles.
 
-From `backend-go/`, with the backend lock installed via
-`../backend/scripts/sync-python-deps.sh`, Postgres 16, Java 21 and firebase-tools 15:
-
-```sh
-../backend/.venv/bin/python -c "import tiktoken; tiktoken.encoding_for_model('text-embedding-3-large')"
-./tools/replay/test.sh
-```
-
-The test starts local emulators with the same wrappers as `make check`. It accepts
-`REPLAY_PYTHON` with an absolute path to a different backend interpreter.
-The first command primes the tokenizer dependency cache before network isolation. The
-existing Backend Go Checks workflow installs locked Python dependencies, primes the cache,
-and runs the replay test against its Postgres 16 service and Firestore emulator.
-
-### Workerd diagnostic (not the gate)
-
-The gate remains `test.sh` and its `cmd/jobd` driver. To measure the same pinned 41-case
-synthetic corpus against a draft that contains the ordinary-sync replay seam, run from the
-repo root with local Postgres 16, Java 21 and Firebase CLI available:
-
-```sh
-make oracle-diag WORKERD_REF=<full-workerd-commit-sha> \
-  ORACLE_DIAG_OUTPUT=../ordinary-sync-report.json
-```
-
-The default linked-checkout root is `/Volumes/scratch/worktrees`; set `OMI_WORKTREES`
-when the machine uses another managed Git-worktree root.
-
-This target builds the opt-in test binary from `WORKERD_REF`, runs the separate
-`ordinary_sync_diag.py` adapter, and compares its row-level observations with the same
-oracle comparator. The `-observations` input has a `corpus_sha256` digest of the exact
+The `-observations` input has a `corpus_sha256` digest of the exact
 source corpus bytes and a `cases` array containing each selected case name exactly once.
 The comparator checks both before recording any case comparisons. Invalid imports exit
 with status 2 and a value-free input-error report with the cohort gate closed and R7 invalid.

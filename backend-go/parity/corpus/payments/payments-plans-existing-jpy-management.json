@@ -1,0 +1,307 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/subscriptions/sub_fixture"
+        },
+        "respond": {
+          "json": {
+            "currency": "jpy",
+            "current_period_start": 1768478000,
+            "customer": "cus_fixture",
+            "id": "sub_fixture",
+            "items": {
+              "data": [
+                {
+                  "id": "si_fixture",
+                  "price": {
+                    "active": true,
+                    "currency": "usd",
+                    "currency_options": {},
+                    "id": "price_fixture_month",
+                    "recurring": {
+                      "interval": "month",
+                      "interval_count": 1
+                    },
+                    "unit_amount": 2999
+                  },
+                  "quantity": 1
+                }
+              ]
+            },
+            "start_date": 1768478000,
+            "status": "active"
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/subscription_schedules",
+          "query_contains": {
+            "customer": "cus_fixture",
+            "limit": "2"
+          }
+        },
+        "respond": {
+          "json": {
+            "data": [
+              {
+                "phases": [
+                  {
+                    "items": [
+                      {
+                        "price": "price_fixture_month"
+                      }
+                    ]
+                  },
+                  {
+                    "items": [
+                      {
+                        "price": "price_fixture_year"
+                      }
+                    ]
+                  }
+                ],
+                "status": "active"
+              }
+            ]
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_month"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "currency_options": {},
+            "id": "price_fixture_month",
+            "livemode": false,
+            "recurring": {
+              "interval": "month",
+              "interval_count": 1
+            },
+            "unit_amount": 2999
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_1ULq501F8wnoWYvwwN56CHzO"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "jpy",
+            "currency_options": {},
+            "id": "price_1ULq501F8wnoWYvwwN56CHzO",
+            "livemode": false,
+            "recurring": {
+              "interval": "month",
+              "interval_count": 1
+            },
+            "unit_amount": 3000
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "currency_options": {},
+            "id": "price_fixture_year",
+            "livemode": false,
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 26991
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_1ULq5e1F8wnoWYvwQT8XQ4Uw"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "jpy",
+            "currency_options": {},
+            "id": "price_1ULq5e1F8wnoWYvwQT8XQ4Uw",
+            "livemode": false,
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 27000
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-plans-existing-jpy-management",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.plans",
+    "payments.currency"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "plans": [
+        {
+          "billing_total": "3,000 JPY",
+          "currency": "jpy",
+          "description": "Unlimited transcription — record all day.",
+          "eyebrow": "Most popular",
+          "id": "price_1ULq501F8wnoWYvwwN56CHzO",
+          "interval": "month",
+          "is_active": false,
+          "plan_id": "unlimited_v2",
+          "price_string": "3,000 JPY/mo",
+          "subtitle": "Unlimited transcription",
+          "title": "Omi Pro Monthly",
+          "unit_amount": 3000
+        },
+        {
+          "billing_total": "27,000 JPY",
+          "currency": "jpy",
+          "description": "Unlimited transcription — record all day. Save with annual billing.",
+          "eyebrow": "Most popular",
+          "id": "price_1ULq5e1F8wnoWYvwQT8XQ4Uw",
+          "interval": "year",
+          "is_active": false,
+          "plan_id": "unlimited_v2",
+          "price_string": "2,250 JPY/mo",
+          "subtitle": "Unlimited transcription",
+          "title": "Omi Pro Annual",
+          "unit_amount": 27000
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/subscriptions/sub_fixture"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/subscription_schedules"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_month"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_1ULq501F8wnoWYvwwN56CHzO"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_year"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_1ULq5e1F8wnoWYvwQT8XQ4Uw"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ],
+      [
+        "X-Omi-Billing-Currency",
+        "1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/available-plans",
+    "query": []
+  }
+}

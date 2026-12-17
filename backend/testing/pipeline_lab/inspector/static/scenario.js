@@ -400,10 +400,10 @@
         const when = raw ? (raw.at !== undefined && raw.at !== null ? `at ${secs(raw.at)}` : 'end of run') : (String(c.check).match(/@\+([\d.]+)s/) ? `at +${String(c.check).match(/@\+([\d.]+)s/)[1]} s` : 'end of run');
         const expected = expectText(raw) || String(c.check).replace(/^\[[^\]]+\]\s*/, '').replace(/^@\+[\d.]+s\s*/, '');
         body.append(h('tr', { class: c.ok ? 'ok' : 'bad' },
-          h('td', {}, mark(c.ok ? 'passed' : 'failed')),
-          h('td', {}, label, h('span', { class: 'when', text: when })),
-          h('td', { text: expected }),
-          h('td', { class: 'mono', text: c.detail })));
+          h('td', { 'data-label': 'Result' }, mark(c.ok ? 'passed' : 'failed')),
+          h('td', { 'data-label': 'Check' }, label, h('span', { class: 'when', text: when })),
+          h('td', { 'data-label': 'Expected', text: expected }),
+          h('td', { 'data-label': 'Actual', class: 'mono', text: c.detail })));
       }
       table.append(body);
       sec.append(table);
@@ -950,6 +950,21 @@
     else document.documentElement.dataset.theme = theme;
     $('theme-toggle').title = `Theme: ${theme} (click for ${THEMES[(THEMES.indexOf(theme) + 1) % 3]})`;
   }
+  // Touch screens have no hover: a tap on an element that explains itself only in a tooltip shows it for a moment.
+  if (window.matchMedia && window.matchMedia('(hover: none)').matches) {
+    const tip = h('div', { id: 'tip', role: 'status', 'aria-live': 'polite' });
+    document.body.append(tip);
+    let timer = 0;
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest && e.target.closest('[title]');
+      if (!el || !el.getAttribute('title') || el.closest('a, button, select, input, summary, label')) return;
+      tip.textContent = el.getAttribute('title');
+      tip.className = 'show';
+      clearTimeout(timer);
+      timer = setTimeout(() => { tip.className = ''; }, 4000);
+    });
+  }
+
   $('theme-toggle').addEventListener('click', () => {
     const now = document.documentElement.dataset.theme || 'auto';
     setTheme(THEMES[(THEMES.indexOf(now) + 1) % 3]);

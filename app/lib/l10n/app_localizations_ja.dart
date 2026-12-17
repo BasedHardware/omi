@@ -290,7 +290,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '$count件の会話が1つにまとめられます。すべてのコンテンツがマージされ、再生成されます。';
+    return '$count件の会話が1つにまとめられます。元の会話は削除され、復元できません。';
   }
 
   @override
@@ -471,7 +471,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get integrations => '連携';
 
   @override
-  String get feedbackBug => 'フィードバック / バグ報告';
+  String get suggestFeature => '機能を提案';
 
   @override
   String get helpCenter => 'ヘルプセンター';
@@ -949,16 +949,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '今月 $limit語中$used語使用済み';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '今月 $limit個中$used個のインサイト取得済み';
-  }
-
-  @override
   String get visibility => '表示設定';
 
   @override
@@ -971,10 +961,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get showShortConversationsDesc => 'しきい値より短い会話を表示します';
 
   @override
-  String get showDiscardedConversations => '破棄した会話を表示';
+  String get showDiscardedConversations => 'フィルタリングされた会話を表示';
 
   @override
-  String get showDiscardedConversationsDesc => '破棄済みの会話を含めます';
+  String get showDiscardedConversationsDesc => 'フィルタリングされた会話と背景ノイズが含まれる会話をホームに表示します';
 
   @override
   String get shortConversationThreshold => '短い会話のしきい値';
@@ -1776,7 +1766,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get multipleSpeakersDesc => '録音に複数の話者がいるようです。静かな場所にいることを確認して、もう一度お試しください。';
 
   @override
-  String get discardedOnlyRecording => 'That recording was too short or empty to keep.';
+  String get discardedOnlyRecording => 'その録音は短すぎるか空だったため、保存できませんでした。';
 
   @override
   String get tooShortDesc => '音声が十分に検出されませんでした。もっと話してからもう一度お試しください。';
@@ -4515,9 +4505,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '特定のデータアクセスは設定されていません。';
 
   @override
-  String get basicPlanDescription => '300プレミアム分 + デバイス無制限';
-
-  @override
   String get minutes => '分';
 
   @override
@@ -5769,9 +5756,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudProvider => 'クラウドプロバイダー';
 
   @override
-  String get premiumMinutesInfo => '月300分のプレミアム枠。無制限の無料文字起こしには「オンデバイス」を選択してください。';
-
-  @override
   String get viewUsage => '使用状況を表示';
 
   @override
@@ -5845,9 +5829,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'バッテリー消費が大幅に増加します。';
-
-  @override
-  String get premiumMinutesMonth => '月300分のプレミアム枠。無制限の無料文字起こしには「オンデバイス」を選択してください。 ';
 
   @override
   String get audioProcessedLocally => '音声はローカルで処理されます。オフラインで動作し、よりプライベートですが、バッテリー消費が増えます。';
@@ -7548,6 +7529,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'この接続には再度サインインが必要です。';
+
+  @override
   String get mcpConnectionFailed => 'MCPサーバーへの接続に失敗しました';
 
   @override
@@ -7593,7 +7577,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get appStore => 'App Store';
 
   @override
-  String get googleSearch => 'Google Search';
+  String get googleSearch => 'Google 検索';
 
   @override
   String get audioPlaybackUnavailable => '音声ファイルは再生できません';
@@ -8276,6 +8260,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String cancelBillingPeriodInfo(String date) {
     return 'プランは$dateまで有効です。その後、機能が制限された無料版に移行されます。';
   }
+
+  @override
+  String cancelTrialNotice(String date) {
+    return '無料トライアルは$dateまで続きます。それまでは料金はかかりません。';
+  }
+
+  @override
+  String get keepMyTrial => 'トライアルを続ける';
 
   @override
   String get ifYouCancel => 'キャンセルすると：';
@@ -10022,6 +10014,17 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '未完了のタスクが$count件あります',
+      one: '未完了のタスクが1件あります',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11035,31 +11038,31 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingVoiceReplyGenericHeadphones => 'ヘッドフォン';
 
   @override
-  String get usageListened => 'Listened';
+  String get usageListened => '聞いた時間';
 
   @override
-  String get usageWordsHeard => 'Words heard';
+  String get usageWordsHeard => '聞き取った単語数';
 
   @override
-  String get usageTasksNotes => 'Tasks & notes';
+  String get usageTasksNotes => 'タスクとメモ';
 
   @override
-  String get usagePeakHour => 'Peak hour';
+  String get usagePeakHour => 'ピーク時間';
 
   @override
-  String get usageBestDay => 'Best day';
+  String get usageBestDay => 'ベストな日';
 
   @override
-  String get usageBestMonth => 'Best month';
+  String get usageBestMonth => 'ベストな月';
 
   @override
-  String get usageBestYear => 'Best year';
+  String get usageBestYear => 'ベストな年';
 
   @override
   String get usageMinutes => '分';
 
   @override
-  String get usageWords => 'Words';
+  String get usageWords => '単語';
 
   @override
   String get usageTasks => 'タスク';
@@ -11074,10 +11077,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get usageAll => '全期間';
 
   @override
-  String get usageNow => 'now';
+  String get usageNow => '現在';
 
   @override
-  String get usageChatThisMonth => 'Chat this month';
+  String get usageChatThisMonth => '今月のチャット';
 
   @override
   String get appearance => '外観';
@@ -11104,17 +11107,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get siriIndexSettingDescription => 'Siriがこのデバイス上の会話、メモリー、タスクを検索できるようにします。オフにするとAppleの検索から削除されます。';
 
   @override
-  String get sendToSupport => 'Send to support';
+  String get sendToSupport => 'サポートに送信';
 
   @override
   String get deviceDiagnosticsUploadDescription =>
-      'Review the diagnostics JSON below. It includes your device identifier, connection history, battery readings, firmware diagnostics, and BLE events. No audio or transcripts are included.';
+      '以下の診断 JSON を確認してください。デバイス識別子、接続履歴、バッテリーの測定値、ファームウェア診断、BLE イベントが含まれます。音声や文字起こしは含まれません。';
 
   @override
-  String get deviceDiagnosticsTicket => 'Support ticket code';
+  String get deviceDiagnosticsTicket => 'サポートチケットコード';
 
   @override
-  String get deviceDiagnosticsUploadFailed => 'Could not send diagnostics to support. Please try again.';
+  String get deviceDiagnosticsUploadFailed => '診断情報をサポートに送信できませんでした。もう一度お試しください。';
 
   @override
   String get feedbackGiveFeedback => 'フィードバックを送る';
@@ -12388,7 +12391,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'まだ実行履歴がありません';
 
   @override
-  String get dreamReportEmptyBody => 'Dream は約 1 時間ごとにアカウントの変更を確認します。';
+  String get dreamReportEmptyBody => '新しいアクティビティが溜まったとき、または「今すぐ実行」をタップしたときに、Dreamがバックグラウンドでパスを実行します。';
 
   @override
   String get dreamReportScheduled => 'スケジュール';
@@ -12867,7 +12870,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallRecommended => 'おすすめ';
 
   @override
-  String get paywallNoPlans => 'Plans aren\'t available right now. Try again in a minute.';
+  String get paywallNoPlans => '現在プランは利用できません。少し待ってからもう一度お試しください。';
 
   @override
   String get paywallOtherPlans => 'すべてのプランを見る';
@@ -12882,28 +12885,28 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallNotNow => '後で';
 
   @override
-  String get paywallTryAgain => 'Try again';
+  String get paywallTryAgain => 'もう一度試す';
 
   @override
-  String get paywallManageBilling => 'Manage billing';
+  String get paywallManageBilling => '請求を管理';
 
   @override
-  String get paywallLoadError => 'Couldn\'t load plans. Check your connection and try again.';
+  String get paywallLoadError => 'プランを読み込めませんでした。接続を確認して、もう一度お試しください。';
 
   @override
-  String get paywallPlans => 'Plans';
+  String get paywallPlans => 'プラン';
 
   @override
-  String get firstCaptureTitle => 'How will you capture?';
+  String get firstCaptureTitle => 'どのように記録しますか？';
 
   @override
-  String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
+  String get firstCaptureDescription => '最初の会話をどのように記録するか選択してください。';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Omi を持っています';
 
   @override
-  String get firstCapturePhone => 'This Phone';
+  String get firstCapturePhone => 'このスマートフォン';
 
   @override
   String get firstCaptureWatch => 'Apple Watch';
@@ -12921,109 +12924,103 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firstCaptureNoDevice => 'まだOmiを持っていません';
 
   @override
-  String get firstCaptureSkip => 'Skip for Now';
+  String get firstCaptureSkip => '今はスキップ';
 
   @override
-  String get firstCapturePrompt =>
-      'Tell Omi what you\'re working on today, or what\'s on your mind. Talk for about 30 seconds.';
+  String get firstCapturePrompt => '今日取り組んでいることや、考えていることを Omi に話してください。約30秒間話してください。';
 
   @override
-  String get firstCaptureKeepGoing => 'Keep going… 30 seconds is ideal.';
+  String get firstCaptureKeepGoing => 'そのまま続けてください… 30秒が理想的です。';
 
   @override
-  String get firstCaptureReady => 'You can finish now, or keep talking.';
+  String get firstCaptureReady => '今すぐ終了しても、話し続けても構いません。';
 
   @override
-  String get firstCaptureStart => 'Start Recording';
+  String get firstCaptureStart => '録音を開始';
 
   @override
-  String get firstCaptureFinish => 'Finish Recording';
+  String get firstCaptureFinish => '録音を終了';
 
   @override
-  String get firstCaptureListening => 'Listening… your words will appear here.';
+  String get firstCaptureListening => '聞き取り中… あなたの言葉がここに表示されます。';
 
   @override
-  String get firstCaptureProcessing => 'Creating your first conversation…';
+  String get firstCaptureProcessing => '最初の会話を作成しています…';
 
   @override
-  String get firstCaptureResult => 'Your first conversation';
+  String get firstCaptureResult => '最初の会話';
 
   @override
-  String get firstCaptureEmpty => 'I didn\'t catch enough speech, try again with a few sentences';
+  String get firstCaptureEmpty => '音声を十分に聞き取れませんでした。数文ほど話してもう一度お試しください';
 
   @override
-  String get watchCaptureTitle => 'Record from your Apple Watch';
+  String get watchCaptureTitle => 'Apple Watch から録音';
 
   @override
-  String get watchCaptureOpen => 'Open Omi on your Apple Watch.';
+  String get watchCaptureOpen => 'Apple Watch で Omi を開いてください。';
 
   @override
-  String get watchCaptureRecord => 'Tap Record. Allow microphone access if asked.';
+  String get watchCaptureRecord => '「録音」をタップしてください。求められた場合はマイクへのアクセスを許可してください。';
 
   @override
-  String get watchCaptureSync => 'Your recording syncs to Omi on this phone.';
+  String get watchCaptureSync => '録音はこのスマートフォンの Omi に同期されます。';
 
   @override
-  String get pairingBluetoothOff => 'Turn on Bluetooth on your phone, then try again.';
+  String get pairingBluetoothOff => 'スマートフォンの Bluetooth をオンにして、もう一度お試しください。';
 
   @override
-  String get pairingBluetoothPermission => 'Allow Bluetooth access for Omi in Settings, then try again.';
+  String get pairingBluetoothPermission => '設定で Omi の Bluetooth アクセスを許可して、もう一度お試しください。';
 
   @override
-  String get pairingNearbyPermission => 'Allow Nearby devices access for Omi in Settings, then try again.';
+  String get pairingNearbyPermission => '設定で Omi の「近くのデバイス」アクセスを許可して、もう一度お試しください。';
 
   @override
-  String get pairingLocationPermission =>
-      'Allow location access for Omi in Settings so this phone can find your device, then try again.';
+  String get pairingLocationPermission => 'このスマートフォンがデバイスを見つけられるよう、設定で Omi の位置情報アクセスを許可して、もう一度お試しください。';
 
   @override
-  String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+  String get pairingNotFoundOrDropped => 'Omi に接続できませんでした。充電されていること、スマートフォンの近くにあること、ライトが点滅していることを確認して、もう一度お試しください。';
 
   @override
-  String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
+  String get pairingBondRecovery => 'スマートフォンの Bluetooth 設定で Omi を削除してから、もう一度ペアリングしてください。';
 
   @override
-  String get pairingHowTo => 'How to pair';
+  String get pairingHowTo => 'ペアリング方法';
 
   @override
   String get firstCaptureWatchInstructions =>
-      'Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.';
+      'Apple Watch で Omi を開いて「録音」をタップしてください。求められた場合はマイクへのアクセスを許可してください。録音はこのスマートフォンの Omi に同期されます。';
 
   @override
   String get firstCaptureWatchInstall =>
-      'In the Watch app on your iPhone, install Omi on your Apple Watch. Then open Omi on your watch and tap Record.';
+      'iPhone の Watch アプリで、Apple Watch に Omi をインストールしてください。その後、Apple Watch で Omi を開いて「録音」をタップしてください。';
 
   @override
   String get firstCaptureWatchPair =>
-      'Pair your Apple Watch with this iPhone using the Watch app, then install and open Omi on your watch.';
+      'Watch アプリを使って Apple Watch をこの iPhone とペアリングし、Apple Watch に Omi をインストールして開いてください。';
 
   @override
-  String get firstCaptureUnavailable =>
-      'Recording could not start. Check microphone access and your connection, then try again.';
+  String get firstCaptureUnavailable => '録音を開始できませんでした。マイクへのアクセスと接続を確認して、もう一度お試しください。';
 
   @override
-  String get firstCaptureDelayed =>
-      'Your recording is taking longer to process. You can check your conversations on Home or try again.';
+  String get firstCaptureDelayed => '録音の処理に時間がかかっています。ホームで会話を確認するか、もう一度お試しください。';
 
   @override
-  String get firstCaptureEmptyTitle => 'Let\'s try that again';
+  String get firstCaptureEmptyTitle => 'もう一度試しましょう';
 
   @override
-  String get firstCaptureShortTitle => 'Finish This Recording?';
+  String get firstCaptureShortTitle => 'この録音を終了しますか？';
 
   @override
-  String get firstCaptureShortWarning => 'A few more sentences help Omi understand you. About 30 seconds is ideal.';
+  String get firstCaptureShortWarning => 'もう数文あると、Omi があなたをより理解できます。約30秒が理想的です。';
 
   @override
-  String get firstCaptureCancelTitle => 'Leave This Recording?';
+  String get firstCaptureCancelTitle => 'この録音を中止しますか？';
 
   @override
-  String get firstCaptureCancelWarning =>
-      'Going back stops this recording. Keep talking to give Omi a few more sentences.';
+  String get firstCaptureCancelWarning => '戻るとこの録音は停止します。Omi がもう少し理解できるよう、話し続けてください。';
 
   @override
-  String get firstCaptureSiriTip => 'Tip: Enable Omi in Shortcuts → Siri.';
+  String get firstCaptureSiriTip => 'ヒント: ショートカット → Siri で Omi を有効にしてください。';
 
   @override
   String get paywallOutlineHeadline => 'もう一言も聞き逃さない。';
@@ -13131,7 +13128,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialProofLabel => '利用者の声';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Ask Omi は無制限';
 
   @override
   String get paywallTrialBilledMonthly => '月額課金';
@@ -14195,10 +14192,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get othersSpeakerLabel => 'その他';
 
   @override
-  String get livePreviewListening => 'Listening… words appear here as you speak.';
+  String get livePreviewListening => '聞き取り中… 話すと言葉がここに表示されます。';
 
   @override
-  String get livePreviewStarting => 'Starting live preview…';
+  String get livePreviewStarting => 'ライブプレビューを開始しています…';
 
   @override
   String get openLoopAnswerDone => '完了';
@@ -14403,6 +14400,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '年払い: 初年度は月あたり$monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '年払い: 初年度$price、以降は年額$yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同じプランを年1回のお支払いで';
 
   @override
@@ -14414,10 +14421,23 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '初年度';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '月あたり$monthly、年額$price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '本日のお支払い';
 
   @override
   String get yearlySwitchRenews => '次回更新';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateに$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '今月の残り期間分のクレジットを含みます。';
@@ -14983,6 +15003,22 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '$yearlyの年額のお支払いが完了しませんでした。$date以降、月額$monthlyの月額プランに切り替えます。年額プランを続けるにはカードを更新するか、$settingsでキャンセルしてください。';
+  }
+
+  @override
+  String get monthlyMoveTitle => '月額プランに切り替わりました';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$dateに$priceを請求しました。毎月更新されます。キャンセルは$settingsから行えます。返金をご希望の場合は$emailまでご連絡ください。';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Omiのプランは開始されませんでした。カードを更新すると有効になります。';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$planを再開するにはカードを更新してください';
   }
@@ -14995,7 +15031,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String firmwareUpdateNotInstalledMessage(String version) {
-    return 'The update didn\'t install. Your pendant is still on $version. Please try again.';
+    return 'アップデートがインストールされませんでした。ペンダントはまだ $version のままです。もう一度お試しください。';
   }
 
   @override
@@ -15005,13 +15041,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get firmwareUpdateUnconfirmedMessage =>
-      'Couldn\'t confirm the update. Your pendant hasn\'t reconnected yet. Keep it nearby and check its firmware version before trying again.';
+      'アップデートを確認できませんでした。ペンダントがまだ再接続していません。近くに置いて、ファームウェアのバージョンを確認してからもう一度お試しください。';
 
   @override
-  String get firmwareUpdateUnconfirmedTitle => 'Update Not Confirmed';
+  String get firmwareUpdateUnconfirmedTitle => 'アップデートを確認できませんでした';
 
   @override
-  String get firmwareVerifyingInstallation => 'Confirming installation… This may take up to 3 minutes.';
+  String get firmwareVerifyingInstallation => 'インストールを確認しています… 最大3分かかる場合があります。';
 
   @override
   String get monthlySwitchTitle => '月払いに切り替える';
@@ -15044,8 +15080,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get processingDeleteScopeChanged => '処理中の一覧が変更されました。一覧を確認してもう一度お試しください。';
 
   @override
-  String get syncTooOldExplanation =>
-      'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+  String get syncTooOldExplanation => 'この録音は Omi の同期期間より古いため、文字起こしできません。音声をダウンロードして保存してから、ここで削除してください。';
 
   @override
   String freeMinutesUsedTitle(int used, int limit) {
@@ -15069,12 +15104,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '今月の$minutes分を使い切りました';
-  }
-
-  @override
-  String get freeCapBody => 'Omi は録音を続けています。文字起こしを続ける方法を選んでください。';
+  String get freeCapBody => 'Omi は録音を続けています。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15087,6 +15117,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '待機中の録音を文字起こし';
+
+  @override
+  String get planChoiceRowTitle => 'Omi は録音を続けています';
+
+  @override
+  String get planChoiceRowSubtitle => '文字起こしを続ける方法を選んでください';
 
   @override
   String get freeCapPhoneSubtitle => '無料。元に戻すまでオンのままです。';
@@ -15165,6 +15201,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'サーバーで待機中のアップロード';
+
+  @override
+  String get syncSectionUploaded => 'アップロード済み';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => '音声はデバイスまたはスマートフォンに安全に保存されています';
@@ -15357,6 +15396,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'ご注文を受け付けました。確認メールをご確認ください。';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'プリペイドコードを利用する';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ここでは全額支払い済みのプリペイドコードのみ利用できます。';
 
   @override
   String get prepaidCodeEntry => 'コードをお持ちですか？';
@@ -15590,6 +15635,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnected => '接続済み';
 
   @override
+  String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
+
+  @override
+  String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';
+
+  @override
+  String get pairingClosedCheckNear => 'デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
+
+  @override
   String get pairingPickerClosed => 'ペアリング画面が閉じられました。';
 
   @override
@@ -15650,7 +15704,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => 'メモをホームに送信しています';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。録音を終了してから、Omiに声を学習させてください。';
+  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。ホームの一番上にある会話を開いて「会話を終了」をタップしてから、戻ってOmiに声を学習させてください。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -15767,7 +15821,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLockedSubtitle => '安全に保管中 · ロック解除して読む';
 
   @override
-  String get homeLockedSubtitleNoPlans => '利用枠がリセットされるまで安全に保管されます';
+  String get homeLockedSubtitleNoPlans => '安全に保管 · 処理にはアップグレード';
 
   @override
   String get homeTakingLonger => '通常より時間がかかっています';
@@ -15990,7 +16044,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingPairNewDevice => '新しいデバイスをペアリング';
 
   @override
-  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+  String get pairingNewDeviceHint =>
+      'この電話で設定済みのデバイスは上の一覧に表示されますが、新しいデバイスをペアリングする際には表示されません。一覧にない場合は、デバイスの電源を入れて電話に近づけ、ペアリングしてください。';
 
   @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
@@ -16105,6 +16160,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceProfileEndAndTeach => '会話を終了して教える';
 
   @override
+  String get voiceProfileOmiPaused => 'Omiは一時停止中です。録音を再開してOmiにあなたの声を教えましょう。';
+
+  @override
+  String get voiceProfileCouldNotResume => '録音を再開できませんでした。もう一度お試しください。';
+
+  @override
   String get voiceProfileCouldNotEnd => '会話を終了できませんでした。もう一度お試しください。';
 
   @override
@@ -16161,6 +16222,18 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '処理待ち';
+
+  @override
+  String get heldAudioWaitingStatus => '処理待ち';
+
+  @override
+  String get heldAudioKeptNotice => 'お使いの端末に保存されています。サーバーでは60日間保管されます。';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'アップグレードして今すぐ処理';
+
+  @override
   String get cloudHeldAudioBody => '今すぐ処理すると今月分を使い、新しい録音から順に処理します。';
 
   @override
@@ -16183,16 +16256,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get heldProcessNothingWaiting => '処理待ちの録音はありません';
 
   @override
-  String get onTheWayCloudHeldTitle => '今月の利用分の更新待ち';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$dateに今月の利用分が更新された後、無料で処理されます';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date以降、無料で処理されます';
   }
 
   @override
@@ -16843,4 +16908,404 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'バジルがしおれていると言っていましたね。水やりをお知らせしますか？';
+
+  @override
+  String get homeListeningHintMessage => 'いつも通り話してください。話し終えて数分後に要約が表示されます。';
+
+  @override
+  String get homeSampleConversationTitle => 'Omiとの最初の1日';
+
+  @override
+  String get homeSampleConversationLabel => 'サンプル';
+
+  @override
+  String get homeSampleConversationSummary => '歯医者から、木曜日のクリーニングの予約を変更したいと連絡がありました。金曜日の10時が空いていて、水曜日までに折り返せば確保してくれます。';
+
+  @override
+  String get homeSampleConversationTask => '水曜日までに歯医者に電話して金曜日10時を確定する';
+
+  @override
+  String get homeSampleConversationLine1 => 'こんにちは、歯科医院です。木曜日のクリーニングの予約を変更させていただけますか。';
+
+  @override
+  String get homeSampleConversationLine2 => '金曜日なら大丈夫かもしれません。確認して折り返します。';
+
+  @override
+  String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return '準備中 $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '保存したファイル: $savedString/$totalString 件。読み取れなかったファイル: $failedString 件。';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return '空き容量が足りません。この音声を保存するには約 $gigabytesString GB の空き容量が必要です。';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音をあなたのアカウントに関連付けられません',
+      one: '1件の録音をあなたのアカウントに関連付けられません',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'この端末で使われていた別のアカウントの録音である可能性があります。',
+      one: 'この端末で使われていた別のアカウントの録音である可能性があります。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'すべてダウンロード';
+
+  @override
+  String get captureCheckSttKey => 'APIキーを確認してください';
+
+  @override
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
+
+  @override
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'あと$days日間、無料で使えます。トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'あと$days日間無料にする';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完了しました。無料トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '最初の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '次の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'プランが年払いに切り替わります。年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/月で続ける';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完了しました。$amountが$dateに請求されます。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（$dateに請求）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'プランが年払いに切り替わります。1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'プランを継続する';
+
+  @override
+  String get deviceCalendarTitle => 'デバイスカレンダー';
+
+  @override
+  String get deviceCalendarConnectBody => '会議メモとチャットのために、このデバイスのカレンダーを同期します。';
+
+  @override
+  String get deviceCalendarAccessOff => 'カレンダーへのアクセスがオフです。設定で有効にしてください。';
+
+  @override
+  String get deviceCalendarNoCalendars => 'このデバイスにカレンダーがありません。';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'このデバイス';
+
+  @override
+  String get deviceCalendarSynced => 'カレンダーを同期しました';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '無料トライアルなし';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price、本日請求';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Proでできること。';
+
+  @override
+  String get syncWaitingAutoRetry => '音声はこの端末に保存されています。Omiが自動的にアップロードを試み続けます。';
+
+  @override
+  String get syncBackupChecking => 'Omiは、サーバーがライブで録音されたすべての音声を受信したかどうかを確認しています。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'この録音の$count件の音声ファイルがすべて削除されます。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration間、この電話で文字起こしが未確定のまま';
+  }
+
+  @override
+  String get syncReviewRecordings => '録音を確認';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'この電話の$durationの録音をOmiに送信して文字起こししますか？クラウド時間を消費します。';
+  }
+
+  @override
+  String get syncSendToCloud => 'クラウドに送信';
+
+  @override
+  String get syncKeepOnPhone => '電話に残す';
+
+  @override
+  String get syncPhoneReviewFailed => '現在、これらの録音はクラウドでの文字起こしに利用できません。後でもう一度お試しください。';
+
+  @override
+  String get checkingRecording => '録音を確認中…';
+
+  @override
+  String get noFailedRecordings => '失敗した録音はありません';
+
+  @override
+  String get reprocessShort => '再処理';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のソース',
+      one: '1件のソース',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'プロジェクト';
+
+  @override
+  String get taskProjectUnknown => 'プロジェクトを利用できません';
+
+  @override
+  String get taskProjectNew => '新規プロジェクト';
+
+  @override
+  String get taskProjectRename => 'プロジェクト名を変更';
+
+  @override
+  String get taskProjectArchive => 'プロジェクトをアーカイブ';
+
+  @override
+  String get taskProjectRestore => 'プロジェクトを復元';
+
+  @override
+  String get taskProjectAnchor => 'このプロジェクトを開始するには、未割り当てのタスクを選択してください。';
+
+  @override
+  String get taskProjectName => 'プロジェクト名';
+
+  @override
+  String get taskProjectMove => 'プロジェクトに移動';
+
+  @override
+  String get taskProjectError => 'プロジェクトを更新できませんでした。もう一度お試しください。';
+
+  @override
+  String get taskProjectLoadError => 'プロジェクトを読み込めませんでした。';
+
+  @override
+  String get taskProjectPartial => '一部のタスクを移動できませんでした。プロジェクトとタスクが同じゴールを共有しているか確認してください。';
+
+  @override
+  String get taskProjectArchived => 'アーカイブ済み';
+
+  @override
+  String get taskProjectMismatch => '同じゴールを持つ開いているプロジェクトを選択してください。';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$nameに追加しました';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '新しいプロジェクトを作成できませんでした。このタスクにはすでにプロジェクトがある可能性があります。';
+
+  @override
+  String get projectCreateAction => 'プロジェクトを作成';
+
+  @override
+  String get projectFirstTask => '最初のタスク';
+
+  @override
+  String get projectChooseTask => '既存のタスクを選択';
+
+  @override
+  String get projectNoProjects => 'プロジェクトはまだありません';
+
+  @override
+  String get projectEmptyHint => '関連するタスクをプロジェクトにまとめて管理できます。';
+
+  @override
+  String get projectAlreadyExists => 'この名前のプロジェクトはすでに存在します。';
+
+  @override
+  String get projectArchivedHint => 'タスクを追加する前に、このプロジェクトを復元してください。';
+
+  @override
+  String get projectSavedTaskRetry => 'タスクを保存しました。プロジェクトの作成を完了するには、もう一度お試しください。';
+
+  @override
+  String get projectUseTask => 'このタスクを使用';
+
+  @override
+  String get projectChooseTitle => 'タスクを選択';
+
+  @override
+  String get projectCreatedFeedback => 'プロジェクトを作成しました';
+
+  @override
+  String get taskProjectPickerTitle => 'プロジェクト';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'アップロード待ち';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'デバイス内のみ';
+
+  @override
+  String get dreamReportExplainer => 'Dreamはバックグラウンドでアカウントを整理します。会話内の誤字や聞き間違えた名前を修正し、重複を統合し、話した内容を記憶や提案されたタスクに変換します。';
+
+  @override
+  String get dreamReportPassExplainer => '各実行は1回のパスで、前回以降にアカウントで変更された内容をチェックします。Dreamが行った変更は「最近の変更」で取り消せます。';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。';
+
+  @override
+  String get phoneRecordingsPickerTitle => '端末内の録音';
+
+  @override
+  String get phoneRecordingsPickerHint => 'クラウドで文字起こしする録音を選択してください。確定するまで何も送信されません。';
+
+  @override
+  String get phoneRecordingsSearch => '日付や時刻で検索';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omiから';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音を選択中',
+      one: '1件の録音を選択中',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$durationをクラウドに送信';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音をクラウドに送信しますか？',
+      one: '1件の録音をクラウドに送信しますか？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '保存済み会話のバックアップ';
+
+  @override
+  String get storageSavedBackupsSubtitle => '会話はすでに保存されています。これらの端末内コピーを削除すると容量を解放できますが、端末内の文字起こしで取りこぼした短い区間は復元できません。';
+
+  @override
+  String get storageDeleteBackups => 'この端末からバックアップを削除';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '会話バックアップ（$duration）を削除しますか？';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      '保存済みの会話はそのまま残ります。端末内の文字起こしで取りこぼした短い区間は、削除後にこれらのコピーから復元できません。削除の間、同期は一時停止されます。';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '保存済み会話のバックアップ（$duration）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '接続履歴は利用できません';
 }

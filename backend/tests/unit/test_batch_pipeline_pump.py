@@ -147,6 +147,54 @@ async def test_sigterm_stops_new_pulls_but_drains_and_commits_current_work(monke
 
 
 @pytest.mark.asyncio
+async def test_drain_deadline_refunds_held_chain_without_attempt_charge(monkeypatch):
+    # SIGTERM deadline: the chain is still on the GPU, so its unit goes back to
+    # the queue uncharged and its late result is fenced off.
+    monkeypatch.setattr(module, 'HEARTBEAT_SECONDS', 0.01)
+    worker = PausedWorker()
+    store, _, pump = setup(worker)
+    stop = asyncio.Event()
+    task = asyncio.create_task(pump.run(stop))
+    try:
+        await asyncio.wait_for(worker.started.wait(), 5)
+        stop.set()
+        assert await pump.refund_held() == 1
+        job = store.rows['jobs', 'first']
+        assert job['state'] == 'retry' and job['attempt'] == 0 and job['token'] == ''
+    finally:
+        worker.release.set()
+    await task
+    assert store.rows['jobs', 'first']['state'] == 'retry'
+    assert ('results', 'first') not in store.rows
+    assert pump._held == {}
+    assert await pump.refund_held() == 0
+
+
+@pytest.mark.asyncio
+async def test_finished_flight_keeps_a_later_claim_of_the_same_segment_refundable():
+    # The flight lost the segment mid-chain and a sibling re-claimed it: this
+    # flight's cleanup must not drop the sibling's entry.
+    newer = object()
+
+    class Reclaimed(Worker):
+        def process_batch(self, items):
+            pump._held['first'] = (queue, newer)
+            return super().process_batch(items)
+
+    store, queue, pump = setup(Reclaimed())
+    await pump.run_once()
+    assert pump._held == {'first': (queue, newer)}
+
+
+@pytest.mark.asyncio
+async def test_drain_deadline_after_publication_refunds_nothing():
+    store, _, pump = setup()
+    assert await pump.run_once() == 1
+    assert await pump.refund_held() == 0
+    assert store.rows['jobs', 'first']['state'] == 'committed'
+
+
+@pytest.mark.asyncio
 async def test_cancel_waits_for_nonpreemptible_compute_before_heartbeat_stops(monkeypatch):
     monkeypatch.setattr(module, 'HEARTBEAT_SECONDS', 0.01)
     worker = PausedWorker()

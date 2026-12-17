@@ -25,6 +25,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from database.operator_firestore import operator_firestore_database
 from config.parked_conversations import parked_terminal_status_enabled
 from database import conversation_parked_status as parked
 
@@ -292,7 +293,7 @@ def main() -> int:
         if state['utc_day'] != now.date().isoformat():
             parser.error('checkpoint is from another UTC day; review remaining range on SCA-3590')
         _save(args.checkpoint, state)
-        client = firestore.Client(project=PROJECT)
+        client = firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT))
         try:
             stop = run_pass(client, args.checkpoint, state, args.phase)
             canary_writes = state['counts'].get('written', 0)

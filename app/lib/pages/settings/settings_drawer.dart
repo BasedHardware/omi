@@ -8,6 +8,7 @@ import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/pages/settings/widgets/yearly_switch.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
@@ -15,6 +16,7 @@ import 'package:omi/pages/settings/settings_attention.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart' show isOmiGlassDevice, openFirmwareUpdate;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 
@@ -50,9 +52,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
   String _searchQuery = '';
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  late final _yearlySwitch = YearlySwitchSettingsOffer(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   @override
   void dispose() {
+    _yearlySwitch.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -83,6 +91,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
         supportLinks: PlatformService.isIntercomSupported,
         android: PlatformService.isAndroid,
         rememberedDevice: context.read<DeviceProvider>().hasRememberedDevice,
+        supportChat: IntercomManager.instance.isIntercomEnabled,
       );
 
   // ---------------------------------------------------------------------------------------------
@@ -131,6 +140,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
     final usage = context.watch<UsageProvider>();
     final planValue = _planValue(usage);
     final showUpgrade = _showUpgradeRow(usage);
+    final yearlySwitchRow = _yearlySwitch.row(context, usage);
     final prefs = SharedPreferencesUtil();
     final name = prefs.givenName;
     final email = prefs.email;
@@ -162,6 +172,8 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                 title: l10n.upgrade,
                 subtitle: l10n.settingsUpgradeTrialSubtitle(7),
               ),
+            // A monthly payer's way to yearly sits where a free reader's Upgrade does.
+            if (yearlySwitchRow != null) yearlySwitchRow,
             _row(
               SettingsDestination.planAndUsage,
               key: 'settings_row_planAndUsage',
@@ -219,6 +231,12 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.connectAnAgent,
             ),
             _row(
+              SettingsDestination.getOmiForMac,
+              key: 'settings_row_get_omi_for_mac',
+              icon: FontAwesomeIcons.laptop,
+              title: l10n.getOmiForMac,
+            ),
+            _row(
               SettingsDestination.privacyGroup,
               key: 'settings_group_privacy',
               icon: FontAwesomeIcons.shield,
@@ -273,12 +291,20 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.circleQuestion,
               title: l10n.helpAndAbout,
             ),
+            // Starts an Intercom support conversation as the signed-in user.
+            if (IntercomManager.instance.isIntercomEnabled)
+              _row(
+                SettingsDestination.contactSupport,
+                key: 'settings_row_contact_support',
+                icon: FontAwesomeIcons.solidComments,
+                title: l10n.contactSupportAction,
+              ),
             if (PlatformService.isIntercomSupported)
               _row(
                 SettingsDestination.feedback,
                 key: 'settings_row_feedback',
-                icon: FontAwesomeIcons.solidEnvelope,
-                title: l10n.feedbackBug,
+                icon: FontAwesomeIcons.solidLightbulb,
+                title: l10n.suggestFeature,
               ),
           ],
         ),

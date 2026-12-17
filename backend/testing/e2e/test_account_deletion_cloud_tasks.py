@@ -210,7 +210,7 @@ def _stub_external_deletion_boundaries(monkeypatch) -> None:
     monkeypatch.setattr(account_deletion.auth, "delete_account", lambda _uid: None)
     monkeypatch.setattr(account_deletion.firebase_auth, "revoke_refresh_tokens", lambda _uid: None)
     monkeypatch.setattr(account_deletion.users_db, "get_user_subscription", lambda _uid: None)
-    monkeypatch.setattr(account_deletion.stripe_utils, "find_billable_app_subscription_ids", lambda _uid: [])
+    monkeypatch.setattr(account_deletion.stripe_utils, "find_billable_subscription_ids", lambda _uid: [])
     # The harness disables Typesense globally. The account-deletion service
     # requires a verified owner purge before completion, so keep this external
     # boundary hermetic just like Stripe, Firebase, and storage.

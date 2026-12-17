@@ -12,15 +12,17 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config.rollout_cohorts import COLLECTION, COHORT_ENVS, valid_uid
+from database.firestore_target import resolve_database_id
 from scripts.rollout_cohort_migration import migrate
 
 
 def main(argv=None, *, client_factory=None, live_reader=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--uid-file', type=Path, help='Private file containing one UID; never printed')
-    # go-finalization membership changes need an audit row: use scripts/rollout/go_finalization_cohort.py.
+    # go-finalization (retired, Wave B2) stays refused: never write an un-audited membership for it.
     parser.add_argument('--cohort', action='append', choices=sorted(set(COHORT_ENVS) - {'go-finalization'}))
     parser.add_argument('--project', choices=('based-hardware', 'based-hardware-dev'), required=True)
+    parser.add_argument('--database', help='Firestore database ID (defaults to omi-uc1 for prod, (default) for dev)')
     parser.add_argument('--environment', choices=('dev', 'prod'), required=True)
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument('--add', action='store_true')
@@ -78,7 +80,8 @@ def main(argv=None, *, client_factory=None, live_reader=None) -> int:
     try:
         if client_factory is None:
             client_factory = firestore.Client
-        client = client_factory(project=args.project)
+        database = resolve_database_id(args.project, args.database)
+        client = client_factory(project=args.project, database=database)
         # Explicit false is a tombstone: removing a member also revokes legacy-env fallback.
         client.collection(COLLECTION).document(uid).set(
             {'cohorts': {args.environment: {name: args.add for name in set(args.cohort)}}},

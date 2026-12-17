@@ -297,6 +297,40 @@ class _OwnerFencedStore(MemoryStore):
             return result
 
 
+def test_privacy_fence_evicts_local_depth_hold(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', 'true')
+    store, queue, leases = admitted({'a': 1, 'b': 2})
+    complete(queue, leases, 'a', 10)
+    complete(queue, leases, 'b', 10)
+    store.rows['jobs', 'b']['fresh_capture'] = False
+    merge = OrderedMerge(store, head_wait_seconds=W, catch_up_depth=1)
+    assert merge.commit_next('heavy', 10)['segment_id'] == 'a'
+    run = store.run
+
+    def reject_hold(tx):
+        put = tx.put
+
+        def put_fenced(table, key, value):
+            if table == 'merge_holds':
+                raise BatchPrivacyBlocked('privacy_generation_changed')
+            put(table, key, value)
+
+        tx.put = put_fenced
+
+    def fenced_run(body):
+        def attempt(tx):
+            reject_hold(tx)
+            return body(tx)
+
+        return run(attempt)
+
+    monkeypatch.setattr(store, 'run', fenced_run)
+    merge.held_owners.add('heavy')
+    with pytest.raises(BatchPrivacyBlocked):
+        merge.commit_next('heavy', 10)
+    assert merge.held_owners == set()
+
+
 def test_owner_wide_privacy_fence_behind_a_blocked_head_leaves_the_owner_blocked():
     # A head left privacy_blocked with merge_pending still set (rows fenced before 2026-12-03, which
     # quarantine_fenced now releases) keeps holding the owner while an owner-wide fence refuses writes.

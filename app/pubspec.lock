@@ -1751,22 +1751,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.10.2"
-  qr:
-    dependency: transitive
-    description:
-      name: qr
-      sha256: "2c0189dca64a3ab08dda7acd7911c89af2374f08eb4eaded3e8ef4609f3b9c8b"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.3"
-  qr_flutter:
-    dependency: "direct main"
-    description:
-      name: qr_flutter
-      sha256: "5095f0fc6e3f71d08adef8feccc8cea4f12eec18a2e31c2e8d82cb6019f4b097"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.1.0"
   quick_actions:
     dependency: "direct main"
     description:
@@ -1955,6 +1939,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.0"
+  shorebird_code_push:
+    dependency: "direct main"
+    description:
+      name: shorebird_code_push
+      sha256: "32df9946782c6ca95d7065c7f2156df74675e931b816d0dc391a3d8f8917930f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.7"
   sign_in_with_apple:
     dependency: "direct main"
     description:
@@ -2064,6 +2056,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.0"
+  sqlite3:
+    dependency: "direct main"
+    description:
+      name: sqlite3
+      sha256: "3145bd74dcdb4fd6f5c6dda4d4e4490a8087d7f286a14dee5d37087290f0f8a2"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.9.4"
+  sqlite3_flutter_libs:
+    dependency: "direct main"
+    description:
+      name: sqlite3_flutter_libs
+      sha256: eeb9e3a45207649076b808f8a5a74d68770d0b7f26ccef6d5f43106eee5375ad
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.42"
   stack_trace:
     dependency: transitive
     description:
@@ -2096,6 +2104,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
+  superwallkit_flutter:
+    dependency: "direct main"
+    description:
+      name: superwallkit_flutter
+      sha256: f939f30f82b14c8832ea64958d877e496721216b0534c19e57dbc4341b6d9e9d
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.10.0"
   sync_http:
     dependency: transitive
     description:
@@ -2241,7 +2257,7 @@ packages:
     source: hosted
     version: "3.2.5"
   url_launcher_platform_interface:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: url_launcher_platform_interface
       sha256: "552f8a1e663569be95a8190206a38187b531910283c3e982193e4f2733f01029"

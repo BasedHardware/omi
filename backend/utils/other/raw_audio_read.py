@@ -15,7 +15,7 @@ from database.audio_timeline import chunk_span, span_valid
 
 from utils import encryption
 from config.refactor_modes import default_on
-from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, ReadMemo, avoided
+from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, ReadMemo, admission_reuse_enabled, avoided, discovery_fields
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other.raw_audio import WAL_FORMAT, decode_capture, decode_capture_frames
 from utils.other.audio_frame_table import (
@@ -79,7 +79,8 @@ def _custody_manifests(bucket, uid: str, conversation_id: str, *, deadline=None,
     prefix = f'audio-outbox/{uid}/{conversation_id}/'
     owner_prefix = f'audio-outbox/{uid}/'
     manifests = {}
-    for index, blob in enumerate(bucket.list_blobs(prefix=prefix, timeout=io_timeout(deadline, timeout), retry=None)):
+    listing = bucket.list_blobs(prefix=prefix, timeout=io_timeout(deadline, timeout), retry=None, **discovery_fields())
+    for index, blob in enumerate(listing):
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture manifest index budget exhausted')
         if (blob.metadata or {}).get('format') != 'audio-custody-manifest-v1':
@@ -113,22 +114,24 @@ def list_packs(
             return cached[1]
     packs = []
     gapped_enabled = raw_live_gapped_packs_enabled()
-    reuse_manifest_bodies = (
-        reuse_manifest_bodies
-        and not fresh
-        and not strict
-        and deadline is None
-        and inventory_manifest_body_cache_enabled()
-    )
     manifests = None
     if fresh or strict or deadline is not None:
         memo = None
+    # Only this call's own exhausted _custody_manifests LIST can supply
+    # the unique live version. Never substitute a remembered manifest key.
+    reuse_manifest_bodies = inventory_manifest_body_cache_enabled() and (
+        (memo is None and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED'))
+        or (reuse_manifest_bodies and not fresh and not strict and deadline is None)
+    )
     regional = canonical_regional_bucket()
     legacy = (
         ()
         if regional and getattr(bucket, 'name', None) == regional
         else bucket.list_blobs(
-            prefix=f'raw-live/{uid}/{conversation_id}/', timeout=io_timeout(deadline, timeout), retry=None
+            prefix=f'raw-live/{uid}/{conversation_id}/',
+            timeout=io_timeout(deadline, timeout),
+            retry=None,
+            **discovery_fields(),
         )
     )
     routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
@@ -176,6 +179,7 @@ def list_packs(
                     metadata=dict(metadata),
                     metageneration=getattr(blob, 'metageneration', None),
                     source_metadata_reuse=True,
+                    storage_class=getattr(blob, 'storage_class', None),
                 )
             created = getattr(blob, 'time_created', None)
             if isinstance(created, datetime):
@@ -222,6 +226,19 @@ def list_packs(
                     memo=memo,
                     expected_gap_count=int(metadata['gap_count']),
                 )
+                # Only a fresh, complete inventory establishes a unique address.
+                # Retained admission rechecks both versions before using it.
+                if (
+                    fresh
+                    and source_metadata
+                    and reuse_manifest_bodies
+                    and admission_reuse_enabled()
+                    and type(manifest.generation) is int
+                    and manifest.generation > 0
+                    and type(getattr(manifest, 'metageneration', None)) is int
+                    and manifest.metageneration > 0
+                ):
+                    source['admission_manifest'] = (manifest.name, manifest.generation, manifest.metageneration)
                 remember_gapped_manifest(memo, bucket, blob, uid, manifest)
                 packs.extend(entries(frames, rate, source, allow_empty=True))
                 if len(packs) > max_count:
@@ -258,6 +275,7 @@ def raw_chunks_for_listing(
     list_raw=list_packs,
     source_metadata=False,
     memo=None,
+    on_archive_error=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
@@ -284,6 +302,8 @@ def raw_chunks_for_listing(
     except Exception:
         if require_archive or include_raw:
             raise
+        if on_archive_error is not None:
+            on_archive_error()
         log_failure('other')
         return []
 

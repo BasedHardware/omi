@@ -381,6 +381,25 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags([])
         self.assertEqual("", self.delta_errors())
 
+    def test_baseline_rows_for_retired_or_absent_keys_are_rejected_as_stale(self) -> None:
+        self.overdue_base()
+        retired = {
+            "key": "EXAMPLE_ENABLED",
+            "kind": "env",
+            "retired": "2026-11-20",
+            "reason": "Superseded",
+        }
+        self.write("config/feature-flags.yaml", self.yaml([], retired=[retired]))
+        self.write("backend/service.py", "import os\n")
+        self.assertIn(f"{BASELINE_PATH}: stale row for retired key EXAMPLE_ENABLED; delete it", self.delta_errors())
+        self.write("config/feature-flags.yaml", self.yaml([]))
+        self.assertIn(
+            f"{BASELINE_PATH}: stale row for EXAMPLE_ENABLED, which is absent from config/feature-flags.yaml; delete it",
+            self.delta_errors(),
+        )
+        self.write(BASELINE_PATH, "[]")
+        self.assertNotIn("stale row", self.delta_errors())
+
     def test_retained_baseline_key_cannot_move_its_live_reader_to_ignore(self) -> None:
         self.overdue_base()
         for reader in ("EXAMPLE_ENABLED", "OLD_ENABLED"):
@@ -412,7 +431,7 @@ class RegistryFixture(unittest.TestCase):
         rows = self.backlog_base()
         self.write_flags(rows + [flag("NEW_ENABLED", decision="ship")])
         self.commit_fixture()
-        self.assertIn("NEW_ENABLED: owner=tester had 5 unramped flags", "\n".join(self.errors()))
+        self.assertIn("NEW_ENABLED: owner=tester had 2 unramped flags", "\n".join(self.errors()))
         self.assertIn("ramp or retire before adding", "\n".join(self.errors()))
         # Existing merge-base debt still gates new rollout rows; additions in
         # this diff must also fit within the remaining debt allowance.
@@ -423,15 +442,15 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags(rows + [flag("UNDER_CAP_ENABLED")])
         self.assertEqual([], self.errors())
         self.write_flags(rows + [flag("UNDER_CAP_ENABLED"), flag("ANOTHER_ENABLED")])
-        self.assertIn("would have 6 unramped flags after this diff", "\n".join(self.errors()))
+        self.assertIn("would have 3 unramped flags after this diff", "\n".join(self.errors()))
 
     def test_multiple_additions_cannot_bypass_owner_cap(self) -> None:
         self.backlog_base(count=0)
-        rows = [flag(f"NEW_{index}_ENABLED") for index in range(6)]
-        self.write_flags(rows[:5])
+        rows = [flag(f"NEW_{index}_ENABLED") for index in range(3)]
+        self.write_flags(rows[:2])
         self.assertEqual([], self.errors())
         self.write_flags(rows)
-        self.assertIn("would have 6 unramped flags after this diff", "\n".join(self.errors()))
+        self.assertIn("would have 3 unramped flags after this diff", "\n".join(self.errors()))
 
     def test_multiple_live_ramps_do_not_consume_owner_debt_cap(self) -> None:
         self.backlog_base(count=0)
@@ -445,7 +464,7 @@ class RegistryFixture(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             self.assertEqual([], self.errors())
-        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=6", output.getvalue())
+        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=3", output.getvalue())
 
     def test_only_new_rollouts_for_the_capped_owner_are_blocked(self) -> None:
         rows = self.backlog_base()
@@ -501,8 +520,8 @@ class RegistryFixture(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             errors = self.errors()
-        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=6\n", output.getvalue())
-        self.assertIn("NEW_ENABLED: owner=tester had 5 unramped flags", "\n".join(errors))
+        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=3\n", output.getvalue())
+        self.assertIn("NEW_ENABLED: owner=tester had 2 unramped flags", "\n".join(errors))
 
     def test_normalize_owner_collapses_whitespace_left_by_annotations(self) -> None:
         self.assertEqual("alice bob", normalize_owner("Alice (team) Bob"))
@@ -700,6 +719,18 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("review_by must be an ISO date", errors)
         self.write("config/feature-flags.yaml", self.yaml([flag(kind="posthog")]))
         self.assertIn("posthog requires row expected|absent", "\n".join(self.errors()))
+
+    def test_readout_role_is_only_for_experiments_with_a_row(self) -> None:
+        readout = {"row": "expected", "role": "readout"}
+        cases = [
+            (flag(kind="posthog", posthog=readout), True),
+            (flag(kind="posthog", posthog={"row": "absent", "role": "readout"}, lifecycle="experiment"), True),
+            (flag(kind="posthog", posthog=readout, lifecycle="experiment", prereg="exp.md"), False),
+        ]
+        self.write("exp.md", "# prereg\n")
+        for entry, refused in cases:
+            errors = "\n".join(validate_registry({"flags": [entry]}, root=self.root))
+            self.assertEqual("role readout requires lifecycle experiment and row expected" in errors, refused, entry)
 
     def test_ship_decision_is_accepted_and_rendered(self) -> None:
         self.write("backend/docs/experiments/EXP-fixture.md", "# Closure\n")
@@ -973,6 +1004,15 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags(rows)
         self.assertEqual([], self.errors())
 
+    def test_graduating_an_extended_row_may_drop_its_extension(self) -> None:
+        rows = self.backlog_base(count=1, extension=extension())
+        row = {
+            key: value for key, value in rows[0].items() if key not in {"extension", "ramp", "review_by"}
+        }
+        row.update(lifecycle="config_switch", decision="keep", terminal="keep")
+        self.write_flags([row])
+        self.assertNotIn(f"{row['key']}: second extension refused: ramp or retire", self.errors())
+
     def test_original_dates_cannot_be_moved_later_even_with_extension(self) -> None:
         rows = self.backlog_base(count=1, ramp=ramp_plan(done_by="2026-11-01"))
         key = rows[0]["key"]
@@ -1072,12 +1112,20 @@ class RegistryFixture(unittest.TestCase):
         self.assertEqual({"tester": 2}, owner_backlog({"flags": rows}, date(2026, 11, 9)))
         self.assertEqual({"tester": 4}, owner_backlog({"flags": rows}, date(2026, 11, 23)))
 
+    def test_one_overdue_ramp_blocks_only_its_owners_new_rollout(self) -> None:
+        rows = self.backlog_base(count=1, ramp=ramp_plan(done_by="2026-11-01"))
+        self.write_flags(rows + [flag("OTHER_ENABLED", owner="other")])
+        self.assertEqual([], check(self.root, check_render=False, as_of=date(2026, 11, 9))[0])
+        self.write_flags(rows + [flag("NEW_ENABLED", owner="other / tester", ramp=ramp_plan(done_by="2026-11-15"))])
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 9))
+        self.assertIn("owner=tester has an overdue rollout", "\n".join(errors))
+
     def test_owner_gate_uses_live_ramps_at_the_requested_date(self) -> None:
         rows = self.backlog_base(ramp=ramp_plan(done_by="2026-11-01"))
         self.write_flags(rows + [flag("NEW_ENABLED")])
         self.assertEqual([], check(self.root, check_render=False, as_of=date(2026, 11, 8))[0])
         errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 9))
-        self.assertIn("NEW_ENABLED: owner=tester had 5 unramped flags", "\n".join(errors))
+        self.assertIn("NEW_ENABLED: owner=tester had 2 unramped flags", "\n".join(errors))
 
     def test_new_rows_with_account_owner_tokens_are_refused(self) -> None:
         rows = self.backlog_base(count=1, owner="auditfix")
@@ -1119,10 +1167,10 @@ class RegistryFixture(unittest.TestCase):
     def test_shared_owner_cap_checks_base_and_new_rows_by_lane_token(self) -> None:
         rows = self.backlog_base(owner="other / auditfix")
         self.write_flags(rows + [flag("NEW_ENABLED", owner="fresh and auditfix")])
-        self.assertIn("NEW_ENABLED: owner=auditfix had 5 unramped flags", "\n".join(self.errors()))
-        rows = self.backlog_base(count=4, owner="other / auditfix")
+        self.assertIn("NEW_ENABLED: owner=auditfix had 2 unramped flags", "\n".join(self.errors()))
+        rows = self.backlog_base(count=1, owner="other / auditfix")
         self.write_flags(rows + [flag("NEW_ENABLED", owner="fresh / auditfix"), flag("ANOTHER_ENABLED", owner="auditfix, fresh")])
-        self.assertIn("owner=auditfix would have 6 unramped flags", "\n".join(self.errors()))
+        self.assertIn("owner=auditfix would have 3 unramped flags", "\n".join(self.errors()))
 
     def test_unrelated_ops_kill_must_default_on_before_and_after_november_29(self) -> None:
         row = flag(lifecycle="ops_kill", decision="keep", fail="closed")

@@ -27,7 +27,9 @@ from datetime import datetime, timezone
 from typing import Any, List, Mapping, Optional
 
 from config.mcp_agents import bounded_agent
+from config.on_demand_gates import MCP
 import database.redis_db as redis_db
+from utils import feature_activity
 from utils import mcp_daily_rollup
 from utils.executors import postprocess_executor, submit_with_context
 from utils.product_telemetry import emit_product_event
@@ -280,6 +282,10 @@ def log_mcp_request(
     path: Any,
     duration_ms: float,
     tool_name: Any = None,
+    auth_ms: float = 0,
+    auth_queue_ms: float = 0,
+    admission_ms: float = 0,
+    dispatch_ms: float = 0,
 ) -> None:
     """Write the per-POST ``mcp_request`` envelope as one exact JSON object.
 
@@ -298,6 +304,10 @@ def log_mcp_request(
         "auth_type": _normalize_transport(auth_type),
         "http_status": _bounded_int(http_status, maximum=599),
         "path": path if path in {"canonical", "legacy_sse"} else "other",
+        "auth_ms": _bounded_int(auth_ms, maximum=600_000),
+        "auth_queue_ms": _bounded_int(auth_queue_ms, maximum=600_000),
+        "admission_ms": _bounded_int(admission_ms, maximum=600_000),
+        "dispatch_ms": _bounded_int(dispatch_ms, maximum=600_000),
         "duration_ms": _bounded_int(duration_ms, maximum=60_000),
         "tool": mcp_tool_enum(tool_name),
     }
@@ -325,6 +335,8 @@ def schedule_mcp_active(
     """Queue the once-per-uid/client-per-day ``MCP Active`` marker without delaying the response."""
     if not uid or uid == MCP_ANONYMOUS_DISTINCT_ID:
         return
+    # The memory gate's MCP activity marker (config.on_demand_gates); once per uid/day/process.
+    feature_activity.note(uid, MCP)
     client_name = _active_client_enum(client_name)
     if _mcp_active_locally_seen(uid, client_name):
         return
@@ -413,7 +425,13 @@ def mcp_success_op_type(tool_name: str) -> str:
 
 
 def schedule_mcp_tool_use_succeeded(
-    *, uid: str, tool_name: Any, client_name: Any, initiator: str = "unknown", agent: Any = "unknown"
+    *,
+    uid: str,
+    tool_name: Any,
+    client_name: Any,
+    initiator: str = "unknown",
+    agent: Any = "unknown",
+    plan_tier: Any = None,
 ) -> None:
     """Enqueue every application success directly onto the family's SDK queue.
 
@@ -438,6 +456,7 @@ def schedule_mcp_tool_use_succeeded(
         initiator=initiator,
         occurred_at=occurred_at,
         agent=agent,
+        plan_tier=plan_tier,
     )
 
 
@@ -449,8 +468,13 @@ def schedule_mcp_daily_rollup(
     initiator: str,
     occurred_at: Optional[datetime] = None,
     agent: Any = "unknown",
+    plan_tier: Any = None,
 ) -> None:
     """Queue the Redis accumulation for the ``MCP Daily Activity`` snapshot off the request path.
+
+    ``plan_tier`` is the plan the daily-cap admission already resolved for this
+    call (``None`` when the cap is off or the account is legacy). It never
+    triggers a subscription read: 0 extra Firestore reads per call.
 
     The UTC day comes from the success time, not from when the queued task runs."""
     tool = mcp_tool_enum(tool_name)
@@ -466,6 +490,7 @@ def schedule_mcp_daily_rollup(
             initiator=initiator if initiator in {"user", "scheduled_agent", "unknown"} else "unknown",
             now=occurred_at or datetime.now(timezone.utc),
             agent=bounded_agent(agent),
+            plan_tier=mcp_daily_rollup.plan_tier_enum(plan_tier),
         )
     except Exception:  # noqa: BLE001 - optional telemetry must fail open
         mcp_daily_rollup.record_rollup_degradation('executor_submit', 'skip', 'enqueue_failed')

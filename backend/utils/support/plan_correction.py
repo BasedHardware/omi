@@ -284,6 +284,9 @@ class PlanCorrection:
             'before_price_present': 'current_price_id' in sub,
             'before_price_id': before_price,
             'after_price_id': None,
+            # A pending cancellation means nothing on Basic, and left behind it blocks every
+            # checkout (#27543), so the correction clears it and a rollback restores it.
+            'before_cancel_at_period_end': sub.get('cancel_at_period_end') is True,
         }
         state_digest = digest([customer, sub])
         if proof and not rollback and (proof['before'] != plan or proof['state_digest'] != state_digest):
@@ -309,6 +312,15 @@ class PlanCorrection:
         if before_price != row['after_price_id']:
             expected['current_price_id'] = row['after_price_id']
             patch['subscription.current_price_id'] = row['after_price_id']
+        # Receipts written before this field existed never cleared the flag, so they restore nothing.
+        cancel_after = None
+        if not rollback and row['before_cancel_at_period_end']:
+            cancel_after = False
+        elif rollback and proof is not None and proof.get('before_cancel_at_period_end') is True:
+            cancel_after = True
+        if cancel_after is not None and sub.get('cancel_at_period_end') is not cancel_after:
+            expected['cancel_at_period_end'] = cancel_after
+            patch['subscription.cancel_at_period_end'] = cancel_after
         problem = self.billing.guard(
             uid,
             customer,

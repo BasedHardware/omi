@@ -292,7 +292,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Això combinarà $count converses en una. Tot el contingut es fusionarà i regenerarà.';
+    return 'Això combinarà $count converses en una. Les converses originals s\'eliminaran i no es podran recuperar.';
   }
 
   @override
@@ -479,7 +479,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get integrations => 'Integracions';
 
   @override
-  String get feedbackBug => 'Comentaris / Error';
+  String get suggestFeature => 'Suggereix una funció';
 
   @override
   String get helpCenter => 'Centre d\'ajuda';
@@ -963,16 +963,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used de $limit paraules utilitzades aquest mes';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used de $limit informacions obtingudes aquest mes';
-  }
-
-  @override
   String get visibility => 'Visibilitat';
 
   @override
@@ -985,10 +975,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar converses més curtes que el llindar';
 
   @override
-  String get showDiscardedConversations => 'Mostrar converses descartades';
+  String get showDiscardedConversations => 'Mostrar les converses filtrades';
 
   @override
-  String get showDiscardedConversationsDesc => 'Incloure converses marcades com a descartades';
+  String get showDiscardedConversationsDesc =>
+      'Incloure les converses filtrades i amb soroll de fons a la pantalla d\'inici';
 
   @override
   String get shortConversationThreshold => 'Llindar de conversa curta';
@@ -4610,9 +4601,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'No hi ha accés a dades específic configurat.';
 
   @override
-  String get basicPlanDescription => '300 minuts premium + il·limitat al dispositiu';
-
-  @override
   String get minutes => 'minuts';
 
   @override
@@ -5886,10 +5874,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get cloudProvider => 'Proveïdor al núvol';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 minuts prèmium al mes. Tria «Al dispositiu» per a una transcripció gratuïta il·limitada.';
-
-  @override
   String get viewUsage => 'Veure ús';
 
   @override
@@ -5966,10 +5950,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'El consum de bateria augmentarà significativament.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minuts prèmium al mes. Tria «Al dispositiu» per a una transcripció gratuïta il·limitada. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7701,6 +7681,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Aquesta connexió necessita un inici de sessió nou.';
+
+  @override
   String get mcpConnectionFailed => 'No s\'ha pogut connectar al servidor MCP';
 
   @override
@@ -8445,6 +8428,14 @@ class AppLocalizationsCa extends AppLocalizations {
   String cancelBillingPeriodInfo(String date) {
     return 'El teu pla romandrà actiu fins al $date. Després, seràs traslladat a la versió gratuïta amb funcions limitades.';
   }
+
+  @override
+  String cancelTrialNotice(String date) {
+    return 'La teva prova gratuïta dura fins al $date. Fins aleshores no pagues res.';
+  }
+
+  @override
+  String get keepMyTrial => 'Mantén la prova';
 
   @override
   String get ifYouCancel => 'Si cancel·les:';
@@ -10229,6 +10220,17 @@ class AppLocalizationsCa extends AppLocalizations {
       locale: localeName,
       other: '$count tasques',
       one: '1 tasca',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tens $count tasques pendents',
+      one: 'Tens 1 tasca pendent',
     );
     return '$_temp0';
   }
@@ -12636,7 +12638,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Encara no hi ha execucions';
 
   @override
-  String get dreamReportEmptyBody => 'Dream revisa què ha canviat al teu compte aproximadament cada hora.';
+  String get dreamReportEmptyBody =>
+      'Dream fa una passada en segon pla quan s\'acumula activitat nova, o sempre que toqueu Executa ara.';
 
   @override
   String get dreamReportScheduled => 'Programada';
@@ -14684,6 +14687,16 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mes el primer any';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anualment: $price el primer any, després $yearly l\'any';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'El mateix pla, un sol pagament l\'any';
 
   @override
@@ -14695,10 +14708,23 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primer any';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes, $price anual';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar avui';
 
   @override
   String get yearlySwitchRenews => 'Es renova';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date per $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclou crèdit per a la resta d\'aquest mes.';
@@ -15280,6 +15306,22 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'El teu pagament anual de $yearly no s\'ha pogut cobrar. A partir del $date et passarem al pla mensual per $monthly al mes. Actualitza la targeta per mantenir el pla anual o cancel·la a $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Ara tens el pla mensual';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'El $date es van cobrar $price i el pla es renova cada mes. Cancel·la a $settings. Per demanar un reemborsament, escriu a $email.';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'El teu pla d\'Omi no ha començat. Actualitza la targeta per activar-lo.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualitza-la per recuperar $plan';
   }
@@ -15366,12 +15408,7 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Has fet servir els $minutes minuts d\'aquest mes';
-  }
-
-  @override
-  String get freeCapBody => 'Omi continua gravant. Tria com vols continuar transcrivint.';
+  String get freeCapBody => 'Omi continua gravant.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15384,6 +15421,12 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcriu les gravacions en espera';
+
+  @override
+  String get planChoiceRowTitle => 'Omi continua gravant';
+
+  @override
+  String get planChoiceRowSubtitle => 'Tria com vols continuar transcrivint';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Es manté fins que tornis enrere.';
@@ -15462,6 +15505,9 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Pujades pendents al servidor';
+
+  @override
+  String get syncSectionUploaded => 'Pujades';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'El vostre àudio està segur al vostre dispositiu o telèfon';
@@ -15660,6 +15706,12 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Comanda feta. Consulta el correu per veure la confirmació.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Bescanvia un codi de prepagament';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí només es poden bescanviar codis pagats íntegrament per avançat.';
 
   @override
   String get prepaidCodeEntry => 'Tens un codi?';
@@ -15902,6 +15954,15 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingConnected => 'Connectat';
 
   @override
+  String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Encara no hi ha llum? Carrega\'l uns minuts.';
+
+  @override
+  String get pairingClosedCheckNear => 'Acosta el dispositiu al telèfon i torna-ho a provar.';
+
+  @override
   String get pairingPickerClosed => 'S\'ha tancat la finestra d\'aparellament.';
 
   @override
@@ -15968,7 +16029,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi està enregistrant una conversa ara mateix. Acaba-la primer i després torna per ensenyar la teva veu a Omi.';
+      'Omi està enregistrant una conversa ara mateix. Obre-la a la part superior d\'Inici, toca «Finalitzar conversa» i després torna per ensenyar la teva veu a Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16087,7 +16148,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitle => 'Desada amb seguretat · desbloquegeu per llegir';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Desada amb seguretat fins que es restableixi el vostre límit';
+  String get homeLockedSubtitleNoPlans => 'Desades amb seguretat · milloreu el pla per processar-les';
 
   @override
   String get homeTakingLonger => 'Està trigant més del normal';
@@ -16316,7 +16377,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula\'l com a dispositiu nou.';
+      'Els dispositius que ja estan configurats en aquest telèfon apareixen a la llista de sobre i no es mostraran quan en aparelleu un de nou. No surt a la llista? Enceneu-lo, mantingueu-lo a prop del telèfon i aparelleu-lo.';
 
   @override
   String get voiceSetupTitle => 'Ensenya a Omi a reconèixer les veus';
@@ -16432,6 +16493,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Acaba la conversa i ensenya';
 
   @override
+  String get voiceProfileOmiPaused => 'El teu Omi està en pausa. Reprèn la gravació per ensenyar la teva veu a Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'No s\'ha pogut reprendre la gravació. Torna-ho a provar.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'No s’ha pogut acabar la conversa. Torna-ho a provar.';
 
   @override
@@ -16490,6 +16557,18 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Pendent de processar';
+
+  @override
+  String get heldAudioWaitingStatus => 'Pendent de processar';
+
+  @override
+  String get heldAudioKeptNotice => 'Desat al vostre telèfon. Els nostres servidors el conserven durant 60 dies.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Actualitzeu per processar-ho ara';
+
+  @override
   String get cloudHeldAudioBody =>
       'Processar ara fa servir els minuts d\'aquest mes, començant per les gravacions més recents.';
 
@@ -16513,16 +16592,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Esperant que es renovin els teus minuts';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Es processarà gratis després que es renovin els teus minuts el $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Es processarà gratis després del $date';
   }
 
   @override
@@ -17192,4 +17263,417 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Vas dir que l’alfàbrega es marceix. Et recordo que la reguis?';
+
+  @override
+  String get homeListeningHintMessage => 'Parla com sempre. Un resum apareix uns minuts després que acabis.';
+
+  @override
+  String get homeSampleConversationTitle => 'El teu primer dia amb Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exemple';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'La clínica dental ha de canviar la teva neteja de dijous. T\'han ofert divendres a les 10 i te\'l guardaran si truques abans de dimecres.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Truca a la clínica dental abans de dimecres per confirmar divendres a les 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Divendres em podria anar bé. Ho miro i us torno a trucar.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Preparant $doneString de $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'S\'han desat $savedString de $totalString fitxers. No s\'han pogut llegir: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'No hi ha prou espai lliure. Per desar aquest àudio calen uns $gigabytesString GB lliures.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count enregistraments no es poden associar al teu compte',
+      one: '1 enregistrament no es pot associar al teu compte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Poden ser d\'un altre compte utilitzat en aquest telèfon.',
+      one: 'Pot ser d\'un altre compte utilitzat en aquest telèfon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Descarregar-ho tot';
+
+  @override
+  String get captureCheckSttKey => 'Comproveu la clau API';
+
+  @override
+  String get captureSttAudioRefused => 'Part de l\'àudio sense transcriure';
+
+  @override
+  String get capturePhoneWarm => 'Telèfon calent, en pausa';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Aconsegueix $days dies més gratis. La teva prova ara dura fins al $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Aconsegueix $days dies més gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Fet. La teva prova gratuïta ara dura fins al $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes el primer any';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes l\'any vinent';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturació anual: $amount el $date i després $renewal a l\'any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'El teu pla passa a ser anual. Facturació anual: $amount el $date i després $renewal a l\'any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Queda\'t per $price/mes';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Fet. Se\'t cobraran $amount el $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount facturats el $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Són $price/mes durant l’any i després $renewal a l’any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'El teu pla passa a ser anual. Són $price/mes durant l’any i després $renewal a l’any. Avui no es cobra res.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mantenir el meu pla';
+
+  @override
+  String get deviceCalendarTitle => 'Calendari del dispositiu';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronitza els calendaris d\'aquest dispositiu per a notes de reunions i xat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accés al calendari està desactivat. Activeu-lo a Configuració.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hi ha calendaris en aquest dispositiu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En aquest dispositiu';
+
+  @override
+  String get deviceCalendarSynced => 'Calendari sincronitzat';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sense prova gratuïta';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, es cobra avui';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Això és el que obtens amb Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'El vostre àudio està desat en aquest telèfon. Omi seguirà intentant pujar-lo automàticament.';
+
+  @override
+  String get syncBackupChecking => 'Omi està comprovant si el servidor ha rebut tot l\'àudio enregistrat en directe.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Això eliminarà tots els $count fitxers d\'àudio d\'aquesta gravació.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration en aquest telèfon sense transcripció confirmada';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revisa els enregistraments';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Voleu enviar $duration d\'enregistraments d\'aquest telèfon a Omi per a la transcripció? Això utilitza minuts de núvol.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Envia al núvol';
+
+  @override
+  String get syncKeepOnPhone => 'Mantén al telèfon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aquests enregistraments no estan disponibles ara per ara per a la transcripció al núvol. Torneu-ho a provar més tard.';
+
+  @override
+  String get checkingRecording => 'Comprovant la gravació…';
+
+  @override
+  String get noFailedRecordings => 'Cap gravació fallida';
+
+  @override
+  String get reprocessShort => 'Reprocessar';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fonts',
+      one: '1 font',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projectes';
+
+  @override
+  String get taskProjectUnknown => 'Projecte no disponible';
+
+  @override
+  String get taskProjectNew => 'Nou projecte';
+
+  @override
+  String get taskProjectRename => 'Canvia el nom del projecte';
+
+  @override
+  String get taskProjectArchive => 'Arxiva el projecte';
+
+  @override
+  String get taskProjectRestore => 'Restaura el projecte';
+
+  @override
+  String get taskProjectAnchor => 'Trieu una tasca sense assignar per iniciar aquest projecte.';
+
+  @override
+  String get taskProjectName => 'Nom del projecte';
+
+  @override
+  String get taskProjectMove => 'Mou al projecte';
+
+  @override
+  String get taskProjectError => 'No s\'ha pogut actualitzar el projecte. Torneu-ho a provar.';
+
+  @override
+  String get taskProjectLoadError => 'No s\'han pogut carregar els projectes.';
+
+  @override
+  String get taskProjectPartial =>
+      'No s\'han pogut moure algunes tasques. Comproveu que el projecte i les tasques comparteixen el mateix objectiu.';
+
+  @override
+  String get taskProjectArchived => 'Arxivat';
+
+  @override
+  String get taskProjectMismatch => 'Trieu un projecte obert amb el mateix objectiu.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Afegida a $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'No s\'ha pogut crear un projecte nou. Pot ser que la tasca ja tingui un projecte.';
+
+  @override
+  String get projectCreateAction => 'Crea un projecte';
+
+  @override
+  String get projectFirstTask => 'Primera tasca';
+
+  @override
+  String get projectChooseTask => 'Tria una tasca existent';
+
+  @override
+  String get projectNoProjects => 'Encara no hi ha cap projecte';
+
+  @override
+  String get projectEmptyHint => 'Agrupeu les tasques relacionades en un projecte per mantenir-les juntes.';
+
+  @override
+  String get projectAlreadyExists => 'Ja existeix un projecte amb aquest nom.';
+
+  @override
+  String get projectArchivedHint => 'Restaureu aquest projecte abans d\'afegir-hi tasques.';
+
+  @override
+  String get projectSavedTaskRetry => 'La tasca s\'ha desat. Torneu-ho a provar per acabar de crear el projecte.';
+
+  @override
+  String get projectUseTask => 'Utilitza aquesta tasca';
+
+  @override
+  String get projectChooseTitle => 'Tria una tasca';
+
+  @override
+  String get projectCreatedFeedback => 'Projecte creat';
+
+  @override
+  String get taskProjectPickerTitle => 'Projecte';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Pendent de pujar';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Només al dispositiu';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream posa en ordre el vostre compte en segon pla. Corregeix errades tipogràfiques i noms mal sentits a les vostres converses, fusiona els duplicats i converteix allò de què parleu en records i tasques suggerides.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Cada execució és una passada: una comprovació d\'allò que ha canviat al vostre compte des de l\'anterior. Podeu desfer qualsevol canvi que faci Dream a Canvis recents.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Les vostres tasques se sincronitzen amb el vostre compte de Google Tasks. Google Tasks conserva la data de venciment, però no l\'hora, de manera que els recordatoris propis d\'Omi encara us avisen a l\'hora que heu establert.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Gravacions al dispositiu';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Trieu les gravacions que voleu transcriure al núvol. No s\'enviarà res fins que ho confirmeu.';
+
+  @override
+  String get phoneRecordingsSearch => 'Cerca per dia o hora';
+
+  @override
+  String get phoneRecordingFromOmi => 'D\'Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gravacions seleccionades',
+      one: '1 gravació seleccionada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Envia $duration al núvol';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Enviar $count gravacions al núvol?',
+      one: 'Enviar 1 gravació al núvol?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Còpies de seguretat de converses desades';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Les vostres converses ja estan desades. Suprimir aquestes còpies del telèfon allibera espai, però els breus buits que la transcripció al dispositiu va ometre no es podran recuperar.';
+
+  @override
+  String get storageDeleteBackups => 'Suprimeix les còpies de seguretat d\'aquest telèfon';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Suprimir $duration de còpies de seguretat de converses?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Les converses desades es conserven. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar d\'aquestes còpies més endavant. La sincronització s\'atura mentre se suprimeixen.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'També suprimeix $duration de còpies de seguretat de converses desades. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar més endavant.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'L\'historial de connexions no està disponible';
 }

@@ -14,6 +14,8 @@
       "reads_per_day_budget": "positive integer, reads per day at the expected volume",
       "basis": "measured (settled billing or a caller counter) or planning-bound (an estimate, never booked as a saving)",
       "source": "where the number came from: query, dashboard, or document",
+      "ttl_field": "New entries must name the TTL timestamp field or declare retention instead",
+      "retention": "How long work state is kept and what removes it, when TTL is not used",
       "reviewed": "YYYY-MM-DD date the budget was reviewed"
     },
     "dynamic_entry_fields": {
@@ -26,10 +28,32 @@
       "reads_per_day_budget": "positive integer, reads per day for the whole family",
       "basis": "measured or planning-bound",
       "source": "where the number came from",
+      "ttl_field": "New entries must name the TTL timestamp field or declare retention instead",
+      "retention": "How long work state is kept and what removes it, when TTL is not used",
       "reviewed": "YYYY-MM-DD date the budget was reviewed"
     }
   },
   "budgets": [
+    {
+      "collection": "affiliate_payout_claims",
+      "owner": "Omi Admin / Finance",
+      "unit": "one payout queue refresh or one transfer submission",
+      "reads_per_unit_budget": 101,
+      "reads_per_day_budget": 10100,
+      "basis": "planning-bound",
+      "source": "web/admin/lib/affiliate-payout-claims.ts caps an open-claim query at 101 documents. A create-only reservation uses no explicit reads. Recording and settling use one point read each per transaction attempt. The daily estimate assumes 100 operations at the larger bound. Validate with observed volume before rollout.",
+      "reviewed": "2026-12-13"
+    },
+    {
+      "collection": "pushd_app_integration_requests",
+      "owner": "Goal: Margin / SCA-8612",
+      "unit": "one accepted pushd realtime transcript request",
+      "reads_per_unit_budget": 512,
+      "reads_per_day_budget": 512000,
+      "basis": "planning-bound",
+      "source": "backend/database/pushd_app_integration_claims.py: one durable owner read when registering/taking over, one owner read for each 30-second lease renewal, and one owner read in each token-fenced app-message transaction. The 512/request envelope assumes up to 500 app-message effects and brief lease renewals; volume assumes up to 1,000 accepted requests/day. Both are planning bounds because installed-app fanout is user-configured. Re-measure before opening live gates; request rows expire after 24 hours when the declared TTL is active.",
+      "reviewed": "2026-12-11"
+    },
     {
       "collection": "batch_pipeline_privacy_custody_transfers",
       "owner": "Goal: Pipeline / SCA-6348",
@@ -135,10 +159,10 @@
       "owner": "Goal: Margin (SCA-3508)",
       "unit": "due post-window artifact sweep slice",
       "reads_per_unit_budget": 250,
-      "reads_per_day_budget": 10514880,
+      "reads_per_day_budget": 13395024,
       "basis": "planning-bound",
-      "source": "Planning allocation at a one-minute cadence (SCA-6348 ruling). Execution: 20 steps a minute, each budgeting the full 100-document artifact page plus 150 intent, cursor, scope, authority and retry reads (7,200,000/day); a reason-restricted pass scans up to 500 due rows (720,000/day). Proof: 200 intents a minute at up to 4 reads each (1,152,000/day). Census: five exact counts budgeted at 100 billed reads each, assuming at most 100,000 indexed rows (720,000/day), two oldest-row reads (2,880/day) and an account_deleted scan of at most 500 rows (720,000/day). Total 10,514,880/day. Optional Postgres owner reconciliation adds up to two primary point reads per mirror key. Validate billed readback before raising cadence.",
-      "reviewed": "2026-12-03"
+      "source": "Planning allocation at a one-minute cadence (SCA-6348 ruling). Execution: 20 steps a minute, each budgeting the full 100-document artifact page plus 150 intent, cursor, scope, authority and retry reads (7,200,000/day); a filtered pass (reason restriction or a partial owner share) pages past skipped rows, scanning up to 2,000 due rows (2,880,000/day). Proof: 200 intents a minute at up to 4 reads each (1,152,000/day). Census: five exact counts budgeted at 100 billed reads each, assuming at most 100,000 indexed rows (720,000/day), two oldest-row reads (2,880/day) and an account_deleted scan of at most 500 rows (720,000/day). Artifact cleanup (SCA-8001) reads the queue's owner ids (uid projection) at most every 10 minutes, at most 5,001 rows (720,144/day; 1,081 rows, about 156,000/day, on ro-prod 2026-12-11T14:33Z). Total 13,395,024/day. Optional Postgres owner reconciliation adds up to two primary point reads per mirror key. Validate billed readback before raising cadence.",
+      "reviewed": "2026-12-11"
     },
     {
       "collection": "conversation_batch_purge_jobs",
@@ -164,21 +188,21 @@
       "collection": "batch_pipeline_prod_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 172800,
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 345600,
       "basis": "planning-bound",
-      "source": "One transactional gate read per backlog attempt; planning envelope is the default discovery rate, 20 owner visits per 10 s tick = 2 attempts/s/environment, every visit finding a held head. Raising owners-per-tick (max 100) raises this in proportion. No cache; writes only on a release. Revisit before increasing attempts. Namespaced pattern: {ns}_backlog_release via generic tx.get/put; not a measured saving.",
-      "reviewed": "2026-11-14"
+      "source": "One gate read and at most one prepaid credit read per backlog attempt. Planning envelope at 20 visits per 10 seconds is 172,800 attempts/day/environment, or at most 345,600 reads before retries. Higher discovery rates or retries increase reads proportionally. No scan or heartbeat fan-out. Namespaced {ns}_backlog_release via tx.get and tx.put.",
+      "reviewed": "2026-12-14"
     },
     {
       "collection": "batch_pipeline_dev_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 172800,
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 345600,
       "basis": "planning-bound",
-      "source": "One transactional gate read per backlog attempt; planning envelope is the default discovery rate, 20 owner visits per 10 s tick = 2 attempts/s/environment, every visit finding a held head. Raising owners-per-tick (max 100) raises this in proportion. No cache; writes only on a release. Revisit before increasing attempts. Namespaced pattern: {ns}_backlog_release via generic tx.get/put; not a measured saving.",
-      "reviewed": "2026-11-14"
+      "source": "One gate read and at most one prepaid credit read per backlog attempt. Planning envelope at 20 visits per 10 seconds is 172,800 attempts/day/environment, or at most 345,600 reads before retries. Higher discovery rates or retries increase reads proportionally. No scan or heartbeat fan-out. Namespaced {ns}_backlog_release via tx.get and tx.put.",
+      "reviewed": "2026-12-14"
     },
     {
       "collection": "conversation_v3_leases",
@@ -241,6 +265,28 @@
       "reviewed": "2026-11-20"
     },
     {
+      "collection": "pendant_journal_work",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7386,
+      "reads_per_day_budget": 740040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1383
+    },
+    {
+      "collection": "pendant_journal_prior_attempts",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7386,
+      "reads_per_day_budget": 740040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1383
+    },
+    {
       "collection": "batch_pipeline_privacy_global",
       "owner": "Goal: Margin (Firestore) / SCA-3508",
       "unit": "one serving process-minute with BPP_CERT_MODE shadow or on",
@@ -254,24 +300,47 @@
       "collection": "summary_auto_retry",
       "owner": "Goal: Pipeline / SCA-6950",
       "unit": "one enabled automatic summary retry sweep pass",
-      "reads_per_unit_budget": 125,
-      "reads_per_day_budget": 12000,
+      "reads_per_unit_budget": 300,
+      "reads_per_day_budget": 28800,
       "basis": "planning-bound",
-      "source": "backend/database/summary_auto_retry.py and backend/utils/conversations/summary_auto_retry.py: one due-clock collection-group page of at most 25 armed rows (one-read minimum when empty), then per candidate one queue read and one owner-budget read inside the claim transaction; 96 passes per day. Failure writers blind-merge the arm (no read). Disabled passes read nothing. Conversation, attention and claim reads are charged to their own collections.",
-      "reviewed": "2026-12-05"
+      "source": "backend/database/summary_auto_retry.py and backend/utils/conversations/summary_auto_retry.py: due-clock collection-group pages of at most 25 armed rows (one-read minimum when empty), then per candidate one queue read and one owner-budget read inside the claim transaction; 96 passes per day. SCA-7909 guarded scan: a pass reads past rows that raise, up to 4 pages (100 rows), so the worst case is 100 page reads plus 200 claim reads; a pass whose rows settle still reads one page (at most 75). Failure writers blind-merge the arm (no read). Disabled passes read nothing. Conversation, attention and claim reads are charged to their own collections.",
+      "reviewed": "2026-12-10"
     },
     {
       "collection": "summary_auto_retry_budget",
       "owner": "Goal: Pipeline / SCA-6950",
       "unit": "one automatic summary retry claim transaction",
       "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 2400,
+      "reads_per_day_budget": 9600,
       "basis": "planning-bound",
-      "source": "backend/database/summary_auto_retry.py: one global UTC-day counter document read per candidate claim transaction (at most 25 per pass, 96 passes per day), one write per owned claim, capped at 500 claims per day.",
-      "reviewed": "2026-12-05"
+      "source": "backend/database/summary_auto_retry.py: one global UTC-day counter document read per candidate claim transaction (at most 100 per pass with the SCA-7909 guarded scan, 96 passes per day), one write per owned claim, capped at 500 claims per day.",
+      "reviewed": "2026-12-10"
+    },
+    {
+      "collection": "batch_inputs",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7386,
+      "reads_per_day_budget": 740040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1383
     }
   ],
   "dynamic": [
+    {
+      "site": "backend/utils/batch_pipeline/retention.py",
+      "expression": "f'{store.namespace}_artifacts'",
+      "collection_pattern": "batch_pipeline_*_artifacts",
+      "owner": "Goal: Pipeline (SCA-8085)",
+      "unit": "one result generation bind plus attachment, including Firestore transaction retries",
+      "reads_per_unit_budget": 6,
+      "reads_per_day_budget": 11400000,
+      "basis": "planning-bound",
+      "source": "SCA-8085 design. One bind point read in retention.py plus one receipt point read per attempt in batch_pipeline_staging.retire_attached_result. At 1.9M results/day, first attempts use 3.8M reads/day. One bind plus five attach attempts per result gives 11.4M gross reads/day before application redeliveries and unattached uploads. Measure both stages including retries, redeliveries and unattached uploads. The flag ships off and the combined activation budget is at most 10M added reads/day without Margin approval.",
+      "reviewed": "2026-12-10"
+    },
     {
       "site": "backend/database/batch_engine_pin.py",
       "expression": "f'{store.namespace}_owners'",
@@ -290,11 +359,11 @@
       "collection_pattern": "batch_pipeline_*_owners",
       "unit": "one eligible first-cohort upload attempt, including retries",
       "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 500,
-      "source": "SCA-4373, 2026-12-07 05:35 UTC ruling. admission_pin uses the shared owner_reference for one non-retrying point read per eligible attempt, and sync intake reuses the result. The separate first-cohort planning cap is 500 attempts per day including retries, for at most 500 incremental pin reads per day. Ordinary Python uploads and the empty dark cohort add zero pin reads. Before Step 0, verify attempt volume and the daily ceiling at the cohort eligibility check, before the lookup.",
+      "reads_per_day_budget": 20000,
+      "source": "SCA-4373, 2026-12-07 05:35 UTC ruling updated 2026-12-11 (David Zhang short-term unblock). admission_pin uses the shared owner_reference for one non-retrying point read per eligible attempt, and sync intake reuses the result. The first-cohort planning cap was raised from 500 to 20000 attempts per UTC day (max 20000 incremental pin reads/day, ~$0.012/day) because 500 attempts exhausted in 69 minutes on a live 29k-WAL backlog and locked out Python-pinned sync for 22.8 h/day. Ordinary Python uploads and the empty dark cohort add zero pin reads.",
       "owner": "Goal: Pipeline / SCA-4373",
       "basis": "planning-bound",
-      "reviewed": "2026-12-07"
+      "reviewed": "2026-12-11"
     },
     {
       "site": "backend/utils/sync/go_batch_status.py",
@@ -417,42 +486,6 @@
       "reviewed": "2026-11-14"
     },
     {
-      "site": "backend/utils/batch_pipeline/allowance_legacy_release.py",
-      "expression": "f'{store.namespace}_jobs'",
-      "collection_pattern": "batch_pipeline_*_jobs",
-      "owner": "Pipeline allowance parking (SCA-6157)",
-      "basis": "planning-bound",
-      "reviewed": "2026-12-01",
-      "unit": "held legacy row released (one-time)",
-      "reads_per_unit_budget": 64,
-      "reads_per_day_budget": 20000000,
-      "source": "SCA-6157 one-time release of pre-rollover rows re-parked after the 2026-12-01 rollover (~200k held rows; omi_batch_allowance_held_units ~196k). Discovery reads one projected row per held row scanned per owner (<=100/page on the existing allowance owner index); each candidate transaction rereads the row, owner hold, scheduler control, predecessor and privacy (same family as the SCA-2195 64/row reserve, which covers one retry and short redirects). <=250k rows scanned and <=200k candidates gives <=13M for one pass at 50 rows/s (~70 min). Two passes plus dry-run expected. Not a recurring scan; the tool is deleted after completion."
-    },
-    {
-      "site": "backend/utils/batch_pipeline/allowance_legacy_release.py",
-      "expression": "f'{store.namespace}_{OWNERS}'",
-      "collection_pattern": "batch_pipeline_*_allowance_holds",
-      "owner": "Pipeline allowance parking (SCA-6157)",
-      "basis": "planning-bound",
-      "reviewed": "2026-12-01",
-      "unit": "allowance owner listed",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 20000,
-      "source": "SCA-6157: owner pages of 20 by document id (projection active, held_count), a few thousand owners per pass, <=2 passes plus dry-run."
-    },
-    {
-      "site": "backend/scripts/batch_pipeline_allowance_legacy_release.py",
-      "expression": "f'{store.namespace}_migrations'",
-      "collection_pattern": "batch_pipeline_*_migrations",
-      "owner": "Pipeline allowance parking (SCA-6157)",
-      "basis": "planning-bound",
-      "reviewed": "2026-12-01",
-      "unit": "legacy release owner page",
-      "reads_per_unit_budget": 2,
-      "reads_per_day_budget": 2000,
-      "source": "SCA-6157: one checkpoint read at start and one CAS read per owner page in apply mode; a few hundred pages per pass. Dry run never reads it."
-    },
-    {
       "site": "backend/utils/batch_pipeline/parked_sweep.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -543,10 +576,22 @@
       "owner": "Conversation API (#25918)",
       "unit": "conversation list or detail request with eligible capture metadata",
       "reads_per_unit_budget": 256,
-      "reads_per_day_budget": 2400000,
+      "reads_per_day_budget": 2900000,
       "basis": "planning-bound",
-      "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic.",
-      "reviewed": "2026-11-24"
+      "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic. 2026-12-13: read_held_units paginates up to 250 parked rows per indexed cursor page off the subscription hot path on postprocess_executor, single-flight per owner and remembered 15 minutes in Redis.",
+      "reviewed": "2026-12-13"
+    },
+    {
+      "site": "backend/database/batch_pipeline_admission_view.py",
+      "expression": "f'{store.namespace}_{OWNERS}'",
+      "collection_pattern": "batch_pipeline_*_allowance_holds",
+      "owner": "Conversation API (allowance waiting row)",
+      "unit": "subscription read for an owner at the plan limit, not remembered",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 100000,
+      "basis": "planning-bound",
+      "source": "One point read of the owner hold row (held_count) before the parked-unit page, only when the allowance answer is plan_allowance_exhausted, remembered 15 minutes per owner: at most 96 a day per owner, planned for 1,000 owners. 829 owners held audio on 2026-12-12.",
+      "reviewed": "2026-12-12"
     },
     {
       "site": "backend/database/batch_pipeline_purge.py",
@@ -669,6 +714,30 @@
       "reviewed": "2026-11-18"
     },
     {
+      "site": "backend/utils/support/held_uploads.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "internal support API held-upload cancel (approver-gated, David Zhang 2026-12-09) / sync-custody",
+      "unit": "one support held-uploads status or cancel invocation for one account",
+      "reads_per_unit_budget": 5000,
+      "reads_per_day_budget": 50000,
+      "basis": "planning-bound",
+      "source": "Operator-invoked only through the IAM-only support API, never on a serving path. Owner-scoped: one single-equality query on the owner's own ledger (status == held, field-masked, limit 201), then one point read per hold each listed legacy upload names (legacy uploads name a few holds). A cancel adds the owner cancel's own per-upload reads (about 60, see the owner_cancel_legacy entry) for at most 50 uploads. About 5000 reads covers a 200-row listing with ten holds each or a 50-upload cancel. Volume: a few support tickets a day, planned at up to 10 invocations; legacy sync went dark on 2026-11-04, so the held set only shrinks.",
+      "reviewed": "2026-12-09"
+    },
+    {
+      "site": "backend/database/notifications.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "notifications job silence pushes (first-week-daily-silence-push, skip-day-silence-push) / MUX",
+      "unit": "one capture_since check for one account at its 10:00 hour due check",
+      "reads_per_unit_budget": 50,
+      "reads_per_day_budget": 400000,
+      "basis": "planning-bound",
+      "source": "Owner-scoped only, newest first: one ledger range query over the last 24 hours (field-masked to created_at, status and the result's conversation lists, limit 20), one over the silence before that (status only, limit 20), one recording_sessions range query on the lease (limit 5) and a batch get of at most 5 of their conversations: at most 50 reads, 3 when nothing is on record. The skip-day pass keeps a refusal for the local day, so a connected account is checked once a day, not on each of the 4 ticks of its 10:00 hour; capture_since itself is under 10,000 reads a day across both rules in the 2026-12-06..12 replay (about 1,200 checks). The day budget covers the skip-day dry run as a whole, measured offline from that replay tick by tick (2026-12-13): about 340,000 reads a day, of which about 260,000 are its index scan (every pendant-source conversation row once, by the conversations_v3_active_legacy_meter collection-group index) and about 80,000 its 10:00 hour reads (user documents, newest conversations, the 30-hour window behind a newer non-pendant row, capture_since, time zones once a day). Once, when the switch is first set: about 2.1M reads to build the index's 8 days and about 0.5M to fill the first-pendant cache (skip_day_silence_push:first:{uid}, 30 days). Before that cache and the kept refusals the same day measured about 1M. Remeasure if either rule's due moments exceed 2,000 a day or pendant rows exceed 400,000 a day.",
+      "reviewed": "2026-12-13"
+    },
+    {
       "site": "backend/utils/support/transcription_credit.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -691,6 +760,202 @@
       "basis": "planning-bound",
       "source": "Code bound: utils/batch_pipeline/language_decision_reuse.py reads one document by id (no query, no retry) at most once per upload, only when BATCH_LANGUAGE_DECISION_REUSE_ENABLED is on, the upload has a conversation id and its input language would be probed. At most one write attempt per upload, only after a fresh probe returns a confident unsupported-language audio_lid answer and no reusable decision was read: one batch store transaction (Store.run, contention-retried like other batch writes) that first runs the standard batch write fence (FirestoreTransaction.check_privacy; on a live walk the account_deletions marker, users/{uid}, the owner privacy authority row, and the deleted_conversations tombstone plus conversation row per source conversation, so 5 reads for one conversation and 7 with a capture-source conversation; the owner-memo levers can serve fewer), then re-reads this document and creates or replaces it only when it is absent, expired or no longer reusable. Unit worst case: 1 point read + 8 transactional reads = 9 per writing upload, 1 per reusing upload. Account and conversation erasure also page this collection through the existing owner_documents owner_key query (100-row pages; at most one row per conversation the owner uploaded in the last 7 days), only when a deletion runs. Planning envelope: the 2026-11-30 probe volume of about 1,167 audio-hours/day at up to 30 s per probe is about 140,000 probes/day, an upper bound on probing uploads (200,000 point reads/day rounded); write transactions are at most one per conversation per 7-day window once recorded, planned at up to 50,000/day x 8 = 400,000 reads. Total 600,000. Not a measurement; rebudget from the omi_batch_pipeline_language_decision_reuse_total readback (recorded + adopted + fenced + write_error = write transactions).",
       "reviewed": "2026-11-30"
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_' + self.stage",
+      "collection_pattern": "pendant_journal_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour at 50 frames/s through Offer, Put, worker claim and original readback on 60 full pages",
+      "reads_per_unit_budget": 2280,
+      "reads_per_day_budget": 228000,
+      "basis": "measured",
+      "source": "Same complete flow counted once across all journal registry sites. The loopback Firestore test test_whole_capture_hour_firestore_operations meters SDK document reads and committed writes, including privacy and worker handoff. The daily read envelope assumes 100 capture hours. Fragmentation, retries and reclamation require separate measurements before enrollment.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 600
+    },
+    {
+      "site": "backend/database/batch_idle_backlog.py",
+      "expression": "f'{store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "ten-minute retention tick or eligible phone-first subscription read",
+      "reads_per_unit_budget": 9700,
+      "reads_per_day_budget": 1646800,
+      "basis": "planning-bound",
+      "source": "SCA-6157 D planning assumption: up to 50,000 distinct daily phone-first owners with a hold row (including owners whose held count has reached zero), five subscription reads per owner per day. Budget one limit(1) ready/leased BACKLOG query per request, including empty results: 250,000 reads/day. C skips it when manual work is already pending. The retention tick returns up to 100 candidate rows across four 18-row age streams, two nine-row repair streams and two five-row document-ID streams. For each of 100 candidates allow one discovery read and two promotion attempts of 48 reads each, including job and held-owner checks, unlink queue and predecessor, shard control and frontier, destination queue and tail, and buffered job privacy fences for affected conversations and redirects. Benchmark basis: the related held/tail release fixture reaches 24 reads with two redirects; this allowance also covers unlinking and recertification. 144 ticks/day x 100 x (1 + 2 x 48) = 1,396,800 retention reads; plus subscriptions = 1,646,800 reads/day per active environment. This entry budgets discovery, per-candidate transactions and subscription lookups. Separately, persisting scan progress reads one control document at entry and one at checkpoint CAS when changed (up to four control reads/tick planning two attempts); each marked LLM invocation reads its owner-scoped conversation once per attempt. Neither cost is included at full job-budget saturation. More retries, longer redirects or higher request volume require rebudgeting on SCA-2173. This is a planning estimate, not observed traffic.",
+      "reviewed": "2026-12-02"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/record_seal_sweeper.py",
+      "expression": "f'{namespace}_control'",
+      "collection_pattern": "batch_pipeline_*_control",
+      "owner": "record seal sweeper discovery cursor (SCA-7909)",
+      "unit": "hourly sweeper run",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 24,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/record_seal_sweeper.py load_cursor: one get of the control/record_seal_sweeper_cursor document per run; the CronJob runs hourly with concurrencyPolicy Forbid (charts/batch-pipeline-worker/templates/record-seal-sweeper.yaml). One write per apply run.",
+      "reviewed": "2026-12-10"
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_' + stage",
+      "collection_pattern": "pendant_journal_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7386,
+      "reads_per_day_budget": 740040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1383
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_dispatch_' + stage",
+      "collection_pattern": "pendant_journal_dispatch_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7386,
+      "reads_per_day_budget": 740040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1383
+    },
+    {
+      "site": "backend/database/pendant_journal_intake.py",
+      "expression": "'pendant_journal_erasures_' + stage",
+      "collection_pattern": "pendant_journal_erasures_*",
+      "owner": "Goal: Pipeline / SCA-6380",
+      "unit": "one capture hour including negotiation, Offer/Put, wake, original readback and durable batch admission",
+      "reads_per_unit_budget": 7386,
+      "reads_per_day_budget": 740040,
+      "basis": "measured",
+      "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
+      "reviewed": "2026-12-03",
+      "writes_per_unit_budget": 1383
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 16401,
+      "reads_per_day_budget": 4723488,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and aborts without streaming if count > 16384; otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_queues'",
+      "collection_pattern": "batch_pipeline_*_queues",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_control'",
+      "collection_pattern": "batch_pipeline_*_control",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "'pendant_journal_' + stage_name()",
+      "collection_pattern": "pendant_journal_*",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin",
+      "unit": "one bounded IdleGate claimable-queue probe (cached 30s per backend-sync instance)",
+      "reads_per_unit_budget": 1024,
+      "reads_per_day_budget": 1474560,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: within_limits runs only when IdleGate raw ready_for_capacity counts exceed the idle threshold and shares a hard IDLE_PROBE_MAX_POINTS=1024 projected point-read cap per probe across control, queue, job and privacy authority snapshots. Triggered by the 2-minute cap-hold-durable-redrive sweep with a 30s per-instance cache (<= 1,440 probes/day, <= 1,474,560 reads/day planning bound; measured 317 reads/probe on live prod).",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "site": "backend/database/missing_target_placement_reads.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one missing-target placement decision (a released unit of an admitted owner, or one judged by the release command)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 20480000,
+      "source": "committed_between: one indexed page of at most UNIT_PAGE=256 committed units in the 18 minutes either side of the unit (every unit its chain may count, with that unit's own surroundings). Only admitted owners' units reach it. Only the operator command reaches it, one account at a time: at most 80,000 decisions a day (the pilot's 17,812 units, each judged up to 4 times: dry run, release, projection, report) x 256 = 20,480,000/day. Chain members' words are read from their own job and result documents through the projection store, not here."
+    },
+    {
+      "site": "backend/scripts/missing_target_release.py",
+      "expression": "f'{store.store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator command pass over one allowlisted account (held_pieces)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 20000,
+      "reads_per_day_budget": 200000,
+      "source": "held_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's recovery_state=='held' jobs with projected fields (capture_at, result.outcome) at start and in report(). The entire 25-account pilot holds 17,812 units combined (<= 20,000 reads per pass); up to 10 full-pilot-equivalent passes/day (dry run, apply, resume, report) <= 200,000 reads/day."
+    },
+    {
+      "site": "backend/scripts/missing_target_release.py",
+      "expression": "f'{store.store.namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator command pass over one allowlisted account (waiting_pieces)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 1000,
+      "reads_per_day_budget": 100000,
+      "source": "waiting_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's projection_state=='pending' results with projected fields (capture_at, projection_redriven_at) at start and in report(). At most --window (default 4) pieces are in flight from this command plus ordinary pending backlog for that owner (<= 1,000 reads per pass, <= 100 passes/day = 100,000 reads/day)."
+    },
+    {
+      "site": "backend/scripts/rollout/silence_loss.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator pass over a closed admission window",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-16",
+      "reads_per_unit_budget": 2000000,
+      "reads_per_day_budget": 4000000,
+      "source": "SCA-9362 readback in backend/scripts/rollout/silence_loss.py. At most 8,000 pages of 250 admissions per pass, one initial pass and one settlement recheck per day. Each page reads projected jobs by immutable admission time. A full final page aborts the report."
+    },
+    {
+      "site": "backend/scripts/rollout/silence_loss.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator pass over a closed admission window",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-16",
+      "reads_per_unit_budget": 2000000,
+      "reads_per_day_budget": 4000000,
+      "source": "SCA-9362 readback in backend/scripts/rollout/silence_loss.py. At most 8,000 pages of 250 admissions per pass, one initial pass and one settlement recheck per day. At most one masked result read per committed segment. No serving-path reads."
     }
   ],
   "exempt": [
@@ -735,6 +1000,11 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/worker.py",
+      "expression": "f'{NAMESPACE}_results'",
+      "reason": "The loopback-only push-chain harness reads the existing synthetic result row to learn when the held head's follower has committed. This read cannot reach production Firestore."
     }
   ]
 }

@@ -17,15 +17,15 @@ from datetime import datetime
 from typing import Any
 
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.user_authority import protected_from_stored_media
-from utils.conversations.v3.word_floor import text_word_count
+from utils.conversations.v3.word_floor import MIN_HOME_WORDS, has_unspaced_script, text_word_count
 
 PASSIVE_KINDS = frozenset({'media', 'background', 'bystander', 'noise'})
 PASSIVE_CONTENT_KINDS = frozenset({'media', 'noise'})
 # Consumers that write personal facts or commitments: the zero-owner guard applies to them.
 PERSONAL_CONSUMERS = frozenset({'memories', 'action_items', 'short_tasks'})
-# Speaker identity decisions that positively say a voice is not the owner. ``no_match``, ``ambiguous`` and
-# ``unknown`` decide nothing: on a day the owner profile matches poorly every segment reads that way.
+# Explicit non-owner labels are also used by transcript admission, which has no resolver receipt.
 NON_OWNER_STATUSES = frozenset({'not_user'})
 
 HOLLOW_REASON = 'hollow_envelope'
@@ -44,6 +44,9 @@ _FRAGMENT_TITLE = re.compile(
     r'(?:\s+(?:room|background|nearby))?'
     r'\s+(?:speech|audio|fragments?|conversation|chatter|talk|playback|remarks?|noise|discussion|exchange)'
     r'(?:\s+fragments?)?'
+    r'|unclear\s+(?:(?:japanese|swedish|norwegian|chinese|mandarin|korean|english)(?:\s+and\s+'
+    r'(?:japanese|swedish|norwegian|chinese|mandarin|korean|english))?|multilingual|foreign[- ]language)'
+    r'\s+(?:speech|fragments?|audio)|brief\s+multilingual\s+room\s+talk'
     r'|unclear|fragmentary|unintelligible'
     r')\s*[.!]?\s*$',
     re.IGNORECASE,
@@ -61,6 +64,8 @@ def excluded_by_r20261026_02(conversation: Any) -> bool:
     Current user authority (kept or restored, a user title, photos, manually labelled owner speech) outranks a
     passive classification, exactly as it outranks a stored media kind in ``relevance_content``.
     """
+    if is_pre_pairing_quarantined(conversation):
+        return True
     if conversation is None or not r20261026_02_gate_enabled():
         return False
     passive = bool(
@@ -80,57 +85,122 @@ def admit_to_life_graph(conversation: Any) -> bool:
     return not excluded_by_r20261026_02(conversation)
 
 
-def owner_absence_conclusive(segments: Any) -> bool:
-    """True only when every segment positively says "not the owner": owner words are then a known zero.
+def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
+    """Require an explicit non-owner decision for every segment (ruling: R-20261026-02).
 
-    A segment decides when its identity status is ``not_user``, or when a producer that records no identity status
-    sets ``is_user`` to False explicitly. Any owner segment, or any undecided one, makes the absence unknown, which
-    is never read as zero (as ``l1_admission.owner_word_count`` reads it).
+    A resolved receipt allows ``no_match`` to decide because the pass included the owner voiceprint.
+    Missing ``speaker_identity_status`` (for example, unenrolled users or legacy segments where
+    ``is_user`` defaults to False), ``unknown``, and ``ambiguous`` all abstain so personal
+    extraction is never silently blocked without positive non-owner evidence.
     """
     rows = list(segments or ())
     if not rows:
         return False
+    owner_compared = _field(resolution, 'status') == 'resolved' and _field(resolution, 'owner_profile_compared') is True
     for segment in rows:
         if _field(segment, 'is_user') is True:
             return False
         status = _field(segment, 'speaker_identity_status')
-        if status is None:
-            if _field(segment, 'is_user') is not False:
-                return False
-        elif status not in NON_OWNER_STATUSES:
+        if status not in NON_OWNER_STATUSES and not (status == 'no_match' and owner_compared):
             return False
     return True
 
 
+def short_manual_self_note(conversation: Any) -> bool:
+    """A short manual Finish with one voice and no explicit non-owner label: the owner's own voice note."""
+    if _field(conversation, 'manual_end') is not True:
+        return False
+    segments = list(_field(conversation, 'transcript_segments') or ())
+    if not segments or any(_field(s, 'speaker_identity_status') in NON_OWNER_STATUSES for s in segments):
+        return False
+    voices = {
+        _field(s, 'speaker_id') if _field(s, 'speaker_id') is not None else _field(s, 'speaker') for s in segments
+    }
+    words = sum(text_word_count(str(_field(s, 'text') or '')) for s in segments)
+    return len(voices) == 1 and words < MIN_HOME_WORDS
+
+
 def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
-    """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card."""
+    """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card.
+
+    A short single-voice manual note (``short_manual_self_note``) abstains from the zero-owner guard only: the owner
+    chose to capture it, and a voiceprint ``no_match`` on a seconds-long note is a likely false reject, not proof the
+    owner was absent. A long or multi-voice manual capture keeps the guard, and a manual-end card the gate calls
+    media, background or hidden stays excluded by R-20261026-02 above.
+    """
     if excluded_by_r20261026_02(conversation):
         return True
     if consumer not in PERSONAL_CONSUMERS or not quality_guards_enabled() or conversation is None:
         return False
-    if _field(conversation, 'source') == 'external_integration' or _user_authority(conversation):
+    if (
+        _field(conversation, 'source') == 'external_integration'
+        or short_manual_self_note(conversation)
+        or _user_authority(conversation)
+    ):
         return False
-    return owner_absence_conclusive(_field(conversation, 'transcript_segments'))
+    return owner_absence_conclusive(
+        _field(conversation, 'transcript_segments'), _field(conversation, 'speaker_resolution')
+    )
 
 
 def fragment_title(title: Any) -> bool:
     return bool(title) and _FRAGMENT_TITLE.fullmatch(str(title)) is not None
 
 
-def home_hide_reason(*, title: Any, words: int, seconds: float | None, manual_end: bool) -> str | None:
+def _sparse_script_placeholder(segments, words, seconds):
+    # Calibrated on real Velma near-silence cards (0.06–0.71 script-words/s, 19–56% timestamp
+    # coverage across 25 s spans, <60 whitespace tokens) vs real CJK speech (>=1.56 script-words/s).
+    if not seconds or seconds < 90 or not 1 <= len(segments) <= 20 or words / seconds > 0.75:
+        return False
+    duration = previous = 0.0
+    texts = []
+    for segment in segments:
+        start, end = _field(segment, 'start'), _field(segment, 'end')
+        if (
+            type(start) not in (int, float)
+            or type(end) not in (int, float)
+            or not previous - 0.05 <= start < end <= seconds + 0.5
+        ):
+            return False
+        duration += end - start
+        previous = end
+        texts.append(str(_field(segment, 'text', '') or ''))
+    text = ' '.join(texts)
+    return duration <= seconds * 0.6 and len(text.split()) < FRAGMENT_MAX_WORDS and has_unspaced_script(text)
+
+
+def home_hide_reason(
+    *, title: Any, words: int, seconds: float | None, manual_end: bool, segments=(), outline_kind: Any = None
+) -> str | None:
     """The write-time Home hide of an automatic card with nothing to show, or None.
 
     A hollow envelope (at least ten minutes, fewer than fifty words) or a generic placeholder title over fewer
-    than sixty words. A manual Finish always stays on Home. Callers decide at write time only, so Home list reads
-    never decode a transcript to judge a row.
+    than sixty words. Sparse short script utterances with no owner speech are hidden whatever the title: under
+    sixty words, or under the Home minimum when the outline already called the card background (real speech in
+    that script is several times denser). A manual Finish always stays on Home. Callers decide at write time
+    only, so Home list reads never decode a transcript to judge a row.
     """
     if manual_end or not quality_guards_enabled():
         return None
     if seconds is not None and seconds >= HOLLOW_MIN_SECONDS and words < HOLLOW_MAX_WORDS:
         return HOLLOW_REASON
-    if words < FRAGMENT_MAX_WORDS and fragment_title(title):
+    if fragment_title(title) and (words < FRAGMENT_MAX_WORDS or _sparse_script_placeholder(segments, words, seconds)):
+        return FRAGMENT_TITLE_REASON
+    if (
+        (words < FRAGMENT_MAX_WORDS or (outline_kind == 'background' and words < MIN_HOME_WORDS))
+        and not any(_owner_speech(segment) for segment in segments)
+        and _sparse_script_placeholder(segments, words, seconds)
+    ):
         return FRAGMENT_TITLE_REASON
     return None
+
+
+def _owner_speech(segment: Any) -> bool:
+    return (
+        _field(segment, 'is_user') is True
+        or _field(segment, 'speaker_identity_status') == 'user'
+        or _field(segment, 'speaker_label_source') == 'manual'
+    )
 
 
 def _judgeable(conversation: Any) -> bool:
@@ -142,10 +212,12 @@ def _judgeable(conversation: Any) -> bool:
     )
 
 
-def _user_curated(conversation: Any) -> bool:
+def user_curated(conversation: Any) -> bool:
     """Durable user authority the Home quality guard never overrides: the life-graph authority (kept or restored,
     a user title, photos, manually labelled owner speech, as ``relevance_salience.finalize_salience`` keeps photos
     and a user title on Home) or a star."""
+    if is_pre_pairing_quarantined(conversation):
+        return False
     return _field(conversation, 'starred') is True or _user_authority(conversation)
 
 
@@ -154,7 +226,7 @@ def processed_home_hide(conversation: Any) -> str | None:
 
     A user-curated card (photos, a user title, a star, kept) is never hollow or a fragment to Home: None, so a
     card this rule hid earlier shows again once it gains that authority."""
-    if not _judgeable(conversation) or _user_curated(conversation):
+    if not _judgeable(conversation) or user_curated(conversation):
         return None
     start, end = _field(conversation, 'started_at'), _field(conversation, 'finished_at')
     seconds = (end - start).total_seconds() if isinstance(start, datetime) and isinstance(end, datetime) else None
@@ -163,7 +235,11 @@ def processed_home_hide(conversation: Any) -> str | None:
     structured = _field(conversation, 'structured')
     title = _field(structured, 'title') if structured is not None else None
     return home_hide_reason(
-        title=title, words=words, seconds=seconds, manual_end=_field(conversation, 'manual_end') is True
+        segments=segments,
+        title=title,
+        words=words,
+        seconds=seconds,
+        manual_end=_field(conversation, 'manual_end') is True,
     )
 
 

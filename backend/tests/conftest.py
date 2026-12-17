@@ -22,6 +22,9 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
+# Legacy vector-path tests run with Pinecone on; Pinecone Exit tests set
+# OMI_PINECONE_ENABLED=false explicitly (the production default).
+os.environ.setdefault('OMI_PINECONE_ENABLED', 'true')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.
@@ -188,6 +191,39 @@ class _ImportTimingFinder:
 
 
 _import_timing_finder = _ImportTimingFinder()
+
+
+_clock_canary = None
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        '--shift-clock',
+        default=os.environ.get('BACKEND_TEST_CLOCK_SHIFT') or None,
+        help='Clock canary: run with the wall clock at +Nd or an ISO instant (needs time-machine); '
+        'see scripts/clock_canary.py. Also BACKEND_TEST_CLOCK_SHIFT.',
+    )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # Opt-in only: an unset option never imports time-machine, so normal runs are unaffected.
+    global _clock_canary
+    spec = config.getoption('--shift-clock')
+    if spec and _clock_canary is None:
+        from scripts.clock_canary import start_clock_shift
+
+        try:
+            _clock_canary = start_clock_shift(spec)
+        except RuntimeError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+
+
+def pytest_unconfigure(config):
+    global _clock_canary
+    if _clock_canary is not None:
+        _clock_canary.stop()
+        _clock_canary = None
 
 
 def pytest_sessionstart(session):

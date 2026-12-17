@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import types
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import AsyncMock, ANY, MagicMock, patch
+
+from tests.support.billing_stripe import read_subscription_endpoint
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
@@ -564,7 +566,7 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     # The LLM identity does not determine the resolved transcription budget.
     from utils.subscription import TranscriptionAllowance
 
-    basic_limits = users_router.PlanLimits(transcription_seconds=600, words_transcribed=8000)
+    basic_limits = users_router.PlanLimits(transcription_seconds=600)
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
     ), patch.object(users_router, 'get_byok_key', MagicMock(return_value=None)), patch.object(
@@ -578,9 +580,7 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
         'resolve_transcription_allowance',
         MagicMock(return_value=TranscriptionAllowance('managed', 480, 'plan_within_allowance', limit_seconds=600)),
     ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='uid1'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='uid1')
 
     assert response.subscription.plan == users_router.PlanType.unlimited
     assert response.subscription.features == ['byok']
@@ -588,11 +588,12 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     assert response.subscription.limits.insights_gained is None
     assert response.insights_gained_used == 0
     assert response.insights_gained_limit == 0
-    # Transcription comes from the resolver; the existing words budget is preserved.
+    # Usage counts remain visible to released clients.
     assert response.subscription.limits.transcription_seconds == 600
     assert response.transcription_seconds_used == 120
     assert response.transcription_seconds_limit == 600
-    assert response.words_transcribed_limit == 8000
+    assert response.subscription.limits.words_transcribed is None
+    assert response.words_transcribed_limit == 0
     assert response.words_transcribed_used == 500
     assert response.cloud_screen_vectors is False
     real_subscription_authority.assert_called_once_with('uid1', provision=False)
@@ -606,9 +607,7 @@ def test_byok_llm_deepgram_subscription_returns_fully_unlimited_plan(real_subscr
     ), patch.object(
         users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
     ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='uid1'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='uid1')
 
     assert response.subscription.plan == users_router.PlanType.unlimited
     assert response.subscription.features == ['byok']
@@ -626,9 +625,7 @@ def test_marketplace_reviewer_subscription_endpoint_returns_unlimited_plan(real_
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': 'reviewer-uid'}
     ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='reviewer-uid'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='reviewer-uid')
 
     assert response.subscription.plan == users_router.PlanType.unlimited
     assert response.subscription.limits.words_transcribed is None
@@ -642,7 +639,7 @@ def test_subscription_endpoint_falls_back_to_basic_when_no_valid_subscription():
     # instead of the basic plan the branch exists to return.
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         users_router, 'get_user_subscription', MagicMock(return_value=None)
-    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', MagicMock()), patch.object(
+    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()), patch.object(
         users_router, 'get_user_valid_subscription', MagicMock(return_value=None)
     ), patch.object(
         users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={})
@@ -661,7 +658,7 @@ def test_subscription_endpoint_falls_back_to_basic_when_no_valid_subscription():
         'get_chat_quota_snapshot',
         MagicMock(return_value={'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None}),
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}),
             uid='uid-without-subscription',
             x_app_platform='ios',
@@ -789,7 +786,7 @@ def test_usage_quota_http_uses_the_validated_request_provider(monkeypatch, provi
         'fingerprints': {provider: hashlib.sha256(key.encode()).hexdigest()} if provider else {},
     }
     monkeypatch.setattr(byok, 'get_cached_byok_state', lambda uid: state)
-    monkeypatch.setattr(users_router.auth, 'verify_token', lambda token: 'uid1')
+    monkeypatch.setattr(users_router.auth, 'verify_token', lambda token, **_: 'uid1')
 
     async def authenticated_uid():
         return 'uid1'
@@ -866,7 +863,7 @@ def test_subscription_snapshot_carries_the_one_transcription_allowance_answer(re
     ), patch.object(
         users_router, 'resolve_transcription_allowance', resolver
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
         )
 
@@ -945,7 +942,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
     ), patch.object(
         users_router, 'get_user_subscription', MagicMock(return_value=subscription)
     ), patch.object(
-        users_router, 'reconcile_basic_plan_with_stripe', MagicMock()
+        users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()
     ), patch.object(
         users_router, 'get_user_valid_subscription', MagicMock(return_value=subscription)
     ), patch.object(
@@ -972,7 +969,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request(
                 {'type': 'http', 'headers': [] if identity_version is None else [(b'x-omi-plan-identity', b'1')]}
             ),
@@ -1015,7 +1012,7 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     ), patch.object(
         users_router, 'record_fallback', MagicMock()
     ) as fallback:
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
         )
 
@@ -1037,9 +1034,9 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     }
 
 
-def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup():
-    """The real `get_user_valid_subscription` never returns None for an expired paid plan: it hands
-    back a fresh basic subscription, so such a user gets basic's managed minutes, not nothing (S16)."""
+def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(monkeypatch):
+    """An expired paid plan gets Basic and no new cloud seconds."""
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     import importlib.util
     import time
 
@@ -1064,7 +1061,7 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
     ), patch.object(subscription_module.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         subscription_module, 'get_byok_key', MagicMock(return_value=None)
     ), patch.object(
-        subscription_module, 'get_monthly_usage_for_subscription', MagicMock(return_value={'transcription_seconds': 0})
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
@@ -1073,16 +1070,15 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
         remaining = subscription_module.get_remaining_transcription_seconds('expired-plus-uid')
 
     assert (allowance.mode, allowance.remaining_seconds, allowance.reason) == (
-        'managed',
-        18_000,
-        'plan_within_allowance',
+        'on_device',
+        0,
+        'plan_allowance_exhausted',
     )
-    assert remaining == 18_000
+    assert remaining == 0
 
 
-def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowance():
-    """An enrolled BYOK request with an LLM key but no Deepgram key takes the early metered branch,
-    which reads usage; the allowance must come from that same read, not a second one (S16)."""
+def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     import utils.subscription as subscription_module
 
     usage_reads = MagicMock(return_value={'transcription_seconds': 17_000})
@@ -1106,19 +1102,22 @@ def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowa
         ),
     ), patch.object(
         subscription_module, 'get_monthly_usage_for_subscription', usage_reads
+    ), patch.object(
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='ios'
         )
 
     assert usage_reads.call_count == 1
     assert response.transcription_seconds_used == 17_000
+    assert 'free_minutes_warning' not in response.model_dump()
     assert response.transcription_allowance.model_dump() == {
-        'mode': 'managed',
-        'remaining_seconds': 1_000,
-        'reason': 'plan_within_allowance',
+        'mode': 'on_device',
+        'remaining_seconds': 0,
+        'reason': 'plan_allowance_exhausted',
     }
 
 
@@ -1210,7 +1209,7 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
     monkeypatch.setattr(users_router.users_db, 'get_stripe_customer_id', lambda uid: None)
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription)
-    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', lambda *args, **kwargs: None)
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(
         users_router,
         'get_user_valid_subscription',
@@ -1246,7 +1245,7 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
     if reason == 'allowance_unavailable':
         monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: True)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
-    response = users_router.get_user_subscription_endpoint(
+    response = read_subscription_endpoint(
         # Shipped clients do not declare the new six-plan capability.
         request=Request({'type': 'http', 'headers': []}),
         uid='fixture-user',
@@ -1290,7 +1289,7 @@ def test_subscription_http_negotiates_catalog_ids_before_response_validation(
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription.model_copy())
     monkeypatch.setattr(users_router, 'get_user_valid_subscription', lambda uid: subscription.model_copy())
-    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', lambda *args, **kwargs: None)
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
     monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
     monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: False)
@@ -1335,3 +1334,60 @@ def test_subscription_http_negotiates_catalog_ids_before_response_validation(
     assert body['transcription_allowance']['remaining_seconds'] == (
         89_990 if plan is users_router.PlanType.plus else None
     )
+
+
+@pytest.mark.parametrize('kill_switch', [False, True])
+@pytest.mark.parametrize('paid', [False, True])
+def test_subscription_http_serves_the_cancel_flag_only_while_a_paid_cancellation_is_pending(
+    monkeypatch, kill_switch, paid
+):
+    """#27543: a Basic row left with cancel_at_period_end blocked every checkout in both clients."""
+    import time
+
+    from utils import subscription as subscription_module
+
+    now = int(time.time())
+    subscription = users_router.Subscription(
+        plan=users_router.PlanType.plus if paid else users_router.PlanType.basic,
+        status=users_router.SubscriptionStatus.active,
+        cancel_at_period_end=True,
+        stripe_subscription_id='sub_fixture',
+        current_period_end=now + 86400 if paid else now - 86400,
+    )
+    if kill_switch:
+        monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', 'false')
+    else:
+        monkeypatch.delenv('BILLING_SERVED_CANCEL_FLAG_FIX', raising=False)
+    monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription.model_copy())
+    monkeypatch.setattr(users_router, 'get_user_valid_subscription', lambda uid: subscription.model_copy())
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
+    monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
+    monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
+    monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: False)
+    monkeypatch.setattr(
+        users_router,
+        'get_phone_call_quota_snapshot',
+        lambda *args, **kwargs: MagicMock(to_client_dict=lambda: {'has_access': True, 'is_paid': True}),
+    )
+    monkeypatch.setattr(
+        users_router,
+        'get_chat_quota_snapshot',
+        lambda *args, **kwargs: {'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None},
+    )
+    monkeypatch.setattr(
+        users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
+    )
+    monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
+    monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
+    app = FastAPI()
+    app.add_api_route(
+        '/v1/users/me/subscription',
+        users_router.get_user_subscription_endpoint,
+        response_model=users_router.UserSubscriptionResponse,
+    )
+    app.dependency_overrides[users_router.auth.get_current_user_uid_no_byok_validation] = lambda: 'fixture-user'
+    with TestClient(app) as client:
+        response = client.get('/v1/users/me/subscription', headers={'X-App-Platform': 'web', 'X-App-Version': '0.1.0'})
+    assert response.status_code == 200
+    assert response.json()['subscription']['cancel_at_period_end'] is (paid or kill_switch)

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart' show ApiExecutionSeams;
 import 'package:omi/backend/preferences.dart';
@@ -21,6 +22,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
@@ -210,13 +212,23 @@ Future<bool> updateUserGeolocation({required Geolocation geolocation}) async {
   return data.status == 'ok';
 }
 
-Future<bool> setUserWebhookUrl({required String type, required String url}) async {
+/// Saves the URL without enabling delivery. Older backends refuse PUT without changing anything;
+/// do not fall back to POST, which implicitly enables webhooks.
+Future<bool> setUserWebhookUrl({
+  required String type,
+  required String url,
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type',
     headers: {},
-    method: 'POST',
+    method: 'PUT',
     body: jsonEncode({'url': url}),
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return false;
   if (response == null) return false;
   if (response.statusCode == 200) return true;
   return false;
@@ -224,13 +236,20 @@ Future<bool> setUserWebhookUrl({required String type, required String url}) asyn
 
 /// The webhook URL saved for [type], `''` when none is set, or null when it could not be read: a
 /// failed read is not an unset webhook, and saving it back as empty turns the webhook off.
-Future<String?> getUserWebhookUrl({required String type}) async {
+Future<String?> getUserWebhookUrl({
+  required String type,
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type',
     headers: {},
     method: 'GET',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return null;
   if (response == null) return null;
   if (response.statusCode == 200) {
     final data = wire.GeneratedUserWebhookUrlResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
@@ -239,37 +258,46 @@ Future<String?> getUserWebhookUrl({required String type}) async {
   return null;
 }
 
-Future<bool> disableWebhook({required String type}) async {
+Future<bool> disableWebhook({required String type, bool Function()? canSend, ApiExecutionSeams? execution}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type/disable',
     headers: {},
     method: 'POST',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return false;
   if (response == null) return false;
   if (response.statusCode == 200) return true;
   return false;
 }
 
-Future<bool> enableWebhook({required String type}) async {
+Future<bool> enableWebhook({required String type, bool Function()? canSend, ApiExecutionSeams? execution}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type/enable',
     headers: {},
     method: 'POST',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return false;
   if (response == null) return false;
   if (response.statusCode == 200) return true;
   return false;
 }
 
-Future webhooksStatus() async {
+Future webhooksStatus({bool Function()? canSend, ApiExecutionSeams? execution}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhooks/status',
     headers: {},
     method: 'GET',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return null;
   if (response == null) return null;
   if (response.statusCode == 200) {
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
@@ -325,31 +353,51 @@ Future<bool?> getStoreRecordingPermission() async {
 }
 
 Future<bool> deletePermissionAndRecordings() async {
+  final auth = AuthService.instance;
+  final session = auth.captureSessionSnapshot();
+  if (session == null) return false;
+  bool current() => auth.isSessionSnapshotCurrent(session);
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/store-recording-permission',
     headers: {},
     method: 'DELETE',
+    canSend: current,
     body: '',
   );
   if (response == null) return false;
   Logger.debug('deletePermissionAndRecordings response: ${response.body}');
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+  if (data.status != 'ok' || !current()) return false;
+  await PendantJournal.instance.erase(session.ownerUid, pendingOnly: false, authorized: current);
+  return true;
 }
 
-Future<bool> setPrivateCloudSyncEnabled(bool value) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/private-cloud-sync?value=$value',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('setPrivateCloudSyncEnabled response: ${response.body}');
-  if (response.statusCode != 200) return false;
-  final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+Future<bool> setPrivateCloudSyncEnabled(
+  bool value, {
+  bool Function()? canSend,
+  @visibleForTesting ApiExecutionSeams? execution,
+}) async {
+  final auth = execution?.auth ?? AuthService.instance;
+  final session = auth.captureSessionSnapshot();
+  bool current() => session != null && auth.isSessionSnapshotCurrent(session) && (canSend?.call() ?? true);
+  if (!current()) return false;
+
+  try {
+    final response = await sendUncaughtApiCall(
+      url: '${Env.apiBaseUrl}v1/users/private-cloud-sync?value=$value',
+      headers: {},
+      method: 'POST',
+      body: '',
+      execution: execution,
+      canSend: current,
+    );
+    if (!current() || response.statusCode != 200) return false;
+    final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return data.status == 'ok';
+  } on AuthTokenUnavailableException {
+    return false;
+  }
 }
 
 /// Returns the server's private-cloud-sync flag, or `null` when the value
@@ -357,20 +405,22 @@ Future<bool> setPrivateCloudSyncEnabled(bool value) async {
 /// into `false` — callers must preserve the last known state instead of
 /// silently flipping the toggle off on a transient network error.
 Future<bool?> getPrivateCloudSyncEnabled() async {
-  var response = await makeApiCall(
+  final auth = AuthService.instance;
+  final session = auth.captureSessionSnapshot();
+  if (session == null) return null;
+  bool current() => auth.isSessionSnapshotCurrent(session);
+
+  final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/private-cloud-sync',
     headers: {},
     method: 'GET',
     body: '',
+    canSend: current,
   );
-  if (response == null) return null;
-  Logger.debug('getPrivateCloudSyncEnabled response: ${response.body}');
-  if (response.statusCode == 200) {
-    return wire.GeneratedPrivateCloudSyncResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    ).privateCloudSyncEnabled;
-  }
-  return null;
+  if (!current() || response?.statusCode != 200) return null;
+  return wire.GeneratedPrivateCloudSyncResponse.fromJson(
+    jsonDecode(response!.body) as Map<String, dynamic>,
+  ).privateCloudSyncEnabled;
 }
 
 Future<Person?> createPerson(String name) async {
@@ -587,12 +637,18 @@ Future<String?> getUserPrimaryLanguage() async {
 /// Returns the server-decided `single_language_mode` on success, null on
 /// failure. The server derives eligibility from the live STT capability
 /// policy (#10022) — clients must not re-decide it locally.
-Future<bool?> setUserPrimaryLanguage(String languageCode) async {
+Future<bool?> setUserPrimaryLanguage(
+  String languageCode, {
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/language',
     headers: {},
     method: 'PATCH',
     body: jsonEncode({'language': languageCode}),
+    canSend: canSend,
+    execution: execution,
   );
   if (response == null) return null;
   Logger.debug('setUserPrimaryLanguage response: ${response.body}');
@@ -724,11 +780,13 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 }
 
 Future<UserSubscriptionResponse?> getUserSubscription() async {
+  final owner = PhoneFirst.captureAllowanceOwner();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
     headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
+    canSend: owner == null ? null : () => owner == PhoneFirst.captureAllowanceOwner(),
   );
   if (response == null) return null;
   Logger.debug('getUserSubscription response: ${response.body}');
@@ -1140,4 +1198,125 @@ Future<Map<String, dynamic>?> getFairUseStatus() async {
     return wire.GeneratedFairUseStatusResponse.fromJson(decoded).toJson();
   }
   return null;
+}
+
+class DevicePairingState {
+  const DevicePairingState({
+    required this.previouslyPaired,
+    this.firstPairedAt,
+    this.firstDevicePairedAt,
+    this.accountCreatedAt,
+  });
+
+  final bool previouslyPaired;
+  final String? firstPairedAt;
+  final String? firstDevicePairedAt;
+  final String? accountCreatedAt;
+
+  factory DevicePairingState.fromJson(Map<String, dynamic> json) {
+    final previouslyPaired = json['previously_paired'];
+    if (previouslyPaired is! bool) {
+      throw const FormatException('Missing boolean previously_paired field');
+    }
+    return DevicePairingState(
+      previouslyPaired: previouslyPaired,
+      firstPairedAt: json['first_paired_at'] as String?,
+      firstDevicePairedAt: json['first_device_paired_at'] as String?,
+      accountCreatedAt: json['account_created_at'] as String?,
+    );
+  }
+}
+
+/// Normalizes a hardware serial or device identifier into a stable pairing key.
+String? normalizeDevicePairingKey(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || trimmed.toLowerCase() == 'unknown') return null;
+  final normalized = trimmed.replaceAll(':', '').replaceAll('-', '').toUpperCase();
+  return normalized.isEmpty ? null : normalized;
+}
+
+String _safeCurrentUserId() {
+  try {
+    return SharedPreferencesUtil().uid;
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Queries or records server-side device pairing state for [deviceKey].
+///
+/// Fails safe by returning `null` when unconfigured, offline, timed out, or
+/// when the server returns non-200 / invalid JSON.
+Future<DevicePairingState?> checkOrMarkDevicePairingState({
+  required String deviceKey,
+  String? firmwareVersion,
+  required bool markPaired,
+  ApiExecutionSeams? execution,
+  String? uid,
+  void Function(ApiFallbackEvent)? fallback,
+}) async {
+  final normalizedKey = normalizeDevicePairingKey(deviceKey);
+  if (normalizedKey == null) return null;
+
+  String? baseUrl;
+  try {
+    baseUrl = Env.apiBaseUrl;
+  } catch (_) {
+    baseUrl = null;
+  }
+  if ((baseUrl == null || baseUrl.isEmpty) && execution == null) {
+    return null;
+  }
+
+  final currentUid = uid ?? _safeCurrentUserId();
+  if (currentUid.isEmpty && execution == null) {
+    return null;
+  }
+
+  final effectiveBase = (baseUrl != null && baseUrl.isNotEmpty) ? baseUrl : 'https://api.omi.me/';
+  final normalizedBase = effectiveBase.endsWith('/') ? effectiveBase : '$effectiveBase/';
+  final body = <String, dynamic>{
+    'device_key': normalizedKey,
+    if (firmwareVersion != null && firmwareVersion.isNotEmpty && firmwareVersion != 'Unknown')
+      'firmware_version': firmwareVersion,
+    'mark_paired': markPaired,
+  };
+
+  void emitFallback(ApiFallbackReason reason) {
+    (fallback ?? recordFallback)(ApiFallbackEvent(reason: reason, outcome: ApiFallbackOutcome.degraded));
+  }
+
+  try {
+    final response = await makeApiCall(
+      url: '${normalizedBase}v1/users/devices/pairing-state',
+      headers: const {},
+      method: 'POST',
+      body: jsonEncode(body),
+      timeout: const Duration(seconds: 10),
+      retries: 0,
+      retryServerErrors: false,
+      signOutOn401: false,
+      execution: execution,
+      canSend: currentUid.isEmpty ? null : () => _safeCurrentUserId() == currentUid,
+    );
+    if (response == null) {
+      emitFallback(ApiFallbackReason.offline);
+      return null;
+    }
+    if (response.statusCode != 200) {
+      emitFallback(ApiFallbackReason.error);
+      return null;
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      emitFallback(ApiFallbackReason.partialDecode);
+      return null;
+    }
+    return DevicePairingState.fromJson(decoded);
+  } catch (e) {
+    Logger.debug('checkOrMarkDevicePairingState failed: $e');
+    emitFallback(ApiFallbackReason.error);
+    return null;
+  }
 }

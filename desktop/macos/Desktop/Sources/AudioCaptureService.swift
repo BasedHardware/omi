@@ -126,6 +126,16 @@ class AudioCaptureService: @unchecked Sendable {
   /// plug/unplug, Bluetooth profile flip, default-input switch). Carries no
   /// device identity; owners record only a boolean "route changed" flag.
   var onInputRouteChanged: (@Sendable () -> Void)?
+  /// Fires once, on the main queue, when reconfiguration concedes the device is gone and
+  /// this service stops capturing on its own. Without it the owner kept `isTranscribing`
+  /// true over a dead microphone for the rest of the session (SCA-8953).
+  /// Locked: the owner assigns it on main while the give-up path reads it on audioQueue.
+  var onCaptureDied: (@Sendable () -> Void)? {
+    get { captureDiedLock.withLock { captureDiedHandler } }
+    set { captureDiedLock.withLock { captureDiedHandler = newValue } }
+  }
+  private let captureDiedLock = NSLock()
+  private var captureDiedHandler: (@Sendable () -> Void)?
 
   /// Human-readable description of the capture device currently in use — for
   /// diagnostics (which mic a turn was recorded from).
@@ -1250,15 +1260,32 @@ class AudioCaptureService: @unchecked Sendable {
       }
     } else {
       logError("AudioCapture: Giving up after \(Int(elapsed))s of reconfiguration attempts")
-      // Clearing isCapturing makes stopCapture() and deinit skip their
-      // listener cleanup, so the still-registered CoreAudio listeners must be
-      // removed here or repeated unrecoverable route changes leak them.
-      removePropertyListeners()
-      isReconfiguring = false
-      isCapturing = false
-      reconfigurationStartedAt = nil
-      unregisterActiveCapture()
+      concedeUnrecoverableCapture()
     }
+  }
+
+  /// The give-up half of reconfiguration: stop owning the device and tell the owner once.
+  /// Guarded on `isCapturing` so a concede that races `stopCapture()`, or a second concede,
+  /// cannot report a death the owner did not have.
+  func concedeUnrecoverableCapture() {
+    guard isCapturing else { return }
+    // Clearing isCapturing makes stopCapture() and deinit skip their
+    // listener cleanup, so the still-registered CoreAudio listeners must be
+    // removed here or repeated unrecoverable route changes leak them.
+    removePropertyListeners()
+    isReconfiguring = false
+    isCapturing = false
+    reconfigurationStartedAt = nil
+    unregisterActiveCapture()
+    let died = onCaptureDied
+    DispatchQueue.main.async { died?() }
+  }
+
+  /// Puts a never-started service into the mid-reconfiguration state the HAL path reaches,
+  /// so the give-up contract is testable without a physical input device.
+  func enterReconfigurationForTesting() {
+    isCapturing = true
+    isReconfiguring = true
   }
 
   // MARK: - Static helpers for silent-mic fallback

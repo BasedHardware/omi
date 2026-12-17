@@ -49,6 +49,7 @@ RAMP_NAMES = frozenset(
         'new-owner-cell1',
         'go-finalization',
         'go-finalization-bucket-percent',
+        'go-batch-bucket-percent',
     }
 )
 
@@ -198,7 +199,6 @@ def image_family(image: str | None) -> str | None:
         'backend-workers',
         'backend-realtime',
         'backend-gateway',
-        'backend-sync-backfill-worker',
     }:
         return 'backend'
     if image in {'pusher', 'backend-pusher'}:
@@ -723,12 +723,13 @@ class Prover:
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
+        schema_name = 'GO_BATCH_BUCKET_PERCENT' if key == 'go-batch-bucket-percent' else key
         for args in (
             (
                 'log',
                 '-1',
                 '--format=%H',
-                '-S' + key,
+                '-S' + schema_name,
                 self.ref,
                 '--',
                 'backend/database/rollout_cohorts.py' if ramp else 'backend/',
@@ -920,17 +921,15 @@ class Prover:
         if ramp:
             metric = 'omi_runtime_percent'
             selector = metric + '{name=' + json.dumps(key) + '}'
+            series = sum(sample['age'] <= SCRAPE_STALE_SECONDS for sample in self.metric_latest(selector))
         elif metrics:
-            metric = selector = metrics[0]
-        else:
-            selector = None
-            if 'ramp' in row:
-                print(f'RAMP_PREFLIGHT NOTE metric_unparsed key={key}')
-        if selector:
-            samples = self.metric(selector)
-            series = sum(any(v != 0 for v in points) for points in samples)
-            if not series:
-                return False, 'metric_dead', {'key': key, 'metric': metric, 'window': '30m'}
+            metric = metrics[0]
+            series = sum(any(v != 0 for v in points) for points in self.metric(metric))
+        elif 'ramp' in row:
+            print(f'RAMP_PREFLIGHT NOTE metric_unparsed key={key}')
+        if (ramp or metrics) and not series:
+            window = {'max_sample_age_seconds': SCRAPE_STALE_SECONDS} if ramp else {'window': '30m'}
+            return False, 'metric_dead', {'key': key, 'metric': metric, **window}
         oldest = serving[0]
         for commit in serving[1:]:
             if self.ancestor(commit, oldest):

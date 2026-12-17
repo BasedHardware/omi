@@ -37,9 +37,9 @@ def test_manual_end_wake_survives_a_completed_live_task_in_same_minute(monkeypat
             return fixed
 
     monkeypatch.setattr(triggers, 'datetime', Clock)
-    triggers.changed('owner', 'recording')  # Live task runs and Cloud Tasks retains its name.
-    triggers.changed('owner', 'recording', manual_end=True)
-    triggers.changed('owner', 'recording', manual_end=True)  # Delivery retry stays idempotent.
+    triggers.changed('owner', 'recording', source='speech_write')  # Live task runs and Cloud Tasks retains its name.
+    triggers.changed('owner', 'recording', source='manual_end', manual_end=True)
+    triggers.changed('owner', 'recording', source='manual_end', manual_end=True)  # Delivery retry stays idempotent.
     assert len(tasks) == 2
     assert calls[0] != calls[1] == calls[2]
     assert all(kw['schedule_at'] == int(fixed.timestamp()) for _, kw in tasks.values())
@@ -72,12 +72,20 @@ def test_native_ready_name_survives_live_tombstone_and_retains_same_revision(mon
     monkeypatch.setenv('SYNC_TASKS_LOCATION', 'synthetic')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'synthetic@example.invalid')
     start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
-    triggers.enqueue('owner', at=start)
-    triggers.enqueue('owner', at=start, native_manual_ready=('recording', 7))
-    triggers.enqueue('owner', at=start + timedelta(minutes=1), native_manual_ready=('recording', 7))
-    triggers.enqueue('owner', at=start, native_manual_ready=('recording', 8))
-    triggers.enqueue('owner', at=start, native_manual_ready=('recording', 7), native_rearm=True)
-    triggers.enqueue('owner', at=start + timedelta(minutes=1), native_manual_ready=('recording', 7), native_rearm=True)
+    triggers.enqueue('owner', source='self_tail', at=start)
+    triggers.enqueue('owner', source='native_ready', at=start, native_manual_ready=('recording', 7))
+    triggers.enqueue(
+        'owner', source='native_ready', at=start + timedelta(minutes=1), native_manual_ready=('recording', 7)
+    )
+    triggers.enqueue('owner', source='native_ready', at=start, native_manual_ready=('recording', 8))
+    triggers.enqueue('owner', source='native_ready', at=start, native_manual_ready=('recording', 7), native_rearm=True)
+    triggers.enqueue(
+        'owner',
+        source='native_ready',
+        at=start + timedelta(minutes=1),
+        native_manual_ready=('recording', 7),
+        native_rearm=True,
+    )
     assert len(fake.tasks) == 4
     assert sum('-native-rearm-' in name for name in fake.tasks) == 1
     ready = [task for task in fake.tasks.values() if b'native_manual_ready' in task.http_request.body]
@@ -122,8 +130,8 @@ def test_settlement_deadline_and_arrival_wakes_do_not_share_same_minute_name(mon
     monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue)
     start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
     for seconds in (15.1, 15.1, 29):
-        triggers.enqueue('owner', at=start + timedelta(seconds=seconds), settlement=True)
-    triggers.enqueue('owner', at=start + timedelta(seconds=10))
+        triggers.enqueue('owner', source='self_settle', at=start + timedelta(seconds=seconds), settlement=True)
+    triggers.enqueue('owner', source='self_tail', at=start + timedelta(seconds=10))
 
     epoch = int(start.timestamp())
     assert list(tasks.values()) == [
@@ -142,10 +150,10 @@ def test_no_settlement_wake_is_dispatched_for_an_owner_off_the_allowlist(monkeyp
     for owners, landing in (('', 'on'), ('*', 'off')):
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', landing)
-        triggers.enqueue('owner', at=at, settlement=True)
+        triggers.enqueue('owner', source='self_settle', at=at, settlement=True)
     assert sent == []
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
-    triggers.enqueue('owner', at=at, settlement=True)  # listed, landing on: dispatched
+    triggers.enqueue('owner', source='self_settle', at=at, settlement=True)  # listed, landing on: dispatched
     assert [args[3] for args in sent] == [{'uid': 'owner', 'trigger': 'settlement_deadline'}]
 
 
@@ -208,7 +216,7 @@ def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):
     monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue)
     start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
     for seconds in (5, 5.5, 60, 59.5):
-        triggers.enqueue('owner', at=start + timedelta(seconds=seconds))
+        triggers.enqueue('owner', source='self_tail', at=start + timedelta(seconds=seconds))
 
     epoch = int(start.timestamp())
     assert [when - epoch for _, when in attempts] == [5, 6, 60, 60]
@@ -737,8 +745,8 @@ def test_kill_switch_does_not_suppress_existing_recordings(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3', 'off')
     called = []
     monkeypatch.setattr(service.store, 'mark_pending', lambda *a, **kw: True)
-    monkeypatch.setattr(triggers, 'enqueue', lambda uid: called.append(uid))
-    service.changed('synthetic', 'already-marked')
+    monkeypatch.setattr(triggers, 'enqueue', lambda uid, **_: called.append(uid))
+    service.changed('synthetic', 'already-marked', source='speech_write')
     assert called == ['synthetic']
 
 
@@ -1352,6 +1360,6 @@ def test_late_audio_on_a_settled_recording_rearms_the_builder(monkeypatch, befor
     monkeypatch.setattr(db, 'guard_match_score_size', lambda *a: None)
     monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *a: None)
     calls = []
-    monkeypatch.setattr(v3_triggers, 'changed', lambda uid, cid: calls.append((uid, cid)))
+    monkeypatch.setattr(v3_triggers, 'changed', lambda uid, cid, **_: calls.append((uid, cid)))
     assert db.update_conversation('u', 'r', update) is True
     assert calls == ([('u', 'r')] if rearmed else [])

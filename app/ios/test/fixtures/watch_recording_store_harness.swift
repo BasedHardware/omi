@@ -64,6 +64,32 @@ struct WatchRecordingStoreHarness {
             check(WatchRecoveryTransferQueue.candidates(files, ownerUID: "", inFlight: [], attempts: [:], uptime: 100).isEmpty)
             check(WatchRecoveryTransferQueue.candidates(files, ownerUID: "user-a",
                 inFlight: Set(first.map { $0.0.lastPathComponent }), attempts: [:], uptime: 100).isEmpty)
+        } else if scenario == "transfer_owner_restart" {
+            try store.begin(ownerUID: "user-a", startedAt: 1720000000)
+            try store.append(Data(repeating: 1, count: 320))
+            try store.finish()
+            try store.begin(ownerUID: "user-b", startedAt: 1720000100)
+            try store.append(Data(repeating: 2, count: 320))
+            try store.finish()
+
+            let restarted = try WatchRecordingStore(directory: watch, hasSpace: { true })
+            let files = try restarted.pending()
+            check(files.count == 2)
+            let selections: [(String?, String?, [String])] = [
+                (nil, "user-a", ["user-a"]),
+                ("", "user-a", []),
+                ("user-b", "user-a", ["user-b"]),
+                ("user-c", "user-a", []),
+                (nil, nil, []),
+            ]
+            for (saved, received, expected) in selections {
+                let owner = WatchRecoveryTransferQueue.resolveOwnerUID(saved: saved, received: received)
+                let visible = WatchRecoveryTransferQueue.filesForOwner(files, ownerUID: owner)
+                let queued = WatchRecoveryTransferQueue.candidates(files, ownerUID: owner, inFlight: [], attempts: [:], uptime: 100)
+                check(visible.map { $0.1.ownerUID } == expected)
+                check(queued.map { $0.1.ownerUID } == expected)
+            }
+            check(try restarted.pending().count == 2)
         } else if ["damaged_partial", "conflicting_partial", "oversized_partial"].contains(scenario) {
             let location = root.appendingPathComponent("interrupted")
             var interrupted: WatchRecordingStore? = try WatchRecordingStore(directory: location, hasSpace: { true })

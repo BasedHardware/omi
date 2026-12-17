@@ -24,10 +24,11 @@ import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 /// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
 ///
 /// There is no scan list behind it: on iOS 18+ the sheet is the only way the app may find a new
-/// device. Closing the sheet offers Try again. A pick that does not connect offers Choose a different
-/// device first (a house can hold several pendants) and Try again for the same one; a connect that
-/// runs long says so and offers the same switch. Back returns to the wake screen; Not now and Having
-/// trouble stay available throughout.
+/// device. Closing the sheet lists what to check (light, charge, distance) and offers Try again; when
+/// the sheet listed nothing (iOS 26.1+), the title says no Omi was found. A
+/// pick that does not connect offers Choose a different device first (a house can hold several
+/// pendants) and Try again for the same one; a connect that runs long says so and offers the same
+/// switch. Back returns to the wake screen; Not now and Having trouble stay available throughout.
 class AccessoryPairingStep extends StatefulWidget {
   const AccessoryPairingStep({
     super.key,
@@ -79,8 +80,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>
         widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
-    onPick: (pick) =>
-        PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: pick.analyticsProperties),
+    onPick: (pick) => PlatformManager.instance.analytics
+        .track('Onboarding Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   bool _left = false;
 
@@ -142,6 +143,15 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
+    // Under "Your devices" a closed sheet (it never shows a listed device) is not a dead end.
+    final pickerClosed = phase == AccessoryPairingPhase.cancelled && !listing;
+    final nothingFound = pickerClosed && _flow.nothingFound;
+    final title = connected
+        ? l10n.pairingReadyTitle
+        // The sheet listed nothing: no Omi was on and in reach, which the checklist below is about.
+        : nothingFound
+            ? l10n.findDeviceNoneTitle
+            : l10n.pairingHoldCloseTitle;
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -155,26 +165,44 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           const SizedBox(height: OmiSpacing.xl),
           Semantics(
             header: true,
-            child: Text(connected ? l10n.pairingReadyTitle : l10n.pairingHoldCloseTitle, style: OmiType.title1),
+            child: Text(title, key: const Key('pairing_accessory_title'), style: OmiType.title1),
           ),
           const SizedBox(height: OmiSpacing.sm),
           if (status != null)
             Semantics(
               liveRegion: true,
-              child: Row(
+              container: true,
+              excludeSemantics: pickerClosed,
+              label: pickerClosed
+                  ? [
+                      if (nothingFound) title,
+                      status,
+                      ...accessoryClosedChecks(context).map((check) => check.text),
+                    ].join('\n')
+                  : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
-                    const OmiSpinner(size: OmiSpinnerSize.small),
-                    const SizedBox(width: OmiSpacing.xs),
-                  ],
-                  if (connected) ...[
-                    Icon(Icons.check_circle, size: 18, color: OmiColors.success),
-                    const SizedBox(width: OmiSpacing.xs),
-                  ],
-                  Expanded(
-                    key: const Key('pairing_accessory_status'),
-                    child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  Row(
+                    children: [
+                      if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
+                        const OmiSpinner(size: OmiSpinnerSize.small),
+                        const SizedBox(width: OmiSpacing.xs),
+                      ],
+                      if (connected) ...[
+                        Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                        const SizedBox(width: OmiSpacing.xs),
+                      ],
+                      Expanded(
+                        key: const Key('pairing_accessory_status'),
+                        child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                      ),
+                    ],
                   ),
+                  if (pickerClosed) ...[
+                    const SizedBox(height: OmiSpacing.md),
+                    const AccessoryClosedChecklist(key: Key('pairing_accessory_closed_checklist')),
+                  ],
                 ],
               ),
             ),
@@ -213,6 +241,17 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               expand: true,
               onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
             ),
+            // Apple's sheet never shows a device listed above: say so before it opens.
+            if (!_flow.isBusy)
+              Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                child: Text(
+                  l10n.pairingNewDeviceHint,
+                  key: const Key('pairing_accessory_new_hint'),
+                  textAlign: TextAlign.center,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                ),
+              ),
             const SizedBox(height: OmiSpacing.xxs),
           ] else if (_flow.canRetrySame) ...[
             OmiButton(
@@ -262,6 +301,54 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               onPressed: () => _leave(widget.onSkip),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// What to check after Apple's picker closed without a pick: light, charge, distance.
+List<({IconData icon, String text})> accessoryClosedChecks(BuildContext context) {
+  final l10n = context.l10n;
+  return [
+    (icon: Icons.touch_app_rounded, text: l10n.pairingClosedCheckLight),
+    (icon: Icons.battery_charging_full_rounded, text: l10n.pairingClosedCheckCharge),
+    (icon: Icons.phone_iphone_rounded, text: l10n.pairingClosedCheckNear),
+  ];
+}
+
+/// The checklist under a closed picker (onboarding and Home's Connect page).
+class AccessoryClosedChecklist extends StatelessWidget {
+  const AccessoryClosedChecklist({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final check in accessoryClosedChecks(context)) _CheckRow(icon: check.icon, text: check.text),
+      ],
+    );
+  }
+}
+
+/// One line of the checklist under a closed picker.
+class _CheckRow extends StatelessWidget {
+  const _CheckRow({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: OmiColors.textTertiary),
+          const SizedBox(width: OmiSpacing.xs),
+          Expanded(child: Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
         ],
       ),
     );

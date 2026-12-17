@@ -43,6 +43,7 @@ type ComputeHeldRow struct {
 	AmbiguousPaid         bool
 	DormantGPU            bool
 	AllowanceStaging      bool
+	AgeDeleted            bool // audio is under session-staging/, the only prefix with an age Delete
 	HeldDeadline          *time.Time
 	StagedAt              time.Time
 	HeldExpiredAt         time.Time
@@ -60,7 +61,8 @@ type ComputeExpiryDecision struct {
 // dormant GPU expiry. Legacy holds without a deadline receive a full window.
 // Invalid stored clocks must be passed as a non-nil zero deadline so they
 // cannot authorize expiry. The caller uses the verified current staging
-// clock or the valid legacy enqueue clock, never object metadata.
+// clock or the valid legacy enqueue clock, never object metadata. A kept input
+// (AgeDeleted false) never expires by age.
 // held_dead_letter.py:53–84; database/batch_pipeline_quarantine_recovery.py:120–130,722–817;
 // input_retention.py:19–38,62–95. Retained custody is unchanged by the decision.
 func DecideHeldExpiry(row ComputeHeldRow, now time.Time, expiryEnabled, stagingEnabled bool) ComputeExpiryDecision {
@@ -68,7 +70,7 @@ func DecideHeldExpiry(row ComputeHeldRow, now time.Time, expiryEnabled, stagingE
 		return ComputeExpiryDecision{}
 	}
 	gpu := row.State == Held && row.DormantGPU
-	if stagingEnabled && !row.StagedAt.IsZero() && !now.Before(row.StagedAt.Add(ComputeInputWindow)) &&
+	if stagingEnabled && row.AgeDeleted && !row.StagedAt.IsZero() && !now.Before(row.StagedAt.Add(ComputeInputWindow)) &&
 		((gpu && row.InputLeg == StagingGPU) || (row.AllowanceStaging && row.InputLeg == StagingAllowance)) {
 		return ComputeExpiryDecision{Cause: DeadStagingInput, MergePending: gpu}
 	}

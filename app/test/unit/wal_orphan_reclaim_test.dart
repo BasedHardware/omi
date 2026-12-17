@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,10 @@ import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
+import 'package:omi/services/wals/wal_sqlite_mode.dart';
+import 'package:omi/services/wals/wal_sqlite_store.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -55,10 +60,11 @@ void main() {
       Future<RecordingOrphanCensus> Function()? scan,
       void Function()? afterTombstone,
       void Function(Map<String, Object?>)? event,
+      DateTime Function()? clock,
       bool typedTelemetry = false,
       bool foreground = true}) async {
     final sync = LocalWalSyncImpl(_Listener(),
-        now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000),
+        now: clock ?? () => DateTime.fromMillisecondsSinceEpoch(now * 1000),
         orphanReclaimOff: off ?? () async => false,
         orphanCensus: scan,
         orphanForeground: () => foreground,
@@ -90,6 +96,90 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('SQLite reserves all owners and statuses while unrelated orphans still drain', () async {
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(event: events.add);
+    await sync.intakeNativeRecordings();
+    final files = [for (var i = 0; i < 4; i++) await audio(name(old - i))];
+    final store = WalSqliteStore.open('${dir.path}/wal_index.sqlite');
+    store.migrateFromJson([
+      for (var i = 0; i < 3; i++)
+        {
+          ...row(name(old - i), ['owner-a', 'owner-b', 'retired'][i]),
+          'status': ['synced', 'miss', 'uploaded'][i],
+        }
+    ]);
+    store.dispose();
+    final snapshot = await census();
+    expect(snapshot.complete, isTrue, reason: snapshot.summary.toString());
+    expect(snapshot.sourcesUnchanged(), isTrue);
+    expect(snapshot.orphans, hasLength(1));
+    await sync.reclaimOrphanAudio();
+    expect(events.single['result'], 'completed', reason: events.toString());
+    expect(files.map((f) => f.existsSync()), [true, true, true, false]);
+  });
+
+  // SCA-6336 PR 2: the ledger holds only its working set; cold rows live in SQLite alone.
+  test('a cold SQLite row outside the working set keeps its file through the orphan pass, any owner', () async {
+    // "Always": confirmed-copy retention would reclaim these old synced rows; this test is the orphan pass alone.
+    SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+    walSqliteStoreOverride = true;
+    WalFileManager.warmTerminalRows = 4;
+    addTearDown(() async {
+      walSqliteStoreOverride = false;
+      WalFileManager.warmTerminalRows = walWarmTerminalRows;
+      // The workers close their SQLite files before tearDown deletes the folder.
+      await WalFileManager.resetIndexStoreForTesting();
+    });
+    await WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.init();
+    expect(WalFileManager.sqliteIndexActive, isTrue);
+    final names = [for (var i = 0; i < 12; i++) name(old - i)];
+    final files = [for (final file in names) await audio(file)];
+    final orphan = await audio(name(old - 100));
+    final store = WalSqliteStore.open('${dir.path}/wal_index.sqlite');
+    store.replaceAll([
+      row('existing.bin', 'owner-a'),
+      for (final (i, file) in names.indexed)
+        {
+          ...row(file, i.isEven ? 'owner-a' : 'owner-b'),
+          'timer_start': old - i,
+          'status': 'synced',
+          'synced_at': old + 3600,
+          'hold_for_user': false,
+        },
+    ]);
+    store.dispose();
+    final sync = await ledger();
+    expect(WalFileManager.sqliteColdBefore, isNotNull);
+    final loaded = {
+      for (final wal in [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals]) wal.filePath
+    };
+    final cold = names.where((file) => !loaded.contains(file)).toList();
+    expect(cold, hasLength(names.length - 4), reason: 'every row past the newest 4 terminal rows stays in SQLite');
+    await sync.reclaimOrphanAudio();
+    expect(files.map((f) => f.existsSync()), everyElement(isTrue), reason: 'cold rows of both owners are references');
+    expect(orphan.existsSync(), isFalse, reason: 'an unreferenced orphan still drains');
+  });
+
+  test('pendant journal retains active and STORED packets byte-for-byte', () async {
+    final sync = await ledger();
+    final db = File('${dir.path}/omi-pendant-v1.sqlite');
+    final journal = PendantJournalStore.open(db.path);
+    addTearDown(journal.dispose);
+    final source = journal.start((owner: 'a', device: 'ab' * 32, epoch: 'cd' * 16, generation: 1));
+    for (var i = 0; i < 51; i++) {
+      expect(journal.append(source, i, 0, [0xf8, 0xff, 0xfe]), isTrue);
+    }
+    journal.markStored(journal.nextPage('a', 1, live: true));
+    expect(journal.pendingFrames('a'), 1);
+    final before = await db.readAsBytes();
+    final orphan = await audio(name(old));
+    await sync.reclaimOrphanAudio();
+    expect(await orphan.exists(), isFalse);
+    expect(await db.readAsBytes(), before);
   });
 
   test('multi-account census deletes old orphan and sidecar, emits aggregates only', () async {
@@ -164,6 +254,7 @@ void main() {
     test('reference in $source protects held foreign audio', () async {
       final file = await audio(name(old));
       final sync = await ledger();
+      await sync.intakeNativeRecordings();
       final basename = name(old);
       if (source == 'file.batch-journal') {
         await json(source, row(basename));
@@ -240,6 +331,7 @@ void main() {
     'torn',
     'omibatch',
     'omimobilebatch',
+    'omilocked',
     'unparseable',
     'filename_young',
     'mtime_young',
@@ -253,6 +345,7 @@ void main() {
         'torn' => '${name(old)}.torn',
         'omibatch' => name(old, 'omibatchphone'),
         'omimobilebatch' => name(old, 'omimobilebatch'),
+        'omilocked' => name(old, 'omilocked'),
         'unparseable' => 'audio_unknown.bin',
         'filename_young' => name(now - 86400),
         'exact_reclaim_age' => name(now - orphanReclaimAgeSeconds),
@@ -315,20 +408,37 @@ void main() {
     expect(await file.exists(), isTrue);
   });
   test('queued batches delete exactly the census delta up to the pass cap', () async {
-    for (var i = 0; i < 207; i++) {
+    expect(orphanReclaimPassCap, 2000);
+    expect(orphanReclaimBatchSize, 25);
+    for (var i = 0; i < 2007; i++) {
       await audio(name(old - i));
     }
     final before = await census();
     final events = <Map<String, Object?>>[];
-    final sync = await ledger(event: events.add);
+    var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000);
+    final drained = Completer<void>();
+    final sync = await ledger(
+        clock: () => clock,
+        event: (event) {
+          events.add(event);
+          if (events.length == 2) drained.complete();
+        });
+    sync.testLastOrphanRecoveryWake = clock;
     await sync.reclaimOrphanAudio();
     final after = await census();
-    expect(before.orphans.length - after.orphans.length, 200);
-    expect(events.single['deleted_files'], 200);
-    expect(events.single['deleted_bytes'], 1000);
+    expect(before.orphans.length - after.orphans.length, 2000);
+    expect(events.single['deleted_files'], 2000);
+    expect(events.single['deleted_bytes'], 10000);
     final journal = jsonDecode(await File('${dir.path}/orphan_audio_reclaim/tombstones.json').readAsString());
     expect(journal['entries'].length, 200);
-    await sync.reclaimOrphanAudio();
+    clock = clock.add(const Duration(seconds: 59));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await sync.intakeNativeRecordings();
+    expect(events, hasLength(1));
+    clock = clock.add(const Duration(seconds: 1));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await drained.future.timeout(const Duration(seconds: 10));
+    expect(events.last['deleted_files'], 7);
     expect((await census()).orphans, isEmpty);
   });
   for (final change in ['file', 'reference']) {
@@ -347,6 +457,41 @@ void main() {
       expect(await file.exists(), isTrue);
     });
   }
+  test('an audio export in progress holds reclaim off until it finishes', () async {
+    final file = await audio(name(old));
+    final sync = await ledger();
+    await sync.holdingReclaimForExport(() async {
+      await sync.reclaimOrphanAudio();
+      expect(await file.exists(), isTrue);
+    });
+    await sync.reclaimOrphanAudio();
+    expect(await file.exists(), isFalse);
+  });
+  for (final hold in ['background', 'export', 'account']) {
+    test('mid-batch $hold stops at the next unlink', () async {
+      for (var i = 0; i < 28; i++) {
+        await audio(name(old - i));
+      }
+      var calls = 0;
+      final release = Completer<void>();
+      final events = <Map<String, Object?>>[];
+      late LocalWalSyncImpl sync;
+      sync = await ledger(
+          event: events.add,
+          afterTombstone: () {
+            if (++calls != 2) return;
+            if (hold == 'export') unawaited(sync.holdingReclaimForExport(() => release.future));
+            if (hold == 'background') sync.didChangeAppLifecycleState(AppLifecycleState.hidden);
+            if (hold == 'account') unawaited(SharedPreferencesUtil().saveString('uid', 'owner-b'));
+          });
+      await sync.reclaimOrphanAudio();
+      release.complete();
+      expect(calls, 2);
+      expect(events.single['deleted_files'], 1);
+      expect((await census()).orphans, hasLength(27));
+    });
+  }
+
   test('pending tombstone cannot authorize deletion after a new reference', () async {
     final file = await audio(name(old));
     final first = await ledger(afterTombstone: () => throw StateError('crash'));
@@ -398,7 +543,7 @@ void main() {
     expect(await file.exists(), isTrue);
   });
   test('a switch closing between queue batches stops the remaining unlinks', () async {
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < 28; i++) {
       await audio(name(old - i));
     }
     var reads = 0;
@@ -406,8 +551,8 @@ void main() {
     await sync.reclaimOrphanAudio();
     expect((await census()).orphans.length, 3);
   });
-  test('later successful batch preserves an earlier sources-changed pass result', () async {
-    for (var i = 0; i < 8; i++) {
+  test('a source fence stops the entire pass before the next batch', () async {
+    for (var i = 0; i < 28; i++) {
       await audio(name(old - i));
     }
     var reads = 0;
@@ -424,7 +569,8 @@ void main() {
           return false;
         });
     await sync.reclaimOrphanAudio();
-    expect(events.single['deleted_files'], 3);
+    expect(reads, 3);
+    expect(events.single['deleted_files'], 0);
     expect(events.single['result'], 'sources_changed');
   });
   test('failure to persist pending intent retains audio and its sidecar', () async {

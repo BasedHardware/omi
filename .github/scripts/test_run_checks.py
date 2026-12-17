@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 from git_bash import bash_executable, bash_path, native_path_from_bash
 from run_checks import (
+    FAST_TIER_P90_BUDGET_SECONDS,
     MAX_CHECK_JOBS,
     VALID_PLATFORMS,
     _stop,
@@ -41,6 +42,7 @@ from run_checks import (
     resolve_check_selections,
     resolve_checks,
     resolve_explicit_checks,
+    resolve_tier,
     run_git,
     skipped_platform_checks,
     trigger_matches,
@@ -84,6 +86,34 @@ def deterministic_workflow_references(workflows_dir: Path) -> set[str]:
 def registered_script_paths() -> set[str]:
     manifest = load_manifest(MANIFEST_PATH)
     return {token for check in manifest.checks for token in check.command if token.endswith(".py")}
+
+
+def unregistered_ci_script_tests(manifest: Manifest, root: Path) -> list[str]:
+    """`.github/scripts/test_*.py` files that nothing in CI ever executes.
+
+    Tests there are not collected by any runner's discovery; they run only when
+    a manifest command names them, a manifest command's own script or wrapper
+    names them (e.g. `--run-tests`, `scripts/run-*.sh`), or a workflow does.
+    """
+    command_texts: list[str] = []
+    for check in manifest.checks:
+        command_texts.append(" ".join(check.command))
+        for token in check.command:
+            path = root / token
+            # Read wrappers and checkers, not other test modules: a test that
+            # merely mentions another test's name does not execute it.
+            if token.startswith(("-", "{")) or "/" not in token or TEST_MODULE_RE.search(token):
+                continue
+            text = path.read_text(encoding="utf-8") if path.is_file() else head_blob(root, token)
+            if text:
+                command_texts.append(text)
+    workflow_texts = [p.read_text(encoding="utf-8") for p in sorted((root / ".github/workflows").glob("*.y*ml"))]
+    haystack = "\n".join(command_texts + workflow_texts)
+    return [
+        test.relative_to(root).as_posix()
+        for test in sorted((root / ".github/scripts").glob("test_*.py"))
+        if test.name not in haystack
+    ]
 
 
 TEST_MODULE_RE = re.compile(r"(?:^|/)test[_-][A-Za-z0-9_.-]*\.py$")
@@ -327,6 +357,33 @@ class ManifestContractTests(unittest.TestCase):
         exempt = {item.path for item in manifest.exempt}
         missing = sorted(deterministic_workflow_references(WORKFLOWS_DIR) - registered - exempt)
         self.assertEqual(missing, [], f"workflow checks missing from manifest/exempt: {missing}")
+
+    def test_ci_script_tests_are_registered(self) -> None:
+        """Every `.github/scripts/test_*.py` must run somewhere in CI.
+
+        Eleven deploy-script suites once sat here unexecuted for months because
+        nothing collects this directory; a test that never runs proves nothing.
+        """
+        missing = unregistered_ci_script_tests(load_manifest(MANIFEST_PATH), REPO_ROOT)
+        self.assertEqual(missing, [], f"register these in .github/checks-manifest.yaml: {missing}")
+
+    def test_unregistered_ci_script_test_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/scripts").mkdir(parents=True)
+            (root / ".github/workflows").mkdir()
+            (root / ".github/scripts/test_wired.py").write_text("")
+            (root / ".github/scripts/test_wrapped.py").write_text("")
+            (root / ".github/scripts/test_orphan.py").write_text("")
+            (root / ".github/scripts/check_wrapped.py").write_text('RUN = "test_wrapped.py"\n')
+            manifest = Manifest(
+                (
+                    Check("wired", ("python3", ".github/scripts/test_wired.py"), ("x",), ("ci",), "r"),
+                    Check("wrapped", ("python3", ".github/scripts/check_wrapped.py", "--run-tests"), ("x",), ("ci",), "r"),
+                ),
+                (),
+            )
+            self.assertEqual(unregistered_ci_script_tests(manifest, root), [".github/scripts/test_orphan.py"])
 
     def test_ci_lane_is_reachable_from_repo_checks(self) -> None:
         workflow = (WORKFLOWS_DIR / "repo-checks.yml").read_text(encoding="utf-8")
@@ -2164,6 +2221,185 @@ class ParallelRunnerTests(unittest.TestCase):
             result, _, _ = self.run_checks_in(root, checks)
             self.assertEqual(result, 0)
             self.assertEqual(set(json.loads(cache.read_text(encoding="utf-8"))), {"quick", "heavy"})
+
+
+class TierTests(unittest.TestCase):
+    """`local: fast|ci` tiers: the <60 s pre-push and the CI Stage 1 preflight run only fast checks."""
+
+    # Whole-repo scans must never enter the fast tier, whatever their timing says.
+    WHOLE_REPO_SCANS = (
+        "backend-runtime-image-source-closure",
+        "backend-runtime-image-third-party-closure",
+        "firestore-collection-budget",
+        "backend-async-blockers",
+        "firestore-index-guard",
+        "plan-catalog-contract",
+        "dead-code-ratchet",
+        "backend-route-policy-baseline",
+        "failure-class-cli-tests",
+        "record-token-lease-promql",
+        "check-manifest-contract",
+        "lifecycle-headers",
+        "desktop-swift-format-lint",
+    )
+
+    @staticmethod
+    def check(check_id: str, *, local: str = "ci", ci_p90_s=None, triggers=("all",)) -> Check:
+        return Check(
+            id=check_id,
+            command=("bash", "-c", "true"),
+            triggers=tuple(triggers),
+            lanes=("local", "ci"),
+            reason="tier fixture",
+            local=local,
+            ci_p90_s=ci_p90_s,
+        )
+
+    def test_real_manifest_fast_checks_are_measured_and_inside_budget(self) -> None:
+        manifest = load_manifest(MANIFEST_PATH)
+        fast = [check for check in manifest.checks if check.local == "fast"]
+        self.assertTrue(fast, "the fast tier must not be empty")
+        for check in fast:
+            self.assertIsInstance(check.ci_p90_s, (int, float), check.id)
+            self.assertLessEqual(check.ci_p90_s, FAST_TIER_P90_BUDGET_SECONDS, check.id)
+            self.assertEqual(set(check.lanes), {"local", "ci"}, check.id)
+
+    def test_whole_repo_scans_stay_in_the_ci_tier(self) -> None:
+        by_id = {check.id: check for check in load_manifest(MANIFEST_PATH).checks}
+        for check_id in self.WHOLE_REPO_SCANS:
+            self.assertIn(check_id, by_id, f"{check_id} was renamed; update this guard")
+            self.assertEqual(by_id[check_id].local, "ci", check_id)
+
+    def test_missing_local_defaults_to_ci_and_parses_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "manifest.yaml"
+            path.write_text(
+                "checks:\n"
+                "  - id: plain\n"
+                '    command: ["python3", "-c", "pass"]\n'
+                '    triggers: ["all"]\n'
+                '    lanes: ["local", "ci"]\n'
+                '    reason: "fixture"\n'
+                "  - id: quick\n"
+                '    command: ["python3", "-c", "pass"]\n'
+                '    triggers: ["all"]\n'
+                '    lanes: ["local", "ci"]\n'
+                "    local: fast\n"
+                "    ci_p90_s: 0.25\n"
+                '    reason: "fixture"\n',
+                encoding="utf-8",
+            )
+            plain, quick = load_manifest(path).checks
+        self.assertEqual((plain.local, plain.ci_p90_s), ("ci", None))
+        self.assertEqual((quick.local, quick.ci_p90_s), ("fast", 0.25))
+
+    def test_validation_rejects_slow_unmeasured_and_unknown_tiers(self) -> None:
+        cases = {
+            "slow": (self.check("slow", local="fast", ci_p90_s=FAST_TIER_P90_BUDGET_SECONDS + 0.01), "CI p90 <="),
+            "unmeasured": (self.check("unmeasured", local="fast"), "requires ci_p90_s"),
+            "typo": (self.check("typo", local="quick", ci_p90_s=0.1), "local must be one of"),
+            "text": (self.check("text", local="fast", ci_p90_s="0.1"), "non-negative number"),
+            "negative": (self.check("negative", local="ci", ci_p90_s=-1), "non-negative number"),
+        }
+        for check_id, (check, message) in cases.items():
+            errors = validate_manifest(Manifest(checks=(check,), exempt=()), REPO_ROOT)
+            self.assertTrue(any(check_id in error and message in error for error in errors), (check_id, errors))
+        ok = (
+            self.check("boundary", local="fast", ci_p90_s=FAST_TIER_P90_BUDGET_SECONDS),
+            self.check("measured-ci", local="ci", ci_p90_s=40),
+        )
+        self.assertEqual(validate_manifest(Manifest(checks=ok, exempt=()), REPO_ROOT), [])
+
+    def test_fast_tier_selects_only_fast_checks(self) -> None:
+        manifest = Manifest(
+            checks=(self.check("quick", local="fast", ci_p90_s=0.1), self.check("scan", ci_p90_s=40)),
+            exempt=(),
+        )
+        self.assertEqual([c.id for c in resolve_checks(manifest, ["a.py"], "local", tier="fast")], ["quick"])
+        self.assertEqual([c.id for c in resolve_checks(manifest, ["a.py"], "ci", tier="fast")], ["quick"])
+        self.assertEqual([c.id for c in resolve_checks(manifest, ["a.py"], "local", tier="all")], ["quick", "scan"])
+        self.assertEqual([c.id for c in resolve_checks(manifest, ["a.py"], "ci")], ["quick", "scan"])
+
+    def test_default_tier_is_fast_only_for_the_local_lane(self) -> None:
+        self.assertEqual(resolve_tier(None, "local", {}), "fast")
+        self.assertEqual(resolve_tier(None, "ci", {}), "all")
+        for value in ("1", "true", "TRUE"):
+            self.assertEqual(resolve_tier(None, "local", {"OMI_PREPUSH_FULL": value}), "all", value)
+        self.assertEqual(resolve_tier(None, "local", {"OMI_PREPUSH_FULL": "0"}), "fast")
+        self.assertEqual(resolve_tier("all", "local", {}), "all")
+        self.assertEqual(resolve_tier("fast", "ci", {"OMI_PREPUSH_FULL": "1"}), "fast")
+
+    def test_cli_fast_tier_runs_fast_checks_and_lists_the_deferred(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            manifest = root / "manifest.yaml"
+            manifest.write_text(
+                "checks:\n"
+                "  - id: quick\n"
+                '    command: ["python3", "quick.py"]\n'
+                '    triggers: ["all"]\n'
+                '    lanes: ["local", "ci"]\n'
+                "    local: fast\n"
+                "    ci_p90_s: 0.1\n"
+                '    reason: "fixture"\n'
+                "  - id: scan\n"
+                '    command: ["python3", "scan.py"]\n'
+                '    triggers: ["all"]\n'
+                '    lanes: ["local", "ci"]\n'
+                '    reason: "fixture"\n',
+                encoding="utf-8",
+            )
+            local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
+            env = {key: value for key, value in os.environ.items() if key not in {*local_vars, "GIT_NAMESPACE"}}
+            env.pop("OMI_PREPUSH_FULL", None)
+            env["OMI_CHECKS_JOBS"] = "1"
+            for name in ("quick", "scan"):
+                (root / f"{name}.py").write_text(f"open('{name}.ran', 'w').close()\n", encoding="utf-8")
+            subprocess.run(["git", "add", "manifest.yaml", "quick.py", "scan.py"], cwd=root, check=True, env=env)
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null",
+                 "commit", "-qm", "base"],
+                cwd=root, check=True, env=env,
+            )
+            changed = root / "changed.txt"
+            changed.write_text("a.py\n", encoding="utf-8")
+
+            def run(*extra: str, full: str | None = None) -> subprocess.CompletedProcess[str]:
+                for marker in ("quick.ran", "scan.ran"):
+                    (root / marker).unlink(missing_ok=True)
+                run_env = dict(env)
+                if full is not None:
+                    run_env["OMI_PREPUSH_FULL"] = full
+                return subprocess.run(
+                    [sys.executable, str(SCRIPT_DIR / "run_checks.py"), "--root", str(root), "--manifest", str(manifest),
+                     "--base", "HEAD", "--changed-files", str(changed), *extra],
+                    cwd=root, env=run_env, capture_output=True, text=True, check=False,
+                )
+
+            result = run("--lane", "local")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("tier=fast", result.stdout)
+            self.assertIn("DEFERRED 1 `local: ci` check(s)", result.stdout)
+            self.assertTrue((root / "quick.ran").exists())
+            self.assertFalse((root / "scan.ran").exists())
+
+            result = run("--lane", "local", full="1")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("tier=all", result.stdout)
+            self.assertTrue((root / "scan.ran").exists())
+
+            result = run("--lane", "ci")
+            self.assertIn("tier=all", result.stdout)
+            self.assertTrue((root / "scan.ran").exists())
+
+            result = run("--lane", "ci", "--tier", "fast", "--output", "json")
+            self.assertEqual(json.loads(result.stdout)["tier"], "fast")
+            self.assertEqual([c["id"] for c in json.loads(result.stdout)["checks"]], ["quick"])
+
+            result = run("--lane", "local", "--check-id", "scan")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((root / "scan.ran").exists(), "an explicitly named check ignores the tier")
 
 
 if __name__ == "__main__":

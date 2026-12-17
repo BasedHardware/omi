@@ -71,6 +71,7 @@ class LivePreflightTest(unittest.TestCase):
         self.up = self.evidence['matrix']
         self.clean = self.evidence['matrix']
         self.refresh_scrape_timestamps()
+        self.ramp_series = [{'metric': {'pod': 'backend-1'}, 'values': [[time.time(), '25']]}]
         self.calls = []
         self.queries = []
 
@@ -136,6 +137,8 @@ class LivePreflightTest(unittest.TestCase):
                 return self.scrape_reply(raw=True)
             if query.startswith('up{'):
                 return self.scrape_reply()
+            if query.startswith(('omi_runtime_percent{', 'timestamp(omi_runtime_percent{')):
+                return self.scrape_reply(raw=query.startswith('timestamp('), series=self.ramp_series)
             return self.clean
         if '/manifests/' in request.full_url:
             return self.evidence['manifest']
@@ -143,19 +146,19 @@ class LivePreflightTest(unittest.TestCase):
             return self.evidence['config']
         self.fail('Unexpected HTTP call')
 
-    def scrape_reply(self, raw=False):
+    def scrape_reply(self, raw=False, series=None):
         """A range reply at *now*: the evaluation stamp is fresh even when the
-        reused sample is not, and only `timestamp(up)` names the raw stamp."""
+        reused sample is not, and only `timestamp()` names the raw stamp."""
         now = time.time()
         result = []
-        for series in self.up['data']['result']:
-            points = series.get('values') or []
+        for item in self.up['data']['result'] if series is None else series:
+            points = item.get('values') or []
             if not points:
                 continue
             stamp, value = points[-1]
             result.append(
                 {
-                    'metric': series.get('metric') or {},
+                    'metric': item.get('metric') or {},
                     'values': [[now, str(stamp) if raw else value]],
                 }
             )
@@ -551,9 +554,10 @@ class LivePreflightTest(unittest.TestCase):
                     self.assertTrue(ok, (token, detail))
                     self.assertEqual(detail['oldest_serving'], schema[:7])
                     scrape_query = 'up{job="cloud-run-application-metrics"}'
+                    ramp_query = 'omi_runtime_percent{name="batch-pipeline"}'
                     self.assertEqual(
                         self.queries,
-                        [scrape_query, f'timestamp({scrape_query})', 'omi_runtime_percent{name="batch-pipeline"}'],
+                        [scrape_query, f'timestamp({scrape_query})', ramp_query, f'timestamp({ramp_query})'],
                     )
 
                     self.queries.clear()
@@ -895,17 +899,38 @@ class LivePreflightTest(unittest.TestCase):
         self.evidence['revision']['metadata']['labels']['commit-sha'] = self.a
         self.assertEqual(self.check()[1], 'not_live')
 
-    def test_ramp_reader_and_name_schema_are_both_bound(self):
+    def add_ramp_reader_and_name_schema(self):
         self.write('backend/config/reader.py', '"utils.rollout.runtime_percent"')
         self.write('backend/utils/rollout/runtime_percent.py', 'def write_ramp(): pass')
         self.write('backend/database/rollout_cohorts.py', 'RAMP_NAMES = ("batch-pipeline",)')
         self.b = self.commit('ramp reader and name schema')
         self.git('update-ref', 'refs/heads/main', self.b)
+        self.serving = self.b
+
+    def test_ramp_reader_and_name_schema_are_both_bound(self):
+        self.add_ramp_reader_and_name_schema()
         self.serving = self.a
         self.assertEqual(self.check('batch-pipeline')[1], 'not_live')
         self.serving = self.b
         self.assertTrue(self.check('batch-pipeline')[0])
         self.assertIn('omi_runtime_percent{name="batch-pipeline"}', self.queries)
+
+    def test_ramp_fresh_zero_gauge_passes(self):
+        self.add_ramp_reader_and_name_schema()
+        self.ramp_series[0]['values'] = [[time.time(), '0']]
+        ok, token, detail = self.check('batch-pipeline')
+        self.assertTrue(ok, (token, detail))
+        self.assertEqual(detail['series'], 1)
+
+    def test_ramp_missing_gauge_refuses(self):
+        self.add_ramp_reader_and_name_schema()
+        self.ramp_series = []
+        self.assertEqual(self.check('batch-pipeline')[:2], (False, 'metric_dead'))
+
+    def test_ramp_stale_zero_gauge_refuses(self):
+        self.add_ramp_reader_and_name_schema()
+        self.ramp_series[0]['values'] = [[time.time() - lp.SCRAPE_STALE_SECONDS - 1, '0']]
+        self.assertEqual(self.check('batch-pipeline')[:2], (False, 'metric_dead'))
 
     def test_deadline_and_malformed_payload_are_unread(self):
         self.assertEqual(self.check(deadline_min=0)[1], 'unread')

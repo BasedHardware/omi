@@ -10,6 +10,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+def with_gmp_uptime_source(description):
+    # The recorded Grafana fixtures predate the uptime data source migration.
+    return description.replace(
+        "read from in-cluster Prometheus by the board's own sidecar",
+        "read from Google Managed Service for Prometheus (GMP) by the board's own sidecar",
+    )
+
+
 def load(uid: str) -> dict:
     return json.loads((HERE / "dashboards" / f"{uid}.json").read_text(encoding="utf-8"))
 
@@ -63,8 +71,8 @@ class WallV2Contract(unittest.TestCase):
                 self.assertIn(target["url"].rsplit("/", 1)[1], names)
                 self.assertEqual(target["datasource"]["uid"], "omi-admin-api")
                 self.assertEqual(target["url_options"]["method"], "GET")
-                if panel["title"] == "${costTitle}":  # $filter over frames.cost (Infinity JSONata, see its test)
-                    self.assertIn("$filter(frames.cost, function($r){", target["root_selector"])
+                if "$filter(frames." in target["root_selector"]:
+                    # Cost chart and the software-profit tile filter in Infinity JSONata.
                     continue
                 self.assertTrue(target["root_selector"].startswith("frames."))
         self.assertEqual(sum(w for _, w in GEOMETRY.values()), 24)
@@ -109,7 +117,7 @@ class WallV2Contract(unittest.TestCase):
         self.assertTrue(all("people" not in n.lower() for n in names), names)
         headline = [t["root_selector"] for p in stats.values() for t in p["targets"]]
         for key in ["wau", "dau", "mau", "activation", "capture", "retained", "established",
-                    "mrr", "arpmau", "hardware", "fixedCloud"]:
+                    "mrr", "arpmau", "hardware", "softwareProfit"]:
             self.assertIn(f"frames.{key}", headline)
 
     def test_each_stat_has_an_api_delta_strip_in_field_order(self):
@@ -181,18 +189,21 @@ class WallV2Contract(unittest.TestCase):
         board = load("omi-tv-v2")
         margin = dict(next(p for p in board["panels"] if p["title"] == "Margin by plan"))
         margin.pop("id"), margin.pop("gridPos"), margin.pop("description")
+        # Compare the original fields independently of the new System cost tooltip.
+        self.assertEqual(margin["targets"][0]["columns"].pop()["selector"], "systemCost")
+        self.assertEqual(margin["fieldConfig"]["overrides"].pop()["matcher"]["options"], "System cost/day")
+        margin["transformations"][0]["options"]["indexByName"].pop("System cost/day")
         self.assertEqual(margin, {k: v for k, v in pinned["Margin by plan"].items() if k != "description"})
-        # Rollback help text is exactly the pre-ledger text (review r2 P2): each
-        # description is a hidden variable whose legacy branch is the pinned
-        # panel's description, byte for byte.
+        # Rollback help text keeps the pinned pre-ledger wording with the
+        # current uptime source.
         from build_wall_dashboard import help_texts
         texts = help_texts()
-        for title, name in (("Cost vs revenue", "costHelp"), ("Health", "healthHelp"),
-                            ("Variable margin", "marginHelp")):
-            panel_title = "${costTitle}" if name == "costHelp" else title
-            panel = next(p for p in board["panels"] if p["title"] == panel_title)
-            self.assertEqual(panel["description"], "${%s}" % name, title)
-            self.assertEqual(texts[name][1], pinned[title]["description"], title)
+        for title, pinned_title, name in (("${costTitle}", "Cost vs revenue", "costHelp"),
+                                          ("Health", "Health", "healthHelp"),
+                                          ("Software profit", "Variable margin", "marginHelp")):
+            panel = next(p for p in board["panels"] if p["title"] == title)
+            self.assertEqual(panel["description"], "${%s}" % name, pinned_title)
+            self.assertEqual(texts[name][1], with_gmp_uptime_source(pinned[pinned_title]["description"]), pinned_title)
             self.assertNotEqual(texts[name][0], texts[name][1], title)
 
     def test_help_variables_pick_the_text_by_the_serving_api(self):
@@ -202,7 +213,7 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(set(variables), {*help_texts(), "costTitle", "costLabel"})
         self.assertEqual(
             variables["costLabel"]["query"]["infinityQuery"]["root_selector"],
-            help_selector("Fixed cloud", "All-in/day"),
+            help_selector("Sw profit/mo", "All-in/day"),
         )
         for name, (ledger, legacy) in help_texts().items():
             v = variables[name]
@@ -236,10 +247,10 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_texts
         golden = json.loads((HERE / "test_fixtures/cost_panel_grafana_frames.json").read_text())
         for name, (ledger, legacy) in help_texts().items():
-            self.assertEqual(golden["help_values"]["ledger"][name], ledger, name)
-            self.assertEqual(golden["help_values"]["legacy"][name], legacy, name)
+            self.assertEqual(with_gmp_uptime_source(golden["help_values"]["ledger"][name]), ledger, name)
+            self.assertEqual(with_gmp_uptime_source(golden["help_values"]["legacy"][name]), legacy, name)
         rendered = golden["help_rendered"]
-        self.assertEqual(rendered["legacy"], rendered["pre_ledger"])
+        self.assertEqual(rendered["legacy"], {k: with_gmp_uptime_source(v) for k, v in rendered["pre_ledger"].items()})
         for title, text in rendered["ledger"].items():
             self.assertTrue(text, title)
             self.assertNotEqual(text, rendered["legacy"][title], title)
@@ -274,8 +285,15 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual([n for n in COST_ORDER if n in pinned_order], sorted(pinned_order, key=pinned_order.get))
         ledger_names = [c["text"] for c in ledger["columns"]]
         self.assertEqual(set(ledger_names) | legacy_names, set(COST_ORDER))
-        self.assertEqual(ledger_names[:9], ["date", "GCP usage", "LLM", "STT", "Fees & Pinecone", "Other variable",
-                                            "GCP fixed", "SaaS & infra", "Other fixed"])
+        self.assertEqual(ledger_names[:9], ["date", "GCP", "LLM", "STT", "Fees & Pinecone", "Other variable",
+                                            "Non-GCP infra", "Product SaaS & PostHog", "Other fixed"])
+        self.assertIn("Trial-adj. revenue", ledger_names)
+        self.assertNotIn("GCP usage", ledger_names)
+        self.assertNotIn("GCP fixed", ledger_names)
+        # Engineering tooling stays memo. Product SaaS (saas_product_runtime) and PostHog are the only SaaS in the stack.
+        self.assertNotIn("SaaS & infra", COST_ORDER)
+        self.assertNotIn("Engineering tooling", COST_ORDER)
+        self.assertIn("Product SaaS & PostHog", COST_ORDER)
 
     def test_cost_selectors_in_grafana_match_the_recorded_run(self):
         """`verify_cost_panel_local.py` ran these exact selectors in Grafana
@@ -306,43 +324,94 @@ class WallV2Contract(unittest.TestCase):
             self.assertEqual(result[idle]["frames"], [{}], mode)  # no fields: no legend entries
             self.assertEqual(len(next(iter(result[active]["frames"][0].values()))), len(golden["input"][mode]))
         ledger = golden["panel"]["ledger"]["B"]["frames"][0]
-        self.assertEqual(ledger["GCP usage"][2], None)  # the old-method day stays a gap
-        self.assertEqual(ledger["Revenue"][2], 3300)
+        self.assertEqual(ledger["GCP"][2], None)  # the old-method day stays a gap, not $0
+        self.assertEqual(ledger["GCP"][0], 2200)  # usage 900 + fixed 1300
+        self.assertEqual(ledger["Product SaaS & PostHog"][0], 80)
+        self.assertIsNone(ledger["Product SaaS & PostHog"][2])
+        self.assertEqual(ledger["Real prod COGS"][0], 3360)
+        self.assertIsNone(ledger["Real prod COGS"][2])
+        self.assertEqual(ledger["Trial-adj. revenue"][2], 3600)
+        self.assertEqual(ledger["Cash revenue"][2], 3300)
         for ref in ("A", "B"):  # an empty cost frame is no query error
             self.assertIsNone(golden["panel"]["empty"][ref]["error"])
             self.assertEqual(golden["panel"]["empty"][ref]["frames"], [{}])
 
+    def test_variable_margin_tile_in_grafana_matches_the_recorded_run(self):
+        """Grafana 13.1.3 + Infinity 4.1.1 ran the tile's target on ledger and
+        legacy rows (verify_cost_panel_local.py): both numbers in ledger mode,
+        a null trial-adjusted field (shown as "—") when margin_daily has none,
+        and in legacy mode the cash number exactly as the legacy rows give it."""
+        golden = json.loads((HERE / "test_fixtures/cost_panel_grafana_frames.json").read_text())
+        tiles = golden["margin_tile"]
+        self.assertEqual(set(tiles), {"margin_ledger", "margin_ledger_no_trial", "margin_legacy"})
+        legacy = tiles["margin_legacy"]
+        self.assertIsNone(legacy["A"]["error"])
+        self.assertEqual(list(legacy["A"]["frames"][0]), ["Cash MRR", "Trial-adj."])
+        self.assertEqual(legacy["A"]["frames"][0]["Cash MRR"], [46.0 + 0.5 * i for i in range(7)])
+        self.assertEqual(legacy["A"]["frames"][0]["Trial-adj."], [None] * 7)
+        self.assertEqual(legacy["B"]["frames"], [{}])
+        for mode in ("margin_ledger", "margin_ledger_no_trial"):
+            result = tiles[mode]
+            self.assertIsNone(result["B"]["error"], mode)
+            self.assertEqual(result["A"]["frames"], [{}], mode)
+            frame = result["B"]["frames"][0]
+            self.assertEqual(set(frame), {"Profit / mo", "Gross margin"}, mode)
+        self.assertEqual(tiles["margin_ledger"]["B"]["frames"][0]["Profit / mo"], [2200 + 100 * i for i in range(7)])
+        self.assertEqual(tiles["margin_ledger"]["B"]["frames"][0]["Gross margin"], [30.0 + 0.5 * i for i in range(7)])
+        self.assertIsNone(tiles["margin_ledger_no_trial"]["B"]["frames"][0]["Profit / mo"][-1])
+        self.assertIsNone(tiles["margin_ledger_no_trial"]["B"]["frames"][0]["Gross margin"][-1])
+        ledger = golden["panel"]["ledger"]["B"]["frames"][0]
+        self.assertEqual(ledger["One-time GCP (memo)"], [None, None, None, None, 640, None, None])
+        self.assertIn("Non-GCP infra", ledger)
+        self.assertIn("Engineering tooling (memo)", ledger)
+
     def test_cost_stack_reads_the_ledger_groups(self):
-        from build_wall_dashboard import COST_FIXED, COST_VARIABLE, LEDGER_BASIS
+        from build_wall_dashboard import COST_VARIABLE, LEDGER_BASIS
         board = load("omi-tv-v2")
         cost = next(p for p in board["panels"] if p["title"] == "${costTitle}")
         fields = [c["selector"] for c in cost["targets"][1]["columns"]]
-        # Stack order: variable groups first, then fixed; then the lines.
-        self.assertEqual(fields[1:9], ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable",
-                                       "gcpFixed", "saasInfra", "otherFixed"])
-        for line in ["variableTotal", "revenuePerDay", "memoTotal", "ptMemo", "devMemo", "modulateModelled", "openai",
-                     "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone", "total"]:
+        # Real Prod COGS: GCP is usage + fixed together, then Product SaaS & PostHog.
+        self.assertEqual(fields[1:9], ["gcp", "llm", "stt", "feesPinecone", "otherVariable",
+                                       "saasInfra", "prodSaas", "otherFixed"])
+        for line in ["variableTotal", "revenuePerDay", "trialAdjustedRevenuePerDay", "realProdCogs",
+                     "memoTotal", "ptMemo", "devMemo", "modulateModelled", "openai",
+                     "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone",
+                     "engineeringTooling", "codingPlansMemo", "gcpOneTimeMemo", "total"]:
             self.assertIn(line, fields)
+        names = {c["selector"]: c["text"] for c in cost["targets"][1]["columns"]}
+        self.assertEqual(names["gcp"], "GCP")
+        self.assertEqual(names["saasInfra"], "Non-GCP infra")
+        self.assertEqual(names["prodSaas"], "Product SaaS & PostHog")
+        self.assertEqual(names["trialAdjustedRevenuePerDay"], "Trial-adj. revenue")
+        self.assertEqual(names["engineeringTooling"], "Engineering tooling (memo)")
+        self.assertEqual(names["gcpOneTimeMemo"], "One-time GCP (memo)")
         styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
                   for o in cost["fieldConfig"]["overrides"]}
-        for _, name, hex_ in COST_VARIABLE + COST_FIXED:
-            if name != "LLM":  # shares the legacy LLM override (same color)
-                self.assertEqual(styled[name]["color"], {"mode": "fixed", "fixedColor": hex_})
+        from build_wall_dashboard import LEDGER_STACK_COLORS
+        for name, hex_ in LEDGER_STACK_COLORS:
+            self.assertEqual(styled[name]["color"], {"mode": "fixed", "fixedColor": hex_})
         self.assertEqual(styled["LLM"]["color"]["fixedColor"], dict((n, h) for _, n, h in COST_VARIABLE)["LLM"])
-        for name in ("Variable cost", "Revenue"):  # lines, never stacked into the cost
-            self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
-            self.assertEqual(styled[name]["custom.drawStyle"], "line")
-        self.assertFalse(styled["Variable cost"]["custom.spanNulls"])  # a gap day breaks it
+        # Trial-adjusted revenue is the line. Variable cost and cash revenue stay in the tooltip.
+        self.assertEqual(styled["Trial-adj. revenue"]["custom.stacking"]["mode"], "none")
+        self.assertEqual(styled["Trial-adj. revenue"]["custom.drawStyle"], "line")
+        self.assertEqual(styled["Variable cost"]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
+        self.assertEqual(styled["Cash revenue"]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
         for name in ("Vertex/Gemini pay-go", "Soniox", "Modulate", "Stripe fees (subs)", "Pinecone",
-                     "Memo (not in totals)", "Vertex PT (memo)", "Dev GCP (memo)", "Modulate model (cross-check)"):
+                     "Memo (not in totals)", "Vertex PT (memo)", "Dev GCP (memo)", "Modulate model (cross-check)",
+                     "Coding plans (memo)", "Engineering tooling (memo)", "One-time GCP (memo)"):
             self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
             self.assertEqual(styled[name]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
         from build_wall_dashboard import help_texts
         ledger_text = help_texts()["costHelp"][0]
-        for phrase in ("same usable-day rule", "Ledger unavailable", "omi_finops.spend_daily", "margin_daily", LEDGER_BASIS, "Memo lines are shown, never summed",
-                       "provisioned throughput", "development project", "Other variable", "÷ 30.44", "a gap",
-                       "company-overhead and one-time SaaS", "cross-check", "within $0.01"):
+        for phrase in ("same usable-day rule", "Ledger unavailable", "omi_finops.spend_daily", "margin_daily", LEDGER_BASIS,
+                       "provisioned throughput", "Product SaaS & PostHog", "trial-adjusted revenue", "Other variable", "÷ 30.44", "a gap",
+                       "company-overhead and one-time SaaS", "cross-check", "within $0.01",
+                       "Real Prod COGS", "Non-GCP infra", "one-time GCP",
+                       "stacks as Other fixed, never as infra", "Software profit"):
             self.assertIn(phrase, ledger_text)
+        for gone in ("SaaS & infra", "SaaS for product runtime", "flags into all-in stack in",
+                     "no SaaS line counts in any total"):
+            self.assertNotIn(gone, ledger_text)
         for gone in ("One-time GCP", "one-time incident", "spike", "14-day median", "Soniox console", "$5.3K",
                      "$4.8K", "est/model", "estimate as of"):
             self.assertNotIn(gone, ledger_text)
@@ -424,6 +493,7 @@ class WallV2Contract(unittest.TestCase):
         self.assertNotIn("Unit economics", titles)  # redundant with Cost vs revenue (David 2026-11-06)
         panel = next(p for p in board["panels"] if p["title"] == "Uptime by journey")
         self.assertEqual(panel["gridPos"]["x"], 20)
+        self.assertEqual(panel["timeFrom"], "120d")
         target = panel["targets"][0]
         self.assertEqual((target["url"], target["root_selector"]), (UPTIME_URL, "frames.daily"))
         fields = [c["selector"] for c in target["columns"]]
@@ -457,6 +527,7 @@ class WallV2Contract(unittest.TestCase):
                 self.assertIn(key + suffix, fields)
         self.assertIn("basicMargin", fields)
         self.assertIn("unattributedCost", fields)  # its own row, never folded in
+        self.assertIn("systemCost", fields)
         self.assertEqual(set(PLAN_NAMES), {"unlimited", "unlimited_v2", "operator", "plus", "architect"})
         styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
                   for o in panel["fieldConfig"]["overrides"]}
@@ -477,6 +548,7 @@ class WallV2Contract(unittest.TestCase):
         # Tooltip rows: drawn invisibly on their own hidden scale (Grafana 13 drops
         # viz-hidden fields from the tooltip).
         money = styled["Neo revenue/day"]
+        self.assertEqual(styled["System cost/day"]["custom.hideFrom"], money["custom.hideFrom"])
         self.assertEqual(money["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
         self.assertEqual((money["custom.lineWidth"], money["custom.fillOpacity"], money["custom.axisPlacement"]),
                          (0, 0, "hidden"))
@@ -497,16 +569,14 @@ class WallV2Contract(unittest.TestCase):
         # stat names stay short (no wrap at 1440), the description carries scope.
         health = next(p for p in board["panels"] if p["title"] == "Health")
         blob = json.dumps(health, ensure_ascii=False)
-        self.assertIn("Fixed cloud", blob)
+        self.assertIn("Sw profit/mo", blob)
         self.assertIn("Uptime", blob)
         from build_wall_dashboard import help_texts
-        fc_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Fixed cloud")
+        fc_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Sw profit/mo")
         fc_props = {p["id"]: p["value"] for p in fc_override["properties"]}
-        # The fixed-cloud target is private and the tile also serves the legacy
-        # all-in rollback, so no absolute cap is coloured here and no cap number
-        # reaches the checked-in board.
-        self.assertNotIn("thresholds", fc_props)
-        self.assertNotIn("color", fc_props)
+        # Sign color only: negative red, zero and up green. No absolute cap number.
+        self.assertEqual(fc_props["thresholds"]["steps"][1]["value"], 0)
+        self.assertEqual(fc_props["color"]["mode"], "thresholds")
         self.assertNotIn("500", json.dumps(health))
         self.assertEqual(health["description"], "${healthHelp}")
         for text in help_texts()["healthHelp"]:  # ledger and rollback text alike
@@ -516,49 +586,76 @@ class WallV2Contract(unittest.TestCase):
         self.assertNotIn('"Cost / user"', blob)
 
     def test_variable_margin_tile_big_number_sparkline_and_target(self):
-        from build_wall_dashboard import STATUS_GOOD
+        from build_wall_dashboard import STATUS_BAD, STATUS_GOOD, STAT_LABEL_SIZE, STAT_VALUE_SIZE
         board = load("omi-tv-v2")
-        tile = next(p for p in board["panels"] if p["title"] == "Variable margin")
-        # The big number is the latest margin % (today's live estimate), with
-        # the 60-day daily series as the stat's own sparkline; the goal is the
-        # threshold (green at/above).
+        tile = next(p for p in board["panels"] if p["title"] == "Software profit")
+        # Two 7-day numbers side by side (label above value, as on the column
+        # stats). Ledger mode: Profit / mo and Gross margin. Legacy mode keeps
+        # Cash MRR and Trial-adj. on the other target.
         self.assertEqual(tile["type"], "stat")
+        self.assertEqual(len(tile["targets"]), 2)
         self.assertEqual(tile["targets"][0]["url"].rsplit("/", 1)[1], "health")
-        self.assertEqual(tile["targets"][0]["root_selector"], "frames.variableMargin")
-        self.assertEqual([c["selector"] for c in tile["targets"][0]["columns"]], ["marginPct"])
-        self.assertEqual([c["text"] for c in tile["targets"][0]["columns"]], ["Variable margin"])
-        # Trial-adjusted margin is hidden until margin_daily emits a validated
-        # producer for the trial-adjustment columns; a null series never ships.
-        self.assertNotIn("trialAdjustedMarginPct", json.dumps(tile))
-        self.assertNotIn("Trial-adj", json.dumps(tile))
-        self.assertNotIn("transformations", tile)
-        self.assertEqual(tile["options"]["graphMode"], "area")
+        self.assertIn("$filter(frames.variableMargin", tile["targets"][0]["root_selector"])
+        self.assertIn("$not($exists(", tile["targets"][0]["root_selector"])
+        self.assertIn("$exists(", tile["targets"][1]["root_selector"])
+        self.assertEqual([c["selector"] for c in tile["targets"][0]["columns"]],
+                         ["marginPct", "trialAdjustedMarginPct"])
+        self.assertEqual([c["text"] for c in tile["targets"][0]["columns"]], ["Cash MRR", "Trial-adj."])
+        self.assertEqual([c["selector"] for c in tile["targets"][1]["columns"]],
+                         ["profitPerMonth", "grossMarginPct"])
+        self.assertEqual([c["text"] for c in tile["targets"][1]["columns"]], ["Profit / mo", "Gross margin"])
+        self.assertNotIn("transformations", tile)  # two fields: target order is field order
+        options = tile["options"]
+        self.assertEqual((options["textMode"], options["orientation"], options["wideLayout"]),
+                         ("value_and_name", "vertical", False))
+        self.assertEqual(options["text"], {"titleSize": STAT_LABEL_SIZE, "valueSize": STAT_VALUE_SIZE})
+        self.assertEqual(options["graphMode"], "area")
         # The reducer is `last`, never `lastNotNull`: a day without an MRR book
         # snapshot nulls that day's margin, and the headline must show the
         # explicit no-value marker, not an older non-null margin (Luna r3 P2).
-        self.assertEqual(tile["options"]["reduceOptions"]["calcs"], ["last"])
-        self.assertNotIn("lastNotNull", tile["options"]["reduceOptions"]["calcs"])
+        self.assertEqual(options["reduceOptions"]["calcs"], ["last"])
+        self.assertNotIn("lastNotNull", options["reduceOptions"]["calcs"])
         self.assertEqual(tile["fieldConfig"]["defaults"]["noValue"], "no margin")
+        styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
+                  for o in tile["fieldConfig"]["overrides"]}
+        self.assertEqual(styled["Cash MRR"], {"displayName": "Cash MRR", "noValue": "no margin"})
+        self.assertEqual(styled["Trial-adj."], {"displayName": "Trial-adj.", "noValue": "—"})
+        self.assertEqual(styled["Profit / mo"]["unit"], "currencyUSD")
+        self.assertEqual(styled["Gross margin"]["unit"], "percent")
+        self.assertEqual(styled["Profit / mo"]["thresholds"]["steps"][1]["value"], 0)
+        self.assertEqual(styled["Gross margin"]["thresholds"]["steps"][1]["value"], 0)
+        # Short enough for half of the 5-column tile at 1440 (no clipping).
+        self.assertTrue(all(len(name) <= 12 for name in styled), styled)
+        # Legacy rollback: the legacy API has no trialAdjustedMarginPct, so the
+        # second number is the clean "—"; the help text stays the pinned one.
+        pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]["Variable margin"]
+        self.assertEqual(tile["targets"][0]["columns"][0]["selector"], pinned["targets"][0]["columns"][0]["selector"])
+        self.assertEqual({k: v for k, v in tile["fieldConfig"]["defaults"].items()},
+                         pinned["fieldConfig"]["defaults"])
+        self.assertEqual(tile["timeFrom"], pinned["timeFrom"])
         source = next(p for p in board["panels"] if p["targets"][0]["root_selector"] == "frames.variableMarginSource")
         self.assertEqual(source["gridPos"]["y"], tile["gridPos"]["y"] + tile["gridPos"]["h"])
         self.assertEqual(source["gridPos"]["w"], tile["gridPos"]["w"])
         self.assertEqual(source["gridPos"]["h"], 1)
         from build_wall_dashboard import help_texts
         ledger_text = help_texts()["marginHelp"][0]
-        self.assertIn("Settled", ledger_text)
+        self.assertIn("7d settled", ledger_text)
         self.assertEqual(tile["fieldConfig"]["defaults"]["unit"], "percent")
         steps = tile["fieldConfig"]["defaults"]["thresholds"]["steps"]
         self.assertEqual([s["value"] for s in steps], [None, 50])
-        self.assertEqual(steps[1]["color"], STATUS_GOOD)
+        self.assertEqual([s["color"] for s in steps], [STATUS_BAD, STATUS_GOOD])
         # The definition is on the wall, not in a separate doc.
-        for phrase in ("(revenue − variable cost) ÷ revenue", "omi_finops.margin_daily", "omi_finops.spend_daily",
-                       "provisioned throughput", "cash MRR", "trial-adjusted margin is only ever a labelled forecast",
-                       "always the latest usable ledger day's 7-day margin", "reconciles with margin_daily within $0.01",
-                       "Settled · Nov 25 · Nov 26 gap", "No usable ledger day", "Ledger unavailable",
-                       "margin_daily returns no rows", "The hourly margin meter is not used", "Goal 50%", "60 days",
-                       "no margin"):
+        for phrase in ("Software profit", "omi_finops.margin_daily", "omi_finops.spend_daily",
+                       "provisioned throughput", "trial_credit_usd_day", "Real Prod COGS",
+                       "saas_product_runtime", "saas_posthog", "Profit / mo", "Gross margin",
+                       "always the latest usable ledger day's 7-day figure", "reconciles with margin_daily within $0.01",
+                       "7d settled · Nov 25 · Nov 26 gap", "No usable ledger day", "Ledger unavailable",
+                       "margin_daily returns no rows", "The hourly margin meter is not used", "60 days",
+                       "Two 7-day numbers sit side by side", "paid-user cash-MRR",
+                       "profitMedianPerMonth", "grossMarginMedianPct", "Green when the 7-day figure is positive"):
             self.assertIn(phrase, ledger_text)
-        for gone in ("under 3 hours old", "Hourly meter ·", "meter stale", "No complete ledger week"):
+        for gone in ("under 3 hours old", "Hourly meter ·", "meter stale", "No complete ledger week",
+                     "no SaaS line is in either margin"):
             self.assertNotIn(gone, ledger_text)
         # Cost vs revenue on Health covers the run-rate view; the duplicate
         # chart and the tiny status lines are gone (David 2026-11-06).

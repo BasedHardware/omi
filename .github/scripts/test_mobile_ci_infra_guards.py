@@ -37,6 +37,15 @@ Infrastructure failures on mobile-app-checks.yml:
   :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
   The root build must force a 3.x release on every project, because the
   plugin resolves its own compile classpath.
+* Flutter action ref. subosito/flutter-action deletes and re-creates its moving
+  `v2` tag on every release, so a job that resolves actions while the tag is
+  gone dies in "Prepare all required actions" with "unable to resolve action
+  `subosito/flutter-action@v2`, unable to find version `v2`" before any step
+  runs: 2026-12-13 Repo Checks/Formatting and Mobile PR Checks/Dart Analyze &
+  Tests on PR 28462 (runs 49169047347 job 151255620999, 49169047549 job
+  151256229721) failed on attempt 1 and passed on the same commit's attempt 2,
+  minutes after the re-created tag was published. Every use must name a full
+  commit SHA, which GitHub resolves without a moving ref.
 """
 
 import os
@@ -67,12 +76,24 @@ NDK_CACHE_WRITER = "android-emulator-checks"
 NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
+# Every job that reaches the Gradle wrapper must fetch its distribution first:
+# the wrapper has no retry, and the 2026-12-16 504 (Mobile PR Checks run
+# 49860479088 attempt 1, job 153651667084) ended a check before any test ran.
+GRADLE_WRAPPER_INSTALL_RUN = "python3 .github/scripts/install_gradle_wrapper_distribution.py"
+# Steps that make the wrapper install its distribution: a direct `./gradlew`
+# call, or Flutter's build, which shells out to `./gradlew` itself.
+GRADLE_WRAPPER_INVOCATION_RE = re.compile(r"\./gradlew|flutter build apk")
 IOS_COLD_PATH_TIMEOUT_MINUTES = 50
 ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
 )
+
+# subosito/flutter-action moves `v2` by deleting and re-creating the tag, so a
+# use that names a version ref can fail at action setup on any repo workflow.
+FLUTTER_ACTION_USE_RE = re.compile(r"uses:\s*subosito/flutter-action@([^\s#]+)")
+IMMUTABLE_ACTION_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
 def load_workflow() -> dict:
@@ -123,11 +144,28 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             "android-emulator-checks-merge-group": "android-emulator-checks",
             "ios-compile-check-merge-group": "ios-compile-check",
         }
+        # Each lane's own detect-changes selector names the run_* output that
+        # merge-group-scope publishes for it.
+        lane_of_variant = {}
+        for variant in variant_to_pr:
+            scope_step = next(step for step in self.jobs[variant]["steps"] if step.get("id") == "merge_group_scope")
+            lane_of_variant[variant] = "run_" + scope_step["with"]["selector"]
+        self.assertEqual(
+            set(lane_of_variant.values()),
+            {"run_generated", "run_dart", "run_journeys", "run_android", "run_ios"},
+        )
         for variant, pr_job in variant_to_pr.items():
             with self.subTest(job=variant):
                 job = self.jobs[variant]
-                self.assertEqual(job["if"], "github.event_name == 'merge_group'")
-                self.assertNotIn("needs", job)
+                lane = lane_of_variant[variant]
+                # Skipped only on an explicit `false` from merge-group-scope; an
+                # empty output (the probe failed) still runs the lane.
+                self.assertEqual(
+                    job["if"],
+                    "${{ github.event_name == 'merge_group' && !cancelled() && "
+                    f"needs.merge-group-scope.outputs.{lane} != 'false' }}}}",
+                )
+                self.assertEqual(job["needs"], "merge-group-scope")
                 checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
                 scope = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "merge_group_scope")
                 self.assertEqual(job["steps"][scope]["uses"], "./.github/actions/detect-changes")
@@ -138,11 +176,31 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 self.assertEqual(self.jobs[pr_job]["needs"], "changes")
                 self.assertIn("github.event_name != 'merge_group'", self.jobs[pr_job]["if"])
 
+        probe = self.jobs["merge-group-scope"]
+        self.assertEqual(probe["if"], "github.event_name == 'merge_group'")
+        self.assertNotIn("needs", probe)
+        probe_scope = next(step for step in probe["steps"] if step.get("id") == "scope")
+        self.assertEqual(probe_scope["uses"], "./.github/actions/detect-changes")
+        self.assertIs(probe_scope.get("continue-on-error"), True)
+        for lane in set(lane_of_variant.values()):
+            # Published only when detection succeeded; otherwise empty, so the
+            # lane runs and self-scopes.
+            self.assertEqual(
+                probe["outputs"][lane],
+                "${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && "
+                f"steps.scope.outputs.{lane} || '' }}}}",
+            )
+        base_fetch = next(step for step in probe["steps"] if step.get("name") == "Fetch merge-group base commit")
+        self.assertIn("--depth=1", base_fetch["run"])
+        self.assertLess(probe["steps"].index(base_fetch), probe["steps"].index(probe_scope))
+
         gate = self.jobs["mobile-release-eligibility"]
-        self.assertTrue(set(variant_to_pr) <= set(gate["needs"]))
+        self.assertTrue(set(variant_to_pr) | {"merge-group-scope"} <= set(gate["needs"]))
         source = (REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         gate_source = source.split("  mobile-release-eligibility:\n", 1)[1].split("  post-merge-failure-issues:\n", 1)[0]
         self.assertIn('if [[ "$CHANGES_RESULT" != skipped ]]', gate_source)
+        self.assertIn('if [[ "$lane_selected" == false ]]', gate_source)
+        self.assertIn('if [[ "$result" != skipped ]]', gate_source)
         self.assertIn('if [[ "$scope_ready" != true ]]', gate_source)
         self.assertIn('if [[ "$selected" != true && "$selected" != false ]]', gate_source)
         self.assertIn('if [[ "$result" != success ]]', gate_source)
@@ -267,6 +325,29 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 self.assertEqual(str(steps[java_index]["with"]["java-version"]), "21")
                 self.assertLess(java_index, actions.index("subosito/flutter-action"))
 
+    def test_every_flutter_action_use_is_pinned_to_a_commit_sha(self) -> None:
+        # Resolving `v2` needs a live tag lookup in "Prepare all required
+        # actions"; the moving tag is absent for a moment on each release and
+        # the job fails before any step runs. A commit SHA needs no ref lookup.
+        uses: dict[Path, set[str]] = {}
+        workflows = REPO_ROOT / ".github" / "workflows"
+        for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+            refs = FLUTTER_ACTION_USE_RE.findall(path.read_text(encoding="utf-8"))
+            if refs:
+                uses[path.relative_to(REPO_ROOT)] = set(refs)
+        self.assertTrue(uses, "no subosito/flutter-action use found; this guard would cover nothing")
+        for path, refs in uses.items():
+            with self.subTest(workflow=str(path)):
+                for ref in sorted(refs):
+                    self.assertRegex(
+                        ref,
+                        IMMUTABLE_ACTION_SHA_RE,
+                        f"{path}: subosito/flutter-action@{ref} must be a full commit SHA "
+                        "(for example the commit a v2.x.y release tag points at), because the "
+                        "moving v2 tag is briefly unresolvable on every flutter-action release "
+                        "and the job fails before its first step",
+                    )
+
     def test_ndk_pin_matches_build_gradle_fallback(self) -> None:
         expected = build_gradle_ndk_pin()
         for job_id in NDK_JOBS:
@@ -304,6 +385,75 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     len(install_steps),
                     f"{job_id}: must preinstall the NDK via `python3 {NDK_INSTALL_RUN}` so a "
                     "corrupt download is purged and retried instead of failing Gradle configure",
+                )
+
+    def test_gradle_wrapper_distribution_is_fetched_before_gradle_runs(self) -> None:
+        def invokes_wrapper(step: dict) -> bool:
+            for line in str(step.get("run", "")).splitlines():
+                # `flutter build apk --config-only` only writes gradlew,
+                # gradle-wrapper.jar and local.properties; the wrapper's own
+                # distribution fetch first happens in a step that builds. The
+                # 2026-12-16 incident log shows the download inside
+                # `./gradlew :app:testDevDebugUnitTest`, none before it.
+                if "--config-only" in line:
+                    continue
+                if GRADLE_WRAPPER_INVOCATION_RE.search(line):
+                    return True
+            return False
+
+        invoking = [
+            job_id
+            for job_id, job in self.jobs.items()
+            if any(invokes_wrapper(step) for step in job.get("steps") or [])
+        ]
+        self.assertTrue(invoking, "no job invokes the Gradle wrapper; this guard would cover nothing")
+        self.assertTrue(
+            set(NDK_JOBS) <= set(invoking),
+            f"Android Gradle jobs stopped invoking the wrapper: {sorted(set(NDK_JOBS) - set(invoking))}",
+        )
+        for job_id in invoking:
+            with self.subTest(job=job_id):
+                steps = self.jobs[job_id]["steps"]
+                installs = [
+                    index
+                    for index, step in enumerate(steps)
+                    if str(step.get("run", "")).strip() == GRADLE_WRAPPER_INSTALL_RUN
+                ]
+                self.assertEqual(
+                    1,
+                    len(installs),
+                    f"{job_id}: must fetch the wrapper distribution via `{GRADLE_WRAPPER_INSTALL_RUN}` "
+                    "exactly once; the wrapper's own download has no retry and a single transient "
+                    "5xx from the gradle-distributions release ends the check before it runs",
+                )
+                first_gradle = next(
+                    index for index, step in enumerate(steps) if invokes_wrapper(step)
+                )
+                self.assertLess(
+                    installs[0],
+                    first_gradle,
+                    f"{job_id}: the distribution must be in place before the first Gradle invocation",
+                )
+                # A tolerated failure here would restore the unretried download
+                # inside the check, and retrying the check is not the contract.
+                self.assertIsNot(
+                    True,
+                    steps[installs[0]].get("continue-on-error"),
+                    f"{job_id}: the distribution fetch is never optional",
+                )
+        # The merge-group variants share the same anchored step list, so a PR-lane
+        # regression cannot leave an unguarded merge-queue lane behind.
+        for pr_job, variant in (
+            ("android-compile-smoke", "android-compile-smoke-merge-group"),
+            ("android-unit-tests", "android-unit-tests-merge-group"),
+            ("android-emulator-checks", "android-emulator-checks-merge-group"),
+        ):
+            with self.subTest(anchor=variant):
+                self.assertIs(
+                    self.jobs[pr_job]["steps"],
+                    self.jobs[variant]["steps"],
+                    f"{variant}: its steps must stay the anchored {pr_job} list, or it loses the "
+                    "wrapper-distribution fetch",
                 )
 
     def test_exactly_one_ndk_cache_writer_and_it_covers_every_reader_event(self) -> None:

@@ -21,11 +21,21 @@ import 'package:omi/widgets/transcript.dart';
 /// A Home prompt row (Teach Omi your voice, Update firmware): the Home row shape with the prompt's
 /// icon in the tile, its label, and a chevron; a dot marks a setup step still to do.
 class HomePromptCardRow extends StatelessWidget {
-  const HomePromptCardRow(
-      {super.key, required this.icon, required this.label, required this.onTap, this.badge = false, this.onDismiss});
+  const HomePromptCardRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.subtitle,
+    this.badge = false,
+    this.onDismiss,
+  });
 
   final IconData icon;
   final String label;
+
+  /// One quiet line under the label, for a prompt that needs to say what it is.
+  final String? subtitle;
   final VoidCallback onTap;
   final bool badge;
   final VoidCallback? onDismiss;
@@ -35,10 +45,13 @@ class HomePromptCardRow extends StatelessWidget {
     return HomeRowShell(
       tile: HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.textPrimary)),
       title: label,
-      semanticsLabel: label,
+      subtitle: subtitle,
+      semanticsLabel: subtitle == null ? label : '$label, $subtitle',
       actionTrailing: onDismiss != null,
       onDismiss: onDismiss,
-      titleMaxLines: onDismiss == null ? 1 : 2,
+      // A prompt with a second line says an amount: at the largest text sizes both lines wrap, not cut.
+      titleMaxLines: onDismiss == null ? 1 : (subtitle == null ? 2 : 3),
+      subtitleMaxLines: 3,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

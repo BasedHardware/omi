@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from pydantic.json_schema import SkipJsonSchema
 
 import config.speaker_match_scores as match_scores
@@ -313,6 +314,8 @@ class SharedConversationResponse(BaseModel):
 
 
 def project_shared_conversation(conversation: 'Conversation', people: List[Person]) -> SharedConversationResponse:
+    if is_pre_pairing_quarantined(conversation):
+        raise ValueError('Quarantined conversation cannot be shared')
     payload = conversation.model_dump()
     payload['people'] = [{'id': person.id, 'name': person.name} for person in people]
     return SharedConversationResponse.model_validate(payload)
@@ -442,9 +445,10 @@ class ConversationSpeakers(BaseModel):
     version: int = 1
     participant_speaker_ids: List[int] = []
     input_membership_sha256: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
+    owner_profile_compared: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
 
     @model_serializer(mode='wrap')
-    def _serialize_membership(self, handler, info):
+    def _serialize_storage_receipts(self, handler, info):
         data = handler(self)
         excluded = info.exclude if isinstance(info.exclude, (dict, set, frozenset)) else ()
         included = info.include
@@ -455,6 +459,13 @@ class ConversationSpeakers(BaseModel):
             and (included is None or 'input_membership_sha256' in included)
         ):
             data['input_membership_sha256'] = self.input_membership_sha256
+        if (
+            info.mode != 'json'
+            and 'owner_profile_compared' not in excluded
+            and (included is None or 'owner_profile_compared' in included)
+        ):
+            # A downgraded pass must clear a receipt left by a previous map merge.
+            data['owner_profile_compared'] = self.owner_profile_compared
         return data
 
 
@@ -500,6 +511,8 @@ class LiveSummaryPreview(BaseModel):
 
 
 class Conversation(BaseModel):
+    # Internal capture end and admission in Unix seconds. Keep the map out of both API schemas and payloads.
+    batch_ambient_clock: SkipJsonSchema[Optional[dict[str, float]]] = Field(default=None, exclude=True)
     title_content_units: float = Field(default=0, exclude=True)
     notes_quality_filter_input_hash: Optional[str] = Field(default=None, exclude=True)
     notes_llm_input_hash: Optional[str] = Field(default=None, exclude=True)
@@ -590,9 +603,9 @@ class Conversation(BaseModel):
     # Server-authored Home row contract on list reads (utils/conversations/home_step.py):
     # ready | transcribing | writing_notes | failed | noise. Omitted when unset.
     home_step: SkipJsonSchema[Optional[Literal['ready', 'transcribing', 'writing_notes', 'failed', 'noise']]] = None
-    # Read-time projection (utils/conversations/transcribing_hold.py): the transcription wait ran out
-    # with no failure receipt, so the audio is still waiting. Omitted when unset.
-    transcription_wait: SkipJsonSchema[Optional[Literal['overdue']]] = None
+    # Read-time projection: 'overdue' for an expired wait without a failure receipt,
+    # 'failed' for a failure receipt that makes summary retry return transcription_pending.
+    transcription_wait: SkipJsonSchema[Optional[Literal['overdue', 'failed']]] = None
     # Read-time observation of a matching current batch job on the authenticated owner's recording.
     transcription_admission: SkipJsonSchema[Optional[Literal['allowance_held', 'processing']]] = None
     transcript_segments: List[TranscriptSegment] = []
@@ -764,6 +777,7 @@ class Conversation(BaseModel):
     # Lazy processing (freemium cost cut): True when this desktop conversation was stored as a
     # raw transcript with no LLM enrichment yet — enrichment runs on first open
     # (get_conversation_by_id → process_conversation). Cleared once enriched.
+    idle_backlog: SkipJsonSchema[Optional[Dict[str, Any]]] = Field(default=None, exclude=True, repr=False)
     deferred: bool = False
     # Stored transcripts waiting for an explicit, budgeted backlog choice.
     processing_deferred: bool = False

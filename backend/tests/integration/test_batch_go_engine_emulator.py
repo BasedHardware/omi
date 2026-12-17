@@ -136,3 +136,254 @@ def test_protection_purge_keeps_engine_authority_and_drops_fairness(plane, monke
         delete_uri=lambda *args: None,
     )
     assert owner.get().to_dict() == pin
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('in_next_bucket', [True, False])
+async def test_external_handback_projects_sealed_receipts_before_python_admission(plane, monkeypatch, in_next_bucket):
+    from config import go_batch
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session, go_session_intake
+
+    client, store, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    percent = [100]
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: percent[0])
+    monkeypatch.setattr(fence, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(fence, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    assert fence.begin_go_handoff(store, uid) == fence.EnginePin('to_go', 1)
+
+    percent[0] = 0
+    assert fence.park_external_go_owner(store, uid) == fence.EnginePin('to_python', 1)
+    owner = fence.owner_reference(store, uid)
+    with pytest.raises(fence.GoAdmissionRequired):
+        fence.require_python_admission(owner.get().to_dict())
+
+    def draining(uid, epoch, after):
+        raise go_session.GoAdmissionUnavailable('custody still draining')
+
+    monkeypatch.setattr(go_session, 'sealed_receipts', draining)
+    with pytest.raises(go_session.GoAdmissionUnavailable, match='still draining'):
+        fence.finish_external_go_handback(store, uid, 1)
+
+    content, handle = 'a' * 64, 'bp_go_' + 'b' * 64
+    monkeypatch.setattr(
+        go_session, 'sealed_receipts', lambda uid, epoch, after: [] if after else [(content, handle, False)]
+    )
+    assert fence.finish_external_go_handback(store, uid, 1) == fence.EnginePin('to_python', 1)
+    with pytest.raises(fence.GoAdmissionRequired):
+        fence.require_python_admission(owner.get().to_dict())
+    assert sync_content_reference(client, uid, content).get().get('job_id') == handle
+    percent[0] = 100 if in_next_bucket else 1  # the next ramp can start before this parked owner retries
+    monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: 50)
+    if in_next_bucket:
+        assert await go_session_intake.admission_pin(uid, store) == fence.EnginePin('python', 2)
+    else:
+        # Owners outside the new bucket use the existing Python transaction fence.
+        await go_session_intake.resume_external_handback(uid, store, fence.EnginePin('to_python', 1))
+    fence.require_python_admission(owner.get().to_dict())
+
+
+def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, monkeypatch):
+    from config import go_batch
+    from database import batch_engine_pin as fence
+    from utils.batch_pipeline import go_session
+
+    _, store, uid = plane
+    _configured(monkeypatch, uid)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: 0)
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    assert fence.begin_go_handoff(store, uid) == fence.EnginePin('to_go', 1)
+
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'different-owner')
+    with pytest.raises(fence.GoCohortRefused, match='outside external Go Batch custody'):
+        fence.park_external_go_owner(store, uid)
+    pin = fence.read_pin(fence.owner_reference(store, uid).get().to_dict())
+    assert pin == fence.EnginePin('to_go', 1)
+
+
+def test_external_privacy_projection_survives_account_writer_rollback(plane, monkeypatch):
+    from database import batch_account_authority, batch_go_privacy
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    client, _, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(batch_account_authority, 'account_authority_writer_enabled', lambda: False)
+    notices = []
+    monkeypatch.setattr(batch_go_privacy, '_send', lambda target, notice: notices.append(notice))
+    owner = client.collection(batch_go_privacy.PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+    owner.set({batch_go_privacy.GO_BATCH_CUSTODY: True}, merge=True)
+
+    user = client.collection('users').document(uid)
+    batch_account_authority.merge_account_authority(client, user, {'data_protection_level': 'e2ee'})
+    assert user.get().get('data_protection_level') == 'e2ee'
+    assert owner.get().get('go_user_refused') is True
+    assert len(notices) == 1 and notices[0]['purge_staging'] is True
+
+
+@pytest.mark.parametrize('engine', ['to_go', 'go'])
+@pytest.mark.parametrize('route,seconds,expected', [('off', 1, 'batch'), ('on', 1, 'go'), ('on', 1801, 'batch')])
+async def test_protected_sessions_and_native_drain_share_one_pin(plane, monkeypatch, engine, route, seconds, expected):
+    import hashlib
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    from config.policy import BatchUnitPolicy
+    from config.record_audio import record_identity
+    from database.batch_engine_pin import owner_reference
+    from database.batch_pipeline_staging import artifact_id
+    from utils.batch_pipeline import go_session, go_session_intake, intake, live
+    from utils.batch_pipeline.audio import audio_unit, RATE
+
+    client, store, uid = plane
+    _configured(monkeypatch, uid)
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', route)
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', uid)
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    owner = owner_reference(store, uid)
+    owner.set({'batch_engine': engine, 'batch_engine_epoch': 7})
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda *args: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *a, **k: (None, False, None))
+    posts = []
+
+    def workerd(method, path, owner_id, body=None, **kwargs):
+        assert owner_id == uid
+        if method == 'GET':
+            return {'job_id': path.rsplit('/', 1)[1], 'status': 'completed'}
+        assert path == go_session.ADMISSION_PATH and body is not None
+        wire = json.loads(body)
+        assert wire['chunks'][0]['meta']['engine_epoch'] == 7
+        posts.append(wire.get('kind', 'ordinary'))
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': 'bp_go_' + wire['chunk_keys'][0]}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    result = await intake.accept_upload(
+        uid=uid,
+        job_id='ordinary',
+        content_id='ordinary',
+        paths=['capture.bin'],
+        lane='fresh',
+        recording_age_seconds=1,
+        source='omi',
+        should_lock=False,
+        conversation_id=None,
+        client_device_id=None,
+        client_platform='ios',
+        policy=BatchUnitPolicy(batch_enabled=True),
+        decode=lambda _: iter([audio_unit(10, bytes(2 * RATE))]),
+    )
+    assert result is not None and result.status_code == 202 and posts == ['ordinary']
+    cid = 'native-conversation'
+    content, segment = record_identity(uid, cid)
+    row = {
+        'id': cid,
+        'record_lane_owner': 'batch_live_v1',
+        'record_audio_closed': True,
+        'record_upload_revision': 1,
+        'private_cloud_sync_enabled': True,
+        'status': 'completed',
+        'finished_at': datetime.fromtimestamp(100 + seconds, timezone.utc),
+        'language': 'en',
+    }
+    client.collection('users').document(uid).collection('conversations').document(cid).set(row)
+    assert live.register_recording(uid, row, store=store, now=100)
+    pending = store.run(lambda tx: tx.get('jobs', segment))
+    pcm = b'\x01\x00' * RATE
+    ref = {
+        'bucket': 'fixture',
+        'path': 'fixture.pcm',
+        'generation': 1,
+        'start_frame': 0,
+        'offset_frame': 0,
+        'frames': RATE,
+        'pcm_sha256': hashlib.sha256(pcm).hexdigest(),
+    }
+
+    def retained(*args, **kwargs):
+        yield 100, seconds, [ref]
+
+    def stage(item, body, **kwargs):
+        uri = 'gs://fixture/manifest#1'
+        store.run(
+            lambda tx: tx.put(
+                'artifacts',
+                artifact_id(item.segment_id, uri),
+                {'owner_id': uid, 'privacy_generation': item.privacy_generation},
+            )
+        )
+        return uri
+
+    monkeypatch.setattr(live, 'create_storage_client', object)
+    monkeypatch.setattr(
+        live, 'create_artifact_store', lambda *a: SimpleNamespace(key_for_owner=lambda uid: b'x', stage_audio=stage)
+    )
+    monkeypatch.setattr(
+        live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), False))
+    )
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [ref])
+    monkeypatch.setattr(live, 'retained_record_units', retained)
+    monkeypatch.setattr(live, 'read_reference', lambda *a, **k: pcm)
+    first = await live.admit_recording(store, pending, now=2000)
+    assert first['outcome'] == expected
+    replay = await live.admit_recording(store, pending, now=2010)
+    ledger = store.run(lambda tx: tx.get('content', f'{uid}/{content}'))
+    job = store.run(lambda tx: tx.get('jobs', segment))
+    assert ledger['job_id'] == first['job_id'] == replay['job_id']
+    if expected == 'go':
+        assert posts == ['ordinary', 'native_record'] and ledger['engine'] == 'go'
+        assert job['state'] == 'committed' and replay['outcome'] == 'go_completed'
+        assert not list(client.collection(f'{store.namespace}_intakes').stream())
+    else:
+        assert posts == ['ordinary'] and ledger['dispatch_protocol'] == 'batch_v1'
+        assert job['state'] == 'ready' and job['requires_compute_admission']
+        assert owner.get().get('revision') == 1
+    assert owner.get().get('batch_engine') == engine and owner.get().get('batch_engine_epoch') == 7
+
+
+@pytest.mark.asyncio
+async def test_rollback_pages_resume_at_durable_cursor_and_require_empty_proof(plane, monkeypatch):
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session, go_session_intake
+
+    client, store, uid = plane
+    owner = fence.owner_reference(store, uid)
+    owner.set({'batch_engine': 'to_python', 'batch_engine_epoch': 4, fence.EXTERNAL_PIN: True})
+    parked = fence.EnginePin('to_python', 4)
+    pages = ['a' * 64, 'b' * 64, 'c' * 64]
+    cursors = []
+
+    def seal(method, path, subject, body):
+        assert (method, path, subject) == ('POST', '/internal/batch/session-seal', uid)
+        request = json.loads(body)
+        assert request['epoch'] == 4
+        cursors.append(request['after'])
+        assert fence.read_pin(owner.get().to_dict()) == parked
+        receipts = []
+        if len(cursors) <= len(pages):
+            content = pages[len(cursors) - 1]
+            receipts.append({'content_id': content, 'handle': 'bp_go_' + content, 'cancelled': len(cursors) == 2})
+        return {'version': 1, 'epoch': 4, 'drained': True, 'receipts': receipts}
+
+    monkeypatch.setattr(go_session, '_call', seal)
+    with pytest.raises(go_session_intake.GoReceiptPagePending):
+        await go_session_intake.resume_external_handback(uid, store, parked)
+    assert cursors == ['', pages[0]]
+    snapshot = owner.get().to_dict()
+    assert snapshot['go_batch_handback_cursor'] == pages[1]
+    with pytest.raises(fence.GoAdmissionRequired):
+        fence.require_python_admission(snapshot)
+    assert await go_session_intake.resume_external_handback(uid, store, parked) == fence.EnginePin('python', 5)
+    assert cursors == ['', *pages]
+    assert owner.get().to_dict() == {'batch_engine': 'python', 'batch_engine_epoch': 5}
+    for index, content in enumerate(pages):
+        receipt = sync_content_reference(client, uid, content).get().to_dict()
+        assert receipt['job_id'] == 'bp_go_' + content
+        assert receipt['status'] == ('owner_cancelled' if index == 1 else 'go_session_receipt')

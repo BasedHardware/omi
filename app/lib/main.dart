@@ -6,6 +6,7 @@
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
 import 'package:omi/services/live_preview/live_preview_setup.dart';
+import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -48,6 +49,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -131,6 +133,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
@@ -315,6 +318,8 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('platform_services', PlatformManager.initializeServices);
+  // Let the patch number reach the first session event without delaying startup.
+  if (_patchesEnabled) unawaited(_preparedUpdates);
   await PhysicalQualification.startupStage('notification_locale', NotificationChannelStrings.loadAppLocale);
   await PhysicalQualification.startupStage('notification_service', NotificationService.instance.initialize);
 
@@ -583,6 +588,17 @@ void main() {
   );
 }
 
+const _patchesEnabled = kReleaseMode && bool.fromEnvironment('OMI_SHOREBIRD') && !PhysicalQualification.enabled;
+
+final _preparedUpdates = PatchUpdates.prepare(
+  onRunningPatch: (number) {
+    AnalyticsManager().setRunningPatch(number);
+    CrashlyticsManager.instance.setUserAttribute('shorebird_patch', '$number');
+    Logger.debug('Running Shorebird patch $number');
+  },
+  onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
+);
+
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
@@ -598,6 +614,7 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Timer? _deviceSignalHeartbeat;
+  PatchUpdates? _patchUpdates;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
@@ -621,6 +638,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
 
   @override
   void initState() {
@@ -630,6 +648,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (!PhysicalQualification.enabled) {
       _appSessionTelemetry.recordColdStart();
+      if (_patchesEnabled) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          final updates = await _preparedUpdates;
+          if (!mounted) return;
+          _patchUpdates = updates;
+          if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) updates?.resume();
+        });
+      }
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
@@ -647,6 +673,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _patchUpdates?.pause();
     _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
@@ -702,6 +729,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      _patchUpdates?.resume();
       if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
       unawaited(LivePreviewSetup.instance.resumePendingAsset());
@@ -712,6 +740,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       }
       unawaited(_refreshAccountCutoverThenWakeUploads());
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      _patchUpdates?.pause();
       // Dart timers are throttled before `paused` arrives, so the lag
       // watchdog must already be stopped here or the background gap reads as
       // UI stalls on the last visible surface.
@@ -719,6 +748,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _patchUpdates?.pause();
       _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
@@ -729,6 +759,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _patchUpdates?.pause();
       _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
@@ -761,7 +792,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
           },
         ),
-        ChangeNotifierProvider(create: (context) => UsageProvider()),
+        ChangeNotifierProvider(
+          create: (context) {
+            final usage = UsageProvider();
+            // Superwall follows the account and its plan; only for accounts its flag enrolls.
+            SuperwallSession.start(usage);
+            return usage;
+          },
+        ),
         ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
           create: (context) => MessageProvider(),
           update: (BuildContext context, value, MessageProvider? previous) =>
@@ -848,7 +886,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: F.env == Environment.dev,
             title: F.title,
             navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
               AppLocalizations.delegate,
@@ -870,11 +908,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: KeyedSubtree(key: ValueKey(brightness), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
-              return ExperimentalDesignScope(
-                child: SessionReplayScope(
-                  child: PlatformService.isIOS && Env.posthogApiKey != null
-                      ? RageClickContextTracker(child: guidedContent)
-                      : guidedContent,
+              return PrimaryLanguageSync(
+                child: ExperimentalDesignScope(
+                  child: SessionReplayScope(
+                    child: PlatformService.isIOS && Env.posthogApiKey != null
+                        ? RageClickContextTracker(child: guidedContent)
+                        : guidedContent,
+                  ),
                 ),
               );
             },

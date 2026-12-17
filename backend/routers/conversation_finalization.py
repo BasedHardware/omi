@@ -18,7 +18,6 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from database import conversation_finalization_jobs as jobs_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
-from routers import sync_finalization_reference
 from services.conversation_finalization import (
     final_attempt_failed,
     get_listen_finalization_tasks_max_attempts_for_worker,
@@ -50,7 +49,6 @@ from utils.workers.retry import retry_response
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-router.include_router(sync_finalization_reference.router)
 
 
 def _parse_task_payload(payload: Any) -> tuple[str, int] | None:
@@ -299,6 +297,19 @@ async def run_listen_finalization_job(
                     final_attempt=max(task_retry_count, failed_attempts)
                     >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
                 )
+        except ServerBatchArchiveNotClosed:
+            yielded = await run_blocking(
+                db_executor,
+                jobs_db.mark_finalization_retryable,
+                job_id,
+                dispatch_generation,
+                claimed_lease_epoch,
+                jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
+            )
+            if yielded:
+                return JSONResponse(status_code=200, content={'status': 'deferred'})
+            return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
         except ConversationFinalizationError as error:
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before
@@ -394,11 +405,10 @@ async def run_listen_finalization_job(
     except Exception as error:
         logger.warning(
             'listen finalization worker failed stage=handler exception_type=%s job_hash=%s dispatch_generation=%s '
-            'reason=%s',
+            'reason=worker_failed',
             type(error).__name__,
             finalization_diagnostic_id(job_id),
             dispatch_generation,
-            'server_batch_archive_not_closed' if isinstance(error, ServerBatchArchiveNotClosed) else 'worker_failed',
         )
         if claimed_lease_epoch is not None:
             try:

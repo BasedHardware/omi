@@ -1,0 +1,31 @@
+{
+  "description": "VAD probabilities for two 512-sample windows on the 16 kHz grid, starting at session sample 1024.",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": false,
+    "seq": 5,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "112233",
+        "claim": "",
+        "pcm_hex": "01000200"
+      },
+      {
+        "recv_unix_ns": 1765324800020000000,
+        "raw_hex": "445566",
+        "claim": "",
+        "pcm_hex": "03000400"
+      }
+    ],
+    "vad": {
+      "first_window_sample": 1024,
+      "probs": [
+        0.25,
+        1.0
+      ]
+    }
+  },
+  "hex": "4c4550310104050000000200803e0000000030718db17f180300040000000000002d61728db17f1803000400000000001122334455660100020003000400000400000000000002000000803e0000803f"
+}

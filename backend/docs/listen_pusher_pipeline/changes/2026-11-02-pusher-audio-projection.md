@@ -2,7 +2,7 @@
 
 Owner: planscost. `PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED=0` restores per-flush
 listing; default `1` enables the optimization. Contract:
-[live audio projection](../../listen_pusher_pipeline.mdx#live-audio-projection).
+[live audio projection](../audio-custody-and-playback.md#live-audio-projection).
 
 Debouncing the entire update for 300 seconds would delay the deleted-owner
 signal and speaker learning, playback and capture coverage. Each flush instead

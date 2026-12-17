@@ -92,7 +92,7 @@ async def upload(
                 'transcription_preferences': {'single_language_mode': single},
             }
             if profile is not None:
-                snapshots['user']['live_stt_language_sessions'] = profile
+                snapshots['user']['live_stt_language_sessions_v2'] = profile
             if conversation_id:
                 row = {'language': conversation_language}
                 if owner:
@@ -113,6 +113,7 @@ async def upload(
         for index in range(unit_count):
             yield audio_unit(100 + index * seconds, b'\x01\x00' * int(seconds * 16000))
 
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode(mode))
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store if store is not None else MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
@@ -347,3 +348,16 @@ async def test_parakeet_only_language_is_inherited(monkeypatch):
     assert probe.staged_context['stt_language'] == 'mt'
     assert probe.staged_context['stt_language_evidence'] == 'declared'
     assert stt_language(probe.staged_context, duration_seconds=4) == 'mt'
+
+
+def test_old_sessions_leave_pin_cold_until_two_qualified_new_sessions(monkeypatch):
+    from config.batch_pipeline_language import PROFILE_FIELD, pin_untrusted
+
+    monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    user = {'live_stt_language_sessions': [{'ja': 33}] * 2}
+    assert not pin_untrusted(user)
+    user[PROFILE_FIELD] = [{'ja': 24}]
+    assert not pin_untrusted(user)
+    user[PROFILE_FIELD].append({'ja': 24})
+    assert pin_untrusted(user)

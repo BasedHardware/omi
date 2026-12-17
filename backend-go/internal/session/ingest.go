@@ -8,6 +8,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -37,10 +39,33 @@ type Intake struct {
 
 // UploadDetails holds upload metadata used for status polling.
 type UploadDetails struct {
-	Files int
-	Lane  string
-	// Keys is the complete manifest when an upload arrives in several requests.
+	// EngineEpoch comes from the authenticated edge request, even on a
+	// retry whose existing chunk still carries older metadata.
+	EngineEpoch int64
+	ContentID   string
+	Files       int
+	Lane        string
+	// Kind defaults to ExternalUpload. Record kinds bind their chunks to the
+	// sealed RecordRanges; only a native recording carries a Finish.
+	Kind         Kind
+	RecordRanges []RecordRange
+	Finish       *Finish
+	// Keys lists the complete upload, including single-request native records.
 	Keys []IdempotencyKey
+	// AcceptBy, when set, is the last instant the admission may commit
+	// (SCA-9064): the store re-reads its clock inside the transaction, after
+	// every write and just before commit, and rolls back with ErrExpired after it.
+	AcceptBy time.Time
+}
+
+// ValidManifest keeps multipart receipts external-only. Staged parts carry
+// no record evidence, so a later request cannot supply it on their behalf.
+func (d UploadDetails) ValidManifest() bool {
+	if d.ContentID == "" {
+		return true
+	}
+	kind, _ := d.Kind.Normalize()
+	return kind == ExternalUpload && len(d.RecordRanges) == 0 && d.Finish == nil
 }
 
 // UploadReceipt identifies an admitted upload and reports whether it inserted a chunk.
@@ -62,25 +87,54 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 // AdmitUpload stages speech at deterministic, create-only keys and commits
 // all resulting chunks in one transaction under the tenant's erasure barrier.
 func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	return s.admit(ctx, uid, input, details, nil)
+}
+
+// AdmitScoped uses the caller's tenant erasure barrier and content lock.
+// Scope.Subject permits a single lock per scope. SQL verifies the manifest
+// and owns chunk deduplication across distinct uploads with overlapping audio.
+func (s Intake) AdmitScoped(ctx context.Context, a queue.Admitting, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	if a.Err() != nil || details.ContentID == "" {
+		return UploadReceipt{}, ErrInvalid
+	}
+	return s.admit(ctx, a.Tenant(), input, details, &a)
+}
+
+func (s Intake) admit(ctx context.Context, uid string, input []Audio, details UploadDetails, scoped *queue.Admitting) (UploadReceipt, error) {
+	if !details.ValidManifest() {
+		return UploadReceipt{}, ErrInvalid
+	}
 	chunks, keys, err := prepareUpload(uid, input, details.Keys)
 	if err != nil {
 		return UploadReceipt{}, err
 	}
-	handle := uploadHandle(keys)
-	receipt := UploadReceipt{Handle: handle}
-	err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		return sc.Subject(ctx, "session.upload", handle, func() error {
-			a := sc.Admitting()
-			for i := range chunks {
-				if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
-					return stageErr
-				}
+	// Records must arrive in one request. A manifest cannot name missing chunks.
+	if details.Kind != "" && details.Kind != ExternalUpload {
+		for _, key := range details.Keys {
+			if !slices.ContainsFunc(chunks, func(c Chunk) bool { return c.Key == key }) {
+				return UploadReceipt{}, ErrInvalid
 			}
-			var admitErr error
-			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
-			return admitErr
+		}
+	}
+	handle := UploadHandle(keys)
+	receipt := UploadReceipt{Handle: handle}
+	write := func(a queue.Admitting) error {
+		for i := range chunks {
+			if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
+				return stageErr
+			}
+		}
+		var admitErr error
+		receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
+		return admitErr
+	}
+	if scoped != nil {
+		err = write(*scoped)
+	} else {
+		err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+			return sc.Subject(ctx, "session.upload", handle, func() error { return write(sc.Admitting()) })
 		})
-	})
+	}
 	return receipt, err
 }
 
@@ -130,11 +184,14 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	if s.Objects == nil {
 		return ErrInvalid
 	}
+	// A concurrent admission can reuse this generation. Leave abandoned
+	// objects to the staging lifecycle even if our transaction fails.
 	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
 	return err
 }
 
-func uploadHandle(keys []IdempotencyKey) string {
+// UploadHandle binds a session receipt to the complete set of decoded chunk keys.
+func UploadHandle(keys []IdempotencyKey) string {
 	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
 	if len(keys) == 1 {
 		return keys[0].UploadID()
@@ -144,4 +201,11 @@ func uploadHandle(keys []IdempotencyKey) string {
 		h.Write([]byte(key))
 	}
 	return IdempotencyKey(hex.EncodeToString(h.Sum(nil))).UploadID()
+}
+
+// OriginalKey separates an encrypted original bundle from every decoded
+// chunk, and from earlier admissions of the same content after handback.
+func OriginalKey(content string, epoch int64) IdempotencyKey {
+	digest := sha256.Sum256([]byte("sync-wal-v1:" + strconv.FormatInt(epoch, 10) + ":" + content))
+	return IdempotencyKey(hex.EncodeToString(digest[:]))
 }

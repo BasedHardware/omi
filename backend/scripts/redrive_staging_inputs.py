@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from database.operator_firestore import operator_firestore_database
 from utils.batch_pipeline.input_retention import (
     held_input_leg,
     input_expiring,
@@ -334,7 +335,7 @@ def main(argv=None):
     from google.cloud import firestore
     from database.batch_pipeline_store import FirestoreStore
 
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     scope = None if args.scope == 'held' else args.scope
     units, examined, next_cursor = discover(client, as_of, args.page_size, cursor, scope=args.scope)
     digest = plan_digest(units, as_of, args.page_size, cursor, scope=scope)

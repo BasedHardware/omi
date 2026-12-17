@@ -19,10 +19,10 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
-import math
 import re
+import time
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, overload
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
 import dataclasses
 import functools
@@ -37,7 +37,8 @@ from config.record_latency import record_notes_eager_enabled
 from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_enabled
 from database import record_notes_hold
 from database import users as users_db
-from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
+from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
+from config import held_backlog
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -68,6 +69,8 @@ _PAYLOAD_FIELDS = (
     'summary_seen',
     'summary_repair',
     'summary_expected_revision',
+    'batch_rollout_engine',
+    'batch_rollout_accepted_at',
     'v3_custody_defers',
     'first_summary_policy',  # E1 snapshot; the consumer decides first summary from it
     'first_week_summary',  # SCA-4790 stored paid-start window; deadline/lane/age-gate readers
@@ -112,17 +115,16 @@ def _outbox():
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
-class _VersionedClaim(Claim):
+class _HeldClaim(Claim):
+    # The committed held-backlog charge (utils.enrichment.held_backlog.Grant). Only a privacy-fenced claim
+    # transaction that committed it can set this; the row's marker alone never authorizes a model call.
+    held_summary: Any = dataclasses.field(default=None, repr=False, compare=False)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _VersionedClaim(_HeldClaim):
     write_version: tuple[DocumentReference, datetime] = dataclasses.field(repr=False, compare=False)
     held_source: DocumentSnapshot | None = dataclasses.field(default=None, repr=False, compare=False)
-    held_go_pin: Literal[False] | None = dataclasses.field(default=None, repr=False, compare=False)
-
-
-@dataclasses.dataclass(frozen=True)
-class StagedGoAdmission:
-    uid: str
-    conversation_id: str
-    pin: dict
 
 
 def _claim(
@@ -130,7 +132,7 @@ def _claim(
     row_id: str,
     write_version: tuple[DocumentReference, datetime] | None = None,
     held_source: DocumentSnapshot | None = None,
-    held_go_pin: Literal[False] | None = None,
+    held_summary: Any = None,
 ) -> Claim:
     fields = (
         _PAYLOAD_FIELDS
@@ -150,8 +152,10 @@ def _claim(
     )
     if write_version is not None:
         return _VersionedClaim(
-            **vars(claim), write_version=write_version, held_source=held_source, held_go_pin=held_go_pin
+            **vars(claim), write_version=write_version, held_source=held_source, held_summary=held_summary
         )
+    if held_summary is not None:
+        return _HeldClaim(**vars(claim), held_summary=held_summary)
     return claim
 
 
@@ -408,6 +412,15 @@ class FirestoreEnrichmentOutbox:
                 first_week=first_week if isinstance(first_week, dict) else None,
                 stamps=stamps,
             )(old)
+            batch_accepted = payload.get('batch_rollout_accepted_at')
+            if batch_accepted is not None and type(batch_accepted) in (int, float) and batch_accepted > 0:
+                previous = (
+                    old.get('batch_rollout_accepted_at') or 0
+                    if old and not old.get('dormant') and old.get('batch_rollout_engine') == 'python'
+                    else 0
+                )
+                new['batch_rollout_engine'] = 'python'
+                new['batch_rollout_accepted_at'] = max(batch_accepted, previous)
             producer = payload.get('record_notes_producer') if record_notes_eager_enabled() else None
             if producer:
                 # Sidecar metadata stays on the durable row, outside the <=4 KiB claim payload.
@@ -419,6 +432,12 @@ class FirestoreEnrichmentOutbox:
                 new['record_notes_producers'] = producers
             elif old and old.get('dormant') and not outbox.ownership_parked(old):
                 new.pop('record_notes_producers', None)
+            # Only the initial projection can opt a new conversation into the pilot.
+            # A coalesced append or reopened obligation must not inherit that authority.
+            if old is None and payload.get(held_backlog.FIELD) is True:
+                new[held_backlog.FIELD] = True
+            else:
+                new.pop(held_backlog.FIELD, None)
             provenance = payload.get('record_notes_processing_hold') if record_notes_eager_enabled() else None
             if isinstance(provenance, dict):
                 # Carry provenance without treating a notes wake as new content.
@@ -490,25 +509,14 @@ class FirestoreEnrichmentOutbox:
             self._wake(row)  # Named task: an existing wake answers AlreadyExists, which counts as success.
 
     # --- consumers ------------------------------------------------------------------------------
-    @overload
-    def claim_key(
-        self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: Literal[False] = False
-    ) -> Claim | Outcome: ...
-
-    @overload
-    def claim_key(
-        self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: Literal[True]
-    ) -> Claim | Outcome | StagedGoAdmission: ...
-
-    def claim_key(
-        self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: bool = False
-    ) -> Claim | Outcome | StagedGoAdmission:
+    def claim_key(self, row_id: str, wake_token: str, lease_seconds: float, *, now: float) -> Claim | Outcome:
         if not _DOCUMENT_ID.fullmatch(row_id or '') or not _TOKEN.fullmatch(wake_token or ''):
             return Outcome.STALE  # No row can hold this binding (invariant 2: unknown rows are stale).
         from utils.conversations.demand_processing import admit
         from config.demand_processing import enabled
 
         from utils.enrichment import age_gate
+        from utils.enrichment import held_backlog as held_credits
 
         outbox = _outbox()
         demand_enabled = enabled()
@@ -526,7 +534,7 @@ class FirestoreEnrichmentOutbox:
             if blocked:
                 return Outcome.DISCARDED
         if demand_enabled:
-            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client):
+            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client, allow_pilot=False):
                 return Outcome.STALE
             if not admit(row_id, now=now, token=wake_token):
                 return Outcome.DEFERRED  # Demand processing owns this row's next wake.
@@ -538,10 +546,7 @@ class FirestoreEnrichmentOutbox:
         committed_version: list[tuple[DocumentReference, datetime]] = []
 
         held_source = None
-        held_go_pin = None
-        live_user = [] if pin_ready_go else None
-        live_generation = [] if pin_ready_go else None
-        observed_version: list[datetime] = []
+        held_decision: list[held_credits.Grant | str | None] = [None]  # Final attempt's held-summary grant or denial.
 
         def claim(
             old,
@@ -549,9 +554,9 @@ class FirestoreEnrichmentOutbox:
             source_snapshot: DocumentSnapshot | None = None,
             transaction: firestore.Transaction | None = None,
         ):
-            nonlocal held_source, held_go_pin
+            nonlocal held_source
             held_source = None
-            held_go_pin = None
+            held_decision[0] = None
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -559,11 +564,15 @@ class FirestoreEnrichmentOutbox:
                 return old, (Outcome.STALE, None)
             if old.get('lease_until', 0) > now:
                 return old, (Outcome.BUSY, None)
-            if not demand_enabled:
-                # Without a separate scheduler decision, park or claim in one CAS.
-                expired = age_gate.expiration_patch(old, self._bound_client, now=now, load_created_at=load_created_at)
-                if expired:
-                    return expired, (Outcome.STALE, expired)
+            park = None
+            if not demand_enabled or old.get(held_backlog.FIELD) is True:
+                # Preflight can nominate a candidate. Only this transaction may
+                # exchange a historical park for a budgeted, privacy-fenced lease.
+                park = age_gate.expiration_patch(
+                    old, self._bound_client, now=now, load_created_at=load_created_at, allow_pilot=False
+                )
+                if park and (transaction is None or old.get(held_backlog.FIELD) is not True or age_gate.parked(old)):
+                    return park, (Outcome.STALE, park)
             row = dict(old)
             outbox.stamp_claim_policy(row, cache, stamps)
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
@@ -599,81 +608,29 @@ class FirestoreEnrichmentOutbox:
                     return outbox.park_for_ownership(row, now), (Outcome.DEFERRED, None)
                 if _go_minimum_discard(source) and not present(source.get('structured')):
                     return None, (Outcome.DONE, None)
-                if pin_ready_go:
-                    receipt = _completed_go_receipt(row, source, owner, now=now)
-                    if receipt is not None:
-                        return receipt, (Outcome.DONE, None)
-            if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
-                from utils.sync.go_finalization import eligible_held_source, stage_ready_hold
-
-                eligible = eligible_held_source(source)
-                pending = (
-                    source.get(ENGINE_FIELD) == 'pending'
-                    and source.get(CUSTODY_FIELD) is None
-                    and not source.get('deleted')
-                    and not source.get('is_deleted')
-                    and not source.get('sync_merged_into')
-                )
-                if eligible or pending:
-                    held_source = source_snapshot
-                if (
-                    pin_ready_go
-                    and source_snapshot is not None
-                    and transaction is not None
-                    # Acquiring a new lease fences an expired owner.
-                    and not old.get('owner')
-                    and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
-                    and not row.get('record_notes_producers')
-                ):
-                    pin = None
-                    if eligible:
-                        pin = stage_ready_hold(
-                            transaction,
-                            row,
-                            source_snapshot,
-                            now=now,
-                            client=self._client(),
-                            user_snapshot=live_user[0] if live_user else None,
-                            generation=live_generation[0] if live_generation else None,
-                        )
-                    elif pending:
-                        from config.firestore_read_levers import lever_enabled
-
-                        hold = source.get(outbox.processing_hold.FIELD)
-                        if (
-                            isinstance(hold, dict)
-                            and isinstance(hold.get(outbox.processing_hold.GO_PENDING_FULL_SNAPSHOT), dict)
-                            and hold.get('held') is False
-                            and hold.get('pending_since') is None
-                            and not lever_enabled('privacy_negative_lookup_cache', row['uid'])
-                        ):
-                            pin = {
-                                EPOCH_FIELD: source.get(EPOCH_FIELD),
-                                'sync_content_revision': source.get('sync_content_revision'),
-                            }
-                    if isinstance(pin, dict):
-                        # Workerd resolves this exact pin. A timeout can retry
-                        # under the same wake without taking a Python lease.
-                        pin['outbox_wake'] = wake_token
-                        due = old.get('due_at')
-                        if (
-                            observed_version
-                            and row_id == outbox.key(row['uid'], row['conversation_id'])
-                            and _ordinary_go_hold(old)
-                            and old.get(FIRST_WEEK_FORCED_POLICY_FIELD) is None
-                            and old.get('record_notes_producers') is None
-                            and old.get('owner') in (None, '')
-                            and type(due) in (int, float)
-                            and math.isfinite(due)
-                            and due > 0
-                        ):
-                            pin['outbox_snapshot'] = {
-                                'update_time': observed_version[0].isoformat(),
-                                'due_at': due,
-                            }
-                        stamps.clear()
-                        return old, StagedGoAdmission(row['uid'], row['conversation_id'], pin)
-                    held_go_pin = pin
+                receipt = _completed_go_receipt(row, source, owner, now=now)
+                if receipt is not None:
+                    return receipt, (Outcome.DONE, None)
+            if (
+                source
+                and row.get('sync_hold')
+                and not row.get('effects_only')
+                and not row.get('summary_repair')
+                and source.get(ENGINE_FIELD) == 'pending'
+                and source.get(CUSTODY_FIELD) is None
+                and not source.get('deleted')
+                and not source.get('is_deleted')
+                and not source.get('sync_merged_into')
+            ):
+                # callback_source releases this durable pending pin before Python runs.
+                held_source = source_snapshot
+            if park:
+                charged_at = max(now, time.time())
+                decision = held_credits.reserve(row, self._client(), transaction, now=charged_at)
+                held_decision[0] = decision
+                if not isinstance(decision, held_credits.Grant):
+                    return park, (Outcome.STALE, park)
+                row[held_credits.CHARGES_FIELD] = held_credits.charge_record(decision, charged_at)
             row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)
 
@@ -688,19 +645,18 @@ class FirestoreEnrichmentOutbox:
                 blocked=Outcome.DISCARDED,
                 client=self._bound_client,
                 committed_version=committed_version,
-                live_user_out=live_user,
-                live_generation_out=live_generation,
-                observed_version=observed_version if pin_ready_go else None,
             )
         else:
             result = self._mutate(row_id, claim)
-        if isinstance(result, (Outcome, StagedGoAdmission)):
+        if isinstance(result, Outcome):
             if result in (Outcome.BUSY, Outcome.DEFERRED):
                 record_queue_rows('enrichment_outbox', 'noop')
             return result
         outcome, row = result
         if outcome in (Outcome.BUSY, Outcome.DEFERRED):
             record_queue_rows('enrichment_outbox', 'noop')
+        decision = held_decision[0]
+        held_credits.record_claim(decision)
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -713,7 +669,13 @@ class FirestoreEnrichmentOutbox:
         if outcome is Outcome.DEFERRED:
             self._rearmed(row)
             return outcome
-        return _claim(row, row_id, committed_version[0] if committed_version else None, held_source, held_go_pin)
+        return _claim(
+            row,
+            row_id,
+            committed_version[0] if committed_version else None,
+            held_source,
+            decision if isinstance(decision, held_credits.Grant) else None,
+        )
 
     def claim(self, n: int, lease_seconds: float, *, now: float) -> list[Claim]:
         """Pull: claim up to ``n`` due, unleased rows by their stored wake token.
@@ -738,12 +700,12 @@ class FirestoreEnrichmentOutbox:
         return self._mutate(claim.row_id, renew)
 
     def record_summary(self, claim: Claim) -> bool:
-        """Enrichment-only: this lease delivered the first summary, so ``ack`` keeps a dormant receipt."""
+        """Record delivery before ack so a replacement lease retains the first-summary receipt."""
 
         def seen(old):
             if not _holds(old, claim):
                 return old, False
-            return {**old, 'summary_seen_by': claim.lease_token}, True
+            return {**old, 'summary_seen': True, 'summary_seen_by': claim.lease_token}, True
 
         return self._mutate(claim.row_id, seen)
 
@@ -778,7 +740,8 @@ class FirestoreEnrichmentOutbox:
             if old['version'] == version:
                 if retained_hold:
                     # Retain the obligation and its reason without waking it again.
-                    old.pop('summary_seen_by', None)
+                    if old.pop('summary_seen_by', None):
+                        old['summary_seen'] = True
                     old.update(
                         dormant=True,
                         due_at=None,
@@ -816,8 +779,8 @@ class FirestoreEnrichmentOutbox:
     def defer(self, claim: Claim, available_at: float, reason: str, *, now: float) -> str | None:
         """Re-arm a deferred row. ``reason`` is the consumer's custody cause when it has one.
 
-        Same episode rule as the sync handler's custody deferral (#24264): a cause that has deferred
-        the row past the grace polls hourly. The C3 consumer serves prod (ENRICHMENT_ROUTE=
+        Same episode rule as the sync handler's custody deferral (#24264): a long-stuck cause backs
+        off (``outbox.custody_defer_until``). The C3 consumer serves prod (ENRICHMENT_ROUTE=
         enrichment_queue), where this claim/defer loop was ~130k writes/h on 2026-11-02.
         """
         outbox = _outbox()

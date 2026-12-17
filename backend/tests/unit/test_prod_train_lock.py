@@ -132,8 +132,8 @@ def test_cli_read_failure_is_unknown():
 
 def test_lock_workflow_list_matches_the_concurrency_policy():
     policy = (Path(__file__).resolve().parents[3] / '.github/scripts/check-deployment-concurrency.py').read_text()
-    # Every prod writer holds the ramp: the shared prod-train writers and the per-surface ones (2026-12-02).
-    audited = policy.split('PROD_TRAIN_WRITERS = {', 1)[1].split('\n}', 1)[0]
+    # Every prod writer holds the ramp: both shared planes and the independent GKE releases.
+    audited = policy.split('PROD_LOCKS = {', 1)[1].split('\n}', 1)[0]
     audited += policy.split('SURFACE_WRITERS = {', 1)[1].split('\n}', 1)[0]
     for path in lock.PROD_TRAIN_WORKFLOWS:
         assert f'"{path.rsplit("/", 1)[-1]}":' in audited
@@ -183,6 +183,15 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
         assert lock.read_status(api).held is False, source
 
 
+@pytest.mark.parametrize('mode', ['listend-image-only', 'workerd-image-only', 'apid-image-only'])
+def test_go_image_publish_of_main_takes_its_own_group_not_the_lock(mode):
+    """David 2026-12-12: immutable Go image publishes dedupe per artifact and commit, never on prod-train."""
+
+    title = f'Deploy Backend (prod {mode} service=all source={SOURCE} lock=build images=default eligibility=proof) by x'
+    api = FakeApi([_titled(13, title)], {'prod': [(130, '2026-10-19T06:01:00Z', 13)]})
+    assert lock.read_status(api).held is False
+
+
 @pytest.mark.parametrize(
     'title,branch',
     [
@@ -196,6 +205,35 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
             f'Deploy Backend (prod deploy service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
             'main',
         ),
+        # a Go image publish started before the change took prod-train and still holds it
+        (
+            f'Deploy Backend (prod workerd-image-only service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # workerd-install mutates GKE and keeps prod-train
+        (
+            f'Deploy Backend (prod workerd-install service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # apid-install and apid-rollback mutate GKE and keep prod-train (SCA-9016)
+        (
+            f'Deploy Backend (prod apid-install service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        (
+            f'Deploy Backend (prod apid-rollback service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # a branch copy of the workflow could title a deploying run apid-image-only
+        (
+            f'Deploy Backend (prod apid-image-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
+        ),
+        # a branch copy of the workflow could title a deploying run image-only
+        (
+            f'Deploy Backend (prod workerd-image-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
+        ),
         # a branch copy of the workflow could title a deploying run build-only
         (
             f'Deploy Backend (prod build-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
@@ -206,3 +244,100 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
 def test_other_backend_runs_still_hold_the_lock(title, branch):
     api = FakeApi([_titled(12, title, branch=branch)], {'prod': [(120, '2026-10-19T06:01:00Z', 12)]})
     assert lock.read_status(api).held is True
+
+
+STUCK_ID = 47900620327
+
+
+def _stuck_run(**changes):
+    run = {
+        'id': STUCK_ID,
+        'html_url': f'https://github.com/BasedHardware/omi/actions/runs/{STUCK_ID}',
+        'triggering_actor': {'login': 'Git-on-my-level'},
+        **lock.STUCK_RUNS[STUCK_ID],
+    }
+    run.update(changes)
+    return run
+
+
+class StuckApi(FakeApi):
+    def __init__(self, runs, jobs=0, approvals=(), fail=None, **kwargs):
+        super().__init__(runs, **kwargs)
+        self.jobs, self.approvals, self.fail = jobs, list(approvals), fail
+
+    def __call__(self, path, params):
+        if self.fail and path.endswith(self.fail):
+            raise lock.LockReadError(f'boom {path}')
+        if path.endswith('/jobs'):
+            return self.jobs if isinstance(self.jobs, dict) else {'total_count': self.jobs, 'jobs': []}
+        if path.endswith('/approvals'):
+            self.calls.append((path, dict(params)))
+            return self.approvals
+        return super().__call__(path, params)
+
+
+def test_an_inert_listed_stuck_run_leaves_the_lock_free():
+    assert lock.read_status(StuckApi([_stuck_run()])).held is False
+
+
+def test_another_queued_run_beside_the_stuck_one_still_holds_it():
+    status = lock.read_status(StuckApi([_stuck_run(), _run(5, 'gcp_backend.yml', status='queued')]))
+    assert [h.run_id for h in status.holders] == [5]
+
+
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'status': 'in_progress'},
+        {'run_attempt': 2},
+        {'updated_at': '2026-12-11T08:00:00Z'},
+        {'head_sha': '0' * 40},
+        {'conclusion': 'cancelled'},
+    ],
+)
+def test_any_drift_from_the_fingerprint_holds_it(changes):
+    status = lock.read_status(StuckApi([_stuck_run(**changes)]))
+    assert [h.run_id for h in status.holders] == [STUCK_ID]
+
+
+@pytest.mark.parametrize(
+    'kwargs',
+    [
+        {'jobs': 1},
+        {'approvals': [{'state': 'approved'}]},
+        {'pending': {STUCK_ID: ['prod']}},
+        {'deployments': {'prod': [(90, '2026-12-08T00:00:00Z', STUCK_ID)]}},
+    ],
+)
+def test_any_activity_on_the_stuck_run_holds_it(kwargs):
+    assert lock.read_status(StuckApi([_stuck_run()], **kwargs)).holders[0].run_id == STUCK_ID
+
+
+@pytest.mark.parametrize('fail', ['/jobs', '/approvals', '/pending_deployments'])
+def test_a_failed_activity_read_is_unknown(fail):
+    with pytest.raises(lock.LockReadError):
+        lock.read_status(StuckApi([_stuck_run()], fail=fail))
+    assert lock.main(['status'], api=StuckApi([_stuck_run()], fail=fail)) == lock.EXIT_UNKNOWN
+
+
+def test_an_unreadable_jobs_answer_is_unknown():
+    with pytest.raises(lock.LockReadError):
+        lock.read_status(StuckApi([_stuck_run()], jobs={'jobs': []}))
+
+
+def test_title_modes_match_the_workflow_build_lanes():
+    """The run-name's lock=build modes, the concurrency group's off-train modes and BUILD_ONLY_TITLE agree."""
+
+    import re
+
+    import yaml
+
+    workflow = Path(__file__).resolve().parents[3] / '.github/workflows/gcp_backend.yml'
+    doc = yaml.safe_load(workflow.read_text())
+    build_branch = re.search(r"inputs\.environment == 'prod' && \(([^)]*)\) && 'build'", doc['run-name'])
+    assert build_branch, 'run-name lost its lock=build branch'
+    titled = set(re.findall(r"inputs\.mode == '([a-z-]+)'", build_branch.group(1)))
+    group = doc['concurrency']['group'].split("'deploy-backend-cloud-run-prod'")[0]
+    grouped = set(re.findall(r"github\.event\.inputs\.mode == '([a-z-]+)'", group))
+    trusted = set(re.search(r'\(\?:([^)]*)\)', lock.BUILD_ONLY_TITLE.pattern).group(1).split('|'))
+    assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only', 'apid-image-only'}

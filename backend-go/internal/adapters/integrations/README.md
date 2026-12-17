@@ -6,7 +6,12 @@ See [the finalization ports](../../integrationfanout/README.md) for target resol
 the outcome contract for webhook health, usage, app messages and developer DLQ.
 
 Receipts live at `users/{owner}/integration_delivery_receipts/{hash}`. The hash covers
-conversation ID, revision and destination ID. Each receipt stores only a delivered flag.
+conversation ID, revision and destination ID. Each receipt stores the delivered flag and,
+until acknowledged, the original terminal attempt. No request body, URL or headers are stored.
+The worker calls `Bookkeep` to create owner-scoped `integration_attempts/{hash}-{claimToken}`
+health records and `integration_terminal_effects/{hash}` usage, message and DLQ descriptors.
+The terminal transaction clears the pending attempt atomically with those writes.
+These are durable inputs for downstream consumers. They do not execute external effects.
 One guarded Firestore transaction looks up the batch and checks the deletion marker.
 Each terminal result writes its receipt in a separate fenced transaction. After a
 transient result that needs no receipt write, a marker-only transaction gates the next

@@ -21,6 +21,7 @@ sys.path.insert(0, str(BACKEND_ROOT))
 
 from database.firestore_index_registry import firebase_index_manifest  # noqa: E402
 from database.firestore_query_types import FieldIndexRequirement  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 from scripts import firestore_field_indexes as field_indexes  # noqa: E402
 
 DEFAULT_DATABASE = '(default)'
@@ -948,31 +949,55 @@ def check_indexes_and_write_proposal(
     proposal_output: Path,
     source_commit: str,
     proposal_ttl_seconds: int,
+    creating_wait_seconds: int = 0,
+    poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
     runner: CommandRunner = subprocess.run,
     field_request=field_indexes.field_api_request,
     sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
     clock: Clock = lambda: datetime.now(timezone.utc),
 ) -> None:
-    """Check one live snapshot and emit a bounded proposal when readiness fails."""
+    """Wait only on builds already in progress, then propose from the final snapshot."""
 
+    if creating_wait_seconds < 0:
+        raise ValueError('--creating-wait-seconds must be nonnegative')
+    if creating_wait_seconds and not poll_interval_seconds > 0:
+        raise ValueError('--poll-interval-seconds must be positive')
     expected_set = set(expected)
-    live_indexes = list_live_indexes(project=project, database=database, runner=runner, retry_read=True, sleep=sleep)
-    states = expected_index_states(
-        expected=expected_set,
-        live_indexes=live_indexes,
-        project=project,
-        database=database,
-    )
+    field_requirements = tuple(field_requirements)
+    read_field = _retrying_field_read_request(field_request, sleep)
+    deadline = monotonic() + creating_wait_seconds
+    while True:
+        live_indexes = list_live_indexes(
+            project=project, database=database, runner=runner, retry_read=True, sleep=sleep
+        )
+        states = expected_index_states(
+            expected=expected_set,
+            live_indexes=live_indexes,
+            project=project,
+            database=database,
+        )
+        field_states = live_field_requirement_states(
+            requirements=field_requirements,
+            project=project,
+            database=database,
+            field_request=read_field,
+        )
+        pending = {signature: state for signature, state in states.items() if state != 'READY'}
+        pending_fields = {key: state for key, state in field_states.items() if state != 'READY'}
+        blockers = set(pending.values()) | set(pending_fields.values())
+        remaining = deadline - monotonic()
+        if blockers != {'CREATING'} or remaining <= 0:
+            break
+        print(
+            f'Waiting for Firestore index builds: {len(pending)} composite indexes and '
+            f'{len(pending_fields)} field overrides CREATING ({remaining:.0f}s left in poll window)',
+            flush=True,
+        )
+        sleep(min(poll_interval_seconds, remaining))
+
     report_unmanaged_live_indexes(expected=expected_set, live_indexes=live_indexes)
-    field_states = live_field_requirement_states(
-        requirements=field_requirements,
-        project=project,
-        database=database,
-        field_request=_retrying_field_read_request(field_request, sleep),
-    )
-    pending = {signature: state for signature, state in states.items() if state != 'READY'}
-    pending_fields = {key: state for key, state in field_states.items() if state != 'READY'}
-    if not pending and not pending_fields:
+    if not blockers:
         print(
             f'Firestore index readiness passed: {len(expected_set)} composite indexes '
             f'and {len(field_states)} field overrides READY'
@@ -1120,6 +1145,7 @@ def reconcile(
     timeout_seconds: float,
     poll_interval_seconds: float,
     check_only: bool = False,
+    creating_wait_seconds: int = 0,
     dry_run: bool = False,
     provision_missing: bool = False,
     proposal_output: Path | None = None,
@@ -1140,6 +1166,8 @@ def reconcile(
         raise ValueError('--check-only, --dry-run, and --provision-missing cannot be combined')
     if source_root is not None and not check_only:
         raise ValueError('--source-root is only valid with --check-only or --validate-proposal')
+    if creating_wait_seconds and not check_only:
+        raise ValueError('--creating-wait-seconds requires --check-only')
     if check_only:
         if proposal_output is None or not source_commit:
             raise ValueError('--check-only requires --proposal-output and --source-commit')
@@ -1190,9 +1218,12 @@ def reconcile(
             proposal_output=proposal_output,
             source_commit=source_commit,
             proposal_ttl_seconds=proposal_ttl_seconds,
+            creating_wait_seconds=creating_wait_seconds,
+            poll_interval_seconds=poll_interval_seconds,
             runner=runner,
             field_request=field_request,
             sleep=sleep,
+            monotonic=monotonic,
             clock=clock,
         )
         return
@@ -1313,7 +1344,7 @@ def validate_database_against_prod_manifest(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project')
-    parser.add_argument('--database', default=DEFAULT_DATABASE)
+    parser.add_argument('--database')
     parser.add_argument('--manifest', type=Path, default=ROOT / 'firestore.indexes.json')
     parser.add_argument('--timeout-seconds', type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument('--poll-interval-seconds', type=float, default=DEFAULT_POLL_INTERVAL_SECONDS)
@@ -1327,6 +1358,12 @@ def main() -> int:
         '--check-only',
         action='store_true',
         help='perform no writes and fail unless every manifest index is READY',
+    )
+    parser.add_argument(
+        '--creating-wait-seconds',
+        type=int,
+        default=0,
+        help='in --check-only mode, poll up to this many seconds while all blockers are CREATING',
     )
     parser.add_argument('--start-only', action='store_true', help='submit additive PR builds without waiting for READY')
     parser.add_argument('--add-only-base', type=Path, help='reconcile only additions relative to this manifest')
@@ -1359,6 +1396,7 @@ def main() -> int:
             return 0
         if not args.project:
             raise ValueError('--project is required for reconciliation')
+        args.database = resolve_database_id(args.project, args.database)
         validate_database_against_prod_manifest(args.project, args.database)
         if args.validate_proposal is not None:
             if args.add_only_base is not None:
@@ -1389,6 +1427,7 @@ def main() -> int:
             timeout_seconds=args.timeout_seconds,
             poll_interval_seconds=args.poll_interval_seconds,
             check_only=args.check_only,
+            creating_wait_seconds=args.creating_wait_seconds,
             dry_run=args.dry_run,
             provision_missing=args.provision_missing,
             proposal_output=args.proposal_output.resolve() if args.proposal_output else None,

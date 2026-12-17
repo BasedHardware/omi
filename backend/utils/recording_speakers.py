@@ -8,7 +8,14 @@ later index repairs cannot certify a legacy lineage. No migration is needed.
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 
-from config.recording_speakers import MAX_SCOPES, MAX_MEMBERS, SCOPE_INDEX_AT_CREATION_FIELD, check_budget, enabled
+from config.recording_speakers import (
+    MAX_MEMBERS,
+    MAX_SCOPES,
+    SCOPE_INDEX_AT_CREATION_FIELD,
+    RecordingLimitExceeded,
+    check_budget,
+    enabled,
+)
 
 from database import conversations as conversations_db
 from database.recording_speakers import scope_conversation_ids, legacy_recording_conversation_ids
@@ -39,6 +46,11 @@ def _current_conversation(uid, conversation_id):
     raise LookupError('Conversation not found')
 
 
+def _line_label(is_user, person_id):
+    """Who a line is named to: the wearer, a person id, or None when unnamed."""
+    return 'user' if is_user else (person_id or None)
+
+
 def members(uid, conversation_id, *, extra_scopes=()):
     anchor = _current_conversation(uid, conversation_id)
     conversation_id = anchor['id']
@@ -53,6 +65,21 @@ def members(uid, conversation_id, *, extra_scopes=()):
         return [dict(anchor, transcript_segments=assignment_segments(anchor))], 'partial'
     if anchor.get('is_locked'):
         raise PermissionError('Conversation is locked')
+    try:
+        rows, coverage = _lineage(uid, anchor, extra_scopes)
+    except RecordingLimitExceeded:
+        if extra_scopes:
+            raise
+        # A recording over budget must not block naming lines in the open conversation.
+        check_budget(1, len(anchor.get('transcript_segments') or []))
+        rows, coverage = [anchor], 'partial'
+    if coverage == 'partial':
+        record_fallback(component='other', from_mode='other', to_mode='incumbent', reason='other', outcome='degraded')
+    return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
+
+
+def _lineage(uid, anchor, extra_scopes):
+    conversation_id = anchor['id']
     scopes = ({s.get('speaker_id_scope') for s in anchor.get('transcript_segments') or []} | set(extra_scopes)) - {
         None,
         '',
@@ -83,9 +110,7 @@ def members(uid, conversation_id, *, extra_scopes=()):
     ]
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
-    if coverage == 'partial':
-        record_fallback(component='other', from_mode='other', to_mode='incumbent', reason='other', outcome='degraded')
-    return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
+    return rows, coverage
 
 
 def _recorded_start(row):
@@ -166,6 +191,35 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
         by_id = {row['id']: row for row in rows}
     targets = {}
     voice_cache, segment_voice_cache, expanded = {}, {}, set()
+    # Whole-voice expansion never sweeps in a line already named to someone else or marked as the
+    # wearer: a voice can hold two people. A line keeps its label unless the request selected it,
+    # names it the same, or selected another line with that label (correcting a named voice).
+    # With a tapped line, only that line counts as selected: released clients list the whole voice.
+    overwritable = selected_ids_by_conversation
+    if body.tapped_line:
+        tapped_cid = next(
+            remapped.conversation_id
+            for sent, remapped in zip(body.selections, selections)
+            if sent.conversation_id == body.tapped_line.conversation_id
+            and body.tapped_line.segment_id in sent.segment_ids
+        )
+        overwritable = {tapped_cid: {body.tapped_line.segment_id}}
+    kept_labels = {_line_label(body.is_user, body.person_id), None} | {
+        _line_label(s.get('is_user'), s.get('person_id'))
+        for cid, selected_ids in overwritable.items()
+        for s in (by_id.get(cid) or {}).get('transcript_segments') or []
+        if s.get('id') in selected_ids
+    }
+    protected = False
+
+    def keeps_label(member_id, line):
+        nonlocal protected
+        if line['id'] in overwritable.get(member_id, ()):
+            return False
+        if _line_label(line.get('is_user'), line.get('person_id')) in kept_labels:
+            return False
+        protected = True
+        return True
 
     def known_voices(row, scope):
         key = row['id'], scope
@@ -221,14 +275,19 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
                 for member in rows:
                     matching = known_voices(member, scope).get(voice, [])
                     for line in matching:
-                        targets.setdefault(member['id'], {})[line['id']] = (scope, voice)
+                        if not keeps_label(member['id'], line):
+                            targets.setdefault(member['id'], {})[line['id']] = (scope, voice)
             elif body.whole_recording and not scope:
                 legacy = row['id'], segment.get('speaker_id')
                 if legacy in expanded:
                     continue
                 expanded.add(legacy)
                 for line in row.get('transcript_segments') or []:
-                    if not line.get('speaker_id_scope') and line.get('speaker_id') == segment.get('speaker_id'):
+                    if (
+                        not line.get('speaker_id_scope')
+                        and line.get('speaker_id') == segment.get('speaker_id')
+                        and not keeps_label(row['id'], line)
+                    ):
                         targets.setdefault(row['id'], {})[line['id']] = (None, line.get('speaker_id'))
             else:
                 targets.setdefault(row['id'], {})[segment['id']] = (
@@ -257,7 +316,8 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
                 background_tasks=background_tasks,
                 expected_voices=ids,
                 decided_at=decided_at,
-                recording_voice_defaults=body.whole_recording or body.voice is not None,
+                # A voice-wide decision would relabel the kept lines when the transcript is read.
+                recording_voice_defaults=(body.whole_recording or body.voice is not None) and not protected,
             )
             applied.append({'conversation_id': raw['id'], 'applied_count': len(resolved)})
         except (ValueError, LookupError, PermissionError):

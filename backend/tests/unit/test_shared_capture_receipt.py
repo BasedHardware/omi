@@ -78,16 +78,40 @@ def test_commits_partial_ranges_and_recovers_the_exact_wal(remote, monkeypatch, 
     [
         dict(active=False),
         dict(deny_uids={'owner'}),
-        dict(allow_uids=set(), rollout_percentage=100),
+        dict(allow_uids=set(), rollout_percentage=0),
         dict(surfaces=('web-app',)),
-        dict(platforms=('ios',)),
     ],
 )
-def test_server_receipt_pilot_requires_explicit_mobile_admission(monkeypatch, change):
+def test_server_receipt_pilot_refuses_accounts_the_mobile_rule_does_not_enroll(monkeypatch, change):
     key = 'shared_capture_receipts'
     rule = omi_flags.FlagRule(key=key, active=True, allow_uids=frozenset({'owner'}), surfaces=('mobile',))
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {key: replace(rule, **change)}))
     assert not omi_flags.admits_shared_capture_receipts('owner')
+
+
+def test_server_receipt_pilot_admits_the_accounts_the_phone_is_told_are_enrolled(monkeypatch):
+    key = 'shared_capture_receipts'
+    rule = omi_flags.FlagRule(key=key, active=True, allow_uids=frozenset({'named'}), surfaces=('mobile',))
+    rules = {key: rule}
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, rules))
+    uids = [f'account-{i}' for i in range(400)]
+
+    def admitted():
+        return {uid for uid in uids if omi_flags.admits_shared_capture_receipts(uid)}
+
+    def told_enrolled(platform):
+        return {uid for uid in uids if omi_flags.evaluate(rules[key], uid, platform).enabled}
+
+    assert omi_flags.admits_shared_capture_receipts('named') and not admitted()
+    rules[key] = replace(rule, rollout_percentage=25)
+    quarter = admitted()
+    assert 60 < len(quarter) < 140 and quarter == told_enrolled('ios') == told_enrolled('android')
+    rules[key] = replace(rule, rollout_percentage=100)
+    assert admitted() == set(uids)
+    # A platform limit keeps the other platform's phones out; the server still admits every phone that is told yes.
+    rules[key] = replace(rule, rollout_percentage=25, platforms=('ios',))
+    assert admitted() == quarter == told_enrolled('ios') and not told_enrolled('android')
+    assert omi_flags.admits_shared_capture_receipts('named')
 
 
 def test_receipt_opt_out_stops_sync_before_any_media_read(monkeypatch):
