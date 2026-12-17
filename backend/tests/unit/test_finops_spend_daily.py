@@ -1472,6 +1472,10 @@ def test_pinecone_read_units_ignore_failures_and_non_positive_samples(modules):
         modules.assemble.pinecone_read_units_by_day(_prom_read_units(DAY, '0', local_units='50000', gmp_status='error'))
         == {}
     )
+    # GKE-only usage day: GMP succeeded with 0 units, local GKE has positive units -> keep local units (F1).
+    assert modules.assemble.pinecone_read_units_by_day(
+        _prom_read_units(DAY, '0', local_units='500000', gmp_status='success')
+    ) == {DAY: 500_000}
 
 
 def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modules, tmp_path):
@@ -1499,6 +1503,14 @@ def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modul
     assert invoice[0]['source'] == 'pinecone' and invoice[0]['status'] == 'estimate'
     assert invoice[0]['usd'] == pytest.approx(930 / 30)
     assert not any(r['line'] == 'pinecone' and r['source'] in ('mercury', 'prometheus') for r in fallback['rows'])
+
+    # GKE-only usage day (GMP succeeded with 0 units, local GKE positive) still prices measured RU (F1).
+    write(raw / 'prom_stt_7d.json', _prom_read_units(DAY, '0', local_units='500000'))
+    gke_only = modules.assemble.assemble(raw, tmp_path / 'gke_only', DAY, DAY, DAY)
+    gke_rows = [r for r in gke_only['rows'] if r['date'] == DAY and r['line'] == 'pinecone']
+    assert len(gke_rows) == 1
+    assert gke_rows[0]['source'] == 'pinecone' and gke_rows[0]['status'] == 'measured'
+    assert gke_rows[0]['usd'] == pytest.approx(500_000 * 16 / 1_000_000)
 
     # Next day run (F2): every open-month day in `window` keeps coverage — earlier open-month days
     # with GMP RU telemetry keep measured RU pricing, and days without GMP telemetry fall back to

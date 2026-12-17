@@ -131,8 +131,9 @@ def pinecone_read_units_by_day(prom: dict | None) -> dict[str, float]:
     Cloud Run holds the primary Pinecone query volume and exports only to GMP
     (`d_gmp_pinecone_read_units`, cluster="__run__"). Fail closed to {} whenever the GMP
     Cloud Run query is missing or errored so a partial local-only series never replaces
-    the invoice carry with a fraction of real usage. When GMP succeeds with positive units
-    on a day, any disjoint local GKE units (`cluster!="__run__"`) on that day are added.
+    the invoice carry with a fraction of real usage. When GMP succeeds (`status="success"`),
+    sum both GMP Cloud Run units and any disjoint local GKE units (`cluster!="__run__"`),
+    including GKE-only days where GMP legitimately reported zero units.
     """
     if not isinstance(prom, dict):
         return {}
@@ -140,14 +141,13 @@ def pinecone_read_units_by_day(prom: dict | None) -> dict[str, float]:
     if not isinstance(daily, dict):
         return {}
     gmp_ok, gmp_totals = _parse_daily_units_entry(daily.get(PINECONE_GMP_READ_UNITS_SERIES))
-    if not gmp_ok or not gmp_totals:
+    if not gmp_ok:
         return {}
     local_ok, local_totals = _parse_daily_units_entry(daily.get(PINECONE_LOCAL_READ_UNITS_SERIES))
     combined = dict(gmp_totals)
     if local_ok:
         for day, units in local_totals.items():
-            if day in combined:
-                combined[day] += units
+            combined[day] = combined.get(day, 0.0) + units
     return combined
 
 
