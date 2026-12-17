@@ -45,6 +45,25 @@ void main() {
     expect(connects, 0);
   });
 
+  test('a closed sheet that listed nothing is told apart from one that listed a device', () async {
+    final picks = <AccessoryPick>[
+      const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+      const AccessoryPick(AccessoryPickOutcome.cancelled,
+          discovery: AccessoryDiscovery(filtered: true, found: 1, rows: 1)),
+      // Below iOS 26.1 the sheet lists its own finds: unknown, so not "nothing found".
+      const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: false)),
+      const AccessoryPick(AccessoryPickOutcome.cancelled),
+    ];
+    final flow = AccessoryPairingFlow(pick: (_) async => picks.removeAt(0), connect: (_) async => true);
+    final seen = <bool>[];
+    for (var i = 0; i < 4; i++) {
+      await flow.start();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      seen.add(flow.nothingFound);
+    }
+    expect(seen, [true, false, false, false]);
+  });
+
   test('a sheet iOS refused (550) even after its retry ends on pickerUnavailable; Try again picks again', () async {
     final picks = <AccessoryPick>[
       AccessoryPick.fromNative({

@@ -197,7 +197,8 @@ final onboardingScenarios = <AuditScenario>[
     id: 'onboarding-pairing-accessory',
     title: "Pairing: Apple's accessory sheet",
     page: 'lib/pages/onboarding/variants/pocket/accessory_pairing_step.dart (AccessoryPairingStep)',
-    state: "Apple's sheet is up (the picker stands in and never returns), then closed without a choice",
+    state: "Apple's sheet is up (the picker stands in and never returns), then closed without a choice, then closed "
+        'after listing nothing',
     run: (a) async {
       final pending = Completer<AccessoryPick>();
       await a.pump(
@@ -223,6 +224,17 @@ final onboardingScenarios = <AuditScenario>[
       _expectPairingBackground(AccessoryPairingStep);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       await a.shot('Sheet closed: Try again, Having trouble?, Not now', step: 'closed');
+      await a.pump(
+        AccessoryPairingStep(
+          key: const ValueKey('nothing-found'),
+          onConnected: () {},
+          onSkip: () {},
+          pick: () async =>
+              const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+        ),
+        scaffold: true,
+      );
+      await a.shot('Sheet listed nothing and was closed', step: 'nothing-found');
     },
   ),
   AuditScenario(

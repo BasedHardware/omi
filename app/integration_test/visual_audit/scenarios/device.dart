@@ -1,5 +1,5 @@
-// The device page with its Forget Device confirmation, the firmware update page, and Device
-// Diagnostics.
+// The device page with its Forget Device confirmation, the firmware update page, Device
+// Diagnostics, and the Connect page's Add Device panel on iOS 18+.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -9,16 +9,54 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/capture/accessory_connect_panel.dart';
 import 'package:omi/pages/home/device.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/settings/device_diagnostics.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/widgets/device_widget.dart';
 import 'package:omi/providers/device_provider.dart';
 
 import '../fakes.dart';
 import '../harness.dart';
 
+/// Home's Connect page body on iOS 18+ with nothing set up yet; [pick] stands in for Apple's sheet.
+Widget _connectPanel(Key key, Future<AccessoryPick> Function() pick) => ListView(
+      children: [
+        const SizedBox(height: 16),
+        AccessoryConnectPanel(
+          key: key,
+          onConnected: () {},
+          pick: (_) => pick(),
+          connect: (_) async => true,
+          devices: () async => const [],
+          nearby: (_) async => const {},
+          header: (compact) => DeviceAnimationWidget(sizeMultiplier: compact ? 0.35 : 1, animatedBackground: false),
+        ),
+      ],
+    );
+
 final deviceScenarios = <AuditScenario>[
+  AuditScenario(
+    id: 'device-connect-accessory-closed',
+    title: "Connect page: Apple's accessory sheet closed without a pick",
+    page: 'lib/pages/capture/accessory_connect_panel.dart (AccessoryConnectPanel)',
+    state: 'Nothing set up yet; the sheet (stood in) closes after a plain close, then after listing nothing',
+    run: (a) async {
+      await a
+          .pump(_connectPanel(const ValueKey('idle'), () async => const AccessoryPick(AccessoryPickOutcome.cancelled)));
+      await a.shot('Open Connect from Home: Add Device', step: 'idle');
+      await a.tap(find.byKey(const Key('connect_accessory_add_device')));
+      await a.shot('Add Device, then close the sheet', step: 'closed');
+      await a.pump(_connectPanel(
+        const ValueKey('nothing-found'),
+        () async => const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+      ));
+      await a.tap(find.byKey(const Key('connect_accessory_add_device')));
+      await a.shot('Add Device; the sheet listed nothing and was closed', step: 'nothing-found');
+    },
+  ),
   AuditScenario(
     id: 'device-connected',
     title: 'Device page, connected, and the Forget Device confirmation',

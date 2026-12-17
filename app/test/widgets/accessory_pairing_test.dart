@@ -78,6 +78,30 @@ void main() {
       expect(done, isTrue);
     });
 
+    testWidgets('a sheet that listed nothing is titled No Omi Found; a plain close keeps the title', (tester) async {
+      final picks = <AccessoryPick>[
+        const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+        const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true, rows: 1)),
+      ];
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () async => picks.removeAt(0),
+        connect: (_) async => true,
+      )));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.findDeviceNoneTitle), findsOneWidget);
+      expect(find.text(_l10n.pairingPickerClosed), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('pairing_accessory_try_again')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.pairingHoldCloseTitle), findsOneWidget);
+      expect(find.text(_l10n.findDeviceNoneTitle), findsNothing);
+    });
+
     testWidgets('closing the picker updates one live region with the status and checklist', (tester) async {
       final pending = Completer<AccessoryPick>();
       await tester.pumpWidget(_host(AccessoryPairingStep(
@@ -390,6 +414,66 @@ void main() {
       expect(connected, ['AAAA-0001']);
       expect(picks, 0);
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('closing the sheet shows what to check, Try Again and Having trouble, then pairs on retry',
+        (tester) async {
+      final picks = <AccessoryPick>[
+        const AccessoryPick(AccessoryPickOutcome.cancelled),
+        const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+        _picked('ID-1'),
+      ];
+      var connected = false;
+      await tester.pumpWidget(_host(AccessoryConnectPanel(
+        onConnected: () => connected = true,
+        pick: (_) async => picks.removeAt(0),
+        connect: (_) async => true,
+      )));
+      await tester.pump();
+      expect(find.byKey(const Key('connect_accessory_closed_checklist')), findsNothing);
+      expect(find.byKey(const Key('connect_accessory_trouble')), findsNothing, reason: 'nothing to help with yet');
+      expect(find.text(_l10n.pairingAddDevice), findsOneWidget);
+
+      // Closed: the same title, what to check instead of the one line, Try Again and Having trouble.
+      await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.pairingPowerOnTitle), findsOneWidget);
+      expect(find.text(_l10n.pairingPowerOnSubtitle), findsNothing);
+      final checklist = find.byKey(const Key('connect_accessory_closed_checklist'));
+      for (final line in _closedChecklistLines) {
+        expect(find.descendant(of: checklist, matching: find.text(line)), findsOneWidget);
+      }
+      expect(find.text(_l10n.tryAgain), findsOneWidget);
+      expect(find.byKey(const Key('connect_accessory_trouble')), findsOneWidget);
+
+      // Having trouble opens Omi's pairing help; closing it leaves the checklist and Try Again.
+      await tester.tap(find.byKey(const Key('connect_accessory_trouble')));
+      // The blinking-red sample never settles; step the sheet's entrance and exit instead.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text(_l10n.pairingHelpLightRed), findsOneWidget);
+      Navigator.of(tester.element(find.text(_l10n.pairingHelpLightRed))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text(_l10n.pairingHelpLightRed), findsNothing);
+
+      // Closed again with nothing on the sheet: the title says no Omi was found.
+      await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.findDeviceNoneTitle), findsOneWidget);
+      expect(checklist, findsOneWidget);
+
+      // Try Again opens the sheet again and pairs the pick.
+      await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.deviceReadyToUse), findsOneWidget);
+      expect(checklist, findsNothing);
+      expect(find.byKey(const Key('connect_accessory_trouble')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(connected, isTrue);
     });
 
     testWidgets('a failed connect turns the button into Try Again', (tester) async {

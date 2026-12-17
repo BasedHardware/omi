@@ -174,6 +174,11 @@ class AccessoryPairingFlow extends ChangeNotifier {
   bool get choicesLoaded => _choicesLoaded;
   bool _choicesLoaded = false;
 
+  /// The last closed picker listed nothing (iOS 26.1+, where the app lists the sheet's finds). False
+  /// when it listed a device or the sheet's finds are not observed (below 26.1).
+  bool get nothingFound => _nothingFound;
+  bool _nothingFound = false;
+
   /// A picked device did not connect: it can be tried again without the picker.
   bool get canRetrySame => _phase == AccessoryPairingPhase.failed && _device != null;
 
@@ -305,6 +310,8 @@ class AccessoryPairingFlow extends ChangeNotifier {
     onPick?.call(pick);
     switch (pick.outcome) {
       case AccessoryPickOutcome.cancelled:
+        final discovery = pick.discovery;
+        _nothingFound = discovery != null && discovery.filtered && discovery.rows == 0;
         _set(AccessoryPairingPhase.cancelled);
         // Apple's sheet hides every device already set up for this app, so a person looking for one of
         // those finds nothing there and closes it: check what is set up and nearby again at once, so a

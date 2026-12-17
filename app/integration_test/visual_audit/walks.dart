@@ -71,7 +71,13 @@ const homeWalk = DemoWalk(
   steps: [DemoWalkStep('home-feed-live'), DemoWalkStep('conversations-locked-preview')],
 );
 
-const demoWalks = <DemoWalk>[uiCleanupWalk, homeWalk];
+const pickerCancelWalk = DemoWalk(
+  id: 'picker-cancel',
+  title: "iOS accessory sheet closed: the Connect page and onboarding's next step",
+  steps: [DemoWalkStep('device-connect-accessory-closed'), DemoWalkStep('onboarding-pairing-accessory')],
+);
+
+const demoWalks = <DemoWalk>[uiCleanupWalk, homeWalk, pickerCancelWalk];
 
 DemoWalk demoWalkById(String id) {
   for (final walk in demoWalks) {
