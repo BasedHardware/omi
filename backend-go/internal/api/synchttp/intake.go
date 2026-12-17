@@ -32,6 +32,8 @@ func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, 
 		return apix.Unit{}, errors.New("incomplete sync upload configuration")
 	}
 	u := UploadDeclaration(byokHeaders)
+	// One live decode/encryption working set per pod, including generation verification.
+	processing := make(chan struct{}, 1)
 	for i, route := range u.Routes {
 		u.Routes[i].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
 			func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
@@ -44,6 +46,12 @@ func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, 
 				case route.Method == probeMethod:
 					return p.uploadProbe(ctx, c, in, intake)
 				case route.Pattern == local:
+					select {
+					case processing <- struct{}{}:
+						defer func() { <-processing }()
+					case <-ctx.Done():
+						return output{}, ctx.Err()
+					}
 					return p.receive(ctx, c, in, false, intake), nil
 				default:
 					return p.serve(ctx, c, in, route.Method, route.Pattern), nil
@@ -61,6 +69,8 @@ func UploadDeclaration(byokHeaders []string) apix.Unit {
 	probe := routePolicy(probeMethod, local)
 	probe.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	upload := routePolicy("POST", local)
+	upload.StreamUpload = true
+	upload.MaxBodyBytes = 20*maxPart + (1 << 20)
 	upload.Headers = append(upload.Headers, byokHeaders...)
 	probe.Headers = append(probe.Headers, byokHeaders...)
 	return apix.Unit{Name: UploadName, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{

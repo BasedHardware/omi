@@ -196,6 +196,7 @@ spec:
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", {{ $ops | quote }}]
           {{- end }}
           env:
+            - {name: GOMEMLIMIT, value: "640MiB"}
             - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
             {{- if $redisHostRef.name }}
             - name: REDIS_DB_HOST

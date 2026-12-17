@@ -263,7 +263,11 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 			input[i].CaptureStart -= skew
 		}
 	}
-	return input, s.Clock.Now().Add(25 * time.Second), nil
+	deadline := s.Clock.Now().Add(25 * time.Second)
+	if requestEnd, ok := ctx.Deadline(); ok && requestEnd.Before(deadline) {
+		deadline = requestEnd
+	}
+	return input, deadline, nil
 }
 
 // Receipts reads the worker's current owner-bound projection.

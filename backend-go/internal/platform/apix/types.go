@@ -11,6 +11,7 @@ package apix
 
 import (
 	"context"
+	"io"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/callseal"
@@ -118,6 +119,9 @@ type Input struct {
 	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
 	// for an Authenticator, a fence or a BodyNone route.
 	Body []byte
+	// Upload is borrowed for the call only. Length is -1 for chunked transfers.
+	Upload io.Reader
+	Length int64
 }
 
 // Output is a handler's response.
