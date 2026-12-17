@@ -89,43 +89,6 @@ trial supports the pairing; it does not verify Gettop's shipment counts.
 **Recommend a controlled wired bootloader reflash; offer RMA when that cannot
 be done. No safe, durable OTA-only repair has been established.**
 
-### What a stock-loader pendant sees: already handled
-
-**Read this before proposing app, copy or release changes for stock-loader
-pendants.** The behavior below shipped on 2026-11-24 (`abbe09c96711`) and is in
-every current mobile build. Product decision (David, 2026-12-17): do not alarm
-these users. The pendant keeps working on its current firmware, so do not add
-"update failed" or "contact support" copy to this flow.
-
-1. **The first attempt cannot be avoided on 3.0.21.** Pendants report their
-   installed bootloader over BLE only from firmware 3.0.26 on (`f569a27d61b9`,
-   `omi/firmware/omi/src/boot_identity_zephyr.c`). Older firmware gives the app
-   no digest, so neither the app nor the server can tell a stock loader from a
-   qualified one before the upload.
-2. **The pendant rejects the image cleanly.** It restarts on its old version
-   with its data intact. The app records `not_installed` telemetry.
-3. **The app holds that release for that pendant.** `FirmwareUpdateHold`
-   (`app/lib/utils/firmware_update_hold.dart`) stores the device and release
-   pair. The update page then shows `firmwareNewestSupportedForDevice` ("Your
-   device is already on its newest supported firmware version") with a check
-   mark, and `DeviceProvider` stops showing the update badge. A newer release is
-   offered normally. A reinstall or another phone costs one more harmless
-   attempt.
-4. **The CV1 "contact support" copy (`firmwareUpdateNotInstalledCv1Message`) is
-   not this flow.** It appears only where no hold applies: the rollback page and
-   the developer flash page.
-5. **Future releases can skip the attempt entirely.** A release whose KV block
-   declares `required_bootloader_sha256` is served only to pendants whose
-   reported digest is on that list (`_bootloader_is_eligible` in
-   `backend/routers/firmware.py`). Pendants that report no digest, which
-   includes everything before 3.0.26, are not eligible. That is why 3.0.26
-   omits the key: it must reach 3.0.21 pendants. A release after 3.0.26 can
-   declare it.
-
-To check the hold in the field, count `not_installed` per distinct pendant per
-target release. Repeats from one pendant on a current app build mean the hold
-regressed.
-
 ### Retry and SD state
 
 The jig establishes corruption under a particular uninitialized-card state;
