@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/utils/note_citations.dart';
@@ -17,6 +19,10 @@ class ConversationSummarySelection {
 
   /// Renderable first-party sections; app outputs and edited overviews keep their flat path.
   final List<Section> sections;
+
+  /// Passes of [firstParty] that ran the citation repair over every note section (foreground work budget).
+  @visibleForTesting
+  static int citationRepairPassesForTesting = 0;
 
   const ConversationSummarySelection(
       {required this.content, required this.kind, this.appId, this.resultIndex, this.sections = const []});
@@ -103,6 +109,7 @@ class ConversationSummarySelection {
   }
 
   static ConversationSummarySelection _firstParty(ServerConversation conversation) {
+    citationRepairPassesForTesting++;
     final knownIDs = conversation.transcriptSegments.map((segment) => segment.id).where((id) => id.isNotEmpty);
     String presentable(String text) => repairNoteCitations(text, knownIDs).text;
     final overview = conversation.structured.overview.trim();
