@@ -132,7 +132,7 @@ def test_malformed_firestore_count_never_becomes_zero(value):
         ready_for_capacity(capacity_client(value), 'synthetic', 0, 100)
 
 
-def _shadow_snapshot(monkeypatch, jobs, extra=None, *, omit=False):
+def _shadow_snapshot(monkeypatch, jobs, extra=None, *, omit=False, overflow=False):
     from types import SimpleNamespace
     from tests.unit.fixtures.offline_firestore_sdk import OfflineFirestoreClient
     from utils.batch_pipeline import claimable_ready as census
@@ -164,7 +164,13 @@ def _shadow_snapshot(monkeypatch, jobs, extra=None, *, omit=False):
     monkeypatch.setattr(client, 'get_all', points)
     monkeypatch.setattr(census, 'read_snapshot', lambda store, body, budget: body(view))
     docs = [snapshot(path) for path in rows if path.startswith(namespace + '_jobs/')]
-    monkeypatch.setattr(census, 'due_rows', lambda *args: iter(docs))
+
+    def due_rows(*args):
+        if overflow:
+            raise census.RowBudget('row budget')
+        yield from docs
+
+    monkeypatch.setattr(census, 'due_rows', due_rows)
     budget = census.Budget()
     return census.sample(None, 100, budget), budget
 
@@ -432,3 +438,72 @@ def test_within_limits_fails_closed_on_broken_fifo_or_budget(monkeypatch):
     cyclic['jobs', 'second'] = {**store.rows['jobs', 'second'], 'next': 'first'}
     with pytest.raises(census.Incomplete, match='broken FIFO'):
         _within_limits_snapshot(monkeypatch, cyclic)
+
+
+def test_row_budget_overflow_publishes_bounded_ring_census(monkeypatch):
+    """SCA-5987: a due count above MAX_ROWS walks ring heads instead of emptying the gauge."""
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+    from utils.batch_pipeline.scheduler import owner_key
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for index in range(100):
+        scheduler.enqueue(
+            replace(item(f'parked-{index}'), owner_id='parked', priority=Priority.RECENT, conversation_id='gone'), 99
+        )
+    for index in range(3):
+        scheduler.enqueue(replace(item(f'live-{index}'), owner_id='live', priority=Priority.RECENT), 99)
+    scheduler.enqueue(replace(item('deep-0'), owner_id='live', priority=Priority.DEEP), 99)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    monkeypatch.setattr(census.protected, 'enabled', lambda: False)
+    extra = {
+        'users/parked': {},
+        'batch_pipeline_privacy/' + owner_key('parked'): {'generation': 0},
+        'users/parked/deleted_conversations/gone': {},
+        'users/live': {},
+        'batch_pipeline_privacy/' + owner_key('live'): {'generation': 0},
+    }
+    totals, budget = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
+    assert budget.bounded is True and budget.rows == 0
+    assert set(totals) == set(census.PRIORITIES)
+    assert totals[Priority.RECENT] == {None: 3, 'privacy': 1}
+    assert totals[Priority.DEEP] == {None: 1}
+    assert totals[Priority.FRESH] == {}
+    # 64 shards + 3 queues + 5 jobs + authority; never walks the 99 links behind the parked head.
+    assert budget.points < 100
+
+    # The walk stops at the cap: past HPA saturation every count scales identically.
+    monkeypatch.setattr(census, 'BOUNDED_MAX_UNITS', 2)
+    totals, capped = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
+    assert sum(row[None] for row in totals.values()) == 2 and capped.points < budget.points
+
+    # A backed-off shard priority is not reachable, as in the full census.
+    from config.batch_pipeline import scheduler_control_key
+
+    shard = scheduler_control_key(owner_key('live'))
+    backed_off = dict(store.rows)
+    backed_off['control', shard] = {**store.rows['control', shard], f'p{int(Priority.RECENT)}_batch_available_at': 500}
+    monkeypatch.setattr(census, 'BOUNDED_MAX_UNITS', 1_024)
+    totals, _ = _shadow_snapshot(monkeypatch, backed_off, extra, overflow=True)
+    assert totals[Priority.RECENT][None] == 0 and totals[Priority.DEEP] == {None: 1}
+
+
+def test_bounded_ring_census_still_fails_closed(monkeypatch):
+    from utils.batch_pipeline import claimable_ready as census
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for key in ('first', 'second'):
+        scheduler.enqueue(item(key), 0)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    with pytest.raises(census.Incomplete, match='partial batch'):
+        _shadow_snapshot(monkeypatch, store.rows, omit=True, overflow=True)
+    monkeypatch.setattr(census, 'MAX_POINTS', 10)
+    with pytest.raises(census.Incomplete, match='point budget'):
+        _shadow_snapshot(monkeypatch, store.rows, overflow=True)
+    monkeypatch.setattr(census, 'MAX_POINTS', 8_192)
+    missing = {k: v for k, v in store.rows.items() if k != ('jobs', 'second')}
+    with pytest.raises(census.Incomplete, match='missing ready link'):
+        _shadow_snapshot(monkeypatch, missing, overflow=True)
