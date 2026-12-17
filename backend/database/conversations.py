@@ -3348,9 +3348,7 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
 
         try:
             # Resolve explicitly so an unavailable child cannot become an empty page.
-            with transcript_multipart.use_read_deadline(deadline), transcript_multipart.use_document_budget(
-                read_budget
-            ):
+            with transcript_multipart.use_read_deadline(deadline):
                 data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
         except (
             transcript_pointer.TranscriptPointerError,
