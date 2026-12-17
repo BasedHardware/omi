@@ -49,8 +49,11 @@ Future<http.Response?> Function({
 })? debugLatestFirmwareLookup;
 
 /// The `not_installed` failure copy. On CV1 pendants with the stock bootloader the staged image is
-/// erased at boot, so retrying cannot install it and repeated updates are discouraged
-/// (`omi/firmware/docs/cv1-manufacturing-and-field-recovery.md`): CV1 points to support instead.
+/// erased at boot, so retrying cannot install it. On the normal update page this copy never shows
+/// for CV1: [FirmwareUpdateHold] holds the release and the page reports the newest supported
+/// firmware, deliberately without alarming the user (David, 2026-12-17). The CV1 support wording
+/// appears only where no hold applies (rollback, developer flash). See "What a stock-loader pendant
+/// sees" in `omi/firmware/docs/cv1-manufacturing-and-field-recovery.md`.
 bool isOmiCv1Device(BtDevice? device) =>
     device != null &&
     device.type == DeviceType.omi &&
