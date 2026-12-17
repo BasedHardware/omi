@@ -1,0 +1,3 @@
+{
+  "change": "Roll back to stable firmware is no longer offered to a pendant whose firmware is too old to install it, and a firmware version your pendant could not install is not offered again."
+}
