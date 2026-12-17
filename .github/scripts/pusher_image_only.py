@@ -517,7 +517,7 @@ def read_serving_artifact(artifact_id, filename):
         raise Refused("serving_receipt_unavailable") from error
 
 
-def latest_serving_receipt(current_run_id):
+def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
     """Resolve the newest recorded image move, independent of the proposed digest."""
     artifacts = []
     for name in (RECEIPT_ARTIFACT, HELM_RECEIPT_ARTIFACT):
@@ -527,6 +527,7 @@ def latest_serving_receipt(current_run_id):
         ))
         require(all(item["name"] == name for item in payload["artifacts"]), "serving_receipt_inventory_mismatch")
         artifacts.extend(payload["artifacts"])
+    held = None
     for artifact in sorted(artifacts, key=lambda item: (item["created_at"], item["id"]), reverse=True):
         producer = artifact.get("workflow_run") or {}
         run_id = producer.get("id")
@@ -535,17 +536,83 @@ def latest_serving_receipt(current_run_id):
         artifact_id = artifact["id"]
         require(type(artifact_id) is int and artifact["expired"] is False, "serving_receipt_unavailable")
         if artifact["name"] == HELM_RECEIPT_ARTIFACT:
+            require(held is None, "serving_receipt_unresolved_write")
             return helm_serving_receipt(run_id, artifact_id) | {"artifact_created_at": artifact["created_at"]}
         receipt, marker = read_serving_artifact(artifact_id, "receipt.json")
         status = receipt["status"]
         if not marker and not receipt.get("live_write_attempted"):
             require(status in {"PASS", "REFUSED"}, "serving_receipt_unresolved_write")
             continue
+        if status == "HOLD":
+            require(
+                recovery_live is not None and held is None and marker
+                and receipt.get("live_write_attempted") is True
+                and receipt.get("mode") == "auto-promote"
+                and receipt.get("stage") == "hold"
+                and receipt.get("reason") in (
+                    UNCERTAIN_AFTER_WRITE, "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP",
+                )
+                and receipt.get("hold_stage") == "reverse_serving_unverified"
+                and receipt.get("reverse_patch") == "succeeded",
+                "serving_receipt_unresolved_write",
+            )
+            verify_held_reverse(receipt, run_id)
+            held = receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
+            continue
         require(status in {"PASS", "REVERSED"}, "serving_receipt_unresolved_write")
 
         verify_image_only_receipt(receipt, run_id)
-        return receipt | {"artifact_id": artifact["id"], "artifact_created_at": artifact["created_at"]}
+        if held is not None:
+            # Only the immediately preceding write may attest the missing template.
+            require(
+                held["incumbent_receipt"] == {"run_id": run_id, "artifact_id": artifact_id}
+                and receipt["serving_image"] == held["prior_image"]
+                and receipt["serving_deployment_uid"] == held["deployment_uid_before"]
+                and receipt["namespace_uid"] == held["namespace_uid"],
+                "serving_receipt_mismatch",
+            )
+            return read_back_reverse(recovery_live, held, receipt, result)
+        return receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
     raise Refused("serving_receipt_missing")
+
+
+def verify_held_reverse(receipt, run_id):
+    metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW, require_success=False, event="workflow_run")
+    uid = receipt["deployment_uid_before"]
+    require(
+        receipt["schema"] == 2 and receipt["run_id"] == run_id
+        and receipt["workflow_sha"] == metadata["head_sha"]
+        and metadata["status"] == "completed" and metadata["conclusion"] == "failure"
+        and IMAGE.fullmatch(receipt["prior_image"]) and IMAGE.fullmatch(receipt["candidate_image"])
+        and receipt["prior_image"] != receipt["candidate_image"]
+        and receipt["binding_sha256"] == evidence_binding(receipt)["binding_sha256"]
+        and uid == receipt["patched_deployment_uid"] == receipt["reverse_patched_deployment_uid"]
+        and uid == receipt["deployment_uid_observed"]
+        and receipt["serving_image_observed"] == receipt["prior_image"],
+        "serving_receipt_mismatch",
+    )
+    workflow_run_metadata(receipt["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=receipt["source_sha"])
+
+
+def read_back_reverse(live, held, baseline, result):
+    """Repeat the missing serving checks without a writer. Keep the failed source and window boundary."""
+    before = state(live)
+    verify_incumbent(live, before, baseline, require_drained=True)
+    identity = verify_serving(live, before, live.deployment(), held["prior_image"], {})
+    require_unchanged(live, before, held["prior_image"])
+    result["hold_recovery"] = {
+        "status": "REVERSED",
+        "run_id": held["run_id"],
+        "artifact_id": held["artifact_id"],
+        "incumbent_receipt": held["incumbent_receipt"],
+        "serving_image": held["prior_image"],
+        "serving_deployment_uid": identity["deployment_uid"],
+        "serving_template_sha256": before["template_sha256"],
+        "serving_generation": identity["generation"],
+        "ready_replicas": identity["ready_replicas"],
+        "deploy_status_report": "PASS",
+    }
+    return held | result["hold_recovery"]
 
 
 def verify_image_only_receipt(receipt, run_id):
@@ -610,8 +677,7 @@ def helm_serving_receipt(run_id, artifact_id):
 def verify_incumbent(live, before, receipt, *, require_drained=False):
     deployment = live.deployment()
     require(
-        version(deployment) == before["deployment"]
-        and receipt["serving_image"] == before["image"]
+        receipt["serving_image"] == before["image"]
         and receipt["serving_deployment_uid"] == before["deployment"][0],
         "serving_receipt_live_mismatch",
     )
@@ -627,6 +693,9 @@ def verify_incumbent(live, before, receipt, *, require_drained=False):
             and receipt["serving_template_sha256"] == before["template_sha256"],
             "serving_receipt_live_mismatch",
         )
+    # The receipt binds serving identity. A concurrent Deployment update
+    # invalidates this read independently, even when the receipt matches.
+    require(version(deployment) == before["deployment"], "state_changed_while_verifying")
     return verify_ready(live, deployment, before["image"], require_drained=require_drained)
 
 
@@ -934,13 +1003,7 @@ def deploy_status_report(*, strict):
     require(not strict or completed.returncode == 0, "deploy_status_report_failed")
 
 
-def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
-    """Judge readiness on the ReplicaSet the Deployment controller treats as new.
-
-    Pods of earlier ReplicaSets that are already terminating are ordinary draining
-    after `kubectl rollout status` succeeds; they are not counted. Active pods of an
-    earlier ReplicaSet, or any new pod that is not Running, still refuse.
-    """
+def rollout_pods(cluster, deployment):
     deployment_uid = version(deployment)[0]
     owned = [
         rs
@@ -956,26 +1019,38 @@ def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=Fal
     pods = cluster.get("pods", namespace=NAMESPACE)["items"]
     new_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", {new_uid})]
     old_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", old_uids)]
+    return current[0], new_pods, old_pods
+
+
+def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
+    """Judge readiness on the ReplicaSet the Deployment controller treats as new.
+
+    Terminating pods can belong to earlier ReplicaSets or to the new one after
+    an HPA scale-down. Only active pods count toward readiness.
+    """
+    replica_set, new_pods, old_pods = rollout_pods(cluster, deployment)
+    new_active = [pod for pod in new_pods if not pod["metadata"].get("deletionTimestamp")]
     old_active = [pod for pod in old_pods if not pod["metadata"].get("deletionTimestamp")]
     replicas = deployment["spec"]["replicas"]
     require(
-        deployment["status"]["updatedReplicas"] == replicas == len(new_pods)
+        deployment["status"]["updatedReplicas"] == replicas == len(new_active)
         and not old_active
-        and all(
-            not pod["metadata"].get("deletionTimestamp") and pod["status"]["phase"] == "Running" for pod in new_pods
-        ),
+        and all(pod["status"]["phase"] == "Running" for pod in new_active),
         "pusher_replica_replacement_incomplete",
     )
+    # Only older ReplicaSets can serve a different image during the request window.
     require(not require_drained or not old_pods, OLD_PODS_DRAINING)
     repository, digest = image.split("@")
-    return validate_live_identity(
+    identity = validate_live_identity(
         deployment,
-        {"items": new_pods},
+        {"items": new_active},
         namespace=NAMESPACE,
         repository=repository,
         digest=digest,
         expected_deployment_name=name,
     )
+    identity["replicaset_uid"] = version(replica_set)[0]
+    return identity
 
 
 def owned_by(obj, kind, uids):
@@ -1035,15 +1110,40 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
-def observe_requests(start, identity):
+def log_request_failure(error):
+    # Commands, captured output and failed value conversions can contain payloads.
+    if isinstance(error, subprocess.CalledProcessError):
+        message = f"monitoring command exited with status {error.returncode}"
+    elif isinstance(error, subprocess.TimeoutExpired):
+        message = f"monitoring command timed out after {error.timeout}s"
+    elif isinstance(error, subprocess.SubprocessError):
+        message = "monitoring command failed"
+    elif isinstance(error, json.JSONDecodeError):
+        message = error.msg
+    elif isinstance(error, UnicodeError):
+        message = "invalid monitoring response encoding"
+    elif isinstance(error, ValueError) and str(error).startswith("could not convert string to float"):
+        message = "invalid numeric monitoring sample"
+    else:
+        message = str(error)
+    detail = message.splitlines()[0][:200] if message else "no detail"
+    print(f"Pusher request guard: {type(error).__name__}: {detail}", file=sys.stderr)
+
+
+def observe_requests(start, identity, *, survivors=None):
     try:
-        request_guard.rollout_template(identity)
+        _, _, pod_hash = request_guard.rollout_template(identity)
+        if survivors is not None:
+            return request_guard.observe_candidate(start, pod_hash, {pod["name"] for pod in identity["pods"]}, survivors)
         return request_guard.observe(start, request_guard.window_pods(identity, start))
     except request_guard.PodCohortError as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_cohort_or_template_mismatch") from error
     except request_guard.NoRequestRows as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_no_rows") from error
     except (IndexError, KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_telemetry_unavailable") from error
 
 
@@ -1084,32 +1184,54 @@ def wait_for_request_drain(live, changed, candidate):
             time.sleep(5)
 
 
+def check_candidate_state(live, before, changed, candidate):
+    # Status updates and HPA writes change resourceVersion and generation.
+    after = state(live)
+    require(
+        after["deployment"][0] == before["deployment"][0] == version(changed)[0]
+        and after["template_sha256"] == template_sha256(changed)
+        and after["image"] == candidate
+        and all(after[key] == before[key] for key in (
+            "namespace_uid", "dependencies", "effective_user", "server_url", "admission_sha256",
+        )),
+        "production_request_guard_deployment_changed",
+    )
+
+
+def candidate_survivors(live, changed, candidate, initial):
+    """Check observed images without treating the current pod list as the cohort."""
+    replica_set, pods, old_pods = rollout_pods(live, changed)
+    require(
+        version(replica_set)[0] == initial["replicaset_uid"]
+        and replica_set["spec"]["template"]["metadata"]["labels"]["pod-template-hash"] == initial["pod_template_hash"],
+        "production_request_guard_cohort_or_template_mismatch",
+    )
+    require(not old_pods, OLD_PODS_DRAINING)
+    survivors = set()
+    digest = candidate.split("@")[1]
+    for pod in pods:
+        # Replacements can still be starting. Reject foreign images without
+        # requiring every replacement to have a running, ready container.
+        images = [c["image"] for c in pod["spec"]["containers"] if c["name"] == "pusher"]
+        require(images == [candidate], "production_request_guard_foreign_image")
+        for status in pod.get("status", {}).get("containerStatuses", []):
+            if status["name"] == "pusher" and status.get("imageID"):
+                require(status["imageID"].endswith("@" + digest), "production_request_guard_foreign_image")
+        if not pod["metadata"].get("deletionTimestamp"):
+            survivors.add(pod["metadata"]["name"])
+    return survivors
+
+
 def verify_candidate_requests(live, before, changed, candidate, incumbent, result):
     initial = wait_for_request_drain(live, changed, candidate)
     # Start on the next minute so no terminating incumbent connection can
     # complete inside the candidate's measured intervals.
     start = math.floor(time.time() / 60) * 60 + 60
     time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
-    current = live.deployment()
-    after = state(live)
-    require(
-        version(current) == after["deployment"]
-        and after["deployment"][0] == before["deployment"][0]
-        and after["template_sha256"] == template_sha256(changed)
-        and after["namespace_uid"] == before["namespace_uid"]
-        and after["dependencies"] == before["dependencies"],
-        "production_request_guard_deployment_changed",
-    )
-    identity = verify_ready(live, current, candidate, require_drained=True)
-    try:
-        require(
-            request_guard.rollout_template(initial) == request_guard.rollout_template(identity),
-            "production_request_guard_cohort_or_template_mismatch",
-        )
-    except request_guard.PodCohortError as error:
-        raise Refused("production_request_guard_cohort_or_template_mismatch") from error
-    observation = observe_requests(start, identity)
-    require_unchanged(live, after, candidate)
+    check_candidate_state(live, before, changed, candidate)
+    survivors = candidate_survivors(live, changed, candidate, initial)
+    observation = observe_requests(start, initial, survivors=survivors)
+    check_candidate_state(live, before, changed, candidate)
     result["request_guard"] = request_guard.score(incumbent, observation)
     require(result["request_guard"]["verdict"] == "PASS", "production_request_guard_trip")
 
@@ -1119,7 +1241,7 @@ def execute(mode, packet, live, result, *, writer=None):
     automatic = mode == "auto-promote"
     require((writer is not None) == (mode in {"promote", "auto-promote", "rollback"}), "invalid_execution_binding")
     result["stage"] = "verify_incumbent_baseline"
-    receipt = latest_serving_receipt(result["run_id"])
+    receipt = latest_serving_receipt(result["run_id"], recovery_live=live if automatic else None, result=result)
     before = state(live)
     candidate, prior = packet["candidate_image"], packet["prior_image"]
     require(before["image"] == (candidate if mode == "rollback" else prior), "observed_image_changed")

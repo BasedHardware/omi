@@ -26,7 +26,7 @@ from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
 from utils.conversations.processing_trigger import held_summary_active
 from utils.summary_quality import valid_title
-from utils.observability import batch_rollout
+from utils.observability import ambient as ambient_metrics, batch_rollout
 
 Row = dict[str, Any]
 PROJECTION_DEBT_ENV = 'SUMMARY_PROJECTION_DEBT_ENABLED'
@@ -704,10 +704,20 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             closed_latency=closed_latency,
             go_batch_latency=go_batch_latency,
             **({'batch_rollout_closed': batch_closed} if batch_closed is not None else {}),
+            **(
+                {'batch_rollout_session_ok': batch_source[0]}
+                if rich and batch_source and not existing.get(batch_rollout.SESSION_ERROR_RECEIPT)
+                else {}
+            ),
             population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
                 processed_latencies(finished, arrival, current) if rich and not existing.get('v3_derived') else None
+            ),
+            ambient_seconds=(
+                ambient_metrics.summary_seconds({**existing, 'finished_at': finished}, current)
+                if rich and not existing.get('v3_derived')
+                else None
             ),
             unsummarized=None if rich else 'discarded',
         )
@@ -793,11 +803,13 @@ def emit(receipt: Row | None) -> None:
     if receipt['present'] and receipt.get('go_batch_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
     if receipt.get('batch_rollout_closed') is not None:
-        engine, outcome, seconds = receipt['batch_rollout_closed']
-        batch_rollout.observe_session(engine, 'ok')
-        batch_rollout.observe_closed_to_summary(engine, outcome, seconds)
+        batch_rollout.observe_closed_to_summary(*receipt['batch_rollout_closed'])
+    if receipt.get('batch_rollout_session_ok') is not None:
+        batch_rollout.observe_session(receipt['batch_rollout_session_ok'], 'ok')
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
+        if receipt.get('ambient_seconds') is not None:
+            ambient_metrics.END_TO_SUMMARY.observe(receipt['ambient_seconds'])
     elif receipt.get('unsummarized'):
         SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
 

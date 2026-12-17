@@ -12578,7 +12578,8 @@ class AppLocalizationsMr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'अजून एकही पास नाही';
 
   @override
-  String get dreamReportEmptyBody => 'Dream साधारण दर तासाला तुमच्या खात्यात काय बदलले ते पाहते.';
+  String get dreamReportEmptyBody =>
+      'नवीन ऍक्टिव्हिटी जमा झाल्यावर, किंवा तुम्ही आता चालवा टॅप केल्यावर, Dream पार्श्वभूमीवर एक फेरी चालवते.';
 
   @override
   String get dreamReportScheduled => 'शेड्यूल केलेले';
@@ -15436,6 +15437,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'सर्व्हरवर प्रतीक्षेत असलेले अपलोड';
 
   @override
+  String get syncSectionUploaded => 'अपलोड झाले';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'तुमचा ऑडिओ तुमच्या डिव्हाइसवर किंवा फोनवर सुरक्षित आहे';
 
   @override
@@ -17498,4 +17502,80 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'फक्त डिव्हाइसवर';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream तुमचे खाते पार्श्वभूमीवर व्यवस्थित करते. तुमच्या संभाषणांमधील टायपो आणि चुकीची ऐकलेली नावे दुरुस्त करते, डुप्लिकेट विलीन करते आणि तुम्ही ज्याविषयी बोलता त्याला स्मृती आणि सुचवलेल्या कार्यांमध्ये रूपांतरित करते.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'प्रत्येक रन म्हणजे एक फेरी: मागील वेळेनंतर तुमच्या खात्यात काय बदलले याची एक तपासणी. Dream ने केलेला कोणताही बदल तुम्ही अलीकडील बदलांमध्ये पूर्ववत करू शकता.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'तुमची कार्ये तुमच्या Google Tasks खात्याशी सिंक होतात. Google Tasks फक्त अंतिम तारीख ठेवते, वेळ नाही, त्यामुळे तुम्ही सेट केलेल्या वेळेत Omi चे स्वतःचे रिमाइंडर तुम्हाला तरीही अलर्ट करतात.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'डिव्हाइसवरील रेकॉर्डिंग्ज';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'क्लाउडवर ट्रान्स्क्राइब करण्यासाठी रेकॉर्डिंग्ज निवडा. तुम्ही पुष्टी करेपर्यंत काहीही पाठवले जात नाही.';
+
+  @override
+  String get phoneRecordingsSearch => 'दिवस किंवा वेळेनुसार शोधा';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi कडून';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग्ज निवडले आहेत',
+      one: '1 रेकॉर्डिंग निवडले आहे',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'क्लाउडवर $duration पाठवा';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग्ज क्लाउडवर पाठवायचे का?',
+      one: '1 रेकॉर्डिंग क्लाउडवर पाठवायचे का?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'सेव्ह केलेल्या संभाषणांचे बॅकअप';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'तुमची संभाषणे आधीच सेव्ह केली आहेत. या फोनवरील कॉपी हटवल्याने जागा मोकळी होते, पण डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर पुन्हा मिळवता येणार नाहीत.';
+
+  @override
+  String get storageDeleteBackups => 'या फोनवरील बॅकअप हटवा';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration चे संभाषण बॅकअप हटवू?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'तुमची सेव्ह केलेली संभाषणे तशीच राहतील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर या कॉपींमधून पुन्हा मिळवता येणार नाहीत. हे हटवताना सिंक थांबते.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'सेव्ह केलेल्या संभाषण बॅकअपचे $duration देखील हटवले जातील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर पुन्हा मिळवता येणार नाहीत.';
+  }
 }

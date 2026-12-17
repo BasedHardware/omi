@@ -112,9 +112,14 @@ from utils.batch_pipeline.retention import batch_artifact_authorize
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
+from utils.observability import batch_rollout
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
-from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
+from utils.sync.admission_responses import (
+    owner_cancelled_response,
+    privacy_blocked_response,
+    sync_content_in_progress_response,
+)
 from utils.sync.stage import current_stage
 from utils.sync.capture import chunk_identity
 from utils.sync.deleted_conversation import (
@@ -872,8 +877,6 @@ async def accept_upload(
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             return refused
         if previous.get('status') == 'owner_cancelled':
-            from utils.sync.admission_responses import owner_cancelled_response
-
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
         if previous.get('dispatch_protocol') == 'batch_v1':
@@ -897,12 +900,12 @@ async def accept_upload(
         if pin is None:
             try:
                 pin = await go_session_intake.admission_pin(uid, store)
-            except go_session_intake.GoAdmissionUnavailable:
-                return sync_unavailable_response()
+            except go_session_intake.GoAdmissionUnavailable as error:
+                return go_session_intake.pin_unavailable_response(error)
         if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
             # A journal claim completes only on its own fenced batch receipt, which Go
             # cannot issue: keep the original in journal custody and retry later.
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_intake_ineligible')
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
         adopt = None
@@ -976,7 +979,7 @@ async def accept_upload(
             )
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
-                return sync_unavailable_response()
+                return sync_unavailable_response('go_byok')
             phase = 'go_session_admit'
             return await admit_session_upload(
                 uid,
@@ -995,7 +998,8 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                unsupported=bool(repair_job_id or _coalescing_group is not None or target.get('record_lane_owner')),
+                record_owned=bool(target.get('record_lane_owner')),
+                unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,
             )
@@ -1434,76 +1438,100 @@ async def accept_upload(
             input_language=input_language,
             language=language,
         )
-        outcome = await run_blocking(
-            db_executor,
-            fresh_class.admit_served,
-            partial(go_engine.attempt_python_admission, admit),
-            store,
-            items,
-            binding,
-            accepted_at,
-            namespace=store.namespace,
-            policy=policy,
-            require_artifacts=True,
-            intake={
-                'owner_id': uid,
-                'owner_key': owner_key(uid),
-                'content_id': content_id,
-                'conversation_id': conversation_id,
-                'segment_ids': list(binding.segment_ids),
-                'total_files': len(paths),
-                'total_audio_seconds': sum(item.duration_seconds for item in items),
-                'lane': lane,
-                'raw_capture_paths': list((intake_context or {}).get('raw_capture_paths') or ()),
-                **_end_checkpoint_metadata(intake_context),
-                'repair_lineage': lineage_record(intake_context),
-                'repair_languages': repair_languages,
-                **context_fields(intake_context),
-                # Funded period the owner's choice was made in (cap-hold re-entry); projection
-                # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
-                **({'usage_period': usage_period} if usage_period else {}),
-                # An automatic release (trial or conversion) is backfill the owner did not tap for;
-                # its rows carry the source so hard-3 and the 2h alarm can count it apart.
-                **({'release': release} if release else {}),
-                # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
-                # encrypted staged audio, which the status route cannot read. Off, nothing is added.
-                **frame_outcomes.intake_fields(uid, frame_runs),
-            },
-            enqueue=provider_enqueue(route, outbox, wakes) if enqueue_provider else None,
-            silent_results=silent_results,
-            unit_enqueues={
-                segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
-                for segment_id, unit_route in unit_routes.items()
-            },
-            overflow_language=overflow_language,
-            served=(
-                lane,
-                recording_age_seconds,
-                seed.priority,
-                provider or len(silent_results) == len(items),
-                release,
-                repair_job_id,
-                _coalescing_group,
-            ),
-            adopt=adopt,
-            coalescing_group=_coalescing_group,
-            source_aliases=source_aliases,
-            packing_observations=packing_observations,
-            **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
-            intake_refusal=intake_refusal,
-            tail_capture_received_at=(
-                tail_capture_received_at
-                if not any(
-                    (provider, record_origin, decode is not None, repair_job_id, _coalescing_group, adopt, release)
-                )
-                else None
-            ),
-        )
+
+        async def admit_prepared():
+            return await run_blocking(
+                db_executor,
+                fresh_class.admit_served,
+                partial(go_engine.attempt_python_admission, admit),
+                store,
+                items,
+                binding,
+                accepted_at,
+                namespace=store.namespace,
+                policy=policy,
+                require_artifacts=True,
+                intake={
+                    'owner_id': uid,
+                    'owner_key': owner_key(uid),
+                    'content_id': content_id,
+                    'conversation_id': conversation_id,
+                    'segment_ids': list(binding.segment_ids),
+                    'total_files': len(paths),
+                    'total_audio_seconds': sum(item.duration_seconds for item in items),
+                    'lane': lane,
+                    'raw_capture_paths': list((intake_context or {}).get('raw_capture_paths') or ()),
+                    **_end_checkpoint_metadata(intake_context),
+                    'repair_lineage': lineage_record(intake_context),
+                    'repair_languages': repair_languages,
+                    **context_fields(intake_context),
+                    # Funded period the owner's choice was made in (cap-hold re-entry); projection
+                    # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
+                    **({'usage_period': usage_period} if usage_period else {}),
+                    # An automatic release (trial or conversion) is backfill the owner did not tap for;
+                    # its rows carry the source so hard-3 and the 2h alarm can count it apart.
+                    **({'release': release} if release else {}),
+                    # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
+                    # encrypted staged audio, which the status route cannot read. Off, nothing is added.
+                    **frame_outcomes.intake_fields(uid, frame_runs),
+                },
+                enqueue=provider_enqueue(route, outbox, wakes) if enqueue_provider else None,
+                silent_results=silent_results,
+                unit_enqueues={
+                    segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
+                    for segment_id, unit_route in unit_routes.items()
+                },
+                overflow_language=overflow_language,
+                served=(
+                    lane,
+                    recording_age_seconds,
+                    seed.priority,
+                    provider or len(silent_results) == len(items),
+                    release,
+                    repair_job_id,
+                    _coalescing_group,
+                ),
+                adopt=adopt,
+                coalescing_group=_coalescing_group,
+                source_aliases=source_aliases,
+                packing_observations=packing_observations,
+                **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
+                intake_refusal=intake_refusal,
+                tail_capture_received_at=(
+                    tail_capture_received_at
+                    if not any(
+                        (provider, record_origin, decode is not None, repair_job_id, _coalescing_group, adopt, release)
+                    )
+                    else None
+                ),
+            )
+
+        outcome = await admit_prepared()
         if isinstance(outcome, EnginePin):
-            await go_session_intake.resume_external_handback(uid, store, outcome)
-            # The pin changed after route selection. Retry with the new owner;
-            # the Python admission transaction rolled back before any receipt.
-            return sync_unavailable_response()
+            # Only a transaction aborted by the owner fence is safe to repeat.
+            # Reuse the staged artifacts and never replay decoding or Go submission.
+            phase = 'go_handback'
+            try:
+                await go_session_intake.resume_external_handback(uid, store, outcome)
+            except go_session_intake.GoAdmissionUnavailable as error:
+                batch_rollout.python_intake_error.inc()
+                return go_session_intake.pin_unavailable_response(error, handback=True)
+            except Exception:
+                batch_rollout.python_intake_error.inc()
+                raise
+            # Handback can have restored this very upload since the receipt read.
+            restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
+            if restored.get('engine') == 'go':
+                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+                if restored.get('status') == 'owner_cancelled':
+                    return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
+                return await go_session_intake.prior_go_response(uid, restored)
+            wakes.clear()
+            phase = 'admission_retry'
+            outcome = await admit_prepared()
+            if isinstance(outcome, EnginePin):
+                batch_rollout.python_intake_error.inc()
+                return sync_unavailable_response('go_pin_changed')
         phase = 'wake'
         await _wake_provider_rows(outbox, wakes)
         if adopt is not None and outcome['outcome'] == 'batch' and outcome.get('job_id') == public_job_id:

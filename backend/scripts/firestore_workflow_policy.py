@@ -251,13 +251,11 @@ _CUTOVER = re.compile(r'sync_ledger_fence_cutover\.py\s+(?:stage|activate)')
 _CUTOVER_WORKFLOW = 'sync_ledger_fence_cutover.yml'
 _LISTEN_REPLAY = re.compile(r'BACKEND_LISTEN_IMAGE_TAG|\brollback\b')
 _LISTEN_MUTATION_RUN = re.compile(
-    r'deploy-backend-config\.sh|deploy-backend-secrets\.sh|listen_overlay_evidence\.py apply-image-only'
-    r'|\bhelm\s+(?:[^\s]+\s+){0,4}(?:upgrade|rollback)\b'
+    r'deploy-backend-config\.sh|deploy-backend-secrets\.sh' r'|\bhelm\s+(?:[^\s]+\s+){0,4}(?:upgrade|rollback)\b'
 )
 _LISTEN_SELECT_STEP = 'Resolve backend-listen image tag'
 _LISTEN_DEPLOY_IF = {
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}",
-    "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'image-only' }}",
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}",
 }
 _DOCKER_PUSH = re.compile(r'\b(?:docker|podman)\s+push\s+([^\s;&|]+)')

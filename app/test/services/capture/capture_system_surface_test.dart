@@ -6,6 +6,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/capture/capture_system_surface.dart';
+import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
@@ -108,5 +109,34 @@ void main() {
     await world.settle();
     expect(presentation.snapshot['paused'], false);
     expect(presentation.snapshot['canPause'], true);
+  });
+  test('a running card is refreshed every 30 s; an ended card already delivered is not (SCA-9445)', () async {
+    final running = sink.states.length;
+    await world.elapse(const Duration(seconds: 90));
+    await world.settle();
+    expect(sink.states.length - running, greaterThanOrEqualTo(3), reason: 'the stale deadline keeps advancing');
+
+    world.controller.updateRecordingState(RecordingState.stop);
+    await world.settle();
+    expect(presentation.snapshot['active'], false);
+    expect(sink.states.last['active'], false, reason: 'the end itself is delivered at once');
+    final ended = sink.states.length;
+    await world.elapse(const Duration(hours: 1));
+    await world.settle();
+    expect(sink.states.length, ended, reason: 'no 30 s publishes for a card that has ended');
+  });
+
+  test('a failed ended-card delivery is retried by the heartbeat', () async {
+    sink.fail = true;
+    world.controller.updateRecordingState(RecordingState.stop);
+    await world.settle();
+    sink.fail = false;
+    await world.elapse(const Duration(seconds: 30));
+    await world.settle();
+    expect(sink.states.last['active'], false);
+    final delivered = sink.states.length;
+    await world.elapse(const Duration(minutes: 5));
+    await world.settle();
+    expect(sink.states.length, delivered);
   });
 }

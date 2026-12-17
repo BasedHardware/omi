@@ -51,22 +51,25 @@ def notes_inputs(conversation: Any) -> dict[str, str]:
     return {'quality_rules': rule + ' ' + extra if extra else rule}
 
 
-def synthesized_title(conversation: Any, current: str, proposed: Any) -> str:
+def synthesized_title(conversation: Any, current: str, proposed: Any, *, overview: str = '') -> str:
     """A specific notes title replaces a placeholder or language-fragment outline title, never a user's title.
 
-    A locked title changes only on the card's first settling notes pass, and only when stale or compound
-    (``retitle.polishes``); a compound title takes only a single-subject notes title.
+    Only the first settling notes can replace a locked title. The proposal must satisfy the existing
+    polish policy or be supported by substantial notes that contradict the original title.
     """
     if not owner_perspective_guard_enabled() or not flag(conversation, 'v3_derived'):
         return current
     if str(field(conversation, 'user_title') or '').strip():
         return current
-    if not (
-        retitle.polishes(conversation, current) if flag(conversation, 'title_locked') else retitle.stale_title(current)
-    ):
-        return current
     candidate = valid_title(proposed)
     if not candidate or retitle.stale_title(candidate):
+        return current
+    if flag(conversation, 'title_locked'):
+        if retitle.contradicted(conversation, current, candidate, overview):
+            return candidate
+        if not retitle.polishes(conversation, current):
+            return current
+    elif not retitle.stale_title(current):
         return current
     return current if retitle.compound_title(candidate) and not retitle.stale_title(current) else candidate
 

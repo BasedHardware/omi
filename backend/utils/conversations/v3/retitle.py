@@ -13,17 +13,21 @@ card that has spent both, a user title, a user-curated card and a card with a re
 
 ``polishes`` is the narrower first-notes case: the notes pass that settles a card (``writing`` -> ``done``, before any
 late rewrite) may replace its locked outline title when that title is stale or ``compound_title``. Home shows the
-outline title at once either way; a single-subject outline title never changes.
+outline title at once. On substantial cards, the first notes can also correct a contradicted title.
 """
 
 import re
 from typing import Any
 
+from config.refactor_modes import default_on
 from utils.conversations import quality_text
 from utils.conversations.admission import fragment_title, user_curated
 from utils.conversations.v3 import late_absorb
 from utils.conversations.v3.policy import field
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS
+from utils.summary_quality import content_units
+
+NOTES_RETITLE_ENV = 'CONVERSATIONS_V3_NOTES_RETITLE'
 
 GROWTH = 3
 
@@ -47,19 +51,49 @@ def compound_title(title: Any) -> bool:
     return sum(len(part.split()) >= 2 for part in _JOIN.split(str(title or '').strip())) >= 2
 
 
+_FILLER = frozenset(
+    "about after before from into that their this with your brief conversation discussion meeting notes planning review update".split()
+)
+
+
+def _topics(text: str) -> set[str]:
+    return {word for word in quality_text.tokens(text) if len(word) >= 4 and word not in _FILLER}
+
+
+def contradicted(card: Any, current: str, proposed: str, overview: str, *, units: int | None = None) -> bool:
+    """Prefer the title generated alongside the first full notes only when those notes support it.
+
+    The existing notes call already proposes a title. Never buy a second inference or touch a user's edit.
+    """
+    if not overview or not default_on(NOTES_RETITLE_ENV) or not first_notes(card):
+        return False
+    if units is None:
+        units = content_units(field(card, 'transcript_segments') or ())
+    if units < MIN_HOME_WORDS or stale_title(proposed):
+        return False
+    notes = _topics(overview)
+    old = _topics(current)
+    # A short kana-only title may have no four-character tokens. Require support in the new notes.
+    kana = bool(re.search(r'[ぁ-ヿ]', current)) and not re.search(r'[ぁ-ヿ]', overview)
+    return bool((old or kana) and not old & notes and _topics(proposed) & notes)
+
+
+def first_notes(card: Any) -> bool:
+    return bool(
+        field(card, 'tile_state') == 'writing'
+        and not field(card, 'v3_rewrites')
+        and not str(field(card, 'user_title') or '').strip()
+        and not user_curated(card)
+    )
+
+
 def polishes(card: Any, current: Any) -> bool:
     """The first notes pass that settles ``card`` may replace its locked outline title ``current``.
 
     Only while the card is ``writing`` its first notes (no late rewrite counted), with no user title, not
     user-curated, and only a stale or compound title.
     """
-    return bool(
-        field(card, 'tile_state') == 'writing'
-        and not field(card, 'v3_rewrites')
-        and not str(field(card, 'user_title') or '').strip()
-        and not user_curated(card)
-        and (stale_title(current) or compound_title(current))
-    )
+    return first_notes(card) and (stale_title(current) or compound_title(current))
 
 
 def unlock_stale(prior, row, before, words, now) -> bool:

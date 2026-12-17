@@ -270,6 +270,12 @@ jobs:
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
         # as in Backend Unit Tests, without changing the runner's sources.
+        #
+        # A mirror serves the previous index for the seconds its rsync needs, and
+        # apt rejects that against the size and hash the release file published
+        # ("File has unexpected size ... Mirror sync in progress?", exit 100), so
+        # re-run the refresh rather than make one sync window terminal. See the
+        # Backend Hermetic E2E redis install (run 49860701902) for the same class.
         run: |
           . /etc/os-release
           cat > "$RUNNER_TEMP/lifecycle-ubuntu.sources" <<EOF
@@ -291,7 +297,16 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           cat "$RUNNER_TEMP/lifecycle-ubuntu.sources"
-          sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          refresh_deadline=$(( SECONDS + 70 ))
+          until sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          do
+            if (( SECONDS >= refresh_deadline )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            sleep 5
+          done
 
       - name: Download lifecycle packages
         if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'

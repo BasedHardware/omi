@@ -549,12 +549,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
                     : null,
             onTap: connected != null ? () => _openProductUpdate(provider) : null,
           ),
-        // Roll back only when the current firmware differs from the latest stable.
+        // Roll back only to a stable release that differs from the current firmware and can install over it.
         if (!isRayBan &&
             firmwarePolicy.allowsOmiFirmwareUpdate &&
             connected != null &&
-            provider.latestStableFirmwareVersion.isNotEmpty &&
-            paired?.firmwareRevision != provider.latestStableFirmwareVersion)
+            provider.offersStableFirmwareRollback)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.rotateLeft),
             title: l10n.rollbackToStableFirmware,
@@ -569,7 +568,9 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           onTap: () {
             // Saved phone audio remains accessible even with a separate wearable backlog.
             final sync = context.read<SyncProvider?>();
-            if (sync != null && sync.allWals.any((w) => w.storage == WalStorage.disk)) {
+            // Older history in wal_index.sqlite is saved phone audio too.
+            if (sync != null &&
+                (sync.allWals.any((w) => w.storage == WalStorage.disk) || sync.syncedHistory?.hasRows == true)) {
               openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
             } else {
               openDeviceOfflineSync(context, provider);

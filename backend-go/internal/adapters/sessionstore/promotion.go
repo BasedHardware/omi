@@ -23,11 +23,13 @@ type PromotionTarget struct {
 	Finish  session.Finish
 }
 
+const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue + `
+		ORDER BY last_chunk_at,uid,session_id LIMIT $1`
+
 // PromotionTargets lists finished, drained and published native recordings
 // whose Finish has not been promoted.
 func (s *Store) PromotionTargets(ctx context.Context, limit int) ([]PromotionTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uid,session_id,finish FROM sessions s WHERE `+promotionDue+`
-		ORDER BY last_chunk_at,uid,session_id LIMIT $1`, limit)
+	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit)
 	if err != nil {
 		return nil, err
 	}

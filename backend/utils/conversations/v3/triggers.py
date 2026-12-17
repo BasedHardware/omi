@@ -14,6 +14,9 @@ from config import reliability_experiments
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     conversations_v3_enabled,
+    late_cadence_relax_enabled,
+    late_follow_up_presence_read_enabled,
+    late_follow_up_presence_skip_enabled,
     settle_older_enabled,
     v3_intake_held_out,
     wake_coalesce_enabled,
@@ -23,11 +26,15 @@ from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task, named_task_schedule
 from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
+from utils.stt.demand_presence import owner_presence
 
 logger = logging.getLogger(__name__)
 
 # Reliability experiment instant_live_text: a refused wake is followed up at the end of a slot this long.
 FOLLOW_UP_SLOT_SECONDS = 15
+# Margin 50 W2D (CONVERSATIONS_V3_LATE_CADENCE_RELAX): the slot while every live session of the owner hides the
+# transcript. Aligned to the minute, so a minute of continuous hidden speech shares one follow-up instead of four.
+RELAXED_FOLLOW_UP_SLOT_SECONDS = 60
 
 # SCA-6050 Phase 1 (C1, CONVERSATIONS_V3_WAKE_COALESCE). A write to a recording that has been owed for longer
 # than one wake period (its stored v3_pending_since is this far behind) already had a wake due. Its wake is named
@@ -246,13 +253,31 @@ def enqueue(
         # current slot starts after every write of that slot; further writes of the slot share its name.
         # Only write-driven wakes do this, an owed write's (C1) included: the builder's own scheduled wakes (at=)
         # never chain.
+        # SCA-6050: count whether anyone could see the text (the owner's listen presence). Measurement only
+        # unless suppression is switched on; any doubt (no session, stale, unread, error) is not hidden.
+        follow_up_at = slot_end
+        if not late_follow_up_presence_read_enabled():
+            wake_attribution.presence('disabled')
+        else:
+            seen = owner_presence(uid)
+            if seen == 'hidden' and late_follow_up_presence_skip_enabled():
+                # The write is already marked pending; it is grouped at the owner's next wake, as with the
+                # experiment off.
+                wake_attribution.presence('skipped')
+                return created
+            wake_attribution.presence('would_skip' if seen == 'hidden' else seen)
+            if seen == 'hidden' and late_cadence_relax_enabled():
+                # Margin 50 W2D: nobody sees this text sooner, so the follow-up waits for the minute's end. Still
+                # one follow-up for the write, so its speech is grouped within a minute; an End, a Finish and a
+                # native ready keep their own immediate wakes above.
+                follow_up_at = (scheduled // RELAXED_FOLLOW_UP_SLOT_SECONDS + 1) * RELAXED_FOLLOW_UP_SLOT_SECONDS
         try:
             late = enqueue_named_task(
                 builder_queue,
                 url,
-                f'{task_id}-late-{slot_end}',
-                {'uid': uid, **card_trace.wake_clock(uid, slot_end)},
-                schedule_at=slot_end,
+                f'{task_id}-late-{follow_up_at}',
+                {'uid': uid, **card_trace.wake_clock(uid, follow_up_at)},
+                schedule_at=follow_up_at,
             )
         except Exception:
             wake_attribution.wake('late_follow_up', 'error')

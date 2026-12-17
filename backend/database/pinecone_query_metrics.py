@@ -25,6 +25,7 @@ CALLERS = frozenset(
         'find_similar_action_items',
         'search_transcript_chunks',
         'account_purge_verify',
+        'new_owner_route_probe',
     }
 )
 STATUS_CLASSES = frozenset({'429', '4xx', '5xx', 'timeout', 'other'})
@@ -60,6 +61,11 @@ MISSING_USAGE = Counter(
     'omi_pinecone_query_missing_usage_total',
     'Successful Pinecone queries without read-unit usage; no units are inferred',
     ['family', 'route_mode', 'caller'],
+)
+HISTORICAL_KEYWORD_SEARCHES = Counter(
+    'omi_pinecone_historical_keyword_searches_total',
+    'Historical keyword searches replacing the mixed-search Pinecone query',
+    ['outcome', 'window_full'],
 )
 METERING_ERRORS = Counter('omi_pinecone_query_metering_errors_total', 'Swallowed Pinecone query metering errors')
 

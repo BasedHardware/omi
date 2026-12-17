@@ -110,7 +110,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        '7e18550445c6c42890ed44b7e003407c8fc922002ad471a4a395ee8bd8b3e3d1',
+        'e5970d683f0aae1b7abeaa8fcf5dc2892876b2b7f90a11b05ad23211a064beb4',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
@@ -200,6 +200,16 @@ EXCEPTIONS: dict[str, SelectorException] = {
         date(2027, 2, 1),
         'Delete with the parked empty_asr pass once the parked empty_asr stock is recovered or past day 59',
         '441dc71c2c6eb5022dcf2c8973eec18c8b9cca24aab40fdee22b73c7cf44309c',
+    ),
+    'database.batch_pipeline_quarantine_recovery.parked_language_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked language holds have no due clock. The page is read only while the parked language '
+        'switch and an owner scope are set, and unparking moves a row out of the parked state',
+        64,
+        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept per instance',
+        date(2027, 2, 1),
+        'Delete with the parked language pass once the parked language stock is recovered or past day 59',
+        '5b58f0f1e747fc621bd1058e32f06385415238537351df431cbf141db3707917',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
@@ -341,7 +351,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
         date(2027, 1, 31),
         'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
-        '21871315ebcda251f2aed7d564184b7dd90874baa03b10f378fe9273ffeafb10',
+        '5694697108e33d4186c0c7c4ef881365489dab913dae4cc9376767606115c242',
     ),
     'database.batch_pipeline_store.ready_pending': _legacy(
         'Compatibility sibling scan uses capture order',

@@ -60,7 +60,7 @@ func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now ti
 	if err != nil {
 		return readmodel.Stored{}, err
 	}
-	if !found || len(row.Fields) == 0 || blobAbsent(row) {
+	if !found || len(row.Fields) == 0 || readmodel.Quarantined(row.Fields) || blobAbsent(row) {
 		return readmodel.Stored{}, notFound()
 	}
 	bridged := truthy(row.Fields["deleted"])
@@ -113,7 +113,7 @@ func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (rea
 		}
 		seen[id] = true
 		found, err := hopRow(src, id, hop, &row)
-		if err != nil || !found || !ownHop(row.Fields, owner, id) {
+		if err != nil || !found || readmodel.Quarantined(row.Fields) || !ownHop(row.Fields, owner, id) {
 			return readmodel.Stored{}, false, err
 		}
 		if !truthy(row.Fields["deleted"]) {

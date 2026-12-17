@@ -381,7 +381,7 @@ successful development and production run IDs, serving digests and
 `incumbent_receipt` artifact IDs. Record a verified rollback receipt naming
 the first of those digests as the restored image. Use the approved manual
 rollback entry point below when Release runs a rollback drill. For a missing
-receipt or a `HOLD`, pause automatic promotion and reconcile the serving
+receipt or a `HOLD` that cannot pass the readback below, pause automatic promotion and reconcile the serving
 workload under Release custody. An approved, successful full Helm deployment
 with a live production receipt re-establishes the chain when Release has
 verified the intended chart and config.
@@ -566,6 +566,19 @@ step runs only on this stop; a regular deploy can redeploy the serving image,
 where a candidate→baseline inverse does not apply.
 
 ### Manual recovery after a HOLD
+
+The next protected automatic run can finish a failed automatic reverse
+verification (`UNCERTAIN_AFTER_WRITE`, `reverse_serving_unverified`,
+`reverse_patch=succeeded`) without patching. The HOLD must already show
+the original UID and prior image. Its linked image-only receipt must be
+the immediately preceding write and prove the restored template. The job
+checks both producers, namespace and Deployment identity, rollout, drained
+old pods, ready digests, stable custody and the strict deploy-status report.
+On success the new receipt records `hold_recovery.status=REVERSED` with
+both artifact references. The original run stays failed. Source ordering
+and request windows still use the held run. Until a new write succeeds or
+is verified reversed, each automatic run repeats the readback. If the
+evidence is missing or any check fails, follow the manual steps below.
 
 The job may already have made its one reverse attempt; the receipt's
 `reverse_patch` says whether it was not attempted, rejected on preconditions,

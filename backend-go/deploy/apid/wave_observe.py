@@ -118,7 +118,7 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         return None
 
     paths = [re.compile('^' + _path_re(p) + '$') for p in wave_plan.paths(w)]
-    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], canary.CONTRACT['incumbentBackendService']
+    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], wave_plan.incumbent(w).rsplit('/', 1)[-1]
     arms = {a: {'requests': 0, 'status_5xx': 0, 'no_status': 0, 'latencies': []} for a in ('canary', 'incumbent')}
     foreign = {'requests': 0, 'status_405': 0, 'status_404': 0, PREFLIGHT['countField']: 0}
     other_backends: dict = defaultdict(int)

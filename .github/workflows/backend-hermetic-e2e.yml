@@ -14,8 +14,15 @@ on:
     branches: main
   schedule:
     - cron: '53 4 * * *'
-  merge_group:
-    types: [checks_requested]
+  # No merge_group trigger: no ruleset or branch protection requires a check
+  # from this workflow, so queue runs gated nothing while holding four to five
+  # ubuntu-latest runners per group that the required Backend unit shards
+  # waited on (2026-12-15 queue audit:
+  # shard runner wait p50 11.8 min, p90 30.5 min).
+  # The *-merge-group jobs below stay inert; restoring the two trigger lines
+  #   merge_group:
+  #     types: [checks_requested]
+  # turns them back on unchanged.
   workflow_dispatch:
 
 permissions:
@@ -350,6 +357,14 @@ jobs:
         # list over the signed Ubuntu HTTPS archives avoids both and leaves
         # the runner's own sources untouched. Bound every network call and cap
         # the step itself as a backstop.
+        #
+        # A mirror also serves a stale index for the few seconds it needs to
+        # rsync, and apt then rejects it against the size and hash the release
+        # file published: "File has unexpected size ... Mirror sync in
+        # progress?" and exit 100 (run 49860701902 failed the sync job at
+        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
+        # help - it refetches the same pre-sync file - so re-run the refresh
+        # until the sync lands, inside a bound the step ceiling still covers.
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -371,7 +386,16 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT::Install-Recommends "false";
           EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          refresh_deadline=$(( SECONDS + 180 ))
+          until sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            if (( SECONDS >= refresh_deadline )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            sleep 5
+          done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
           redis-server --version
 
@@ -500,6 +524,14 @@ jobs:
         # list over the signed Ubuntu HTTPS archives avoids both and leaves
         # the runner's own sources untouched. Bound every network call and cap
         # the step itself as a backstop.
+        #
+        # A mirror also serves a stale index for the few seconds it needs to
+        # rsync, and apt then rejects it against the size and hash the release
+        # file published: "File has unexpected size ... Mirror sync in
+        # progress?" and exit 100 (run 49860701902 failed the sync job at
+        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
+        # help - it refetches the same pre-sync file - so re-run the refresh
+        # until the sync lands, inside a bound the step ceiling still covers.
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -521,7 +553,16 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT::Install-Recommends "false";
           EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          refresh_deadline=$(( SECONDS + 180 ))
+          until sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            if (( SECONDS >= refresh_deadline )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            sleep 5
+          done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
           redis-server --version
 
@@ -533,7 +574,7 @@ jobs:
   # capture -> Finish -> Home scenarios on a local Firestore emulator and Redis, STT from committed
   # cassettes (--stt replay), LLM answers from the lab's fake gateway; no secrets, no network peers
   # beyond loopback.
-  # This remains available on merge-queue, nightly, scheduled and manual runs, but skips pull requests and
+  # This remains available on nightly, scheduled and manual runs (and merge-queue runs if that trigger returns), but skips pull requests and
   # main pushes: it is advisory and is not part of the merge gate, branch protection or any ruleset. When it
   # runs, it always reports, failing closed:
   # - when it runs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
@@ -556,7 +597,7 @@ jobs:
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
         ports:
           - 6379:6379
         options: >-

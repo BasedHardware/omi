@@ -2108,3 +2108,159 @@ test('panel F2: editing an older /approve-ui comment to /reject-ui after an APPR
   };
   assert.equal(decision({...pr, user: actor}, ui, [], [editedReject], [laterApproveReview]).allowed, false);
 });
+
+// SCA-9141: an exact `git revert` of one commit on main needs no UI approval.
+const REV = {C0:'1'.repeat(40), C:'2'.repeat(40), P:'3'.repeat(40), R:'a'.repeat(40), OFF:'4'.repeat(40), BASE:'c'.repeat(40)};
+const blob = n => String(n).repeat(40).slice(0,40);
+// Tree entries per commit: path -> [mode, oid]; absent means the commit lacks the path.
+function revertTrees() {
+  return {
+    [REV.C0]:{'app/lib/pages/home.dart':[33188,blob(5)]},
+    [REV.C]:{'app/lib/pages/home.dart':[33188,blob(6)],'app/lib/widgets/new.dart':[33188,blob(7)]},
+    [REV.P]:{'app/lib/pages/home.dart':[33188,blob(6)],'app/lib/widgets/new.dart':[33188,blob(7)]},
+    [REV.R]:{'app/lib/pages/home.dart':[33188,blob(5)]},
+  };
+}
+function revertCase({message = `Revert "UI change"\n\nThis reverts commit ${REV.C}.`, trees = revertTrees(),
+  prFiles, changeFiles, sources = {}, onMain = {status:'ahead',behind_by:0}, graphqlError = null} = {}) {
+  const files = prFiles || [{filename:'app/lib/pages/home.dart',status:'modified'},{filename:'app/lib/widgets/new.dart',status:'removed'}];
+  const github = {rest:{repos:{
+    getCommit:async ({ref}) => ({data:{sha:ref,parents:[{sha:REV.C0}]}}),
+    compareCommitsWithBasehead:async ({basehead}) => {
+      if (basehead === `${REV.C}...${REV.BASE}`) return {data:onMain};
+      if (basehead === `${REV.C0}...${REV.C}`) {
+        return {data:{status:'ahead',behind_by:0,merge_base_commit:{sha:REV.C0},files:changeFiles
+          || [{filename:'app/lib/pages/home.dart',status:'modified'},{filename:'app/lib/widgets/new.dart',status:'added'}]}};
+      }
+      throw new Error(`unexpected compare ${basehead}`);
+    },
+    getContent:async ({path,ref}) => {
+      const text = sources[`${ref}:${path}`];
+      if (text === undefined) throw Object.assign(new Error('Not Found'),{status:404});
+      return {data:{encoding:'base64',content:Buffer.from(text).toString('base64'),size:Buffer.byteLength(text)}};
+    },
+  }},
+  graphql:async (query, vars) => {
+    if (graphqlError) throw graphqlError;
+    const tree = trees[vars.oid];
+    const object = {oid:vars.oid};
+    const errors = [];
+    for (const [key, path] of Object.entries(vars).filter(([key]) => /^p\d+$/.test(key))) {
+      const alias = `f${key.slice(1)}`;
+      const entry = tree?.[path];
+      object[alias] = entry ? {type:'blob',mode:entry[0],oid:entry[1]} : null;
+      if (!entry) errors.push({type:'NOT_FOUND',path:['repository','object',alias]});
+    }
+    const data = {repository:{object}};
+    if (errors.length) throw Object.assign(new Error('Not Found'),{errors,data});
+    return data;
+  }};
+  const prSnap = {...pr,user:actor,commits:1,head:{sha:REV.R},base:{ref:'main',sha:REV.BASE}};
+  const commits = [{sha:REV.R,parents:[{sha:REV.P}],commit:{message}}];
+  return {github,repo:{owner:'test',repo:'test'},pr:prSnap,files,commits,mergeBase:REV.P};
+}
+const tryRevert = c => run.cleanRevert(c.github,c.repo,c.pr,c.files,c.commits,c.mergeBase);
+test('an exact clean single-commit revert of main UI needs no approval', async () => {
+  const c = revertCase();
+  assert.equal(decision(c.pr,c.files,c.commits,[]).allowed,false);
+  assert.deepEqual(await tryRevert(c),{reason:`exact revert of ${REV.C.slice(0,7)} on main`});
+  // A merge commit reverted against its first parent (mainline 1), as in #28755.
+  assert.ok(await tryRevert(revertCase({message:`This reverts merge commit ${REV.C} (mainline 1).`})));
+});
+test('a clean revert replays onto a file main edited after the reverted commit', async () => {
+  const path = 'app/lib/pages/home.dart';
+  const trees = revertTrees();
+  trees[REV.P][path] = [33188,blob(8)];
+  trees[REV.R][path] = [33188,blob(9)];
+  const patch = '@@ -1,3 +1,3 @@\n a\n-old\n+new\n c';
+  const sources = {[`${REV.C}:${path}`]:'a\nnew\nc\nd\ne\nf',
+    [`${REV.P}:${path}`]:'a\nnew\nc\nd\ne\nmain edit',
+    [`${REV.R}:${path}`]:'a\nold\nc\nd\ne\nmain edit'};
+  const changeFiles = [{filename:path,status:'modified',patch},{filename:'app/lib/widgets/new.dart',status:'added'}];
+  assert.ok(await tryRevert(revertCase({trees,sources,changeFiles})));
+  // The same revert with one extra line beside the replay still needs approval.
+  const edited = {...sources,[`${REV.R}:${path}`]:'a\nold\nc\nd\nextra\ne\nmain edit'};
+  assert.equal(await tryRevert(revertCase({trees,sources:edited,changeFiles})),null);
+});
+test('a revert with any extra edit still needs approval', async () => {
+  // One extra line in a reverted file: its entry no longer matches the original.
+  const trees = revertTrees();
+  trees[REV.R]['app/lib/pages/home.dart'] = [33188,blob(9)];
+  assert.equal(await tryRevert(revertCase({trees})),null);
+  // An extra file outside the reverted commit.
+  const extra = [{filename:'app/lib/pages/home.dart',status:'modified'},{filename:'app/lib/widgets/new.dart',status:'removed'},
+    {filename:'app/lib/pages/other.dart',status:'modified'}];
+  assert.equal(await tryRevert(revertCase({prFiles:extra})),null);
+  // A partial revert that leaves one of the commit's files in place.
+  assert.equal(await tryRevert(revertCase({prFiles:[{filename:'app/lib/pages/home.dart',status:'modified'}]})),null);
+  // A mode flip on a restored file.
+  const mode = revertTrees();
+  mode[REV.R]['app/lib/pages/home.dart'] = [33261,blob(5)];
+  assert.equal(await tryRevert(revertCase({trees:mode})),null);
+  // A rename is never treated as a revert.
+  const renamed = [{filename:'app/lib/pages/home.dart',status:'modified'},
+    {filename:'app/lib/widgets/new2.dart',previous_filename:'app/lib/widgets/new.dart',status:'renamed'}];
+  assert.equal(await tryRevert(revertCase({prFiles:renamed})),null);
+});
+test('a spoofed revert message proves nothing without matching trees', async () => {
+  // Title and message claim a revert, but R does not restore C0.
+  const trees = revertTrees();
+  trees[REV.R] = {'app/lib/pages/home.dart':[33188,blob(9)],'app/lib/widgets/new.dart':[33188,blob(7)]};
+  assert.equal(await tryRevert(revertCase({trees})),null);
+  // A revert of a commit that is not on main.
+  assert.equal(await tryRevert(revertCase({onMain:{status:'diverged',behind_by:2}})),null);
+  // No marker, two different markers, or a multi-commit PR.
+  assert.equal(await tryRevert(revertCase({message:'Revert #123'})),null);
+  assert.equal(await tryRevert(revertCase({message:`This reverts commit ${REV.C}.\nThis reverts commit ${REV.OFF}.`})),null);
+  const multi = revertCase();
+  assert.equal(await run.cleanRevert(multi.github,multi.repo,{...multi.pr,commits:2},multi.files,multi.commits,multi.mergeBase),null);
+  assert.equal(await run.cleanRevert(multi.github,multi.repo,multi.pr,multi.files,
+    [...multi.commits,{sha:REV.OFF,parents:[{sha:REV.R}],commit:{message:''}}],multi.mergeBase),null);
+  // A stacked PR, or a merge base that is not R's parent.
+  assert.equal(await run.cleanRevert(multi.github,multi.repo,{...multi.pr,base:{ref:'lane/x',sha:REV.BASE}},multi.files,multi.commits,multi.mergeBase),null);
+  assert.equal(await run.cleanRevert(multi.github,multi.repo,multi.pr,multi.files,multi.commits,REV.OFF),null);
+});
+test('missing or unverifiable revert history fails closed', async () => {
+  assert.equal(await tryRevert(revertCase({graphqlError:new Error('API failure')})),null);
+  // A NOT_FOUND on some other field is not proof the path is absent.
+  const odd = Object.assign(new Error('x'),{errors:[{type:'NOT_FOUND',path:['repository','object']}],data:{repository:{object:null}}});
+  assert.equal(await tryRevert(revertCase({graphqlError:odd})),null);
+  const c = revertCase();
+  c.github.rest.repos.getCommit = async () => { throw Object.assign(new Error('Not Found'),{status:404}); };
+  assert.equal(await tryRevert(c),null);
+  const moved = revertTrees();
+  moved[REV.P]['app/lib/pages/home.dart'] = [33188,blob(8)];
+  moved[REV.R]['app/lib/pages/home.dart'] = [33188,blob(9)];
+  // Main edited the file but the patch or a source is unreadable.
+  assert.equal(await tryRevert(revertCase({trees:moved})),null);
+});
+test('the workflow publishes success for an exact revert and still asks on an edited one', async () => {
+  for (const [trees, state] of [[revertTrees(), 'success'], [{...revertTrees(),[REV.R]:{'app/lib/pages/home.dart':[33188,blob(9)]}}, 'failure']]) {
+    const f = fixture();
+    const c = revertCase({trees});
+    f.p.head = {sha:REV.R};
+    f.p.base = {ref:'main',sha:REV.BASE};
+    f.context.payload.pull_request = {...f.p};
+    const authors = f.github.graphql;
+    f.github.graphql = (query, vars) => query.includes('file(path') ? c.github.graphql(query, vars) : authors(query, vars);
+    f.github.rest.repos.getCommit = c.github.rest.repos.getCommit;
+    const compare = c.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => args.basehead === `${REV.BASE}...${REV.R}`
+      ? {data:{status:'ahead',files:c.files,commits:c.commits,total_commits:1,merge_base_commit:{sha:REV.P}}}
+      : compare(args);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,state);
+    if (state === 'success') {
+      assert.equal(f.statuses.at(-1).description,`UI approval not required (exact revert of ${REV.C.slice(0,7)} on main)`);
+      assert.equal(f.comments[1].filter(x => x.user.type === 'Bot').length,0);
+      // An approver's rejection of this head, by command or review, still blocks the revert.
+      f.comments[1].push({id:2,user:nik,body:`/reject-ui ${REV.R}`});
+      await run(f);
+      assert.equal(f.statuses.at(-1).state,'failure');
+      f.comments[1].length = 0;
+      f.reviews[1] = [{id:3,user:nik,state:'CHANGES_REQUESTED',commit_id:REV.R,submitted_at:'2026-12-16T00:00:00Z'}];
+      await run(f);
+      assert.equal(f.statuses.at(-1).state,'failure');
+    }
+  }
+});

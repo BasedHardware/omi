@@ -12,6 +12,7 @@ from config.batch_pipeline_empty_asr import (
     parked_empty_asr_owner_tag,
     parked_empty_asr_recovery_scope,
 )
+from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE
 from database.batch_pipeline_quarantine_recovery import (
     PARKED_EMPTY_ASR_SELECT_FIELDS,
     RECOVERY_PARKED_EMPTY_ASR_CURSOR,
@@ -23,8 +24,10 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (
     setup,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
 from utils.batch_pipeline import quarantine_recovery as module
+from utils.batch_pipeline.contracts import vad_receipt
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS
 from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
+from utils.observability.stt_cap_dispatch import DispatchPath
 
 DAY = 86400.0
 NOW = 200 * DAY
@@ -38,7 +41,9 @@ MAX_PER_HOUR = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR'
 SPENT = {'epoch': 1, 'token': 'a' * 32, 'privacy_generation': 0}
 
 
-def parked_empty_job(job, *, staged_days=12.0, uri=SESSION_URI, reason=EMPTY_ASR_FAILURE):
+def parked_empty_job(
+    job, *, staged_days=12.0, uri=SESSION_URI, reason=EMPTY_ASR_FAILURE, vad_seconds: float | None = 1.5
+):
     job.update(
         audio_uri=uri,
         enqueued_at=NOW - staged_days * DAY,
@@ -49,6 +54,11 @@ def parked_empty_job(job, *, staged_days=12.0, uri=SESSION_URI, reason=EMPTY_ASR
         held_deadline_at=NOW - 3 * DAY,
         worker_failure=dict(reason),
     )
+    if vad_seconds is not None:
+        duration = job.get('duration_seconds', 5)
+        job['worker_vad_receipt'] = vad_receipt(uri, round(duration * 16000), vad_seconds)
+    else:
+        job.pop('worker_vad_receipt', None)
     return job
 
 
@@ -77,6 +87,8 @@ def parked(setup, monkeypatch):  # noqa: F811
         MAX_PER_HOUR,
         'BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS',
         'BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS',
+        'BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED',
+        'OMI_RELIABILITY_EXPERIMENTS',
     ):
         monkeypatch.delenv(name, raising=False)
     parked_empty_job(row(client))
@@ -89,6 +101,7 @@ def parked(setup, monkeypatch):  # noqa: F811
     monkeypatch.setattr(module, 'parked_empty_asr_candidates', query)
     monkeypatch.setattr(module, 'recovery_candidates', Mock(return_value=[]))
     monkeypatch.setattr(module, 'fresh_recovery_candidates', Mock(return_value=[]))
+    monkeypatch.setattr(module, 'sync_allowed', Mock(return_value=True))
     recovery.dispatch = Mock(return_value='queued')
     return SimpleNamespace(
         client=client,
@@ -544,3 +557,198 @@ def test_parked_empty_asr_candidates_projects_and_paginates():
         ('c', {'owner_id': 'three', 'worker_failure': {'reason': 'empty_asr'}}),
     ]
     assert len(parked_empty_asr_candidates(client, 'ns', limit=1)) == 1
+
+
+def test_over_cap_basic_with_speech_at_or_above_floor_holds_without_unpark_or_writes(parked, monkeypatch):
+    # Stage 1 canary regression: over-cap basic owner with >= 1.0s VAD stays parked with 0 writes.
+    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    funded_owner = 'funded-owner'
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST', f'{parked.owner},{funded_owner}')
+    _clone_unit(parked.client, template, 'u-00', owner_id=parked.owner)
+    _clone_unit(parked.client, template, 'u-01', owner_id=funded_owner)
+    parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')], vad_seconds=1.0)
+    parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', 'u-01')], vad_seconds=1.5)
+    # Remove policy_parts if present to verify load_stage_policy does not write on allowance_held rows.
+    parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')].pop('policy_parts', None)
+    before_u00 = deepcopy(parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')])
+
+    monkeypatch.setattr(module, 'sync_allowed', Mock(side_effect=lambda uid, *_a, **_kw: uid == funded_owner))
+    unpark_spy = Mock(wraps=parked.recovery.protocol.unpark_empty_asr)
+    monkeypatch.setattr(parked.recovery.protocol, 'unpark_empty_asr', unpark_spy)
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '8')  # per_pass_cap = 1
+    switch_on(monkeypatch, owners='*', max_per_hour=10)
+
+    before_held = counted('allowance_held')
+    # Pass 1: u-00 is allowance_held (0 unparks), advances past u-00 and unparks u-01 in same pass.
+    summary = parked.recovery._recover_parked_empty_asr(NOW, 8)
+    assert summary == {'allowance_held': 1, 'queued': 1}
+    assert counted('allowance_held') - before_held == 1
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before_u00
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-01')]['state'] == 'quarantined'
+    unpark_spy.assert_called_once_with('u-01', funded_owner, NOW)
+    control = parked.client.rows[('batch_pipeline_prod_control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)]
+    assert control['hour_count'] == 1
+    assert control['after'] == 'u-01'
+
+    # Single-unit allowance_held pass does not increment hour_count and still advances cursor past it.
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'u-01')]
+    parked.client.rows[('batch_pipeline_prod_control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)]['after'] = None
+    unpark_spy.reset_mock()
+    summary2 = parked.recovery._recover_parked_empty_asr(NOW, 8)
+    assert summary2 == {'allowance_held': 1}
+    assert counted('allowance_held') - before_held == 2
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before_u00
+    unpark_spy.assert_not_called()
+    control = parked.client.rows[('batch_pipeline_prod_control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)]
+    assert control['hour_count'] == 1
+    assert control['after'] is None  # Page had <64 rows, wrapped cleanly after scanning u-00.
+
+
+@pytest.mark.parametrize('disposition_mode', ['disposition_flag', 'safety_net_transcribe'])
+@pytest.mark.parametrize('measured_prior', [None, 0.4])
+def test_over_cap_basic_with_subfloor_vad_and_speech_first_lid_unparks_for_free_close(
+    parked, monkeypatch, disposition_mode, measured_prior
+):
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
+    if disposition_mode == 'disposition_flag':
+        monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
+        recovery = parked.recovery
+        dispatch_mock = parked.recovery.dispatch
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false')
+        monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'true')
+        recovery = QuarantineRecovery(parked.store, parked.artifacts, stt=module.transcribe, clock=lambda: NOW)
+        dispatch_mock = Mock(return_value='queued')
+        recovery.dispatch = dispatch_mock
+    job = parked_empty_job(row(parked.client), vad_seconds=0.4)
+    if measured_prior is None:
+        job.pop('measured_held_vad_speech_seconds', None)
+    else:
+        job['measured_held_vad_speech_seconds'] = measured_prior
+
+    sync_mock = Mock(return_value=False)
+    monkeypatch.setattr(module, 'sync_allowed', sync_mock)
+    switch_on(monkeypatch, units='bad')
+    before_queued = counted('queued')
+    recovery.sweep()
+    assert row(parked.client)['state'] == 'quarantined'
+    assert row(parked.client)['recovery_state'] == 'held'
+    dispatch_mock.assert_called_once_with('bad', parked.owner)
+    sync_mock.assert_not_called()
+    assert counted('queued') - before_queued == 1
+
+
+@pytest.mark.parametrize('bad_measured', [1.0, 1.5, -0.1, float('nan'), float('inf'), True, '0.4'])
+def test_over_cap_basic_with_subfloor_worker_vad_but_high_or_invalid_measured_holds(parked, monkeypatch, bad_measured):
+    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
+    job = parked_empty_job(row(parked.client), vad_seconds=0.4)
+    job['measured_held_vad_speech_seconds'] = bad_measured
+    before = deepcopy(job)
+
+    monkeypatch.setattr(module, 'sync_allowed', Mock(return_value=False))
+    unpark_spy = Mock(wraps=parked.recovery.protocol.unpark_empty_asr)
+    monkeypatch.setattr(parked.recovery.protocol, 'unpark_empty_asr', unpark_spy)
+    switch_on(monkeypatch, units='bad')
+
+    before_held = counted('allowance_held')
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'allowance_held': 1}
+    assert counted('allowance_held') - before_held == 1
+    assert row(parked.client) == before
+    unpark_spy.assert_not_called()
+    parked.recovery.dispatch.assert_not_called()
+
+
+@pytest.mark.parametrize('blocker', ['flag_off', 'missing_receipt', 'subframe_receipt', 'disposition_off'])
+def test_over_cap_basic_subfloor_vad_fails_closed_without_flag_receipt_or_disposition(parked, monkeypatch, blocker):
+    monkeypatch.setenv(
+        'BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false' if blocker == 'disposition_off' else 'true'
+    )
+    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'false')
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', '' if blocker == 'flag_off' else 'speech_first_lid')
+    vad = None if blocker == 'missing_receipt' else (0.01 if blocker == 'subframe_receipt' else 0.4)
+    job = parked_empty_job(row(parked.client), vad_seconds=vad)
+    before = deepcopy(job)
+
+    monkeypatch.setattr(module, 'sync_allowed', Mock(return_value=False))
+    unpark_spy = Mock(wraps=parked.recovery.protocol.unpark_empty_asr)
+    monkeypatch.setattr(parked.recovery.protocol, 'unpark_empty_asr', unpark_spy)
+    switch_on(monkeypatch, units='bad')
+
+    before_held = counted('allowance_held')
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'allowance_held': 1}
+    assert counted('allowance_held') - before_held == 1
+    assert row(parked.client) == before
+    unpark_spy.assert_not_called()
+    parked.recovery.dispatch.assert_not_called()
+
+
+@pytest.mark.parametrize('funding_mode', ['sync_allowed', 'byok', 'legacy_waiver'])
+def test_funded_byok_and_legacy_waiver_with_speech_at_or_above_floor_unpark(parked, monkeypatch, funding_mode):
+    job = parked_empty_job(row(parked.client), vad_seconds=1.5)
+    now = NOW
+    if funding_mode == 'byok':
+        job['policy'] = {'provider_reason': 'byok'}
+        sync_mock = Mock(return_value=False)
+    elif funding_mode == 'legacy_waiver':
+        now = LEGACY_ENQUEUED_BEFORE + 12 * DAY
+        job['enqueued_at'] = LEGACY_ENQUEUED_BEFORE - 5 * DAY
+        job['capture_at'] = LEGACY_ENQUEUED_BEFORE - 5 * DAY
+        parked.recovery.clock = lambda: now
+        sync_mock = Mock(return_value=False)
+    else:
+        sync_mock = Mock(return_value=True)
+
+    monkeypatch.setattr(module, 'sync_allowed', sync_mock)
+    switch_on(monkeypatch, units='bad')
+    assert parked.recovery._recover_parked_empty_asr(now, 8) == {'queued': 1}
+    assert row(parked.client)['state'] == 'quarantined'
+    assert row(parked.client)['recovery_state'] == 'held'
+    parked.recovery.dispatch.assert_called_once_with('bad', parked.owner)
+    if funding_mode == 'sync_allowed':
+        sync_mock.assert_called_once_with(parked.owner, 5.0, lane='batch', path=DispatchPath.QUARANTINE)
+    else:
+        sync_mock.assert_not_called()
+
+
+@pytest.mark.parametrize('bad_duration', ['missing', None, -1, True, False, '5', float('nan'), float('inf')])
+def test_invalid_or_missing_duration_seconds_fails_closed_to_allowance_held(parked, monkeypatch, bad_duration):
+    job = parked_empty_job(row(parked.client), vad_seconds=1.5)
+    if bad_duration == 'missing':
+        job.pop('duration_seconds', None)
+    else:
+        job['duration_seconds'] = bad_duration
+    before = deepcopy(job)
+
+    sync_mock = Mock(return_value=True)
+    monkeypatch.setattr(module, 'sync_allowed', sync_mock)
+    unpark_spy = Mock(wraps=parked.recovery.protocol.unpark_empty_asr)
+    monkeypatch.setattr(parked.recovery.protocol, 'unpark_empty_asr', unpark_spy)
+    switch_on(monkeypatch, units='bad')
+
+    before_held = counted('allowance_held')
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'allowance_held': 1}
+    assert counted('allowance_held') - before_held == 1
+    assert row(parked.client) == before
+    sync_mock.assert_not_called()
+    unpark_spy.assert_not_called()
+    parked.recovery.dispatch.assert_not_called()
+
+
+def test_sync_allowed_exception_leaves_parked_and_returns_held(parked, monkeypatch):
+    job = parked_empty_job(row(parked.client), vad_seconds=1.5)
+    before = deepcopy(job)
+    monkeypatch.setattr(module, 'sync_allowed', Mock(side_effect=RuntimeError('synthetic allowance outage')))
+    unpark_spy = Mock(wraps=parked.recovery.protocol.unpark_empty_asr)
+    monkeypatch.setattr(parked.recovery.protocol, 'unpark_empty_asr', unpark_spy)
+    switch_on(monkeypatch, units='bad')
+
+    before_held = counted('held')
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'held': 1}
+    assert counted('held') - before_held == 1
+    assert row(parked.client) == before
+    unpark_spy.assert_not_called()
+    parked.recovery.dispatch.assert_not_called()

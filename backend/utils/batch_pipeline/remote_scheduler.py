@@ -493,7 +493,7 @@ class MixedSchedulerPump(Pump):
         return self._remote.recheck if self._in_go_flight.get() else self._authorize_local
 
     def _receipts_ineligible(self, leases):
-        # The Go session path publishes without the Python output fence (SCA-5987 PR B).
+        # The Go session path publishes without the Python output fence: never grant-eligible (SCA-5987).
         if self._in_go_flight.get() or any(isinstance(v.item, RemoteWorkItem) for v in leases):
             return 'go_flight'
         return None

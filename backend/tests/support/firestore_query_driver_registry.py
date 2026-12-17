@@ -193,8 +193,8 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'c73455e69bb8ed411f8bccb7af58e914b91ebf4f452f8792be1d39916c469b1e',
-    'database.conversations_v3.commit_projection': '4812e60921a4fa863efaf3d195c73b1f49e4816d2187b5d8be4cf0ea861b0e61',
+    'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
+    'database.conversations_v3.commit_projection': 'c2a5e1da13959c782056d57784d98181ac5c7614617feba34e4b23e2ae51f805',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -2822,6 +2822,7 @@ _add(
         domains={'app_id': [None, 'app-1']},
     )
 )
+_add(DriverEntry('database.memories.recent_search_memories', base={'uid': UID}, neutrals={'budget': _BUDGET}))
 _add(DriverEntry('database.memories.ripple_source_deletion', base={'uid': UID, 'source_id': 'src-1'}))
 _add(
     DriverEntry(
@@ -3047,6 +3048,14 @@ _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',
         base={'timezones': ['UTC'], 'target_local_hour': 7},
+        setup=_seed_daily_summary_recipient,
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.get_daily_summary_recipients_page',
+        base={'timezones': ['UTC'], 'target_local_hour': 7, 'start_uid': None, 'limit': 200},
+        domains={'start_uid': [None, UID]},
         setup=_seed_daily_summary_recipient,
     )
 )
@@ -3914,11 +3923,11 @@ for entry in (
         'database.conversations_v3.record_blocked',
         covered_by=('database.conversations_v3._head_check',),
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
-        'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_check before the '
-        'transaction and only for an attributed closure-budget park that could set its head aside, with '
-        'CONVERSATIONS_V3_HEAD_SET_ASIDE on. Re-reviewed 2026-12-09 (#27655): a target_deleted park whose commit '
-        'named its head takes the same run and the same check; a set-aside for it clears the backoff in the same '
-        'lease update. Size parks also read one attention document by deterministic id per newly held source '
+        'of the listed ids. Re-reviewed for SCA-9374. With CONVERSATIONS_V3_HEAD_SET_ASIDE on, a due named '
+        'head runs _head_check before the transaction. Its single bounded pending query still checks isolation '
+        'for closure budgets. For target_deleted the same snapshots identify completed overlaps to hold with '
+        'the head. The group and backoff change in one lease update. Size parks also read one attention '
+        'document by deterministic id per newly held source '
         'before writing it. No additional query or index.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
@@ -3980,7 +3989,9 @@ for entry in (
         'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
         'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
         'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
-        'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads.',
+        'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads. '
+        'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
+        'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4834,7 +4845,7 @@ _add(
     DriverEntry(
         'utils.memory.memory_service.MemoryService._canonical_statuses_by_query',
         base={'self': _WQ7MemoryService(), 'uid': UID},
-        domains={'memory_ids': [['mem-1'], _WQ7_IDS]},
+        domains={'memory_ids': [['mem-1'], _WQ7_IDS], 'search_receipts': [False, True]},
         neutrals={'budget': _BUDGET},
         setup=_seed_canonical_status_pairs,
         trials=4,

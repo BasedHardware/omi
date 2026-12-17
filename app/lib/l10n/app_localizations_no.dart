@@ -12572,7 +12572,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ingen kjøringer ennå';
 
   @override
-  String get dreamReportEmptyBody => 'Dream ser på hva som har endret seg i kontoen din omtrent én gang i timen.';
+  String get dreamReportEmptyBody =>
+      'Dream kjører en gjennomgang i bakgrunnen når det har samlet seg nok ny aktivitet, eller når du trykker Kjør nå.';
 
   @override
   String get dreamReportScheduled => 'Planlagt';
@@ -15432,6 +15433,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Opplastinger som venter på serveren';
 
   @override
+  String get syncSectionUploaded => 'Lastet opp';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Lyden din er trygg på enheten eller telefonen din';
 
   @override
@@ -17495,4 +17499,80 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Kun på enheten';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream rydder opp i kontoen din i bakgrunnen. Det retter skrivefeil og navn som ble hørt feil i samtalene dine, slår sammen duplikater, og gjør om det du snakker om til minner og foreslåtte oppgaver.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Hver kjøring er en gjennomgang: én kontroll av det som er endret i kontoen din siden forrige gjennomgang. Du kan angre alle endringer Dream gjør i Siste endringer.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Oppgavene dine synkroniseres til Google Tasks-kontoen din. Google Tasks beholder forfallsdatoen, men ikke klokkeslettet, så Omis egne påminnelser varsler deg fortsatt på det tidspunktet du har angitt.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Opptak på enheten';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Velg opptakene som skal transkriberes i skyen. Ingenting sendes før du bekrefter.';
+
+  @override
+  String get phoneRecordingsSearch => 'Søk etter dag eller tidspunkt';
+
+  @override
+  String get phoneRecordingFromOmi => 'Fra Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count opptak er valgt',
+      one: '1 opptak er valgt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Send $duration til skyen';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count opptak til skyen?',
+      one: 'Send 1 opptak til skyen?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Lagrede samtalekopier';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Samtalene dine er allerede lagret. Sletter du disse kopiene på telefonen, frigjør du plass, men korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes.';
+
+  @override
+  String get storageDeleteBackups => 'Slett kopier fra denne telefonen';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Slette $duration med samtalekopier?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'De lagrede samtalene dine forblir. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes fra disse kopiene etterpå. Synkroniseringen pauser mens de slettes.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Sletter også $duration med lagrede samtalekopier. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes etterpå.';
+  }
 }

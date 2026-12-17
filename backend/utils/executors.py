@@ -25,6 +25,8 @@ Provides shared executors with strict separation (bulkhead pattern):
 - storage_executor: audio file precaching, GCS operations.
 - pinecone_shutdown: lazy single-worker mutation settlement, isolated from
   provider calls and the event loop's default executor during termination.
+- batch_vocabulary_executor: phrase-boost vocabulary loads for /authorize-compute
+  (SCA-9157), four workers, apart from db_executor so a slow load never queues spend admission.
 - cimd_executor: hosted-MCP OAuth client-metadata (CIMD) lookups — DNS,
   connect, and body reads to arbitrary unauthenticated-supplied hosts, all
   inside one hard monotonic deadline. Bulkheaded so hostile client_id floods
@@ -328,9 +330,8 @@ gateway_settlement_executor = MonitoredThreadPoolExecutor(
 llm_executor = MonitoredThreadPoolExecutor(name="llm", max_workers=6, thread_name_prefix="llm")
 # Batch policy HTTP leaves only; coordinators stay in async Pump code.
 admission_executor = MonitoredThreadPoolExecutor(name="admission", max_workers=4, thread_name_prefix="admission")
-# SCA-5987 PR B: speculative dispatch receipts, apart from the synchronous rechecks the model thread waits on.
-dispatch_receipt_executor = MonitoredThreadPoolExecutor(
-    name="dispatch_receipt", max_workers=4, thread_name_prefix="dispatch-receipt"
+batch_vocabulary_executor = MonitoredThreadPoolExecutor(
+    name="batch_vocabulary", max_workers=4, thread_name_prefix="batch-vocabulary"
 )
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
@@ -493,7 +494,7 @@ _ALL_EXECUTORS = [
     llm_executor,
     stripe_executor,
     admission_executor,
-    dispatch_receipt_executor,
+    batch_vocabulary_executor,
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,

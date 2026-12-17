@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from pydantic.json_schema import SkipJsonSchema
 
 import config.speaker_match_scores as match_scores
@@ -313,6 +314,8 @@ class SharedConversationResponse(BaseModel):
 
 
 def project_shared_conversation(conversation: 'Conversation', people: List[Person]) -> SharedConversationResponse:
+    if is_pre_pairing_quarantined(conversation):
+        raise ValueError('Quarantined conversation cannot be shared')
     payload = conversation.model_dump()
     payload['people'] = [{'id': person.id, 'name': person.name} for person in people]
     return SharedConversationResponse.model_validate(payload)
@@ -508,6 +511,8 @@ class LiveSummaryPreview(BaseModel):
 
 
 class Conversation(BaseModel):
+    # Internal capture end and admission in Unix seconds. Keep the map out of both API schemas and payloads.
+    batch_ambient_clock: SkipJsonSchema[Optional[dict[str, float]]] = Field(default=None, exclude=True)
     title_content_units: float = Field(default=0, exclude=True)
     notes_quality_filter_input_hash: Optional[str] = Field(default=None, exclude=True)
     notes_llm_input_hash: Optional[str] = Field(default=None, exclude=True)

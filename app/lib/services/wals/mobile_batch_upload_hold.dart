@@ -20,6 +20,8 @@ typedef MobileBatchRelease = ({MobileBatchHoldState state, int releasedAtMs, int
 class MobileBatchUploadHold {
   MobileBatchUploadHold({
     required this.enabled,
+    this.silenceEnabled,
+    this.rememberArm,
     required void Function() wake,
     DateTime Function()? now,
     Future<void> Function()? refreshFlags,
@@ -34,6 +36,10 @@ class MobileBatchUploadHold {
   static const _flagTick = Duration(seconds: 15);
   static const _flagRefreshInterval = Duration(seconds: 60);
 
+  // Include VAD hangover and publication time. Leave 5s for background admission.
+  Duration get _quietWindow => _foreground ? const Duration(seconds: 15) : const Duration(seconds: 25);
+  final bool? Function()? silenceEnabled;
+  final Future<void> Function(String, bool)? rememberArm;
   final bool Function() enabled;
   final void Function() _wake;
   final DateTime Function() _now;
@@ -59,7 +65,10 @@ class MobileBatchUploadHold {
     // Keep the timestamp through process eviction. The stored hint never
     // reinstates a hold when the WAL index is loaded.
     wal.mobileBatchHold = (sealedAtMs: sealedAt.millisecondsSinceEpoch, state: _state.header);
-    _pending[wal.id] = _HeldWal(wal, sealedAt);
+    final arm = silenceEnabled?.call();
+    _pending[wal.id] = _HeldWal(wal, sealedAt, arm);
+    final path = wal.filePath;
+    if (path != null && arm != null) unawaited(rememberArm?.call(path, arm));
   }
 
   /// False means this seal uses its original immediate upload wake.
@@ -127,6 +136,19 @@ class MobileBatchUploadHold {
     tick();
   }
 
+  /// The VAD seal registers synchronously, before publication. Keep the
+  /// deadline on those files only, including any awaiting the durable index.
+  void silenceChanged(String recordingSessionId, DateTime? lastSpeech) {
+    if (_pending.isEmpty || (lastSpeech != null && silenceEnabled?.call() != true)) return;
+    var changed = false;
+    for (final entry in _pending.values) {
+      if (entry.wal.recordingSessionId != recordingSessionId || entry.lastSpeech == lastSpeech) continue;
+      entry.lastSpeech = lastSpeech;
+      changed = true;
+    }
+    if (changed) tick();
+  }
+
   void captureEnded(String recordingSessionId) {
     _release(_pending.values.where((entry) => entry.wal.recordingSessionId == recordingSessionId).toList(), _state);
     tick();
@@ -159,16 +181,23 @@ class MobileBatchUploadHold {
       return;
     }
     final now = _now();
-    final groups = <String, List<_HeldWal>>{};
+    final groups = <(String, bool?), List<_HeldWal>>{};
     for (final entry in _pending.values) {
-      if (entry.published) groups.putIfAbsent(entry.wal.recordingSessionId!, () => []).add(entry);
+      if (entry.published) groups.putIfAbsent((entry.wal.recordingSessionId!, entry.arm), () => []).add(entry);
     }
+    final shorten = silenceEnabled?.call() == true;
     var nextTick = _flagTick;
     for (final group in groups.values) {
       var remaining = state.limit;
       var audioMicros = 0;
       for (final entry in group) {
         audioMicros += entry.wal.totalFrames * Duration.microsecondsPerSecond ~/ entry.wal.codec.getFramesPerSecond();
+        final speech = entry.lastSpeech;
+        if (entry.arm == true && shorten && speech != null) {
+          final quietAge = now.difference(speech);
+          final untilQuiet = quietAge.isNegative ? Duration.zero : _quietWindow - quietAge;
+          if (untilQuiet < remaining) remaining = untilQuiet;
+        }
         final age = now.difference(entry.sealedAt);
         final untilDue = age.isNegative ? Duration.zero : state.limit - age;
         if (untilDue < remaining) remaining = untilDue;
@@ -205,8 +234,10 @@ class MobileBatchUploadHold {
 }
 
 class _HeldWal {
-  _HeldWal(this.wal, this.sealedAt);
+  _HeldWal(this.wal, this.sealedAt, this.arm);
+  final bool? arm;
   final Wal wal;
   final DateTime sealedAt;
+  DateTime? lastSpeech;
   bool published = false;
 }

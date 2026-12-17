@@ -136,13 +136,14 @@ allowlist before any client opens.
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
-| synchttp-upload | 1 | 0 | 0 | 0 | 0 |
+| synchttp-upload | 3 | 1 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | usage-quota | 1 | 1 | 1 | 1 | 1 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
+| user-migration | 1 | 0 | 0 | 0 | 0 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
@@ -389,8 +390,24 @@ sync and worker processes. `APID_DATABASE_URL` must point at the migrated
 workerd database with session admission and erasure-barrier access. The
 read-only status login alone is insufficient.
 
-[Upload intake](../../internal/adapters/syncintake/README.md) requires an
-external Go pin and active cohort. Keep enrolment, handback, legacy content
-receipts, native Record, repair, recovery and unsupported account modes out
-of this route. An uncertain upload receives no acceptance or deletion proof.
-No URL map, database grants, bucket policy or deployment changes here.
+[Upload intake](../../internal/adapters/syncintake/README.md) requires
+`GO_BATCH_SESSION_UID_ALLOWLIST` with exactly one protected owner, and both
+`BATCH_PIPELINE_ENABLED` and `BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED` set to
+`true` to admit external uploads. A missing ramp, a closed account or an
+unsupported upload never transfers custody. One retry at explicit zero can
+start handback. Further retries drain one sealed page each.
+
+Add `POST /v1/sync-local-files` for the retired 410 and
+`PUT /v2/sync-local-files` for the metadata-only probe. A 204 asks the
+client to upload. Only an exact committed Go receipt can return a handle.
+Record waits, coverage recovery and legacy receipts still need their existing
+authority before traffic can move. No deployment or URL-map change is implied.
+
+## user-migration
+
+Select `--mode=routes --allowlist=user-migration` with only
+`POST /v1/users/migration/batch-requests`. It needs the same Firestore
+database and `ENCRYPTION_SECRET` as the Python writer. It mounts no other
+user-tail actions. Conversation changes include protected fields, photos
+and live re-derive undo copies in a fenced transaction. Unsupported pointers
+and transactions exceeding Firestore limits fail the group without acknowledging it.

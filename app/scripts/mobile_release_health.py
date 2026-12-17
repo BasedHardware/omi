@@ -15,7 +15,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Require Firebase Android fatal and ANR reads, including NDK signals.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
-     gates the build before upload). Clean thin hops can advance at the train deadline.
+     gates the build before upload). Later hops require at least 20 Play Vitals users.
    - Any thin window (<20 users) whose observed crash/ANR rate is already above
      the absolute floor halts admission and holds hops, even when another
      window is eligible and calm.
@@ -42,7 +42,8 @@ Verdict actions:
 - `halt`:    confirmed regression breach; block admission and auto-halt/pause live rollout.
 
 Also provides `sync_posthog_canary_builds()` to keep the `canaryBuilds` exemption
-on PostHog's 3 sampling Hog functions synchronized with active Beta / <100% rollout builds.
+on PostHog's keep-list Hog function synchronized with the builds under rollout,
+capped at POSTHOG_CANARY_BUILD_HARD_CAP per platform.
 """
 
 from __future__ import annotations
@@ -99,13 +100,15 @@ CRASHLYTICS_MIN_SESSIONS = 20
 CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
 CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
 
-# PostHog Hog functions that apply 2% sampling to mobile health events.
-POSTHOG_CANARY_HOG_FUNCTIONS = (
-    "01a147fe-0748-0000-6dd2-c23e39cf9a3a",  # Keep-list sampling (Device Session Ended / Recording Started)
-    "01a1727c-015e-0000-4cf8-a02a1c045fba",  # Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed
-)
+# The one PostHog Hog function whose canaryBuilds input keeps the mobile health
+# denominators (Device Session Ended / Recording Started) at 100% for builds under
+# rollout. Failure events never get a canary exemption (SCA-3665): they stay at 2%.
+POSTHOG_CANARY_HOG_FUNCTIONS = ("01a147fe-0748-0000-6dd2-c23e39cf9a3a",)
 POSTHOG_CANARY_INPUT_KEY = "canaryBuilds"
-POSTHOG_CANARY_BUILD_WARNING_LIMIT = 6
+# At most this many builds per platform, highest build numbers first. The Hog
+# ignores the whole list above this cap, so a longer PATCH would only lose coverage.
+POSTHOG_CANARY_BUILD_HARD_CAP = 2
+POSTHOG_CANARY_ENTRY_RE = re.compile(r"^(ios|android):([1-9][0-9]{0,11})$")
 LOGGER = logging.getLogger(__name__)
 
 ACTION_ORDER = {"proceed": 0, "hold": 1, "halt": 2}
@@ -768,11 +771,17 @@ def check_play_vitals(
         issue_error = ""
     try:
         daily_stats, hourly_stats, _ = fetch_play_vitals_stats(client)
+        quiet = not issues and all(
+            value in (None, 0)
+            for row in (daily_stats.get(build), hourly_stats.get(build)) if row
+            for value in (row.crash_rate, row.anr_rate)
+        )
         rates = judge_play_vitals(
             daily_stats, hourly_stats, build, stage=stage, baseline_build=baseline_build,
             issues_fetcher=lambda _: issues[:3],
         )
     except Exception as exc:
+        quiet = False
         rates = CheckResult("play_vitals", "hold", f"Play Vitals read error ({exc})")
     if native:
         hit = native[0]
@@ -786,7 +795,7 @@ def check_play_vitals(
         return CheckResult("play_vitals", "halt" if rates.action == "halt" else "hold",
                            f"{issue_error}. {rates.reason}", {"thin_only": False})
     return CheckResult("play_vitals", rates.action, f"{rates.reason} (errorIssues: {len(issues)}, native: 0)",
-                       {**rates.details, "issues_checked": len(issues)})
+                       {**rates.details, "issues_checked": len(issues), "quiet": quiet})
 
 
 # -------------------------------------------------------- Crashlytics exports
@@ -820,8 +829,56 @@ def _query_crashlytics(proj: str, sql: str, env: Mapping[str, str]) -> list[dict
     return out
 
 
+def _known_1795_sherpa_install(query: Callable[[str, str], list[dict[str, Any]]], native: int) -> bool:
+    """Prove the original two aborts and all 1795 fatals belong to one prior incident.
+
+    Resolve identity inside BigQuery. Missing history, a different stack or a
+    second installation/account must leave the native veto in force.
+    """
+    sql = """
+        WITH evidence AS (
+          SELECT installation_uuid AS install, NULLIF(user.id, '') AS account,
+                 application.build_version AS build, event_timestamp,
+                 is_fatal OR error_type='FATAL' AS fatal,
+                 IFNULL(issue_id='0ed4c7d4f8bb92cea9674e95511fa2c8'
+                   AND device.model='SM-F741U' AND operating_system.display_version='17'
+                   AND blame_frame.symbol='SherpaOnnxOfflineSpeakerDiarizationProcessWithCallbackNoArg'
+                   AND (SELECT COUNT(*) FROM UNNEST(threads) t WHERE t.crashed)=1
+                   AND EXISTS (SELECT 1 FROM UNNEST(threads) t, UNNEST(t.frames) f
+                               WHERE t.crashed AND t.signal_name='SIGABRT'
+                                 AND REGEXP_EXTRACT(f.library, r'[^/!]+$')='libsherpa-onnx-c-api.so'
+                                 AND f.symbol='SherpaOnnxDecodeOfflineStream'), FALSE) AS matches_stack
+          FROM `based-hardware.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+          WHERE event_timestamp >= TIMESTAMP '2026-12-14 00:00:00+00'
+            AND application.build_version IN ('1771', '1795')
+        ), affected AS (
+          SELECT DISTINCT install FROM evidence WHERE build='1795' AND fatal
+        )
+        SELECT COUNT(DISTINCT install) AS installs, COUNT(DISTINCT account) AS accounts,
+               COUNT(DISTINCT IF(build='1771',account,NULL)) AS prior_accounts,
+               COUNTIF(build='1771' AND fatal AND matches_stack) AS prior_matches,
+               COUNTIF(build='1795' AND fatal AND (NOT matches_stack OR NULLIF(install,'') IS NULL)) AS other_fatals,
+               COUNTIF(build='1795' AND fatal) AS events,
+               COUNT(DISTINCT IF(build='1795' AND fatal AND
+                 TIMESTAMP_TRUNC(event_timestamp, SECOND) IN (TIMESTAMP '2026-12-16 09:18:07+00', TIMESTAMP '2026-12-16 09:19:27+00'),
+                 TIMESTAMP_TRUNC(event_timestamp, SECOND), NULL)) AS anchors
+        FROM evidence
+        WHERE install IN (SELECT install FROM affected) OR (build='1795' AND fatal)
+    """
+    try:
+        (row,) = query("based-hardware", sql)
+        return (
+            int(row["installs"]) == int(row["accounts"]) == int(row["prior_accounts"]) == 1
+            and int(row["anchors"]) == 2 and int(row["prior_matches"]) > 0
+            and int(row["events"]) >= native and int(row["other_fatals"]) == 0
+        )
+    except Exception:
+        return False
+
+
 def check_android_crashlytics(
     build: str, *, stage: str, baseline_build: str | None, env: Mapping[str, str],
+    play_quiet: bool = False,
     bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> CheckResult:
     """Check native signals directly, even if the candidate has no session row yet."""
@@ -861,11 +918,20 @@ def check_android_crashlytics(
         FROM sessions FULL JOIN errors USING (build)
     """
     try:
-        rows = bq_query(project, sql) if bq_query else _query_crashlytics(project, sql, env)
+        query = bq_query or (lambda proj, statement: _query_crashlytics(proj, statement, env))
+        rows = query(project, sql)
         stats = {str(r["build"]): r for r in rows}
         candidate = stats.get(build)
+        incident = ""
         if candidate and int(candidate["native_fatals"]):
-            return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
+            if not (
+                project == "based-hardware" and build == "1795" and stage == "hop" and play_quiet
+                and str(candidate.get("fatal_installs")) == "1"
+                and _known_1795_sherpa_install(query, int(candidate["native_fatals"]))
+            ):
+                return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
+            # Retain the raw fatal install in the ordinary rate gate below.
+            incident = "known Sherpa recurrence on one install, "
         if not rows or int(rows[0]["age_minutes"]) > 120:
             return CheckResult("crashlytics_bq", "hold", "Android Firebase exports unavailable or stale")
         n = int(candidate["installs"]) if candidate else 0
@@ -887,8 +953,8 @@ def check_android_crashlytics(
                 breaches.append(f"{metric}={count}/{n}")
         if breaches:
             return CheckResult("crashlytics_bq", "halt" if n >= CRASHLYTICS_MIN_SESSIONS else "hold",
-                               f"Android {build} Firebase breach: {', '.join(breaches)}", details)
-        return CheckResult("crashlytics_bq", "proceed", f"Android {build}: no NDK or ANR breach ({n} installs)", details)
+                               f"Android {build} {incident}Firebase breach: {', '.join(breaches)}", details)
+        return CheckResult("crashlytics_bq", "proceed", f"Android {build}: {incident}no NDK or ANR breach ({n} installs)", details)
     except Exception as exc:
         return CheckResult("crashlytics_bq", "hold", f"Android Firebase unavailable ({type(exc).__name__})")
 
@@ -1187,18 +1253,21 @@ def sync_posthog_canary_builds(
     env: Mapping[str, str] | None = None,
     http_request: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
-    """Idempotently sync `canaryBuilds` on PostHog's 3 sampling Hog functions.
+    """Idempotently sync `canaryBuilds` on PostHog's keep-list Hog function.
 
-    Beta and <100% rollout builds get 100% unsampled telemetry on the critical
-    mobile health events; once a build reaches 100% prod it is removed and
-    immediately reverts to 2% sampling.
+    Builds under rollout get 100% of the mobile health denominators; once a
+    build reaches 100% prod it is removed and reverts to 2% sampling.
 
-    When `platform` ("ios" or "android") is supplied, entries are stored as
-    `ios:<build>` / `android:<build>` and only that platform's entries are
-    replaced, so iOS and Android trains never overwrite each other.
+    Entries are stored as `ios:<build>` / `android:<build>` and only the given
+    platform's entries are replaced, so iOS and Android trains never overwrite
+    each other. Every write keeps at most POSTHOG_CANARY_BUILD_HARD_CAP of the
+    highest build numbers per platform, `preserve_existing` included, and drops
+    malformed or unprefixed entries (the Hog would ignore the whole list).
     """
     env = os.environ if env is None else env
     plat_norm = platform.lower().strip() if platform else None
+    if plat_norm not in capture_health.PLATFORM_OS:
+        return False, f"platform must be one of {', '.join(capture_health.PLATFORM_OS)}"
     cleaned = sorted({str(b).strip() for b in active_builds if BUILD_RE.fullmatch(str(b).strip())})
     key = (env.get(capture_health.KEY_ENV) or "").strip()
     if not key and http_request is None:
@@ -1219,19 +1288,32 @@ def sync_posthog_canary_builds(
             raw = resp.read().decode()
             return json.loads(raw) if raw else {}
 
+    def _cap(entries: Iterable[str]) -> list[str]:
+        by_os: dict[str, set[int]] = {}
+        for entry in entries:
+            match = POSTHOG_CANARY_ENTRY_RE.fullmatch(entry.strip().lower())
+            if match:
+                by_os.setdefault(match[1], set()).add(int(match[2]))
+        return sorted(
+            f"{os_key}:{build}"
+            for os_key, builds in by_os.items()
+            for build in sorted(builds)[-POSTHOG_CANARY_BUILD_HARD_CAP:]
+        )
+
+    prefix = f"{plat_norm}:"
+
     def _merge_csv(current_csv: str) -> str:
-        prefix = f"{plat_norm}:" if plat_norm else ""
         preserved = [
             item.strip()
             for item in current_csv.split(",")
             if item.strip() and (preserve_existing or not item.strip().lower().startswith(prefix))
         ]
-        replacement = [f"{prefix}{b}" for b in cleaned]
-        return ",".join(sorted(set(preserved + replacement)))
+        return ",".join(_cap(preserved + [f"{prefix}{b}" for b in cleaned]))
 
     call = http_request or _default_req
     updated = 0
-    required = {f"{plat_norm}:{b}" if plat_norm else b for b in cleaned}
+    # Only the highest builds that fit under the cap can be required.
+    required = {entry for entry in _cap(f"{prefix}{b}" for b in cleaned)}
 
     def read_inputs(url: str) -> tuple[dict[str, Any], str]:
         fn = call("GET", url)
@@ -1259,17 +1341,10 @@ def sync_posthog_canary_builds(
                 call("PATCH", url, {"inputs": new_inputs})
                 updated += 1
         would_add: set[str] = set()
-        platform_counts = dict.fromkeys(capture_health.PLATFORM_OS, 0)
         for url in urls:
             _, current_csv = read_inputs(url)
             entries = {item.strip() for item in current_csv.split(",") if item.strip()}
             merged_entries = set(filter(None, _merge_csv(current_csv).split(",")))
-            resulting_entries = merged_entries if read_only else entries
-            for os_key in platform_counts:
-                # An unprefixed build exempts both platforms in Hog.
-                builds = {entry.lower().removeprefix(f"{os_key}:") for entry in resulting_entries}
-                count = sum(bool(BUILD_RE.fullmatch(build)) for build in builds)
-                platform_counts[os_key] = max(platform_counts[os_key], count)
             if read_only:
                 # A dry run cannot PATCH, so a not-yet-exempted candidate is a
                 # planned add, not a failure; the live run still verifies it.
@@ -1279,19 +1354,10 @@ def sync_posthog_canary_builds(
                 raise ReleaseHealthError("canaryBuilds readback differs from the required configuration")
     except Exception as exc:  # noqa: BLE001
         return False, f"failed syncing/verifying {url}: {exc}"
-    for os_key, count in platform_counts.items():
-        if count > POSTHOG_CANARY_BUILD_WARNING_LIMIT:
-            LOGGER.warning(
-                "CANARY_PRUNE_DRIFT %s canaryBuilds %s %d entries in one sampler (expected at most %d)",
-                os_key,
-                "would retain" if read_only else "retains",
-                count,
-                POSTHOG_CANARY_BUILD_WARNING_LIMIT,
-            )
     if read_only:
         planned = f"; dry run would add {','.join(sorted(would_add))}" if would_add else ""
-        return True, f"read canaryBuilds on all {len(urls)} functions (read-only){planned}"
-    return True, f"verified canaryBuilds on all {len(urls)} functions (updated={updated})"
+        return True, f"read canaryBuilds on {len(urls)} function(s) (read-only){planned}"
+    return True, f"verified canaryBuilds on {len(urls)} function(s) (updated={updated})"
 
 
 # ----------------------------------------------------------- Top-Level Gate
@@ -1323,8 +1389,12 @@ def evaluate_build(
     if platform_norm == "android":
         if build_str == "1771":
             checks.append(CheckResult("withdrawn_build", "halt", "Android 1771 must not be re-promoted"))
-        checks.append(check_android_crashlytics(build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query))
-        checks.append(check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client))
+        play = check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client)
+        checks.append(check_android_crashlytics(
+            build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query,
+            play_quiet=play.details.get("quiet") is True and play.action != "halt",
+        ))
+        checks.append(play)
     else:
         checks.append(
             check_crashlytics_bq(platform_norm, build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query)

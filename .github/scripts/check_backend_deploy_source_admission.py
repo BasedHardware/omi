@@ -768,7 +768,7 @@ WORKERD_HELM_FRAGMENTS = (
     'if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
     "Release identity differs from workerd_identity; refusing to install.",
     "--set migration.enabled=true",
-    "if: env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'",
+    "if: env.ACTION == 'migrate' || env.ACTION == 'install'",
     "if: env.ACTION == 'install' || env.ACTION == 'migrate'",
     "if: inputs.mode == 'workerd-install' && env.ACTION == 'install'",
     '"$MIGRATION_ADMISSION" == "migrate-only:$rendered"',
@@ -830,9 +830,10 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     migrate = job.find("name: Run migration Job")
     install = job.find("name: Install chart")
     identity = job.find("name: Verify release identity")
-    preflight = job.find("name: Admit isolated claims and verify the pre-applied schema")
+    claims = job.find("name: Admit isolated claims")
+    preflight = job.find("name: Verify runtime schema")
     recheck = job.find("name: Recheck the rollback target immediately before install")
-    if not 0 <= identity < migrate < preflight < recheck < install:
+    if not 0 <= identity < claims < migrate < preflight < recheck < install:
         errors.append("workerd helm must verify identity before migration or preflight and recheck before install")
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:

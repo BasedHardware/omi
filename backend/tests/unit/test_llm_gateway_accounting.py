@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from typing import Any
@@ -528,6 +528,35 @@ def test_firestore_ledger_marks_priced_omi_cost_complete_for_the_canonical_plan(
     stored = client.collections[ATTEMPTS_COLLECTION]['invocation-1:2']
     assert stored['plan_id'] == 'operator'
     assert stored['cost_attribution_status'] == 'complete'
+
+
+def test_new_attempts_carry_a_thirty_day_ttl_that_the_rollup_never_copies(monkeypatch) -> None:
+    monkeypatch.delenv('LLM_GATEWAY_ATTEMPTS_TTL', raising=False)
+    client = _FakeFirestoreClient(subscription_plan='pro')
+    event = {'attempt_id': 'invocation-ttl:1', 'date': '2026-12-15', 'provider': 'openai', 'user_uid': 'user-123'}
+
+    before = datetime.now(timezone.utc)
+    assert record_llm_gateway_attempt(event, firestore_client=client)
+    after = datetime.now(timezone.utc)
+
+    stored = client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:1']
+    expires_at = stored['ledger_expires_at']
+    # notes v2 claim documents own expires_at in this collection; the ledger stamp must not use it.
+    assert 'expires_at' not in stored
+    assert before + timedelta(days=30) <= expires_at <= after + timedelta(days=30)
+    assert expires_at.tzinfo is not None
+    rollup = next(iter(client.collections[USER_DAYS_COLLECTION].values()))
+    assert 'ledger_expires_at' not in rollup and 'expires_at' not in rollup
+
+
+@pytest.mark.parametrize('value', ['off', 'false', '0', 'no', 'disabled', ' OFF '])
+def test_attempts_ttl_kill_switch_stops_stamping_new_rows(monkeypatch, value: str) -> None:
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', value)
+    client = _FakeFirestoreClient(subscription_plan='pro')
+    event = {'attempt_id': 'invocation-ttl:2', 'provider': 'openai', 'user_uid': 'user-123'}
+
+    assert record_llm_gateway_attempt(event, firestore_client=client)
+    assert 'ledger_expires_at' not in client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:2']
 
 
 def test_user_day_rollup_hashes_uid_and_accumulates_one_document_per_user_day() -> None:

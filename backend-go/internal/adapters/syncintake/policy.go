@@ -3,7 +3,6 @@ package syncintake
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -15,12 +14,14 @@ import (
 	batchrules "github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 type row = map[string]any
 
 type authority struct {
 	epoch, generation int64
+	handback          bool
 	language, target  string
 	restrictUntil     time.Time
 	unlimited         bool
@@ -58,19 +59,6 @@ func field[T any](m row, key string) T {
 	return empty
 }
 
-func inCohort(ramp row, uid, stage string) bool {
-	if stage != "prod" {
-		return false
-	}
-	const salt = "go-batch-bucket-percent"
-	envs := field[row](ramp, "envs")
-	env := field[row](envs, stage)
-	percents := field[row](env, "percents")
-	percent := number(percents[salt])
-	sum := sha256.Sum256([]byte(salt + ":" + uid))
-	return percent > 0 && percent <= 100 && float64(binary.BigEndian.Uint32(sum[:4]))/4294967296*100 < percent
-}
-
 func denied(m row, flags ...string) bool {
 	for _, key := range flags {
 		if v, ok := m[key]; ok && v != false {
@@ -81,18 +69,18 @@ func denied(m row, flags ...string) bool {
 }
 
 // authorize re-reads the same owner and control documents as the Python
-// edge. A missing pin is never an invitation to enroll or transfer custody.
+// edge. Epoch zero is a candidate only. It cannot stage or issue receipts.
 func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, policy *api.Admission) (authority, error) {
 	uid := c.Tenant()
 	var auth authority
-	if strings.HasPrefix(uid, "_ramp") || len(uid) > 256 || strings.TrimSpace(uid) != uid || uid == "" || strings.Contains(uid, "/") {
+	if s.Stage != "prod" || uid == s.ProtectedUID || strings.HasPrefix(uid, "_ramp") || len(uid) > 256 || strings.TrimSpace(uid) != uid || uid == "" || strings.Contains(uid, "/") {
 		return auth, api.ErrUnavailable
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
 		var err error
 		auth, err = s.pin(tx, uid, hash)
-		if err != nil {
+		if err != nil || auth.handback {
 			return err
 		}
 		prior, err := read(tx, "users", uid, "sync_content_ledger", b.ContentID)
@@ -116,6 +104,9 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 		return authority{}, api.ErrPrivacyBlocked
 	}
 	if err != nil && !errors.Is(err, api.ErrPrivacyBlocked) {
+		return authority{}, api.ErrUnavailable
+	}
+	if auth.handback && policy == nil {
 		return authority{}, api.ErrUnavailable
 	}
 	return auth, err
@@ -159,6 +150,15 @@ func (s *Store) Preflight(ctx context.Context, c apix.Call, b api.Batch) (api.Ad
 		return p, nil
 	}
 	auth, err := s.authorize(ctx, c, b, &p)
+	if err == nil && auth.handback {
+		// Outside the retryable Firestore read. A new request resumes at
+		// the persisted cursor. Even the final page never accepts this WAL.
+		_, err = s.Handback(ctx, c, auth.epoch)
+		if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
+			return p, api.ErrPrivacyBlocked
+		}
+		return p, api.ErrUnavailable
+	}
 	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[c.Tenant()] {
 		err = s.checkSpeech(ctx, c, b.Received, auth, &p)
 	}
@@ -166,27 +166,51 @@ func (s *Store) Preflight(ctx context.Context, c apix.Call, b api.Batch) (api.Ad
 }
 
 func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
-	ramp, err := read(tx, "rollout_cohorts", "_ramp")
-	if err != nil || !inCohort(ramp, uid, s.Stage) {
-		return authority{}, api.ErrUnavailable
-	}
-	owner, err := read(tx, "batch_pipeline_"+s.Stage+"_owners", hash)
-	if err != nil || owner["go_batch_external"] != true || (owner["batch_engine"] != "go" && owner["batch_engine"] != "to_go") {
-		return authority{}, api.ErrUnavailable
+	owner, err := read(tx, "batch_pipeline_prod_owners", hash)
+	if err != nil {
+		return authority{}, err
 	}
 	epoch, ok := owner["batch_engine_epoch"].(int64)
-	if !ok || epoch <= 0 {
+	engine, pinned := owner["batch_engine"]
+	external := owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
+	if engine == "to_python" && external {
+		return authority{epoch: epoch, handback: true}, nil
+	}
+	ramp, err := read(tx, "rollout_cohorts", "_ramp")
+	if err != nil {
+		return authority{}, err
+	}
+	if s.CheckRamp(ramp, uid, false) != nil {
+		if external && (engine == "go" || engine == "to_go") && s.CheckRamp(ramp, uid, true) == nil {
+			return authority{epoch: epoch, handback: true}, nil
+		}
 		return authority{}, api.ErrUnavailable
 	}
+	if !s.Enabled {
+		return authority{}, api.ErrUnavailable
+	}
+	if !pinned || engine == "python" {
+		// Enroll validates the complete source pin again in its write transaction.
+		epoch = 0
+	} else if !external || (engine != "go" && engine != "to_go") {
+		return authority{}, api.ErrUnavailable
+	}
+	if _, set := owner["go_batch_handback_cursor"]; set {
+		return authority{}, api.ErrUnavailable
+	}
+	return privacyAuthority(tx, hash, epoch)
+}
+
+func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, error) {
 	privacy, err := read(tx, "batch_pipeline_privacy", hash)
-	if err != nil || privacy["go_batch_custody"] != true {
+	if err != nil || epoch > 0 && privacy["go_batch_custody"] != true {
 		return authority{}, api.ErrUnavailable
 	}
 	if denied(privacy, "blocked", "purging", "go_user_refused", "go_deleting", "go_deletion_refused") {
 		return authority{}, api.ErrPrivacyBlocked
 	}
 	generation, ok := privacy["generation"].(int64)
-	if !ok && privacy["generation"] != nil || generation < 0 {
+	if _, present := privacy["generation"]; present && (!ok || generation < 0) {
 		return authority{}, api.ErrUnavailable
 	}
 

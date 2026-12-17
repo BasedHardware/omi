@@ -13,10 +13,13 @@ Flex. The gateway can retry one receipt-free upstream Flex HTTP 429 when another
 useful attempt fits. In scoped mode, only a confirmed receipt-free 429 can use
 the Standard reserve. Any other Flex failure ends scoped dispatch. Standard
 retries and failover share the caller's original deadline. Flex timeouts end
-dispatch in both modes because the provider may bill the timed-out call.
+dispatch in both modes because the provider may bill the timed-out call. The
+exception is the background V3 summary lane, which spends its Standard reserve
+after a Flex timeout so the summary still publishes.
 
 Only an authenticated builder task can request nonstreaming Flex for a finished,
-non-manual outline with headroom before close + 2 hours. It reserves 45 seconds
+non-manual outline with headroom before close + 2 hours, or one already past it
+(nothing is left to protect there). It reserves 45 seconds
 for Standard and 15 for publication, with at most 110 seconds of gateway time
 per builder pass. A foreground open can take the existing lease during the
 background model call. The old token cannot publish, although a provider call
@@ -44,8 +47,12 @@ V3 summaries have their own gateway switch, `LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX
 summaries on Standard. The backend still sends the summary budget while
 `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` is on in the backend; only the gateway
 summary switch spends it on Flex. The paired replay turns both gateway switches on.
-Release enables the summary switch separately, after Margin GO and a clean summary
-timeout-recovery readback. Only eligible
+The summary switch is on in prod (David 2026-12-16); a summary Flex timeout falls back to
+Standard within the 42-second reserve. `omi_conversations_v3_outline_route_total{route}`
+counts each builder outline dispatch as `flex` or the reason it went to Standard. Prod pins `LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1`,
+which keeps conv-structure Standard-only (Margin, 2026-12-10). The v3 memory stage opens the
+`memory_l1` budget when its pass can wait the full 57 seconds; a Flex timeout there leaves the
+memory marker owed for the stage's retry. Only eligible
 finished background summaries in bounded Cloud Tasks deliveries can send a
 Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
 An explicit recording detail open can take over the model lease and use the
@@ -130,10 +137,9 @@ outline cache, retains the conversation ID and projected title, and rearms
 notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
 
-The summary timeout cases end the background dispatch after one Flex attempt.
-Those cases model no summary publication, a missed deadline, and pending
-extraction. An explicit outline recovery does not recover the timed-out
-summary in this replay.
+The summary timeout cases spend the Standard reserve after the timed-out Flex
+attempt and publish the Standard answer. The timed-out Flex attempt stays in the
+record with indeterminate usage.
 
 ## Gateway readback
 

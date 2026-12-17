@@ -489,6 +489,22 @@ def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
 
+def test_production_projection_jobs_discover_regional_audio_without_assigning_writes():
+    result = render_prod(
+        '-f', str(CHART / 'prod_projection_jobs_values.yaml'), '--set', 'recordProjectionRebuild.sweepEnabled=true'
+    )
+    assert result.returncode == 0, result.stderr
+    jobs = by_name(yaml.safe_load_all(result.stdout), 'CronJob')
+    for mode in ('consume', 'census', 'sweep'):
+        pod = jobs[f'record-projection-{mode}']['spec']['jobTemplate']['spec']['template']['spec']
+        container = next(c for c in pod['containers'] if c['name'] == 'projection')
+        env = {entry['name']: entry.get('value') for entry in container['env']}
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
+        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
     result = render_prod()
     assert result.returncode == 0, result.stderr
@@ -569,19 +585,23 @@ def test_production_workers_send_only_admission_to_the_integration_audience_it_s
     assert plain.returncode != 0 and 'admissionApiUrl must be an HTTPS service base' in plain.stderr
 
 
-def test_dispatch_receipts_render_from_one_top_level_value():
-    # SCA-5987 PR B: the reviewed production value is 'true'; unset keeps the serial recheck.
+def test_dispatch_grant_window_reviewed_at_60_in_production_and_only_the_cas_writer_moves_it():
+    # SCA-5987 PR C: David's recorded window is 60 s. A fresh render carries it; a live Deployment keeps
+    # its own value (preserveLiveEnv), so only worker-env-primary moves it. Unset rechecks every submit.
+    key = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
     result = render_prod()
     assert result.returncode == 0, result.stderr
-    assert {env['BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED'] for env in worker_envs(result).values()} == {'true'}
-    unset = render_prod('--set-string', 'dispatchReceiptsEnabled=')
+    assert {env[key] for env in worker_envs(result).values()} == {'60'}
+    unset = render_prod('--set-string', 'dispatchGrantMaxAgeSeconds=')
     assert unset.returncode == 0, unset.stderr
-    assert all(not env['BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED'] for env in worker_envs(unset).values())
-    # Panel F1: a Helm deploy over a live Deployment keeps its value; only worker-env-primary moves it.
+    assert {env[key] for env in worker_envs(unset).values()} == {''}
+    base = yaml.safe_load((CHART / 'values.yaml').read_text())
+    assert base['dispatchGrantMaxAgeSeconds'] == ''
     prod = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    assert 'BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED' in prod['worker']['preserveLiveEnv']
+    assert prod['dispatchGrantMaxAgeSeconds'] == '60'
+    assert key in prod['worker']['preserveLiveEnv']
     template = (CHART / 'templates/deployment.yaml').read_text()
-    assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED" $preserveLiveEnv) }}' in template
+    assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}' in template
 
 
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
@@ -1367,7 +1387,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': {'value': 'true'},
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
-    'BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED': {'value': 'true'},
+    'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS': {'value': '0'},
 }
 
 
