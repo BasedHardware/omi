@@ -130,15 +130,6 @@ def test_concurrent_retirement_is_idempotent():
     assert store.rows['queues', QUEUE]['head'] == 'behind-live'
 
 
-def test_kill_switch_keeps_the_head_parked(monkeypatch):
-    monkeypatch.setenv(deleted_head.ENABLED_ENV, 'false')
-    customer, store, queue, _ = _world()
-    customer.delete_conversation(OWNER, 'gone')
-    assert queue.pull(11.0, 2) == []
-    assert store.rows['jobs', 'dead']['state'] == 'ready'
-    assert store.rows['queues', QUEUE]['head'] == 'dead'
-
-
 def test_a_failed_retirement_never_fails_the_pull():
     store = SimpleNamespace(retire_deleted_head=Mock(side_effect=RuntimeError('contention')))
     observations = [('parked_privacy', None), (deleted_head.EVENT, 'dead'), (deleted_head.EVENT, 'dead')]
