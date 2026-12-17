@@ -133,7 +133,7 @@ memory extraction and returns without memories, so ``llm.fail`` cannot fail that
 
 ``account`` is the lab account's settings. ``private_cloud_sync_enabled`` (default true) is written through
 the product's settings writer before the first event and stamped on every recording row. Off, Listen takes
-the live lane (``routers/listen/runtime.py`` ``refresh_mobile_batch_admission``): the recording rows carry no
+the live lane: the recording rows carry no
 batch-lane fields, no batch record admission runs (so no manual-finish hook and no fast finish), and
 ``transcript_at`` is when the live transcript lands. ``sync_off_at`` turns sync off at that instant through
 the same writer (an ``account`` event); the lab's fast-finish privacy check reads the setting then.
@@ -207,6 +207,12 @@ END_ALIAS = '@end'
 FILL_WORDS = (
     'lantern', 'harbor', 'maple', 'pebble', 'orchard', 'canvas', 'meadow', 'copper', 'willow', 'saffron',
     'beacon', 'thistle', 'juniper', 'quarry', 'marble', 'hazel', 'tundra', 'velvet', 'cobalt', 'fennel',
+)  # fmt: skip
+# Neutral, obviously synthetic unspaced CJK placeholder tokens (mirroring FILL_WORDS)
+# for unspaced-script scenario tests without committing prose.
+CJK_FILL_WORDS = (
+    '灯籠', '港湾', '紅葉', '小石', '果樹', '帆布', '草原', '赤銅', '柳葉', '紅花',
+    '灯台', '薊花', '杜松', '採石', '大理', '榛木', '凍原', '天鵞', '瑠璃', '茴香',
 )  # fmt: skip
 STT_KEYS = ('provider', 'model', 'language', 'vocabulary')
 DEFAULT_LANGUAGE = 'en'

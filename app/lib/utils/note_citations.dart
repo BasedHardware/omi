@@ -151,7 +151,11 @@ class _KnownIDs {
   return (text: text, sourceIDs: recovered.toSet().toList());
 }
 
+/// Test-only: how many times [repairNoteCitations] ran.
+int repairNoteCitationsCalls = 0;
+
 ({String text, List<String> sourceIDs}) repairNoteCitations(String input, Iterable<String> knownIDs) {
+  repairNoteCitationsCalls++;
   // An id-less segment reaches here as '' (TranscriptSegment.fromGenerated); as a pattern it would
   // match between every two non-word characters and the cleanup would then eat the whitespace
   // around each match. Web and macOS drop empty ids before calling their repair; do the same.

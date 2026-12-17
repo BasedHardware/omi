@@ -17,6 +17,19 @@ def test_checked_in_manifest_matches_sources():
     assert COMPOSER['compose_manifest']() == manifest
 
 
+@pytest.mark.parametrize('name, percent', [('dev', '0'), ('prod', '1')])
+def test_live_stt_background_pause_on_listen(name, percent):
+    key = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'
+    environment = COMPOSER['compose_manifest']()['environments'][name]
+    env = environment['gke']['backend-listen']['env']
+    assert env[key] == {'value': percent, 'category': 'rollout'}
+    assert env['STT_LIVE_DEMAND_PERCENT']['value'] == '0'
+    chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
+    values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
+    assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': percent}]
+    assert [item['value'] for item in values['env'] if item['name'] == 'STT_LIVE_DEMAND_PERCENT'] == ['0']
+
+
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
     config = {
         'cloud_run': {
@@ -28,7 +41,7 @@ def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inheri
                     },
                     'forbidden_env': ['SOURCE_FORBIDDEN'],
                 },
-                'backend-projection-pump': {
+                'backend-derived': {
                     'derive_from': 'backend-integration',
                     'forbidden_env': ['INTEGRATION_ONLY'],
                 },
@@ -38,9 +51,9 @@ def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inheri
 
     COMPOSER['_resolve_derived_services'](config)
 
-    pump = config['cloud_run']['services']['backend-projection-pump']
-    assert pump['env'] == {'SHARED': {'value': 'present'}}
-    assert pump['forbidden_env'] == ['SOURCE_FORBIDDEN', 'INTEGRATION_ONLY']
+    derived = config['cloud_run']['services']['backend-derived']
+    assert derived['env'] == {'SHARED': {'value': 'present'}}
+    assert derived['forbidden_env'] == ['SOURCE_FORBIDDEN', 'INTEGRATION_ONLY']
 
 
 def test_docket_retirements_have_no_source_bindings():

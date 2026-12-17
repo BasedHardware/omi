@@ -61,19 +61,87 @@ jobs:
 
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          # A pull request needs its merge base, so fetch full history without
-          # blobs there; every other event keeps the one-commit checkout. The
-          # depth must be the string '0': a bare 0 is falsy in expressions.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-          filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
+          # A pull request and a merge group need their merge base with the
+          # base branch, so fetch full history without blobs there; every other
+          # event keeps the one-commit checkout. The depth must be the string
+          # '0': a bare 0 is falsy in expressions.
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}
+          filter: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'blob:none' || '' }}
           sparse-checkout: |
             .github
             backend
             contracts
             scripts
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration. This job IS a required check, so a pack
+        # that arrives corrupt (run 49289423924 attempt 1 is that class in
+        # Backend Unit Tests) reds a clean commit with no recovery at all.
+        # Re-fetch, re-apply the cone, check out and verify against HEAD
+        # (FC-blobless-checkout-truncated-hydration). The all-refs refspec keeps
+        # the merge base the pull-request and merge-group paths diff against,
+        # and is harmless on the one-commit events.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github backend contracts scripts
+        run: |
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --cone \
+                && git sparse-checkout set "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+
+      # Stage 1 of the PR funnel, before the 45-minute proofs. This job is the
+      # required check itself, so the step never skips on proof scope: a fast
+      # tier failure fails "Backend emulator proofs" closed. The helper widens
+      # the sparse tree to the diff plus the fast checks' inputs only.
+      # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "origin/$BASE_REF" --head "$GITHUB_SHA"
 
       - id: pr-diff
         if: github.event_name == 'pull_request'
@@ -99,22 +167,11 @@ jobs:
         name: Read merge-group changed paths
         timeout-minutes: 3
         env:
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::merge-group base/head must be full commit SHAs"
-            exit 1
-          fi
-          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
-            echo "::error::checkout does not match the merge-group head SHA"
-            exit 1
-          fi
-          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
-          changed_files="$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
-          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
-          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
+        # Every path the group adds to the base branch, not only the last
+        # entry's own diff: this commit's checks merge the entries ahead of it.
+        run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
       # The required check reports on every pull request. The scope step decides
       # from the same path list the merge group reads; anything unresolved
       # applies, and the heavy steps below stay skipped only on a literal false.
@@ -209,10 +266,25 @@ jobs:
 
       - name: Refresh lifecycle package indexes
         if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
-        timeout-minutes: 2
+        timeout-minutes: 8
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
         # as in Backend Unit Tests, without changing the runner's sources.
+        #
+        # A mirror serves the previous index for the seconds its rsync needs, and
+        # apt rejects that against the size and hash the release file published
+        # ("File has unexpected size ... Mirror sync in progress?", exit 100), so
+        # re-run the refresh rather than make one sync window terminal. See the
+        # Backend Hermetic E2E redis install (run 49860701902) for the same class.
+        #
+        # One refresh is ~29 MB of signed indexes, so a single attempt can outlast
+        # the step: run 50074703162 attempt 2 (job 154384459971) fetched them in
+        # 2 min 6 s at 231 kB/s and the old 2-minute ceiling killed the step while
+        # it was still producing bytes, which made the retry loop below
+        # unreachable. Bound every attempt under the step ceiling and keep the
+        # refresh deadline inside it, so a slow runner resumes the index partials
+        # over several attempts instead of the step clock judging a healthy fetch
+        # (FC-wall-clock-kill-of-progressing-install).
         run: |
           . /etc/os-release
           cat > "$RUNNER_TEMP/lifecycle-ubuntu.sources" <<EOF
@@ -234,7 +306,19 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           cat "$RUNNER_TEMP/lifecycle-ubuntu.sources"
-          sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          refresh_deadline=$(( SECONDS + 360 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
 
       - name: Download lifecycle packages
         if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'

@@ -424,3 +424,11 @@ def test_recorded_multilingual_hint_arm_keeps_its_policy_hash_and_hints(enabled)
         assert soniox_hints('multi', profile) == (['pt', 'en'] if enabled else [])
     finally:
         current_listen_policy.reset(token)
+
+
+def test_provider_metadata_reports_conformance_but_only_long_text_votes():
+    observations = LiveLanguageObservations(LiveLanguageProfile.create('en', multi=True, uid='u'))
+    for text in ('え', '語' * 23 + '!', '語' * 24):
+        observations.observe({'text': text, '_provider_language': 'ja'}, 'soniox', None)
+    assert observations.out_codes == {'ja': 3}
+    assert observations.language_counts == {'ja': 1}

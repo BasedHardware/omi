@@ -309,3 +309,22 @@ def test_direct_transaction_reads_are_named(monkeypatch):
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"admission_frontier_hint": 0}')
     view.service_frontier(0)
     assert batch_pipeline_store.contention_tables(view) == ('control_query,jobs_query,privacy', 'none')
+
+
+def test_firestore_pending_page_cursor_stays_in_transaction():
+    client = Mock()
+    raw_tx = Mock()
+    tx = batch_pipeline_store.FirestoreTransaction(client, 'batch_pipeline_dev', raw_tx)
+    query = client.collection.return_value.where.return_value.where.return_value
+    ordered = query.order_by.return_value.order_by.return_value
+    continuation = ordered.start_after.return_value
+    doc = Mock()
+    doc.to_dict.return_value = {'capture_at': 42.0, 'segment_id': 'segment-b'}
+    continuation.limit.return_value.stream.return_value = [doc]
+
+    assert tx.pending_page('owner', 200, after=(42.0, 'segment-a')) == [doc.to_dict.return_value]
+    query.order_by.assert_called_once_with('capture_at')
+    query.order_by.return_value.order_by.assert_called_once_with('segment_id')
+    ordered.start_after.assert_called_once_with({'capture_at': 42.0, 'segment_id': 'segment-a'})
+    continuation.limit.assert_called_once_with(160)
+    continuation.limit.return_value.stream.assert_called_once_with(transaction=raw_tx)

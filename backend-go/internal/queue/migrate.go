@@ -16,7 +16,11 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const migrationLock = 6617271580795099302
+// MigrationFiles returns the same immutable SQL used by Ready and Migrate.
+func MigrationFiles() embed.FS { return migrations }
+
+// MigrationLock serializes manual and install-time migrations.
+const MigrationLock = 6617271580795099302
 
 // ErrSchema means the database's schema is not the one this binary was built for.
 var ErrSchema = errors.New("queue: schema mismatch")
@@ -58,7 +62,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 func (s *Store) migrate(ctx context.Context, files []migration) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(migrationLock)); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(MigrationLock)); err != nil {
 			return fmt.Errorf("migration lock: %w", err)
 		}
 		_, err := tx.Exec(ctx,

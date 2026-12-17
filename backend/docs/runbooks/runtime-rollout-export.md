@@ -7,31 +7,13 @@ first-summary, batch-live-stt-retire, legacy-sync, batch-vendor-routing,
 new-owner-cell1, go-finalization, and go-finalization-bucket-percent. Enable switches, explicit owner allowlists and the legacy mode
 remain separate controls; this gauge is not a count of admitted owners.
 
-`go-finalization` is the Go finalization kill switch. Admission does not use this
-gauge's last-known-good value: `utils/rollout/go_finalization_admission.py` opens only
-at exactly 100 from a successful read no older than 30 seconds, and treats anything
-else as closed. Write the name only after every `_ramp` reader runs a build that
-knows it (backend, backend-listen, pusher, backend-sync, notifications job), because
-older readers reject the whole document. This applies to the bucket field too.
-With the switch open, set `go-finalization-bucket-percent` using `ramp_set.py --percent`.
-The bucket defaults to zero for the explicit-membership step. Higher values
-include owners whose stable UID bucket falls below the threshold. The switch
-and bucket refresh together every 30 seconds. Bucket admissions increment
-`omi_finalization_admission_total{engine="go",reason="bucket"}`.
-Change cohort membership only with
-`scripts/rollout/go_finalization_cohort.py`, which writes the flag and its audit row
-(`rollout_cohorts/{uid}/go_finalization_audit`, erased with the account) in one
-transaction; allow 60 seconds for membership caches.
-
-Opening: `ramp_set.py --percent go-finalization=100` needs `--accept-not-live "<reason>"`
-on the first open, because the live preflight requires a non-zero runtime percent
-series. The first bucket expansion has the same requirement. Name the release
-issue's go-ahead in the reason. Rollback: write
-`go-finalization=0` (a narrowing write, no preflight); the tooling never removes a name.
-
-Environments: the switch reads `_ramp.envs.<deployment_env>` while membership reads
-`cohorts.<rollout_environment>`, and the membership CLI writes only `prod` and `dev`.
-Rehearse explicit membership on dev.
+`go-finalization` and `go-finalization-bucket-percent` are retired and inert.
+Go ordinary-sync admission was removed in Wave B2, so no serving code reads either
+name to decide anything. Both names stay in `RAMP_NAMES` because `_ramp` revisions
+still carry them, and a reader that does not know a name rejects the whole
+document. The tooling never removes a name. To close the switch, write
+`go-finalization=0` (a narrowing write that needs no preflight). The generic cohort
+CLI still refuses `go-finalization`.
 
 The exporter uses the serving cache (30 seconds, existing pending/LKG rules),
 not a second Firestore reader. A scrape refreshes that cache even on an idle

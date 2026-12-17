@@ -30,6 +30,7 @@ import database.firestore_document_probe as reads  # noqa: E402
 import database.firestore_write_probe as probe  # noqa: E402
 from database.firestore_workload import Workload, firestore_workload
 from database.firestore_read_origin import read_origin  # noqa: E402
+from utils.observability.queue_flow_transaction import track_queue_transaction  # noqa: E402
 
 ROOT = 'projects/p/databases/(default)/documents'
 
@@ -625,3 +626,26 @@ def test_transcript_pointer_runners_name_their_conversation_writer(function):
     assert probe._is_write_plumbing('database.transcript_pointer', function)
     assert probe._is_write_plumbing('database.transcript_multipart', 'read')
     assert not probe._is_write_plumbing('database.transcript_pointer', 'offload_inline_transcript')
+
+
+def test_queue_flow_transaction_keeps_noop_caller(client, transport):
+    caller = f'{__name__}:test_queue_flow_transaction_keeps_noop_caller'
+    wrapper = 'utils.observability.queue_flow_transaction:run'
+    real_noops = probe.FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection='users/memories', caller=caller)
+    wrapper_noops = probe.FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection='users/memories', caller=wrapper)
+    before = real_noops._value.get(), wrapper_noops._value.get()
+    committed = datetime.datetime(2026, 11, 1, 12, tzinfo=datetime.timezone.utc)
+    transport.response = CommitResponse(
+        commit_time=committed,
+        write_results=[WriteResult(update_time=committed - datetime.timedelta(seconds=1))],
+    )
+    ref = client.collection('users').document('u1').collection('memories').document('m1')
+
+    @track_queue_transaction(firestore.transactional)
+    def operation(transaction):
+        transaction.update(ref, {'x': 1})
+
+    operation(client.transaction())
+    assert len(transport.requests) == 1
+    assert real_noops._value.get() == before[0] + 1
+    assert wrapper_noops._value.get() == before[1]

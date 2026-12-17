@@ -32,43 +32,31 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 
 // A purge excludes in-progress uploads for the same owner, including GCS
 // staging before the SQL chunk exists. It does not lock any other owner.
-const ownerLockKey = "hashtextextended($1, 118734921)"
+const ownerLockKey = pg.SessionPrivacyLockKey
 
 // Capture describes the capture interval and optional conversation target for admission.
-type Capture struct {
-	Start, End float64
-	Target     string
-}
+type Capture = pg.SessionCapture
 
 // Admit checks the owner and capture fences while serializing upload admission.
 func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float64, upload func() error) error {
-	starts, ends := make([]float64, len(spans)), make([]float64, len(spans))
-	targets := make([]string, len(spans))
-	for i, span := range spans {
-		starts[i], ends[i], targets[i] = span.Start, span.End, span.Target
-	}
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+ownerLockKey+")", uid); err != nil {
 			return err
 		}
-		var erased bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
-			OR EXISTS (SELECT FROM session_privacy_purges p
-				CROSS JOIN unnest($2::double precision[], $3::double precision[], $5::text[]) AS span(start_s, end_s, target)
-                WHERE p.uid=$1 AND ((span.target<>'' AND span.target=p.conversation_id)
-                    OR (span.target='' AND p.conversation_id<>'' AND (
-                        p.fenced_at IS NULL AND (p.capture_start_s IS NULL OR p.capture_end_s IS NULL)
-                        OR p.capture_start_s <= span.end_s+$4 AND p.capture_end_s >= span.start_s-$4))))`,
-			uid, starts, ends, gap, targets).Scan(&erased)
+		blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, gap)
 		if err != nil {
 			return err
 		}
-		if erased {
+		if blocked {
 			return queue.ErrErased
 		}
 		return upload()
 	})
 }
+
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
+			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
 // Purge processes a single durable obligation. The object remover accepts a
 // blank chunk key for the session staging prefix of exactly one owner.
@@ -82,11 +70,13 @@ func (s Store) Purge(
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var uid, conversation string
 		var fenced, inferred bool
-		err := tx.QueryRow(ctx, `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
-			WHERE finished_at IS NULL AND retry_at<=clock_timestamp()
-			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid, &conversation, &fenced, &inferred)
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
 		if errors.Is(err, pgx.ErrNoRows) {
 			processed, err = purgeRefusedStaging(ctx, tx, remove, &cleanupErr)
+			if processed || err != nil {
+				return err
+			}
+			processed, err = purgeExternalStaging(ctx, tx, remove)
 			return err
 		}
 		if err != nil {
@@ -127,7 +117,10 @@ func purgeRefusedStaging(ctx context.Context, tx pgx.Tx, remove func(context.Con
 		return true, lockErr
 	}
 	if locked {
-		*cleanupErr = remove(ctx, uid, key)
+		*cleanupErr = purgeOriginals(ctx, tx, uid, key, remove)
+		if *cleanupErr == nil {
+			*cleanupErr = remove(ctx, uid, key)
+		}
 	}
 	if !locked || *cleanupErr != nil {
 		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=clock_timestamp()+interval '30 seconds'
@@ -177,6 +170,17 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`) END,
 		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`) END
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
+	if err != nil || conversation == "" {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE session_external_receipts r SET cancelled=true
+		WHERE r.uid=$1 AND NOT r.committed AND EXISTS (
+			SELECT FROM session_external_parts part JOIN session_privacy_purges p USING(uid)
+			WHERE part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
+			  AND (part.payload->'metadata'->>'conversation_id'=$2
+			    OR (COALESCE(part.payload->'metadata'->>'conversation_id','')=''
+			      AND (part.payload->>'capture_start')::double precision <= p.capture_end_s+120
+			      AND (part.payload->>'capture_end')::double precision >= p.capture_start_s-120)))`, uid, conversation)
 	return err
 }
 
@@ -192,8 +196,9 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return err == nil, err
 	}
 	const pageSize = 16
-	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c JOIN sessions s USING (uid,session_id)
-		WHERE s.`+matchesPurge+" ORDER BY c.chunk_key LIMIT $3", uid, conversation, pageSize)
+	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c LEFT JOIN sessions s USING (uid,session_id)
+        WHERE (s.`+matchesPurge+`) OR (c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
+            AND c.metadata->>'conversation_id'=$2) ORDER BY c.chunk_key LIMIT $3`, uid, conversation, pageSize)
 	if err != nil {
 		return false, err
 	}
@@ -202,7 +207,14 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return false, err
 	}
 	for _, key := range keys {
+		if err := purgeOriginals(ctx, tx, uid, key, remove); err != nil {
+			return false, err
+		}
 		if err := remove(ctx, uid, key); err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET cancelled=true
+			WHERE uid=$1 AND $2=ANY(keys)`, uid, key); err != nil {
 			return false, err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2", uid, key); err != nil {
@@ -218,6 +230,9 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	}
 	if conversation == "" {
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1", uid); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM session_external_receipts WHERE uid=$1", uid); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM owner_usage WHERE uid=$1", uid); err != nil {

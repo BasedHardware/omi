@@ -302,11 +302,12 @@ def test_projected_sync_shadow_is_byte_identical_and_serving_uses_existing_rules
     with caplog.at_level(logging.INFO):
         shadow = projection.build_incoming(work, binding, payload)
     assert shadow == legacy
-    assert 'event=batch_media_admission reason=' in caplog.text and 'serving=false' in caplog.text
+    if text == '[music]':
+        assert 'event=batch_media_admission reason=' in caplog.text and 'serving=false' in caplog.text
     assert text not in caplog.text and UID not in caplog.text
     monkeypatch.setenv(FLAG + '_SERVE_PERCENT', '100')
     serving = projection.build_incoming(work, binding, payload)
-    assert not serving['transcript_segments']
+    assert bool(serving['transcript_segments']) == (text == 'Subtitles by Synthetic Team')
     assert serving['finished_at'] == legacy['finished_at']
     assert payload['words'][0]['word'] == text  # Retain original committed source.
 

@@ -130,6 +130,8 @@ hs_err_pid*
 
 # Servers
 src/recordings
+# Firmware devkit client.py runtime captures
+omi/firmware/scripts/devkit/recordings/
 
 # Apps
 /app/lib/firebase_options.dart

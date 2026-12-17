@@ -197,6 +197,7 @@ def validate(derived: pathlib.Path, raw: pathlib.Path, tol_pct: float, dates: li
     recon = list(csv.DictReader(open(derived / "unit_cost_reconciliation.csv")))
     variable = {
         "shared_gcp",
+        "shared_gcp_activity",
         "audio_pipeline_gcp",
         "vertex_paygo",
         "desktop_pools",
@@ -233,6 +234,7 @@ def validate(derived: pathlib.Path, raw: pathlib.Path, tol_pct: float, dates: li
             raw / "ledger_user_daily.csv",
             raw / "users_active_30d.csv",
             raw / "stt_usage_daily.csv",
+            raw / "stripe_trial_windows.json",
         ]
     )
     return recon
@@ -348,7 +350,9 @@ def main() -> None:
             sh([str(HERE / "pull_mercury.py"), "--end", end, "--raw", str(raw)], log, "mercury")
         if "stripe" not in skip:
             sh(
-                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end, "--trial-start", start],
+                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end, "--trial-start", start]
+                # Spend-only never rewrites mrr_usd, so no paying sub is double-counted (F1/F2).
+                + (["--no-exclude-paying-book"] if a.spend_only else []),
                 log,
                 "stripe",
                 required=False,

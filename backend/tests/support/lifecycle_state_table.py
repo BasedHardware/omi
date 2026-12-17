@@ -141,7 +141,7 @@ PATCH_CONTRACTS = {
         (
             (
                 Writer('utils/conversations/recorded_time.py', 'write_span'),
-                'e99a6a16ddaafe76a22695da366d2d74a35afe08adb316ed2421fcfbc2fbad5a',
+                '113fd206bc87c6717e2922516069b1205d48a61516dc16aefb85a7a11673b095',
             ),
             (
                 Writer('utils/conversations/recorded_time.py', 'span_fields'),
@@ -190,7 +190,6 @@ DEADLINE_ENTRIES = {
     'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'stage_ready_lease', 'state', 'leased'),),
     'summary_debt:pending': (
         entry('utils/conversations/summary_delivery.py', 'prepare', 'summary_first_pending_at', inplace=True),
-        entry('utils/sync/processing_hold.py', 'settlement_patch', 'summary_first_pending_at', inplace=True),
     ),
     'fair_use:warning': (
         entry(
@@ -361,15 +360,14 @@ STATES = (
             alert_required=False,
             deadline_exemption=(
                 'SCA-2195/SCA-6157: an authority change (plan, grant, paid coverage, support credit) releases it; '
-                'a plain usage-month rollover does not. Unclaimed free-tier staged inputs expire at day 59 '
-                '(dead/input_expiring) before the 60-day bucket lifecycle deletes them '
-                '(David Zhang, event:ev-b0911b15627430e5ea3f). The phone retains its local copy.'
+                'a plain usage-month rollover does not. The staged input is kept at any age (#27930): the bucket '
+                'moves it to Coldline at day 60 and no age ends the hold. The phone retains its local copy.'
             ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
             note=(
                 'Current held/allowance_exhausted only. A usage-month rollover does not release; authority '
-                'changes do. Unclaimed staged input expires at day 59/60 (event:ev-b0911b15627430e5ea3f). '
-                'When enabled, idle release uses closed capture months and day-45 promotion precedes the backstop. '
+                'changes do. No age ends it (#27930). '
+                'When enabled, idle release uses closed capture months and day-45 promotion. '
                 'Outside retry and pending-work sweeps.'
             ),
         ),
@@ -557,6 +555,8 @@ STATES = (
             stamped=True,
             metric='listen_finalization_oldest_nonterminal_age_seconds',
             alert=Alert('omi-capture-oldest-nonterminal', 'agent'),
+            note='Missing-audio waits with an on-time recheck are left out of the alerted age; '
+            'omi-finalization-archive-waits covers those',
         ),
         row(
             'finalization',

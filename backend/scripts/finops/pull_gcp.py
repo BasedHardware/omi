@@ -7,9 +7,9 @@ all in the run's raw/ dir:
 
   gcp_components_daily.json   day x component x platform_structural, gross/credits/net
   gcp_day_resource_top.json   top-3000 (day, service, sku, resource) rows, with labels
-  gcp_day_service_sku.json    day x project x service x sku (used for the dev-project split)
+  gcp_day_service_sku.json    day x project x service x sku x is_one_time (dev split, spend ledger)
   gcp_recon.json              window totals straight off the export, for reconciliation
-  gcp_day_margin_class.json   day x variable/fixed margin class (spend allocation input)
+  gcp_day_margin_class.json   day x variable/fixed margin class x is_one_time (spend allocation input)
 
 Rules that are load-bearing and easy to get wrong:
   * the table is partitioned on _PARTITIONTIME; filter it AND usage_start_time or the scan
@@ -19,6 +19,9 @@ Rules that are load-bearing and easy to get wrong:
   * never sum any predecessor billing account export table into finops totals.
   * Firestore bills under service.description='App Engine'; it is matched by SKU only.
   * every query runs with --maximum_bytes_billed so a classifier mistake cannot bill a scan.
+  * one_time_events.json is evaluated by every artefact that classifies a row: the component
+    classifier (as leading CASE branches) and the spend ledger's two inputs (as is_one_time),
+    so a dated one-off never lands in a run-rate or margin line in one view but not another.
 """
 
 from __future__ import annotations
@@ -53,10 +56,12 @@ MAX_BYTES_PER_DAY = 64 * 1024 * 1024
 
 # The margin usage classifier (SCA-5490 / SCA-6832). A row is variable only when it is a
 # usage SKU of a demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops,
-# the five request-serving Cloud Run services (backend, backend-integration, backend-sync,
-# desktop-backend, backend-projection-pump), and CPU/RAM of the audio GKE node pools.
-# The private KB margin basis (2026-11-28.1) names the same five services in its GCP usage
-# SKU rule and split.line_classes; the ledger method version is unchanged because the
+# the four request-serving Cloud Run services (backend, backend-integration, backend-sync,
+# desktop-backend), and CPU/RAM of the audio GKE node pools.
+# The retired backend-projection-pump is out of the list (Cloud Run deletion 2026-12-11,
+# SCA-8585); days it still had billed Cloud Run rows classify as fixed on a rerun.
+# The private KB margin basis (2026-11-28.1) names the same request-serving services in its GCP
+# usage SKU rule and split.line_classes; the ledger method version is unchanged because the
 # method is the same and only the service list was corrected (David 2026-12-05).
 MARGIN_CLASS_SQL = """
 SELECT DATE(usage_start_time) AS usage_day,
@@ -72,7 +77,7 @@ SELECT DATE(usage_start_time) AS usage_day,
             WHEN service.description = 'Cloud Storage'
               THEN REGEXP_CONTAINS(sku.description, r'Class A Operations|Class B Operations')
             WHEN service.description = 'Cloud Run'
-              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', 'desktop-backend', 'backend-projection-pump')
+              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', 'desktop-backend')
             WHEN service.description IN ('Compute Engine', 'Kubernetes Engine')
               THEN REGEXP_CONTAINS(IFNULL((SELECT l.value FROM UNNEST(labels) l
                                            WHERE l.key = 'goog-k8s-node-pool-name' LIMIT 1), ''),
@@ -80,29 +85,70 @@ SELECT DATE(usage_start_time) AS usage_day,
                    AND REGEXP_CONTAINS(sku.description, r'(?i)core|ram')
                    AND NOT REGEXP_CONTAINS(sku.description, r'(?i)nvidia|gpu')
             ELSE FALSE END AS usage_variable,
+       {one_time} AS is_one_time,
        ROUND(SUM({net}), 6) AS net
 FROM `{table}`
 {where}
-GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5
+GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6
 """
+
+SERVICE_SKU_SQL = """
+SELECT DATE(usage_start_time) AS usage_day, project.id AS project_id,
+       service.description AS service, sku.description AS sku,
+       {one_time} AS is_one_time,
+       SUM(usage.amount) AS usage_amount, ANY_VALUE(usage.unit) AS usage_unit,
+       ROUND(SUM(cost),6) AS gross,
+       ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)),6) AS credits,
+       ROUND(SUM({net}),6) AS net
+FROM `{table}`
+{where}
+GROUP BY 1,2,3,4,5 ORDER BY usage_day, net DESC
+"""
+
+
+def one_time_events(events_path: pathlib.Path) -> list[dict]:
+    if not events_path.exists():
+        return []
+    return json.load(open(events_path)).get("events", [])
+
+
+def _one_time_conditions(e: dict) -> list[str]:
+    conds = ["DATE(usage_start_time) BETWEEN '%s' AND '%s'" % (e["date_from"], e["date_to"])]
+    if e.get("sku_like"):
+        conds.append("sku.description LIKE '%s'" % e["sku_like"])
+    if e.get("resource_like"):
+        conds.append("IFNULL(resource.global_name, resource.name) LIKE '%s'" % e["resource_like"])
+    if e.get("service"):
+        conds.append("service.description = '%s'" % e["service"])
+    return conds
 
 
 def one_time_case(events_path: pathlib.Path) -> str:
     """Render the dated one-off rules as leading CASE branches."""
-    if not events_path.exists():
-        return "  -- (no one-time rules registered)"
-    reg = json.load(open(events_path))
-    out = []
-    for e in reg.get("events", []):
-        conds = ["DATE(usage_start_time) BETWEEN '%s' AND '%s'" % (e["date_from"], e["date_to"])]
-        if e.get("sku_like"):
-            conds.append("sku.description LIKE '%s'" % e["sku_like"])
-        if e.get("resource_like"):
-            conds.append("IFNULL(resource.global_name, resource.name) LIKE '%s'" % e["resource_like"])
-        if e.get("service"):
-            conds.append("service.description = '%s'" % e["service"])
-        out.append("  WHEN %s\n       THEN '%s'" % ("\n       AND ".join(conds), e["component"]))
+    out = [
+        "  WHEN %s\n       THEN '%s'" % ("\n       AND ".join(_one_time_conditions(e)), e["component"])
+        for e in one_time_events(events_path)
+    ]
     return "\n".join(out) if out else "  -- (no one-time rules registered)"
+
+
+def one_time_predicate(events_path: pathlib.Path) -> str:
+    """The same dated one-off rules as one boolean: TRUE where one_time_case would match.
+
+    The spend ledger's inputs carry it as is_one_time so a matched prod row leaves its
+    variable or fixed line for the gcp_one_time memo, exactly as the classifier keeps it
+    out of every allocation pool.
+    """
+    rules = ["(%s)" % " AND ".join(_one_time_conditions(e)) for e in one_time_events(events_path)]
+    return "(%s)" % "\n         OR ".join(rules) if rules else "FALSE"
+
+
+def service_sku_sql(table: str, where: str, net: str, events_path: pathlib.Path) -> str:
+    return SERVICE_SKU_SQL.format(table=table, where=where, net=net, one_time=one_time_predicate(events_path))
+
+
+def margin_class_sql(table: str, where: str, net: str, events_path: pathlib.Path) -> str:
+    return MARGIN_CLASS_SQL.format(table=table, where=where, net=net, one_time=one_time_predicate(events_path))
 
 
 def classifier(events_path: pathlib.Path) -> str:
@@ -207,7 +253,8 @@ def main() -> None:
         % (p_lo, p_hi, a.start, end_excl)
     )
     table = finops_config.checked_billing_export_table()
-    case_sql = classifier(finops_config.resolve("one_time_events.json"))
+    events_path = finops_config.resolve("one_time_events.json")
+    case_sql = classifier(events_path)
     net = "cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)"
 
     stats = {}
@@ -260,26 +307,17 @@ GROUP BY 1,2,3,4,5,6 ORDER BY gross DESC LIMIT 3000
     )
 
     stats["service_sku"] = bq(
-        f"""
-SELECT DATE(usage_start_time) AS usage_day, project.id AS project_id,
-       service.description AS service, sku.description AS sku,
-       SUM(usage.amount) AS usage_amount, ANY_VALUE(usage.unit) AS usage_unit,
-       ROUND(SUM(cost),6) AS gross,
-       ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)),6) AS credits,
-       ROUND(SUM({net}),6) AS net
-FROM `{table}`
-{where}
-GROUP BY 1,2,3,4 ORDER BY usage_day, net DESC
-""",
+        service_sku_sql(table, where, net, events_path),
         raw / "gcp_day_service_sku.json",
         "service_sku",
     )
 
     # Margin usage split (SCA-5490, basis 2026-11-28.1): the usage SKUs of the services that
     # carry both fixed and variable cost. Same rule as the margin producer's GCP_VAR_SQL;
-    # GPU SKUs stay fixed (the busy share is not in billing).
+    # GPU SKUs stay fixed (the busy share is not in billing). is_one_time flags the same
+    # rows the component classifier sends to one_time_*; the ledger moves prod ones to memo.
     stats["margin_class"] = bq(
-        MARGIN_CLASS_SQL.format(table=table, where=where, net=net),
+        margin_class_sql(table, where, net, events_path),
         raw / "gcp_day_margin_class.json",
         "margin_class",
     )

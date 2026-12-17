@@ -93,9 +93,13 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
     assert 'for service in $SELECTED_CLOUD_RUN_SERVICES' in script
     assert '[[ \"$service\" != backend ]] || continue' in script
     assert '--config="$DEPLOY_CONTROL_SCRIPTS/../deploy/$gmp_config"' in script
-    # SCA-6161: backend-sync gets the trial profile; backfill and integration keep the sync one.
+    # Backfill keeps the shared profile. Sync and Integration select their own.
     assert 'gmp_config=cloud_run_gmp_sync.yaml' in script
     assert 'if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi' in script
+    assert (
+        'if [[ "$service" == backend-integration ]]; then gmp_config=cloud_run_gmp_backend_integration.yaml; fi'
+        in script
+    )
     assert '--config-env' in script
     assert '--config-secret' not in script
     backend_attach = next(step for step in steps if step.get('id') == 'attach-backend-gmp-sidecar')
@@ -132,6 +136,22 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
         assert '"backend-integration"' in exporter
 
 
+def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_counter():
+    deploy = ROOT / 'backend' / 'deploy'
+    shared = yaml.safe_load((deploy / 'cloud_run_gmp_sync.yaml').read_text())
+    integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
+    assert shared['spec']['targetLabels']['metadata'] == ['service']
+    shared['spec']['targetLabels']['metadata'].append('revision')
+    keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
+    keep['regex'] = keep['regex'].replace(
+        '|batch_pipeline_.*|',
+        # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
+        '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
+        1,
+    )
+    assert integration == shared
+
+
 def test_unnamed_backfill_ingress_validates_then_gets_named_by_patcher():
     path = ROOT / 'backend/scripts/attach_cloud_run_gmp_sidecar.py'
     spec = importlib.util.spec_from_file_location('fleet_attach_test', path)
@@ -147,7 +167,7 @@ def test_unnamed_backfill_ingress_validates_then_gets_named_by_patcher():
 
 
 def test_upload_metrics_include_byok_admission_rejection(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'local-only')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'local-only')
     monkeypatch.setattr(byok, '_validated_byok_keys', lambda uid, keys: ({}, 'mismatch'))
     app = FastAPI()
     app.add_middleware(BYOKMiddleware)

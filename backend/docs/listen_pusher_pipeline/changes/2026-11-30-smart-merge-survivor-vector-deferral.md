@@ -11,6 +11,6 @@ checkpoint and retries the vector through the existing write fence.
 Other vector errors still count as `failed`. The change needs no rollout flag and
 can be reverted with the PR.
 
-See the [smart-merge lifecycle contract](../../listen_pusher_pipeline.mdx#same-occasion-folding-across-a-silence-split-smart-merge).
+See the [smart-merge lifecycle contract](../conversation-lifecycle.md#same-occasion-folding-across-a-silence-split-smart-merge).
 The regression in `tests/unit/test_enrichment_route.py` covers both task bindings
 and verifies that the deferred delivery writes the vector once after the fence clears.

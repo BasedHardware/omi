@@ -49,6 +49,7 @@ RAMP_NAMES = frozenset(
         'new-owner-cell1',
         'go-finalization',
         'go-finalization-bucket-percent',
+        'go-batch-bucket-percent',
     }
 )
 
@@ -198,7 +199,6 @@ def image_family(image: str | None) -> str | None:
         'backend-workers',
         'backend-realtime',
         'backend-gateway',
-        'backend-sync-backfill-worker',
     }:
         return 'backend'
     if image in {'pusher', 'backend-pusher'}:
@@ -723,12 +723,13 @@ class Prover:
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
+        schema_name = 'GO_BATCH_BUCKET_PERCENT' if key == 'go-batch-bucket-percent' else key
         for args in (
             (
                 'log',
                 '-1',
                 '--format=%H',
-                '-S' + key,
+                '-S' + schema_name,
                 self.ref,
                 '--',
                 'backend/database/rollout_cohorts.py' if ramp else 'backend/',

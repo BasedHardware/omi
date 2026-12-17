@@ -30,9 +30,22 @@ def claim_account(uid: str, gap_seconds: int) -> bool:
     return bool(redis_db.r.set(_account_key(uid), '1', nx=True, ex=gap_seconds))
 
 
+def hold_account(uid: str, gap_seconds: int) -> None:
+    """Start the account's gap now, claimed or not: the first-week daily push
+    (utils/other/first_week_silence_push.py) counts as this push. Every claim lasts one gap, so a
+    claim held already never ends earlier for it."""
+    redis_db.r.set(_account_key(uid), '1', ex=gap_seconds)
+
+
 def account_claimed(uid: str) -> bool:
     """Read-only twin of ``claim_account``."""
     return bool(redis_db.r.exists(_account_key(uid)))
+
+
+def claimed_within(uid: str, gap_seconds: int, within_seconds: int) -> bool:
+    """Whether the account's gap of ``gap_seconds`` started less than ``within_seconds`` ago. Read-only."""
+    ttl = int(redis_db.r.ttl(_account_key(uid)))
+    return ttl > 0 and gap_seconds - ttl < within_seconds
 
 
 def reserve_daily_slot(day: str, cap: int) -> bool:
@@ -47,3 +60,43 @@ def reserve_daily_slot(day: str, cap: int) -> bool:
 def daily_count(day: str) -> int:
     """How many of the day's pushes are taken. Read-only."""
     return int(redis_db.r.get(_day_key(day)) or 0)
+
+
+def _assigned_key(uid: str, experiment: str) -> str:
+    return f'{experiment}:assigned:{uid}'
+
+
+def morning_assigned(uid: str, experiment: str) -> bool:
+    """Whether PostHog took this account's exposure for the trial experiment it is measured under."""
+    return bool(redis_db.r.exists(_assigned_key(uid, experiment)))
+
+
+def mark_morning_assigned(uid: str, arm: str, experiment: str) -> None:
+    redis_db.r.set(_assigned_key(uid, experiment), arm, ex=90 * 86400, nx=True)
+
+
+def claim_morning(uid: str, local_day: str, utc_day: str, cap: int) -> bool:
+    """Consume a separate daily trial slot, plus the existing seven-day silence hold.
+
+    Declined when the account's gap started under 20 hours ago (any wear push went today), when
+    this local day's lesson is taken, or when the UTC day has had ``cap`` lessons.
+    """
+    return bool(
+        redis_db.r.eval(
+            """
+        local ttl = redis.call('TTL', KEYS[1])
+        if ttl == -1 or ttl > 604800-72000 or redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+        if tonumber(redis.call('GET', KEYS[3]) or '0') >= tonumber(ARGV[1]) then return 0 end
+        redis.call('INCR', KEYS[3])
+        redis.call('EXPIRE', KEYS[3], 172800)
+        redis.call('SET', KEYS[2], '1', 'EX', 172800)
+        redis.call('SET', KEYS[1], '1', 'EX', 604800)
+        return 1
+        """,
+            3,
+            _account_key(uid),
+            f'wear-trial-morning-v1:{uid}:{local_day}',
+            f'wear-trial-morning-v1:day:{utc_day}',
+            cap,
+        )
+    )

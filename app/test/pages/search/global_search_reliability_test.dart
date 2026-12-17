@@ -18,8 +18,20 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/search/global_search.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
+
+class _SignedOut implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? get currentUser => null;
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+  @override
+  Future<void> signOut() async {}
+}
 
 class _ScriptedSource extends GlobalSearchSource {
+  Future<ConversationScopePage> Function(int, String?)? onScope;
   Future<ConversationSearchResult> Function(String query)? onConversations;
   Future<ApiResult<List<DailySummary>>> Function(String query)? onRecaps;
   Future<ApiResult<List<ActionItemWithMetadata>>> Function(String query)? onTasks;
@@ -38,7 +50,9 @@ class _ScriptedSource extends GlobalSearchSource {
       onConversations?.call(query) ?? Future.value(_empty);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      onScope!(offset, cursor);
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) =>
@@ -83,6 +97,55 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  testWidgets('Starred retries a failed read and appends the next storage page', (tester) async {
+    final offsets = <int>[];
+    final source = _ScriptedSource()
+      ..onScope = (offset, cursor) async {
+        expect(cursor, offset == 0 ? null : 'more');
+        offsets.add(offset);
+        if (offsets.length == 1) throw StateError('offline');
+        if (offset == 0) return (items: [_conversation('1', 'First result')], nextOffset: 50, nextCursor: 'more');
+        return (items: [_conversation('2', 'Later result')], nextOffset: null, nextCursor: null);
+      };
+    await _pumpSearch(tester, source);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search_tile_starred')));
+    await tester.pumpAndSettle();
+    expect(find.byType(OmiErrorState), findsOneWidget);
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(find.text('First result'), findsOneWidget);
+    await tester.tap(find.text('Show More'));
+    await tester.pumpAndSettle();
+    expect(offsets, [0, 0, 50]);
+    expect(find.text('First result'), findsOneWidget);
+    expect(find.text('Later result'), findsOneWidget);
+    expect(find.text('Show More'), findsNothing);
+  });
+
+  testWidgets('Has tasks filters in place and restoring all keeps the query', (tester) async {
+    AuthService.installLocalHarnessTokenGateway(_SignedOut());
+    final queries = <String>[];
+    final source = _ScriptedSource()
+      ..onConversations = (q) async {
+        queries.add(q);
+        return _conversations([]);
+      };
+    await _pumpSearch(tester, source, initialQuery: 'launch');
+    await tester.pumpAndSettle();
+    final chip = find.byKey(const ValueKey('global_search_has_tasks'));
+    await tester.tap(chip);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('global_search_field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tasks_filter_query')), findsNothing);
+    expect(find.text('launch'), findsOneWidget);
+    await tester.tap(chip);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(queries.last, 'launch');
+    expect(find.text('launch'), findsOneWidget);
   });
 
   testWidgets('a hung kind settles at the deadline: error state, no spinner', (tester) async {

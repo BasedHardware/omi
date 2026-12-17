@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest import mock
@@ -109,6 +110,7 @@ class Cluster:
         self.siblings = [deployment("record-seal-worker"), deployment(worker.TARGET + "-t4")]
         self.siblings[-1]["spec"]["replicas"] = 0
         self.hpas = [hpa(worker.TARGET), hpa("record-seal-worker")]
+        self.pods = []
         self.admission_mutates_on_write = False
         self.rescale_before_write = None
         self.deployment_reads = 0
@@ -117,9 +119,12 @@ class Cluster:
         self.consumer_reads = 0
         self.drift_on_consumer_read = 0
         self.admission_mutates = False
+        self.annotate = None  # None, "dry-run" or "write": inject a Deployment annotation
 
     def __call__(self, *args):
         if args[0] == "get":
+            if args[1] == "pods":
+                return {"items": copy.deepcopy(self.pods)}
             if args[1] == "deployment":
                 self.deployment_reads += 1
                 # Fire on the read after deploy()'s snapshot: an HPA write lands before the fresh read.
@@ -132,10 +137,12 @@ class Cluster:
             if self.consumer_reads == self.drift_on_consumer_read:
                 self.siblings[0]["spec"]["template"]["spec"]["serviceAccountName"] = "changed"
             return {"items": copy.deepcopy([self.target, *self.siblings, *self.hpas])}
+        siblings = {obj["metadata"]["name"]: obj for obj in self.siblings}
+        obj = self.target if args[2] == worker.TARGET else siblings[args[2]]
         if self.drift_on_patch and "--dry-run=server" not in args:
-            self.target["metadata"]["resourceVersion"] = "18"
+            obj["metadata"]["resourceVersion"] = "18"
         patch = json.loads(args[args.index("-p") + 1])
-        candidate = copy.deepcopy(self.target)
+        candidate = copy.deepcopy(obj)
         for op in patch:
             parent = candidate
             parts = op["path"].strip("/").split("/")
@@ -149,8 +156,10 @@ class Cluster:
                 parent[key] = op["value"]
         if self.admission_mutates or (self.admission_mutates_on_write and "--dry-run=server" not in args):
             candidate["spec"]["replicas"] = 2
+        if self.annotate and (self.annotate == "dry-run" or "--dry-run=server" not in args):
+            candidate["metadata"].setdefault("annotations", {})["injected"] = "x"
         if "--dry-run=server" not in args:
-            self.target = candidate
+            obj.update(copy.deepcopy(candidate))
             self.writes += 1
         return copy.deepcopy(candidate)
 
@@ -191,6 +200,25 @@ class PreservationTests(unittest.TestCase):
         worker.verify(reverse, self.cluster)
         self.assertEqual(self.cluster.writes, 2)
         self.assertEqual(self.cluster.target["spec"], before)
+
+    def test_forward_and_rollback_track_digest_with_a_stale_prior_revision(self):
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        labels[worker.REVISION_LABEL] = "stale"
+        baseline = worker.snapshot(self.cluster)[1]
+        with mock.patch.dict(os.environ, {worker.DRY_RUN_ENV: "1"}), contextlib.redirect_stdout(io.StringIO()):
+            preview = worker.dry_run(baseline, NEW, self.receipt_path, self.cluster)
+        self.assertTrue(preview["forward"]["inverse_restores_before"])
+        self.assertEqual(self.cluster.writes, 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            receipt = worker.deploy(baseline, NEW, self.receipt_path, self.cluster)
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: NEW.rsplit(":", 1)[1][:40]})
+        baseline = worker.snapshot(self.cluster)[1]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rollback = worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(rollback["after"], receipt["rollback_target"])
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: OLD.rsplit(":", 1)[1][:40]})
 
     def test_target_spec_drift_refuses_before_write(self):
         self.cluster.target["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] = 30
@@ -768,8 +796,8 @@ class DryRunTests(unittest.TestCase):
         original = worker.target_state
         calls = []
 
-        def target_state(obj):
-            state, index = original(obj)
+        def target_state(obj, **kwargs):
+            state, index = original(obj, **kwargs)
             if obj.get("_preview"):
                 calls.append(1)
                 if len(calls) > 1:  # the post-roll object, after the inverse image is restored
@@ -1072,6 +1100,104 @@ def worker_env_name():
     return worker.DRY_RUN_ENV
 
 
+class DormantT4Tests(unittest.TestCase):
+    def setUp(self):
+        self.cluster = Cluster()
+        self.t4 = self.cluster.siblings[-1]
+        self.t4["metadata"]["generation"] = 2
+        self.t4["status"] = {"observedGeneration": 2}
+        labels = {"app.kubernetes.io/instance": worker.T4_TARGET}
+        self.t4["spec"]["selector"]["matchLabels"] = labels
+        self.t4["spec"]["template"]["metadata"]["labels"] = labels.copy()
+        worker.pod_spec(self.cluster.target)["containers"][0]["image"] = NEW
+        self.baseline = worker.snapshot(self.cluster)[1]
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.receipt = Path(temp.name) / "receipt.json"
+
+    def repin(self, image=NEW, *, rehearsal=False):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            worker.repin_t4(self.baseline, image, self.receipt, self.cluster, rehearsal=rehearsal)
+        self.assertNotIn("do-not-print-this", output.getvalue())
+        return json.loads(self.receipt.read_text())
+
+    def test_repins_only_t4_without_scaling_or_restarting_primary(self):
+        primary, other = copy.deepcopy([self.cluster.target, self.cluster.siblings[0]])
+        expected = copy.deepcopy(self.t4)
+        worker.pod_spec(expected)["containers"][0]["image"] = NEW
+        receipt = self.repin()
+        self.assertEqual(self.cluster.writes, 1)
+        self.assertEqual(self.cluster.target, primary)
+        self.assertEqual(self.cluster.siblings[0], other)
+        self.assertEqual(self.t4, expected)
+        worker.verify_t4(receipt, self.cluster)
+        with self.assertRaisesRegex(ValueError, "post-roll"):
+            worker.pod_spec(self.cluster.target)["containers"][0]["image"] = THIRD
+            worker.verify_t4(receipt, self.cluster)
+
+    def test_server_rehearsal_and_dry_run_command_boundary(self):
+        with self.assertRaisesRegex(ValueError, "requires"):
+            self.repin(rehearsal=True)
+        with mock.patch.dict(os.environ, {worker.DRY_RUN_ENV: "1"}):
+            self.assertTrue(self.repin(rehearsal=True)["patch"])
+            with self.assertRaisesRegex(ValueError, "refused in dry-run"):
+                self.repin()
+        self.assertEqual(self.cluster.writes, 0)
+        self.assertEqual(worker.pod_spec(self.t4)["containers"][0]["image"], OLD)
+
+    def test_refuses_different_candidate_and_shared_or_cas_drift(self):
+        with self.assertRaisesRegex(ValueError, "match the admitted primary"):
+            self.repin(THIRD)
+        self.cluster.drift_on_consumer_read = 3  # final read after server admission
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            self.repin()
+        self.cluster.drift_on_consumer_read = 0
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.cluster.drift_on_patch = True
+        with self.assertRaisesRegex(ValueError, "API conflict"):
+            self.repin()
+        self.assertEqual(self.cluster.writes, 0)
+
+    def test_refuses_t4_not_proven_dormant(self):
+        self.t4["spec"]["replicas"] = 1
+        with self.assertRaisesRegex(ValueError, "scaled to zero"):
+            self.repin()
+        self.t4["spec"]["replicas"] = 0
+        self.t4["status"]["observedGeneration"] = 1
+        with self.assertRaisesRegex(ValueError, "observed scaled to zero"):
+            self.repin()
+        self.t4["status"]["observedGeneration"] = 2
+        self.cluster.pods = [{"metadata": {"deletionTimestamp": "2026-12-01T00:00:00Z"}}]
+        with self.assertRaisesRegex(ValueError, "has pods"):
+            self.repin()
+        self.cluster.pods = []
+        self.cluster.hpas.append(hpa(worker.T4_TARGET))
+        with self.assertRaisesRegex(ValueError, "must not be autoscaled"):
+            self.repin()
+        self.assertEqual(self.cluster.writes, 0)
+
+    def test_refuses_admission_mutation_without_writing(self):
+        self.cluster.admission_mutates = True
+        with self.assertRaisesRegex(ValueError, "admission dry-run changed"):
+            self.repin()
+        self.assertEqual(self.cluster.writes, 0)
+
+    def test_refuses_deployment_metadata_drift_the_spec_hash_misses(self):
+        self.cluster.annotate = "dry-run"
+        with self.assertRaisesRegex(ValueError, "changed T4 metadata"):
+            self.repin()
+        self.assertEqual(self.cluster.writes, 0)
+        self.cluster.annotate = "write"
+        with self.assertRaisesRegex(ValueError, "stop and escalate"):
+            self.repin()
+        self.cluster.annotate = None
+        receipt = json.loads(self.receipt.read_text())
+        with self.assertRaisesRegex(ValueError, "metadata drift"):
+            worker.verify_t4(receipt, self.cluster)
+        self.t4["metadata"]["annotations"] = {"deployment.kubernetes.io/revision": "9"}
+        worker.verify_t4(receipt, self.cluster)
+
+
 class WorkflowTests(unittest.TestCase):
     """Integration tripwires complement the behavioral API tests; no cloud approval simulation."""
 
@@ -1083,17 +1209,28 @@ class WorkflowTests(unittest.TestCase):
     def step(self, name):
         return next(s for s in self.steps if s.get("name") == name)
 
+    def validation_script(self):
+        """The input validation the deploy job delegates to, as a command to execute.
+
+        The step runs the script from an immutable workflow-SHA checkout; these tests run the
+        source of truth at .github/scripts/validate_deploy_inputs.sh with the same env inputs.
+        """
+        step = self.step("Validate Environment Input")
+        self.assertIn("bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh", step["run"])
+        return "bash " + shlex.quote(str(Path(__file__).resolve().parent / "validate_deploy_inputs.sh"))
+
     def test_default_helm_path_and_success_only_writer_keep_existing_controls(self):
         helm = self.step("Deploy Diarizer to GKE cluster using Helm")
         writer = self.step("Deploy worker image preserving live runtime")
         self.assertEqual(
             helm["if"],
-            "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && "
-            "inputs.preserve_live_worker != true && inputs.worker_dry_run != true",
+            "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && "
+            "inputs.preserve_live_worker != true && steps.proof.outcome == 'success' && inputs.worker_dry_run != true",
         )
         self.assertEqual(
             writer["if"],
-            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true",
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && steps.proof.outcome == 'success' "
+            "&& inputs.worker_dry_run != true",
         )
         self.assertIn('helm -n "$DEPLOY_NAMESPACE" upgrade --install', helm["run"])
         self.assertIn("environment", self.workflow["jobs"]["deploy"])
@@ -1107,11 +1244,28 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(writer["name"]))
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
-        self.assertEqual(set(self.workflow["jobs"]), {"deploy", "worker-env-rehearsal"})
-        self.assertEqual(self.workflow["jobs"]["deploy"]["if"],
-                         "inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'")
+        self.assertEqual(set(self.workflow["jobs"]), {"deploy", "worker-env-rehearsal", "batch-worker-provenance"})
+        self.assertEqual(
+            self.workflow["jobs"]["deploy"]["if"],
+            "!cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "&& (needs.batch-worker-provenance.result == 'success' "
+            "|| needs.batch-worker-provenance.result == 'skipped')",
+        )
         self.assertEqual(self.workflow["jobs"]["worker-env-rehearsal"]["if"],
                          "inputs.mode == 'worker-env-only' || inputs.mode == 'worker-env-fixture-inverse'")
+        # custody C0 (SCA-8610): the protected provenance build is its own gated job, with the
+        # approved minimum token permissions, and the deploy job can only start after it succeeds
+        # or is skipped. It never touches a cluster or a Helm release.
+        provenance = self.workflow["jobs"]["batch-worker-provenance"]
+        self.assertEqual(provenance["permissions"],
+                         {"contents": "read", "id-token": "write", "attestations": "write"})
+        self.assertEqual(self.workflow["jobs"]["deploy"]["permissions"],
+                         {"contents": "read", "id-token": "write", "attestations": "read"})
+        self.assertEqual(self.workflow["jobs"]["deploy"]["needs"], ["batch-worker-provenance"])
+        self.assertIn("inputs.worker_dry_run != true", provenance["if"])
+        provenance_text = "\n".join(step.get("run", "") + step.get("uses", "") for step in provenance["steps"])
+        for mutation in ("helm -n", "kubectl", "get-gke-credentials", "rollout status"):
+            self.assertNotIn(mutation, provenance_text)
         immutable = self.step("Checkout immutable worker image-only control")
         self.assertEqual(immutable["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(immutable["with"]["sparse-checkout"], "/.github/scripts/worker_image_only.py")
@@ -1119,8 +1273,72 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn(".github/scripts", self.step("Checkout immutable Firestore gate controls")["with"]["sparse-checkout"])
         self.assertIn("--rollback-receipt", writer["run"])
 
+    def test_t4_mode_only_accepts_merged_prod_digest_repin_scope(self):
+        script = self.validation_script()
+        expected = {
+            "SERVICE": "batch-pipeline-worker", "MODE": "worker-t4-repin", "GITHUB_REF": "refs/heads/main",
+            "SOURCE_REF": "a" * 40, "CANDIDATE_DIGEST": "sha256:" + "1" * 64, "LIVE_BASELINE": "{}",
+        }
+        for change, admitted in (
+            ({}, True),
+            ({"DRY_RUN": "true"}, True),
+            ({"T4_OPERATION": "plan"}, True),
+            ({"T4_OPERATION": "apply"}, True),
+            ({"T4_OPERATION": "apply", "DRY_RUN": "true"}, False),
+            ({"T4_OPERATION": "invalid"}, False),
+            ({"T4_OPERATION": "apply", "MODE": "standard"}, False),
+            ({"T4_OPERATION": "apply", "MODE": "worker-depth-only"}, False),
+            ({"T4_OPERATION": "apply", "MODE": "worker-env-primary"}, False),
+            ({"ENV_CHANGE": '{"key":"GCS_BUCKET_NAME","from":"","to":"reviewed"}'}, False),
+            ({"T4_OPERATION": "apply", "MODE": "publish-only"}, False),
+            ({"SERVICE": "diarizer"}, False),
+            ({"GITHUB_REF": "refs/heads/unmerged"}, False),
+            ({"BREAK_GLASS_LOCK": "true"}, False),
+            ({"SOURCE_REF": "main"}, False),
+            ({"CANDIDATE_DIGEST": ""}, False),
+            ({"LIVE_BASELINE": ""}, False),
+            ({"PRESERVE_LIVE": "true"}, False),
+            ({"ROLLBACK_RECEIPT": "{}"}, False),
+            ({"TARGET_DEPTH": "3"}, False),
+            ({"TEST_ENVIRONMENT": "development"}, False),
+        ):
+            with self.subTest(change=change):
+                environment = change.get("TEST_ENVIRONMENT", "prod")
+                code = script.replace("${{ github.event.inputs.environment }}", environment).replace("${{ inputs.environment }}", environment)
+                result = subprocess.run(
+                    ["bash", "-e", "-c", code], env=expected | {"DEPLOY_ENVIRONMENT": environment} | change, capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, admitted, result.stderr.decode())
+
+    def test_t4_workflow_keeps_other_writers_and_checks_separate(self):
+        for name in ("Build and Push Docker image", "Deploy Diarizer to GKE cluster using Helm", "Verify rollout"):
+            self.assertIn("inputs.mode != 'worker-t4-repin'", self.step(name)["if"])
+        rehearsal = self.step("Dry-run the dormant T4 image repin")
+        self.assertEqual(rehearsal["if"], "inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply' && steps.proof.outcome == 'success'")
+        self.assertEqual(rehearsal["env"][worker.DRY_RUN_ENV], "1")
+        self.assertIn("worker_image_only.py dry-run-t4", rehearsal["run"])
+        writer = self.step("Repin only the dormant T4 worker")
+        self.assertEqual(
+            writer["if"],
+            "inputs.mode == 'worker-t4-repin' && inputs.t4_operation == 'apply' && steps.proof.outcome == 'success' && inputs.worker_dry_run != true",
+        )
+        self.assertIn("worker_image_only.py repin-t4", writer["run"])
+        self.assertIn("rollout status deploy/prod-omi-batch-pipeline-worker-t4", writer["run"])
+        self.assertIn("worker_image_only.py verify-t4", writer["run"])
+        names = [step.get("name") for step in self.steps]
+        for gate in ("Select merged production source and image tag", "Verify serving Firestore indexes", "Verify promoted worker digest"):
+            self.assertLess(names.index(gate), names.index(rehearsal["name"]))
+        self.assertIn(
+            "git merge-base --is-ancestor a132bc69a99ed9c6ec7121b2f6f0cb50c54ff06a",
+            self.step("Select merged production source and image tag")["run"],
+        )
+
+    def test_t4_rehearsal_does_not_fire_the_deployment_notifier(self):
+        condition = self.step("Notify deployment status on Telegram")["if"]
+        self.assertIn("!(inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')", condition)
+
     def test_input_validation_executes_and_refuses_wrong_scope(self):
-        step = self.step("Validate Environment Input")
+        script = self.validation_script()
         for environment, service, preserve, baseline, expected in (
             ("prod", "batch-pipeline-worker", "true", "{}", 0),
             ("development", "batch-pipeline-worker", "true", "{}", 1),
@@ -1129,11 +1347,11 @@ class WorkflowTests(unittest.TestCase):
             ("prod", "diarizer", "false", "", 0),
             ("development", "diarizer", "false", "{}", 1),
         ):
-            script = step["run"].replace("${{ github.event.inputs.environment }}", environment).replace("${{ inputs.environment }}", environment)
             with self.subTest(environment=environment, service=service, preserve=preserve):
                 result = subprocess.run(
                     ["bash", "-e", "-c", script],
-                    env={"SERVICE": service, "PRESERVE_LIVE": preserve, "LIVE_BASELINE": baseline, "ROLLBACK_RECEIPT": ""},
+                    env={"DEPLOY_ENVIRONMENT": environment, "SERVICE": service, "PRESERVE_LIVE": preserve,
+                         "LIVE_BASELINE": baseline, "ROLLBACK_RECEIPT": ""},
                     capture_output=True,
                 )
                 self.assertEqual(result.returncode, expected)
@@ -1191,8 +1409,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(marker.exists())
 
     def test_rollback_input_requires_same_preserve_path_and_explicit_source_digest(self):
-        step = self.step("Validate Environment Input")
-        script = step["run"].replace("${{ github.event.inputs.environment }}", "prod").replace("${{ inputs.environment }}", "prod")
+        script = self.validation_script()
         for preserve, ref, image, break_glass, expected in (
             ("true", "a" * 40, "sha256:" + "1" * 64, "false", 0),
             ("false", "a" * 40, "sha256:" + "1" * 64, "false", 1),
@@ -1202,14 +1419,15 @@ class WorkflowTests(unittest.TestCase):
         ):
             with self.subTest(preserve=preserve, ref=ref, image=image):
                 result = subprocess.run(["bash", "-e", "-c", script],
-                    env={"SERVICE": "batch-pipeline-worker", "PRESERVE_LIVE": preserve, "LIVE_BASELINE": "{}",
-                         "ROLLBACK_RECEIPT": "{}", "SOURCE_REF": ref, "CANDIDATE_DIGEST": image, "BREAK_GLASS_LOCK": break_glass}, capture_output=True)
+                    env={"DEPLOY_ENVIRONMENT": "prod", "SERVICE": "batch-pipeline-worker", "PRESERVE_LIVE": preserve,
+                         "LIVE_BASELINE": "{}", "ROLLBACK_RECEIPT": "{}", "SOURCE_REF": ref, "CANDIDATE_DIGEST": image,
+                         "BREAK_GLASS_LOCK": break_glass}, capture_output=True)
                 self.assertEqual(result.returncode, expected)
 
 
     # --- dry-run mode (SCA-2944; David 2026-11-19) -------------------------------------------
 
-    WRITE_MARKERS = ("worker_image_only.py deploy", "helm ", "docker push", "docker build ", "docker tag ", "docker buildx build",
+    WRITE_MARKERS = ("worker_image_only.py deploy", "worker_image_only.py repin-t4", "worker_depth_only.py", "worker_env_primary.py", "helm ", "docker push", "docker build ", "docker tag ", "docker buildx build",
                      "gsutil", "kubectl patch", "kubectl apply",
                      "kubectl replace", "kubectl scale", "kubectl delete", "kubectl create", "rollout restart",
                      "kubectl set ", "kubectl annotate", "kubectl label")
@@ -1349,16 +1567,18 @@ class WorkflowTests(unittest.TestCase):
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
-        ("worker-env-rehearsal", 0, "Validate production rehearsal inputs"): "ae4b47144b99818bc92ae2cb535648175bb1b99539e6c8705e0b3c4b3f5e7991",
-        ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
-        ("worker-env-rehearsal", 5, "Rehearse standalone inverse on isolated fixtures"): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
-        ("deploy", 0, "Validate Environment Input"): "711af0308a13de0d30d3f3cf74946f3a4ceed856df29f50398864ed3336f0d74",
-        ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
-        ("deploy", 3, "Select merged production source and image tag"): "2d5c8dacc781541ea25633c34cbd21c0b5a58e9b8a5676c78517e3454face672",
-        ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
-        ("deploy", 11, None): "37e80faecb6c46539e3d79a02169716302de6d9ec0e83e2b7ad178fbf2a580ad",  # gcloud auth configure-docker
-        ("deploy", 13, "Verify promoted worker digest"): "9080586f173024cb3c3fd20295f495db90547de05fb4c7b42c43964241b16970",
-        ("deploy", 18, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
+        ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
+        ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
+        ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
+        ('deploy', 1, 'Validate Environment Input'): "d078ea5304c68d86fc3ac86e3dda76e3585f650256aca34e41a6897b299c4670",
+        ('deploy', 2, 'Delete huge unnecessary tools folder'): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
+        ('deploy', 4, 'Select merged production source and image tag'): "5bc4f31113604ec1aa942e952c15caec11e057d9e92e6d5f89322d2317b27aec",
+        ('deploy', 9, 'Resolve deployment target'): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
+        ('deploy', 13, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
+        ('deploy', 15, 'Verify promoted worker digest'): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
+        ('deploy', 16, 'Admit producer-proof contract'): "41f73d2c689336aa4f98859a4eef46a2a79b53b4f648cf98c4a0e8df8306720d",
+        ('deploy', 23, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
+        ('deploy', 27, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -1370,7 +1590,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "965a82fb7fc7d60848ebbbb9b0c76f0fcd72f3ac9e5bf8261add5901a8c0effa"
+    DRY_RUN_CONTEXT_DIGEST = "045e844a070788563cf6d1ef886f1c34d2e89f32f592ccc5c66e02280d91ee91"
 
     def context_digest(self):
         context = {
@@ -1393,19 +1613,21 @@ class WorkflowTests(unittest.TestCase):
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
-        ("worker-env-rehearsal", 1, "actions/checkout@v7"): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
-        ("worker-env-rehearsal", 2, "google-github-actions/auth@v3"): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
-        ("worker-env-rehearsal", 3, "google-github-actions/get-gke-credentials@v3"): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
-        ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
-        ("deploy", 4, "actions/checkout@v7"): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
-        ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
-        ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "31a9ada4467faa694772b16ddaecde142cccaa85ae835804039e6ea0da0b387b",
-        ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
-        ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
-        ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ("deploy", 22, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "6ad868589ab4df049e83f149e45b7a2bfb9b114911568989ca68d1270c408235",
-        ("deploy", 23, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "557bd9e5b5d2c46f0927cfb5816f1ee248eb24983b6607935a6d976d5072923e",
+        ('worker-env-rehearsal', 1, 'actions/checkout@v7'): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
+        ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
+        ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
+        ('deploy', 0, 'actions/checkout@v7'): "fd57e781f6f3b5d13fd74d129c8dfb96e8bbe8aa7bc94446c5a83c6654a90455",
+        ('deploy', 3, 'actions/checkout@v7'): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
+        ('deploy', 5, 'actions/checkout@v7'): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
+        ('deploy', 6, 'actions/checkout@v7'): "808d28cec7eacddf6ca2364b83615ec8807c90df53a3c662becb8ce7eab1cc9b",
+        ('deploy', 7, 'actions/checkout@v7'): "8031308689f6fb8ea66801f9fc5f189b0b0aa1229f79f933b7d18ce3f827dd8a",
+        ('deploy', 8, './.github/firestore-workflow/.github/actions/firestore-readiness'): "bc196d6b07b06009eca4e1d26212bfdfb1a6a37ebd28229b48ff8a945f2dc8d5",
+        ('deploy', 10, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
+        ('deploy', 11, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
+        ('deploy', 12, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ('deploy', 17, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ('deploy', 29, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 30, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
@@ -1439,7 +1661,7 @@ class WorkflowTests(unittest.TestCase):
         }
         digests = {key: self.step_digest(step) for key, step in reachable.items()}
         self.assertEqual(digests, self.DRY_RUN_REACHABLE_RUN_STEPS)
-        self.assertEqual(reachable[("deploy", 11, None)]["run"].strip(), "gcloud auth configure-docker")
+        self.assertEqual(reachable[("deploy", 13, None)]["run"].strip(), "gcloud auth configure-docker")
         for key, step in reachable.items():
             with self.subTest(step=key):
                 self.assertFalse(self.writes(step["run"]))
@@ -1496,7 +1718,8 @@ class WorkflowTests(unittest.TestCase):
         step = self.step("Dry-run worker image preserving live runtime")
         self.assertEqual(
             step["if"],
-            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true",
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true "
+            "&& steps.proof.outcome == 'success'",
         )
         self.assertEqual(step["env"], {
             "LIVE_BASELINE": "${{ inputs.worker_live_baseline }}",
@@ -1512,7 +1735,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "41cd3d87752a6c3761c6124a92a2351568098e353aaad917b4593d68777c1a90"
+    INPUTS_DIGEST = "07d7bc466f5e01f3e230154beb91ac076e2642718844ee2724e25d60ba2a9fff"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.
@@ -1523,12 +1746,13 @@ class WorkflowTests(unittest.TestCase):
         inputs = self.workflow[True]["workflow_dispatch"]["inputs"] if True in self.workflow else self.workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["worker_dry_run"]["type"], "boolean")
         self.assertFalse(inputs["worker_dry_run"]["default"])
+        self.assertEqual(inputs["t4_operation"]["default"], "plan")
+        self.assertEqual(inputs["t4_operation"]["options"], ["plan", "apply"])
         # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputs
         self.assertLessEqual(len(inputs), 25)  # GitHub.com workflow_dispatch input limit
         # Every input's declaration (type, default, required, options) is reviewed with this mode.
         self.assertEqual(hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest(), self.INPUTS_DIGEST)
-        step = self.step("Validate Environment Input")
-        script = step["run"].replace("${{ github.event.inputs.environment }}", "prod").replace("${{ inputs.environment }}", "prod")
+        script = self.validation_script()
         digest = "sha256:" + "1" * 64
         for preserve, image, break_glass, receipt, service, expected in (
             ("true", digest, "false", "", "batch-pipeline-worker", 0),
@@ -1539,12 +1763,14 @@ class WorkflowTests(unittest.TestCase):
         ):
             with self.subTest(preserve=preserve, image=image, break_glass=break_glass, receipt=receipt):
                 result = subprocess.run(["bash", "-e", "-c", script], capture_output=True,
-                    env={"SERVICE": service, "PRESERVE_LIVE": preserve, "LIVE_BASELINE": "{}", "ROLLBACK_RECEIPT": receipt,
-                         "SOURCE_REF": "a" * 40, "CANDIDATE_DIGEST": image, "BREAK_GLASS_LOCK": break_glass, "DRY_RUN": "true"})
+                    env={"DEPLOY_ENVIRONMENT": "prod", "SERVICE": service, "PRESERVE_LIVE": preserve, "LIVE_BASELINE": "{}",
+                         "ROLLBACK_RECEIPT": receipt, "SOURCE_REF": "a" * 40, "CANDIDATE_DIGEST": image,
+                         "BREAK_GLASS_LOCK": break_glass, "DRY_RUN": "true"})
                 self.assertEqual(result.returncode, expected)
-        dev = step["run"].replace("${{ github.event.inputs.environment }}", "development").replace("${{ inputs.environment }}", "development")
+        dev = self.validation_script()
         result = subprocess.run(["bash", "-e", "-c", dev], capture_output=True, text=True,
-            env={"SERVICE": "batch-pipeline-worker", "PRESERVE_LIVE": "false", "LIVE_BASELINE": "", "ROLLBACK_RECEIPT": "",
+            env={"DEPLOY_ENVIRONMENT": "development", "SERVICE": "batch-pipeline-worker", "PRESERVE_LIVE": "false",
+                 "LIVE_BASELINE": "", "ROLLBACK_RECEIPT": "",
                  "SOURCE_REF": "a" * 40, "CANDIDATE_DIGEST": digest, "BREAK_GLASS_LOCK": "false", "DRY_RUN": "true"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("worker_dry_run requires prod", result.stderr)
@@ -1552,6 +1778,10 @@ class WorkflowTests(unittest.TestCase):
     def test_dry_run_notifications_are_marked(self):
         for name in ("Generate deployment summary", "Notify deployment status on Telegram"):
             self.assertIn("DRY-RUN (no write)", self.step(name)["with"]["release_version"])
+            self.assertIn(
+                "(inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')",
+                self.step(name)["with"]["release_version"],
+            )
 
     def test_dry_run_keeps_the_worker_release_lock(self):
         # Since 2026-12-02 the batch worker's prod lock is its own release (deploy-gke-batch-pipeline-worker-prod),

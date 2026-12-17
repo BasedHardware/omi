@@ -17,6 +17,10 @@ from scripts import worker_primary_cas as carrier
 CHART = Path(__file__).resolve().parents[2] / 'charts' / 'batch-pipeline-worker'
 SYNTHETIC_UID = 'syntheticAccountIdForThisTest01'
 DIGEST = 'sha256:' + 'a' * 64
+ALLOWLIST_REF = {
+    'name': carrier.ALLOWLIST,
+    'valueFrom': {'secretKeyRef': {'name': 'fixture-allowlist', 'key': 'UIDS'}},
+}
 
 
 @pytest.fixture
@@ -46,8 +50,8 @@ def cluster(tmp_path):
                                 'name': container,
                                 'image': 'example.invalid/worker@sha256:' + str(i) * 64,
                                 'env': [
-                                    {'name': carrier.ALLOWLIST, 'value': SYNTHETIC_UID},
-                                    {'name': carrier.DEPTH, 'value': '3'},
+                                    deepcopy(ALLOWLIST_REF),
+                                    {'name': carrier.DEPTH, 'value': '4'},
                                 ],
                             }
                         ]
@@ -155,28 +159,32 @@ def render(kubeconfig, *args):
 
 def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster, capsys):
     kubeconfig, live = cluster
-    normal = render(kubeconfig)
-    assert normal.returncode == 0, normal.stderr
-    assert SYNTHETIC_UID not in normal.stdout + normal.stderr
-    workers = [
-        doc
-        for doc in yaml.safe_load_all(normal.stdout)
-        if doc and doc['kind'] == 'Deployment' and doc['metadata']['name'].startswith(carrier.PRIMARY)
-    ]
-    assert len(workers) == 2
-    for doc in workers:
-        assert doc['metadata']['annotations']['omi.ai/worker-allowlist-binding-kind'] == 'literal'
-        assert all(entry['name'] != carrier.ALLOWLIST for entry in carrier.target_container(doc)[1]['env'])
-
-    upgrade = render(kubeconfig, '--is-upgrade')
-    assert upgrade.returncode != 0
-    assert 'use the primary-only patch' in upgrade.stderr
-    assert SYNTHETIC_UID not in upgrade.stdout + upgrade.stderr
+    for flags in ((), ('--is-upgrade',)):
+        result = render(kubeconfig, *flags)
+        assert result.returncode == 0, result.stderr
+        workers = [
+            doc
+            for doc in yaml.safe_load_all(result.stdout)
+            if doc and doc['kind'] == 'Deployment' and doc['metadata']['name'].startswith(carrier.PRIMARY)
+        ]
+        assert len(workers) == 2
+        for doc in workers:
+            assert doc['metadata']['annotations']['omi.ai/worker-allowlist-binding-kind'] == 'reference'
+            env = carrier.target_container(doc)[1]['env']
+            assert [entry for entry in env if entry['name'] == carrier.ALLOWLIST] == [ALLOWLIST_REF]
 
     literal = render(kubeconfig, '--set-string', f'worker.uidAllowlist.value={SYNTHETIC_UID}')
     assert literal.returncode != 0
     assert 'use an allowlist Secret reference' in literal.stderr
     assert SYNTHETIC_UID not in literal.stdout + literal.stderr
+
+    for deployment in live.values():
+        env = carrier.target_container(deployment)[1]['env']
+        env[0] = {'name': carrier.ALLOWLIST, 'value': SYNTHETIC_UID}
+    upgrade = render(kubeconfig, '--is-upgrade')
+    assert upgrade.returncode != 0
+    assert 'literal live allowlist' in upgrade.stderr
+    assert SYNTHETIC_UID not in upgrade.stdout + upgrade.stderr
 
     preview_flags = ('--set', 'rollout.primaryOnlyPreview=true', '--show-only', 'templates/primary-only-preview.yaml')
     preview = render(kubeconfig, *preview_flags)
@@ -208,7 +216,7 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     assert SYNTHETIC_UID not in output and 'differentSyntheticAccountId' not in output
 
     live.update(expected)
-    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=3')
+    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=4')
     assert rollback.returncode == 0, rollback.stderr
     assert SYNTHETIC_UID not in rollback.stdout + rollback.stderr
     patch, _ = carrier.plan(live, carrier.preview(yaml.safe_load(rollback.stdout)))

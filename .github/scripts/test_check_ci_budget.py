@@ -57,6 +57,102 @@ class BudgetTests(unittest.TestCase):
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
 
+    def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
+        workflow = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  workflow_dispatch:\n    inputs:\n      flag:\n        description: Old help\n"
+            "        type: boolean\n        default: false",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        inventory_path = self.root / ".github/ci-budget.yaml"
+        base = json.loads(inventory_path.read_text())
+        updated = workflow.replace("Old help", "New help")
+        self.path.write_text(updated)
+        self.assertIn("stale triggers", " ".join(validate(self.root, base)))
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads(inventory_path.read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Updated help for the manual flag."
+            self.save(data)
+            return validate(self.root, base)
+
+        self.assertEqual(check(updated), [])
+        for change in (updated.replace("false", "true"), updated.replace("flag:", "other:")):
+            self.assertIn("trigger change needs explicit budget", " ".join(check(change)))
+
+    def test_dispatch_modes_only_charge_jobs_that_can_receive_the_new_mode(self):
+        workflow = """name: Fixture
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        default: standard
+        options: [standard, env, env-inverse]
+      dry_run:
+        type: boolean
+        default: 'false'
+jobs:
+  test:
+    if: inputs.mode == 'env' || inputs.mode == 'env-inverse'
+    runs-on: ubuntu-latest
+    steps: []
+  deploy:
+    if: inputs.mode != 'env' && inputs.mode != 'env-inverse'
+    runs-on: ubuntu-latest
+    steps: []
+"""
+        self.path.write_text(workflow)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        expanded = workflow.replace(
+            "options: [standard, env, env-inverse]",
+            "options: [standard, env, env-inverse, t4]\n      t4_operation:\n        type: choice\n        default: plan\n        options: [plan, apply]",
+        )
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Manual T4 plan and apply use only the deploy job"
+            self.save(data)
+            return validate(self.root, self.base)
+
+        errors = check(expanded)
+        self.assertEqual(errors, ["fixture.yml/deploy: trigger change needs explicit budget or expected-runs change"])
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/deploy"]["expected_runs_per_day"] += 2
+        data["jobs"]["fixture.yml/deploy"]["rationale"] = "Reserve manual T4 plan and apply"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Ambiguous or changed guards, input semantics and indirect input reads
+        # retain the existing numerical-budget requirement.
+        rejected = {
+            "changed guard": expanded.replace("inputs.mode == 'env-inverse'", "inputs.mode == 't4'"),
+            "negative guard": expanded.replace("inputs.mode == 'env' || inputs.mode == 'env-inverse'", "inputs.mode != 'standard'"),
+            "default changed": expanded.replace("default: standard", "default: t4"),
+            "other input semantics": expanded.replace("default: 'false'", "default: 'true'"),
+            "required input": expanded.replace("t4_operation:\n", "t4_operation:\n        required: true\n"),
+            "direct new input": expanded.replace("    steps: []", "    env:\n      OP: ${{ inputs.t4_operation }}\n    steps: []", 1),
+            "case-insensitive new input": expanded.replace("    steps: []", "    env:\n      OP: ${{ INPUTS.T4_OPERATION }}\n    steps: []", 1),
+            "unwrapped step condition": expanded.replace("    steps: []", "    steps:\n      - if: inputs.t4_operation == 'apply'\n        run: echo selected", 1),
+            "workflow env input": expanded.replace("jobs:\n", "env:\n  OP: ${{ inputs.t4_operation }}\njobs:\n"),
+            "indexed input": expanded.replace("    steps: []", "    env:\n      OP: ${{ inputs['t4_operation'] }}\n    steps: []", 1),
+            "serialized inputs": expanded.replace("    steps: []", "    env:\n      OP: ${{ toJSON(inputs) }}\n    steps: []", 1),
+            "serialized event": expanded.replace("    steps: []", "    env:\n      OP: ${{ tojson(github.event) }}\n    steps: []", 1),
+            "raw event file": expanded.replace("    steps: []", "    steps:\n      - run: cat \"$GITHUB_EVENT_PATH\"", 1),
+            "event path context": expanded.replace("    steps: []", "    env:\n      EVENT: ${{ github.event_path }}\n    steps: []", 1),
+            "additional event": expanded.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1),
+            "new mode matches case-insensitively": expanded.replace("options: [standard, env, env-inverse, t4]", "options: [standard, env, env-inverse, t4, ENV]"),
+        }
+        for name, source in rejected.items():
+            with self.subTest(name=name):
+                self.assertIn("fixture.yml/test: trigger change needs explicit budget or expected-runs change", check(source))
+
     def test_push_path_widening_does_not_raise_pr_day_budget(self):
         workflow = WORKFLOW.replace(
             "  pull_request:\n    branches: main\n",
@@ -207,6 +303,16 @@ class BudgetTests(unittest.TestCase):
         job = inventory(self.root)["jobs"]["fixture.yml/test"]
         self.assertEqual(job["matrix_size"], 8)
         self.assertEqual(job["runner_counts"], {"linux": 8})
+
+    def test_move_to_slim_runner_needs_rationale_but_no_budget_change(self):
+        slim = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+        self.path.write_text(WORKFLOW.replace("ubuntu-latest", slim))
+        refresh(self.root)
+        self.assertEqual(validate(self.root, self.base), ["fixture.yml/test: structural or budget change needs rationale change"])
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Moved to ubuntu-slim."
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
 
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))

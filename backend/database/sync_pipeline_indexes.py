@@ -33,7 +33,6 @@ _BATCH_PIPELINE_INDEXES = tuple(
                 for field in ('owner_key', 'merge_pending', 'fresh_capture', 'state', 'capture_at', 'segment_id')
             ),
         ),
-        ('recovery', (_asc('owner_id'), _asc('recovery_state'))),
         ('lease', (_asc('state'), _asc('lease_until'))),
         ('retry', (_asc('state'), _asc('available_at'))),
         ('predecessor', (_asc('next'), _asc('state'))),

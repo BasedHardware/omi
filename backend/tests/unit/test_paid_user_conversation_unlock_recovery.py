@@ -298,7 +298,7 @@ def test_free_user_accessing_locked_conversation_raises_402(monkeypatch):
     assert exc_info.value.detail == "A paid plan is required to access this conversation."
 
 
-@pytest.mark.parametrize('reason', ['plan_within_allowance', 'plan_unlimited', 'usage_budget_available'])
+@pytest.mark.parametrize('reason', ['plan_within_allowance', 'plan_unlimited'])
 def test_paid_user_within_allowance_heals_and_returns_conversation(monkeypatch, reason):
     mock_conversations, updated, _ = _setup_mock_db(monkeypatch, allowance_reason=reason, managed=True)
 

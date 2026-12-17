@@ -152,7 +152,7 @@ func (c *Client) Do(ctx context.Context, in Request) *Fault {
 	fault = c.read(resp, in.Out)
 	if err := resp.Body.Close(); err != nil && fault == nil {
 		// The body was read; failing to close it means the connection is not reusable.
-		return &Fault{Kind: FaultTransport}
+		return &Fault{Kind: FaultTransport, cause: err}
 	}
 	return fault
 }
@@ -208,7 +208,7 @@ func (c *Client) read(resp *http.Response, out any) *Fault {
 		if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 			return &Fault{Kind: FaultDecode}
 		}
-		return &Fault{Kind: FaultTransport}
+		return &Fault{Kind: FaultTransport, cause: err}
 	}
 	return drain(resp.Body)
 }
@@ -216,7 +216,7 @@ func (c *Client) read(resp *http.Response, out any) *Fault {
 // drain reads a little of the remaining body so the connection can be reused.
 func drain(body io.Reader) *Fault {
 	if _, err := io.Copy(io.Discard, io.LimitReader(body, errorBodyLimit)); err != nil {
-		return &Fault{Kind: FaultTransport}
+		return &Fault{Kind: FaultTransport, cause: err}
 	}
 	return nil
 }

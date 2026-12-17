@@ -8,7 +8,10 @@ for the rest. See `backend/utils/batch_pipeline/provider_stt_admission.py`,
 route, resolves audio to WAV or FLAC, and supplies its declared step and language
 fallback. The adapter's input cap is 200 MB, matching `_MAX_UPLOAD_BYTES`
 in `backend/routers/stt.py`. Velma detects the language itself, as in the Python
-client. Speaker diarization defaults to on, and callers can set
+client, unless a caller sets `LanguageHint`. Velma treats a `language` field as a
+hard instruction, so `ModulateLanguageHint` sends one only for the languages batch
+Parakeet cannot serve, as Python's `modulate_language_hint` does; `Language` alone
+is never sent. Speaker diarization defaults to on, and callers can set
 `DisableDiarization` to opt out. The adapter returns timed turns and preserves
 Python's batch speaker-fallback signal.
 
@@ -16,6 +19,10 @@ Python's pre-recorded Modulate route uses the managed Modulate credential, inclu
 for enrolled BYOK owners. An explicitly enabled owner-key route takes an already
 validated key from the caller and does not fall back to the managed key. The adapter
 does not implement credential enrollment, vendor failover, or production wiring.
+
+The reserved session path (`SendReserved`) always uses the managed key. A
+BYOK-funded session chunk is sent exactly like a platform one, and a request
+that selects an owner key is refused as unbilled before any network call.
 
 ## Operation and billing
 
@@ -93,3 +100,7 @@ propagates to the caller. Errors contain closed causes, with no vendor payload o
 | Invalid and contradictory vendor replies cannot settle as silence | `TestModulateSilenceRequiresACoherentReply` |
 | Top-level text and duration are used only to validate silence | `TestModulateOnlyUsesTopLevelMetadataToValidateSilence` |
 | Language voting breaks ties on duration and then first occurrence | `TestModulateLanguageUsesWordCountThenDurationThenFirstSeen` |
+| Reserved sends authenticate with the managed key, even for BYOK-funded chunks | `TestReservedSendsUseTheManagedCredential` |
+| Reserved sends refuse owner keys unbilled, with no request and no key in the error | `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` |
+| The upload carries `language` only for a `LanguageHint` batch Parakeet cannot serve, with Python's aliases | `TestReservedSendsLanguageOnlyWhenGated`, `TestModulateLanguageHintMatchesPython` |
+| The hintable codes and aliases match `backend/config/stt_provider_policy.py` | `TestModulateHintCodesMatchPython` |

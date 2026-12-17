@@ -182,9 +182,9 @@ class DrillArtifacts:
         self.writes[item.segment_id] += 1
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'gs://drill/results/{item.segment_id}/{token}.enc'
-        return uri if uri in self.results else None
+        return (uri, self.load_result(item, uri)) if uri in self.results else None
 
     def load_result(self, item, uri):
         return self.results[uri]

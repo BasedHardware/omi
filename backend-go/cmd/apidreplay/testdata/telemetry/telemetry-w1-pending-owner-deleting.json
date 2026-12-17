@@ -1,0 +1,133 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "account_deletions/uid-test-w1": {
+        "fields": {
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "wipe_status": {
+            "stringValue": "pending_deletion"
+          }
+        }
+      },
+      "announcements/changelog-1.0.6": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "app_version": {
+            "stringValue": "1.0.6"
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "text"
+                },
+                "title": {
+                  "stringValue": "changelog-1.0.6"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "changelog-1.0.6"
+          },
+          "type": {
+            "stringValue": "changelog"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "telemetry-w1-pending-owner-deleting",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.deletion-fence"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "retryable": false,
+        "status": "pending_deletion"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "iOS"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef01"
+      ],
+      [
+        "X-App-Version",
+        "1.0.5+240"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/announcements/pending",
+    "query": [
+      [
+        "app_version",
+        "1.0.6"
+      ],
+      [
+        "platform",
+        "ios"
+      ],
+      [
+        "trigger",
+        "app_launch"
+      ]
+    ]
+  }
+}

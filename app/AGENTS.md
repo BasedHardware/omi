@@ -12,10 +12,10 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 - **raybanDat**: camera-capable iOS target with the same iOS development identity; `scripts/rayban_dat.sh` excludes mcumgr only for that transaction, then restores the default graph.
 
 ### Version string
-`pubspec.yaml` (`1.0.543+992`) is the local placeholder. Store binaries ignore it: Codemagic sets `BUILD_NAME` from the latest store version and `BUILD_NUMBER` to max(store)+1 (pubspec seeds only with no store history). Analytics/Crashlytics `build_number` is `OMI_BUILD_NUMBER`. Authoritative: stores = Codemagic; local/dev = pubspec; analytics = `OMI_BUILD_NUMBER`.
+`pubspec.yaml` (`1.0.543+992`) is the local placeholder. Codemagic uses store history and seeds from pubspec only if empty. Automatic Shorebird builds use even iOS and odd Android numbers. Analytics and Crashlytics use `OMI_BUILD_NUMBER`.
 
 ### Release
-GREEN gate (13:15 UTC) → train: iOS phased 100% after 12h; Android 1%→10%→50%→100%; rollout-advance every 4h on a ≤26h GREEN receipt. **Never withdraw an iOS version Apple has to ship a newer one.** `.github/agent-docs/mobile-release-process.md`.
+Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** `.github/agent-docs/mobile-release-process.md`.
 
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
@@ -29,11 +29,7 @@ bash setup.sh ios    # or: bash setup.sh android
 ```
 This handles: pub get, build_runner, gen-l10n, and flavor configuration.
 
-For physical-device builds, use the wrapper: it owns `dev + local_dev` and `prod + mobile_beta` pairing plus auth env setup. Direct builds must first run
-`scripts/validate_mobile_build_config.sh --flavor <dev|prod> --profile <profile>`
-with the matching `OMI_APP_PROFILE`; release/profile helpers do this too.
-`OMI_MOBILE_BUILD_MODE=profile` installs an AOT build that opens untethered
-(debug builds need `flutter run` attached on a physical iPhone; see README).
+For physical-device builds, use `setup.sh` (`dev + local_dev` or `prod + mobile_beta`). Never copy another lane's `.env` for a direct `prod` build: run `setup_app_env mobile_beta`, regenerate `*.g.dart` (`build_runner clean && build`), then `scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta --check-generated` before `flutter build ios --flavor prod --dart-define=OMI_APP_PROFILE=mobile_beta`. `OMI_MOBILE_BUILD_MODE=profile` installs an untethered AOT build (debug needs `flutter run`).
 
 ### Firebase Config
 Never run `flutterfire configure` — it overwrites prod credentials. Config files:
@@ -60,6 +56,7 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 
 On-device speech deadlines and cleanup: [contract](../.github/agent-docs/on-device-speech.md).
 Android recording-transfer keep-alive (`com.friend.ios/sync_transfer`): [contract](../.github/agent-docs/android-sync-transfer.md).
+Support chat identity: [contract](../.github/agent-docs/support-identity.md).
 
 ### MethodChannel (On-device tool surface)
 - `com.omi.device_tools` (`lib/services/device_tools/device_tool_surface.dart`, iOS `DeviceToolsService.swift`): `search_contacts`, `propose_message`, `request_permission`. iOS verb is **propose** — the compose sheet is the approval; cancelled ≠ delivered. Rides `device_tools` on `POST /v2/messages` + `tool:` SSE frames, never surfaced to chat UI. Contract: `desktop/macos/docs/device-tool-surface.md`.
@@ -101,6 +98,9 @@ Native: `ruby ios/test/batch_audio_energy_test.rb`.
 ### Performance
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
 Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/README.md)).
+
+### Battery
+The UI isolate never scans, deletes or hydrates history; persistence, indexing and grouping run in the data isolate and return paged immutable view models; `build()` is pure O(visible). Cost is counted, never timed, at 10 and 6,800 recordings: `test/perf/locked_minute_budget_test.dart` and `foreground_budget_test.dart` fail on overage against their JSON budgets; `mobile-battery-lint` checks isolate closures, UI sync I/O (incl. `services/wals`, `services/capture`), `sqlite3` imports, proxy-hook allowances, unpaused timers and `@hotPath` work. Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).
 
 ### Test Patterns
 - Mock singletons (SharedPreferencesUtil, AuthService, FirebaseAuth) since they aren't injectable

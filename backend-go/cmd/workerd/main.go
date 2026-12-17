@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncjobs"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -33,9 +34,15 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) == 1 && args[0] == "preflight" {
+		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
+	}
+	if len(args) == 1 && (args[0] == "migration-plan" || args[0] == "migrate-additive") {
+		return installSchema(ctx, args[0], os.LookupEnv, os.Stdout)
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
@@ -47,6 +54,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
 	startup, endStartup := context.WithTimeout(ctx, startupTimeout)
+	// Session vendors pin a Tenant connection across storage and HTTP.
+	// The concurrency limit is zero when the session runtime is disabled.
+	cfg.policy.ExtraConns = cfg.session.vendorConcurrency
 	store, err := queue.Open(startup, cfg.databaseURL, cfg.policy, kinds, metrics, clock.System{})
 	if err != nil {
 		reportQueueError(logger, "open", err)
@@ -91,8 +101,8 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		}
 	}()
 	var sessionLog *sessionRuntime
-	if key := os.Getenv("GO_BATCH_SESSION_EDGE_KEY"); key != "" {
-		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv, key, logger)
+	if cfg.session.edgeKey != "" {
+		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, logger)
 		if err != nil {
 			endStartup()
 			store.Close()
@@ -139,6 +149,9 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+		if cfg.syncJobs != nil {
+			mux.Handle("POST "+syncjobs.Path, cfg.syncJobs)
+		}
 	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 

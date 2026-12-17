@@ -1,3 +1,12 @@
+{{- if not (kindIs "bool" .Values.enabled) }}
+{{- fail "enabled must be a boolean" }}
+{{- end }}
+{{- if not (has .Values.schedulerOwner (list "cloud-run-scheduler" "gke-cronjob")) }}
+{{- fail "schedulerOwner must be cloud-run-scheduler or gke-cronjob" }}
+{{- end }}
+{{- if ne .Values.enabled (eq .Values.schedulerOwner "gke-cronjob") }}
+{{- fail "exactly one messaging maintenance scheduler: enabled=true requires schedulerOwner=gke-cronjob, and gke-cronjob requires enabled=true" }}
+{{- end }}
 {{- if .Values.enabled }}
 apiVersion: batch/v1
 kind: CronJob

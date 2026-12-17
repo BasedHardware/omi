@@ -4,6 +4,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 
 | API | Wire name | Properties | Status | Consumers |
 | --- | --- | --- | --- | --- |
+| walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals, transcript_only_early_removals | active | wal-speech-retention |
 | onDeviceTranscriptionUsed | On Device Transcription Used | route, audio_ms, segment_count | active | on-device-transcription-usage |
 | walWriteReceipt | WAL Write Receipt | result, recovered, withheld | active | wal-write-receipt |
 | savedPendantReconnectObserved | Saved Pendant Reconnect | trigger, attempt, result, disconnected_ms | active | saved-pendant-reconnect |
@@ -209,6 +210,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallMonthlyFallbackShown | Paywall Monthly Fallback Shown | trial | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackAccepted | Paywall Monthly Fallback Accepted | trial, outcome | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackDismissed | Paywall Monthly Fallback Dismissed | trial | active | mobile-instrumentation-presence |
+| superwallPaywallShown | Superwall Paywall Shown | experiment_id, variant_id | active | mobile-instrumentation-presence |
+| superwallPaywallAction | Superwall Paywall Action | action, outcome, experiment_id, variant_id | active | mobile-instrumentation-presence |
+| superwallPaywallFallback | Superwall Paywall Fallback | reason | active | mobile-instrumentation-presence |
 | paywallProofShown | Paywall Proof Shown | quotes | active | mobile-instrumentation-presence |
 | onboardingWebviewShown | Onboarding Webview Shown | none | active | mobile-instrumentation-presence |
 | onboardingWebviewCompleted | Onboarding Webview Completed | none | active | mobile-instrumentation-presence |
@@ -233,8 +237,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | subscriptionPaymentIssueMonthlyTapped | Subscription Payment Issue Monthly Tapped | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlySwitched | Subscription Payment Issue Monthly Switched | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyFailed | Subscription Payment Issue Monthly Failed | reason | active | subscription-payment-recovery |
-| subscriptionQuietRowShown | Subscription Quiet Row Shown | none | active | subscription-quiet-row |
-| subscriptionQuietRowTapped | Subscription Quiet Row Tapped | none | active | subscription-quiet-row |
+| subscriptionQuietRowShown | Subscription Quiet Row Shown | owner_audience | active | subscription-quiet-row |
+| subscriptionQuietRowTapped | Subscription Quiet Row Tapped | owner_audience | active | subscription-quiet-row |
 | planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
@@ -250,6 +254,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
+| subscriptionCancelOfferShown | Subscription Cancel Offer Shown | arm, offer, reason | active | cancel-flow-offer |
+| subscriptionCancelOfferAccepted | Subscription Cancel Offer Accepted | offer, outcome | active | cancel-flow-offer |
 | conversationManualEnd | Conversation Manual End | result, response_ms | active | mobile-conversation-manual-end |
 | homeRowClockStarted | home_row_clock_started | journey, start_app_state, hold_arm, clock | active | mobile-home-row-latency |
 | homeRowFirstVisible | home_row_first_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
@@ -264,12 +270,26 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
+| homeMacCardShown | Home Mac Card Shown | none | active | home-discovery-prompts |
+| homeMacCardTapped | Home Mac Card Tapped | none | active | home-discovery-prompts |
+| homeMacCardDismissed | Home Mac Card Dismissed | none | active | home-discovery-prompts |
+| homeTasksCardShown | Home Tasks Card Shown | count | active | home-discovery-prompts |
+| homeTasksCardTapped | Home Tasks Card Tapped | count | active | home-discovery-prompts |
+| homeTasksCardDismissed | Home Tasks Card Dismissed | none | active | home-discovery-prompts |
+| settingsGetMacTapped | Settings Get Mac Tapped | none | active | home-discovery-prompts |
 | homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
 | homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
 | homeSampleConversationDismissed | Home Sample Conversation Dismissed | none | active | home-sample-conversation |
 | accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
 | connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
 | connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
+| paywallDeclineOfferShown | Paywall Decline Offer Shown | arm | active | paywall-decline-offer |
+| paywallDeclineOfferAccepted | Paywall Decline Offer Accepted | arm, outcome | active | paywall-decline-offer |
+| paywallDeclineOfferDismissed | Paywall Decline Offer Dismissed | arm | active | paywall-decline-offer |
+| paywallTrialTermsCheckout | Paywall Trial Terms Checkout | arm, interval, trial, outcome | active | paywall-trial-yearly-only |
+| onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
+| onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
+| lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
 
 ## App Review Opportunity decisions
 

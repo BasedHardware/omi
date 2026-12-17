@@ -160,6 +160,19 @@ final class OmiBleManager: NSObject {
         }
     }
 
+    /// Account deletion: disarms every native saved-reconnect target, cancels any lingering
+    /// CoreBluetooth link for those targets, and forgets the manual blocks, so the next account on
+    /// this phone starts with no pairing memory. Returns how many targets were saved.
+    func clearAllSavedReconnects() -> Int {
+        let targets = reconnectIntent.saved
+        for uuid in targets {
+            configureSavedReconnect(uuid: uuid, enabled: false)
+            disconnectPeripheral(uuid: uuid)
+        }
+        reconnectIntent.clearAll()
+        return targets.count
+    }
+
     private func reportSavedReconnect(_ uuid: String, result: String) {
         guard savedReconnect.contains(uuid), savedOutageStarted[uuid] != nil else { return }
         guard savedRetryTelemetry[uuid, default: OmiSavedReconnectTelemetry()].admit(result) else { return }
@@ -526,7 +539,13 @@ final class OmiBleManager: NSObject {
         nativeBackgroundPacketsConsumed[uuid, default: 0] += 1
     }
 
+    func enterLockedPark(_ config: [String: Any]) -> Bool {
+        audioBatches.flushAll()
+        return OmiBatchAudioWriter.shared.enterLockedPark(config)
+    }
+
     func setFlutterApi(_ api: BleFlutterApi) {
+        if OmiBatchAudioWriter.shared.lockedParkActive { _ = OmiBatchAudioWriter.shared.exitLockedPark() }
         audioBatches.flushAll()
         flutterApi = api
     }
@@ -1812,11 +1831,12 @@ final class OmiBleManager: NSObject {
         guard let now = CheckedIntegerConversion.int64(Date().timeIntervalSince1970 * 1000) else { return }
         rehydrateBatteryBaselineIfNeeded(uuid: uuid)
         let charging = chargingState[uuid]
-        guard lastPersistedBatteryCharging[uuid] != charging || OmiBleEnergyPolicy.shouldPersistBatteryReading(
+        guard OmiBleEnergyPolicy.shouldPersistBatteryReading(
             previousLevel: lastPersistedBatteryLevel[uuid],
             previousTimestampMs: lastPersistedBatteryTimestampMs[uuid],
             level: level,
-            nowMs: now
+            nowMs: now,
+            chargingChanged: lastPersistedBatteryCharging[uuid] != charging
         ) else { return }
 
         let defaults = UserDefaults.standard

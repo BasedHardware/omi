@@ -7,7 +7,7 @@ and merge receipts in SCA-7495.
 
 ## Scope and denominator
 
-Source snapshot: `origin/main` at `8abca8b9446a`. The existing
+Original caller inventory snapshot: `origin/main` at `8abca8b9446a`. The existing
 `batch-pipeline` admission percentage measures Batch versus the old upload
 pipeline. It has a different denominator from Go versus Python within Batch.
 Use **Go-accepted eligible new Batch uploads / all eligible new Batch uploads**
@@ -17,12 +17,11 @@ counts separately, plus an exclusion count by lane. A missing or unsuccessful
 Go admission must be visible and must not qualify as a transfer. Track old
 Python receipts separately until they settle or have a continuing consumer.
 
-The [Go session contract](../../../backend-go/internal/session/CONTRACT.md)
-currently requires `GO_BATCH_SESSION_UID_ALLOWLIST`, a compatible engine pin,
-and configured edge/transport. At the audited SHA, `session_cohort_contains`
-in `backend/config/go_batch.py` admits exactly one configured production UID.
-The wider ramp needs a serving revision that enforces and reports its
-denominator. `backend/routers/sync.py` and
+Check the [Go session contract](../../../backend-go/internal/session/CONTRACT.md)
+and the serving revision. In `backend/config/go_batch.py`,
+`session_cohort_contains` covers both step zero and the external cohort.
+Verify the effective rollout and compatible engine pin on each route.
+`backend/routers/sync.py` and
 `backend/utils/batch_pipeline/intake.py` read earlier custody before admitting
 new Go work through `go_session_intake.py`. The eligibility receipt must cover
 the exact serving route and artifact, not infer an engine from a current owner
@@ -89,15 +88,17 @@ compute and privacy OIDC bindings in `backend-go/cmd/workerd/session_runtime.go`
 
 ## Phase A — reversible shutoff
 
-The draft contains a standalone Phase A change that defaults to existing
-behavior. Have Release admit that change through the normal protected source
-path before the window. The final Phase B tree removes the temporary switch.
-The draft head itself is not a Phase A deploy artifact.
+Release must first admit the standalone Phase A PR through the protected
+source path. It preserves existing behavior by default. This Phase B draft
+removes the switch and cannot be used to stage Phase A.
 
-1. Verify the Go Batch denominator and the retained Python consumers. After
-   12 continuous hours at 100% Go Batch with zero guard trips, apply in the
-   09:00–21:00 `America/New_York` window. Require fresh evidence through apply
-   time. A trip restarts the clean interval.
+1. Follow SCA-4373 and SCA-7495. Restore strata after rollback. Require clean
+   unit floors of 5 David-only, 50 at 1%, 250 at 10% and 1,000 at 50% before
+   advancing to 100%. At verified 100%, check matched Go/Python intake and
+   session errors, Firestore reads and writes per unit and p50/p90 latency
+   against the pinned SLOs. Verify automatic rollback, fenced handback,
+   zero residual legacy work for the retiring path and continuing consumers
+   for retained lanes. Hold if any evidence is missing or stale.
 2. Record the currently receiving revisions, settings, source SHA and image
    digests. Baseline Python lease/retry and ready stocks, unpublished results,
    projection and quarantine ages, recovery deliveries, v3/Listen completion,
@@ -143,7 +144,8 @@ lookups.
 
 Require 24 continuous clean hours from the verified shutoff, green CI and
 `omi-panel review` `SHIP` on the actual deletion head. Admit that head through
-the merge queue with an exact match during the same Eastern window. Keep the
+the merge queue with an exact match during 09:00–21:00
+`America/New_York`. Keep the
 last working image and settings through settled readback.
 
 Post a `READBACK:` with matched time windows and sources:

@@ -10,7 +10,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (owner.isEmpty || owner == 'legacy' || !current()) return;
       final intervals = await captureCommits.record(owner, event, recordingSessionId: recordingSessionId);
       if (!current() || intervals.isEmpty) return;
-      await _persistCaptureCommits(generation, affected: (wal) {
+      await _persistCaptureCommits(generation, includeReleased: true, affected: (wal) {
         final start = wal.sourceFrameStart!;
         return intervals.any((range) =>
             range.root == wal.captureRoot &&
@@ -23,20 +23,26 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
 
   /// The buffer queue serializes journal updates, flushes, and confirmations.
   /// Compute decisions first so a slow audit cannot expose half a batch.
-  Future<void> _persistCaptureCommits(int generation, {bool Function(Wal)? affected}) async {
+  ///
+  /// [includeReleased]: copies the saved transcript already released are judged only for new evidence (a receipt, or the
+  /// journal at startup): proof changes how long retention keeps them, never their release.
+  Future<void> _persistCaptureCommits(int generation,
+      {bool Function(Wal)? affected, bool includeReleased = false}) async {
     final owner = _currentWalOwnerUid();
     bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();
     if (!current() || owner.isEmpty || owner == 'legacy' || _initialIndexAdmissionPending) return;
-    final candidates = [
-      for (final wal in _commitCandidateDiskWals())
-        if (wal.ownerUid == owner &&
-            !wal.isSyncing &&
-            !_isDiscardedRecording(wal) &&
-            wal.sourceFrameStart != null &&
-            (affected == null || affected(wal)) &&
-            captureEvidenceWalClaimable(wal))
-          wal,
-    ];
+    List<Wal> judgeable(List<Wal> rows) => [
+          for (final wal in rows)
+            if (wal.ownerUid == owner &&
+                !wal.isSyncing &&
+                !_isDiscardedRecording(wal) &&
+                wal.sourceFrameStart != null &&
+                (affected == null || affected(wal)) &&
+                captureEvidenceWalClaimable(wal))
+              wal,
+        ];
+    final pending = judgeable(_commitCandidateDiskWals());
+    final candidates = [...pending, if (includeReleased) ...judgeable(_transcriptReleasedWals())];
     if (candidates.isEmpty) return;
 
     final release = await ClientRefactorFlags.custodyRelease();
@@ -53,8 +59,21 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     if (!current() || decisions.length != candidates.length) return;
     final verified = <Wal, Object>{};
     var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
+    var evidenceChanged = false;
     for (var i = 0; i < candidates.length; i++) {
       final decision = decisions[i];
+      // The journal forgets receipts after some minutes of audio, so proof is recorded on the row
+      // while it is still there. It changes no custody by itself.
+      if (decision.covered &&
+          decision.audited == true &&
+          identities[i] != null &&
+          _activeWals.containsIdentity(candidates[i]) &&
+          identities[i] == CaptureCommittedJournal.releaseIdentity(owner, candidates[i]) &&
+          candidates[i].audioEvidence != WalAudioEvidence.serverAudio) {
+        candidates[i].audioEvidence = WalAudioEvidence.serverAudio;
+        evidenceChanged = true;
+      }
+      if (i >= pending.length) continue; // Already released: the audit below counts waiting copies only.
       if (decision.audited == null) {
         unknown++;
       } else if (decision.covered != decision.audited) {
@@ -89,8 +108,19 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         rethrow;
       }
       if (!current()) return;
+      if (evidenceChanged) await _refreshWatchCoverageFor(candidates);
       _notifyUpdated(generation);
+    } else if (evidenceChanged && includeReleased) {
+      // Persist newly proved audio before the bounded receipt journal drops it.
+      // Custody did not change, so a failed save leaves retention conservative.
+      var saved = false;
+      try {
+        saved = await _saveWalsToFile(generation);
+      } catch (_) {}
+      if (!current()) return;
+      if (saved) await _refreshWatchCoverageFor(candidates);
     }
+    if (pending.isEmpty) return;
     try {
       const TypedEvents().emit(WalCustodyAudit(
           agreeCovered: agreeCovered,
@@ -177,10 +207,12 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       wal.status == WalStatus.miss;
 
   /// Judges each stamped WAL of [conversationId] against the saved transcript: a covered WAL moves
-  /// into synced retention (the `autoRemoveSyncedCopies` lifecycle) and is not uploaded — the saved
-  /// text suppresses the repair upload, never deletes the copy; an uncovered WAL stays `miss`,
-  /// marked `keptForTranscriptRecovery`, and uploads for repair. Without [transcriptSpans], or with
-  /// an explicit [failClosedReason], every eligible stamped WAL fails closed into repair.
+  /// into synced retention and is not uploaded. Synced retention deletes files later, and coverage
+  /// tolerates gaps of [walTranscriptPauseToleranceSeconds], so a copy the server has not proved it
+  /// holds is marked [WalAudioEvidence.transcriptOnly]: `LocalAudioRetention` keeps it past the normal
+  /// age and removes it last. An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
+  /// uploads for repair. Without [transcriptSpans], or with an explicit [failClosedReason], every
+  /// eligible stamped WAL fails closed into repair.
   ///
   /// When [allowOnDeviceLiveCoverage] and [hasValidatedPhoneAnchor] are also true (live
   /// on-device STT sessions where the server saved the live transcript and [conversationStartSeconds]
@@ -242,6 +274,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           if (isCovered) {
             wal.status = WalStatus.synced;
             wal.syncedAt = nowSeconds;
+            wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;
             wal.keptForTranscriptRecovery = false;
             covered.add(wal);
           } else {

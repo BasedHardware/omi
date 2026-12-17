@@ -175,11 +175,13 @@ def test_eligible_conversations_gate_holds_with_media_noise_mode_unset(monkeypat
 def test_zero_owner_guard_blocks_only_a_conclusive_owner_absence(monkeypatch):
     bystander = card(transcript_segments=[segment('room talk one two three', status='not_user')])
     unknown = card(transcript_segments=[segment('room talk one two three', status='no_match')])
-    implicit = card(transcript_segments=[segment('room talk one two three')])  # is_user False, no status
+    implicit = card(transcript_segments=[segment('room talk one two three')])  # is_user False, no status (unenrolled)
     owner = card(transcript_segments=[segment('my own words', is_user=True)])
     assert admission.blocks_personal_extraction(bystander, 'memories')
     assert admission.blocks_personal_extraction(bystander, 'action_items')
-    assert admission.blocks_personal_extraction(implicit, 'memories')
+    assert not admission.blocks_personal_extraction(implicit, 'memories')
+    assert not admission.blocks_personal_extraction(implicit, 'action_items')
+    assert not admission.blocks_personal_extraction(implicit, 'short_tasks')
     assert not admission.blocks_personal_extraction(unknown, 'memories')  # inconclusive: owner_words=unknown
     assert not admission.blocks_personal_extraction(owner, 'memories')
     assert not admission.blocks_personal_extraction(bystander, 'daily_summary')  # not a personal consumer
@@ -264,6 +266,49 @@ def test_manual_owner_label_beats_a_resolved_owner_comparison():
     assert not admission.blocks_personal_extraction(row, 'action_items')
 
 
+def test_manual_end_short_note_keeps_personal_extraction_despite_a_voiceprint_miss():
+    # A 3 s manually finished voice note: one segment, owner compared, no_match (a short-clip false reject).
+    fields = {
+        'transcript_segments': [segment('remind me to call the exterminator tomorrow', status='no_match')],
+        'speaker_resolution': {'status': 'resolved', 'owner_profile_compared': True},
+    }
+    note = card(manual_end=True, **fields)
+    assert not any(admission.blocks_personal_extraction(note, c) for c in admission.PERSONAL_CONSUMERS)
+    assert not relevance_content.exclude_from_derived('synthetic-uid', note, consumer='action_items')
+    written = _processed(manual_end=True, **fields)
+    admission.apply_at_write(written, ProcessingTrigger.CAPTURE_END, user_kept=False)
+    assert [item.description for item in written.structured.action_items] == ['Send the draft']
+    # The same card captured automatically is still a conclusive zero-owner card.
+    automatic = card(manual_end=False, **fields)
+    for consumer in admission.PERSONAL_CONSUMERS:
+        assert admission.blocks_personal_extraction(automatic, consumer)
+
+
+def test_manual_end_keeps_the_zero_owner_guard_on_a_long_or_labelled_capture():
+    # A manual Finish over a meeting the owner never spoke in is still a conclusive zero-owner card.
+    resolved = {'status': 'resolved', 'owner_profile_compared': True}
+    meeting = [segment(' '.join(['word'] * 200), status='no_match')]
+    other = [segment('remind me to call the exterminator', status='not_user')]
+    two_voices = [segment('remind me to call', status='no_match'), segment('sure', status='no_match', sid='s2')]
+    two_voices[1]['speaker'] = 'SPEAKER_01'
+    for segments in (meeting, other, two_voices):
+        row = card(manual_end=True, transcript_segments=segments, speaker_resolution=resolved)
+        assert not admission.short_manual_self_note(row)
+        for consumer in admission.PERSONAL_CONSUMERS:
+            assert admission.blocks_personal_extraction(row, consumer)
+
+
+@pytest.mark.parametrize(
+    'passive', [{'kind': 'media'}, {'kind': 'background'}, {'content_kind': 'media'}, {'home_hidden': True}]
+)
+def test_manual_end_never_admits_a_passive_card(passive):
+    # R-20261026-02 still holds for a manual Finish over media, background or a hidden card.
+    row = card(manual_end=True, transcript_segments=[segment('broadcast words', status='not_user')], **passive)
+    assert admission.excluded_by_r20261026_02(row)
+    for consumer in (*admission.PERSONAL_CONSUMERS, 'daily_summary'):
+        assert admission.blocks_personal_extraction(row, consumer)
+
+
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 def test_owner_comparison_receipt_round_trips_through_firestore_codec(level):
     conversation = _processed(
@@ -337,6 +382,10 @@ def test_write_strips_tasks_from_blocked_cards_and_keeps_admitted_ones():
         ('Unclear requirements for the launch', 40, 2, False, None),
         ('Nearby room booking', 40, 2, False, None),
         ('Unclear room audio', 60, 2, False, None),
+        ('Unclear Japanese Fragment', 59, 2, False, admission.FRAGMENT_TITLE_REASON),
+        ('Unclear Japanese Fragment', 60, 2, False, None),
+        ('Specific conversation', 49, 10, False, admission.HOLLOW_REASON),
+        ('Specific conversation', 50, 10, False, None),
         ('Unclear room audio', 40, 2, True, None),
         ('Synthetic planning', 40, 2, False, None),
     ],
@@ -508,7 +557,7 @@ def test_outline_prompt_keeps_one_stretch_as_one_conversation(monkeypatch):
     assert outline.STRETCH_RULE in prompt and outline.PASSIVE_RULE in prompt
     assert outline.CHANGE_STARTS_CONVERSATION not in prompt
     cached = outline.messages(_group(), timezone.utc, cache_prefix=True)
-    assert cached[0] == ('system', outline.OUTLINE_CACHE_PREFIX) and outline.COHESION_OVERRIDE in cached[1][1]
+    assert cached[0] == ('system', outline.outline_cache_prefix()) and outline.COHESION_OVERRIDE in cached[1][1]
     off(monkeypatch, v3_config.SURGICAL_COHESION_ENV)
     legacy = outline.messages(_group(), timezone.utc)[0][1]
     assert outline.CHANGE_STARTS_CONVERSATION in legacy and outline.STRETCH_RULE not in legacy
@@ -740,6 +789,113 @@ def test_synthesis_keeps_carried_conversations_and_drops_only_future_skew():
     assert [row.id for row in episodes] == ['synthetic-1']
 
 
+def test_synthesis_leaves_out_sub_minimum_fragments_unless_they_carry_an_action_item():
+    end = START + timedelta(hours=12)
+    full, tasked, fragment = (_episode(number, minutes=10 * number) for number in (1, 2, 3))
+    full.home_hidden_reason = 'conversation'
+    tasked.home_hidden_reason = 'below_word_minimum'  # keeps its synthetic follow-up
+    fragment.home_hidden_reason = 'uncertain_background_below_word_minimum'
+    fragment.structured.action_items = []
+    episodes, _ = daily_synthesis.select([full, tasked, fragment], START, end)
+    assert [row.id for row in episodes] == ['synthetic-1', 'synthetic-2']
+
+
+def test_synthesis_asks_for_up_to_ten_merged_threads_with_recall_and_subject_rules():
+    prompt = daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+    assert '"threads": [{"ids"' in prompt
+    assert 'up to 8-10' in prompt and 'targeting about 8' in prompt
+    assert '"episodes": [{"id"' not in prompt
+    assert '30 minutes or longer' in prompt and '3 or\n  more real conversation episodes' in prompt
+    assert 'Media exclusion overrides the cluster rule' in prompt
+    assert 'money, spend,\n  pricing, budgets, contracts, or hiring' in prompt
+    assert 'share the same actual subject, never because they happened close together' in prompt
+    assert 'Each episode id belongs to at most one thread' in prompt
+    assert 'NEVER include media, film, TV, movie, podcast, bystander, or noise' in prompt
+
+
+def test_synthesis_episodes_carry_rounded_duration():
+    flagship = _episode(1, minutes=0)
+    flagship.finished_at = flagship.started_at + timedelta(minutes=43, seconds=40)
+    fragment = _episode(2, minutes=60)
+    fragment.finished_at = fragment.started_at + timedelta(seconds=100)
+    unknown = _episode(3, minutes=90)  # no finished_at
+    skewed = _episode(4, minutes=120)
+    skewed.finished_at = skewed.started_at - timedelta(minutes=1)
+    body = json.loads(daily_synthesis.messages([flagship, fragment, unknown, skewed], [], timezone.utc)[-1][1])
+    assert [row['duration'] for row in body['episodes']] == ['44m', '2m', '', '']
+
+
+def test_synthesis_keeps_each_conversation_id_in_its_first_thread_only():
+    day = [_episode(number, minutes=number) for number in range(1, 5)]
+    end = START + timedelta(hours=12)
+    threads = [
+        {'ids': ['1', '2'], 'local_time': '09:01', 'title': 'Devices', 'one_liner': 'x'},
+        {'ids': ['2', '3'], 'local_time': '09:03', 'title': 'Finances', 'one_liner': 'y'},
+        {'ids': ['1', '2'], 'local_time': '09:04', 'title': 'Repeat', 'one_liner': 'z'},
+        {'ids': ['4'], 'local_time': '09:04', 'title': 'Other', 'one_liner': 'w'},
+    ]
+    reply = {**REPLY, 'threads': threads}
+    reply.pop('episodes')
+    parsed = daily_synthesis.parse(json.dumps(reply))
+    assert [t['ids'] for t in parsed['threads']] == [['1', '2'], ['3'], [], ['4']]
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    assert [h['topic'] for h in fields['highlights']] == ['Devices', 'Finances', 'Other']
+    assert [h['conversation_ids'] for h in fields['highlights']] == [
+        ['synthetic-1', 'synthetic-2'],
+        ['synthetic-3'],
+        ['synthetic-4'],
+    ]
+
+
+def test_synthesis_threads_map_validated_ids_and_cap_at_ten():
+    day = [_episode(number, minutes=number) for number in range(1, 15)]
+    end = START + timedelta(hours=12)
+    threads = [{'ids': ['1', '2', '2', '99'], 'local_time': '09:01', 'title': 'Merged', 'one_liner': 'One thread.'}]
+    threads.append({'ids': ['77'], 'local_time': '09:02', 'title': 'Invented', 'one_liner': 'Nothing.'})
+    threads += [{'ids': [str(n)], 'local_time': '10:00', 'title': f'T{n}', 'one_liner': 'x'} for n in range(3, 15)]
+    reply = {**REPLY, 'threads': threads}
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    highlights = fields['highlights']
+    assert len(highlights) == daily_synthesis.MAX_THREADS == 10
+    assert highlights[0]['conversation_ids'] == ['synthetic-1', 'synthetic-2']
+    assert 'Invented' not in json.dumps(fields)
+    supplied = {row.id for row in day}
+    assert all(cid in supplied for h in highlights for cid in h['conversation_ids'])
+
+
+def test_synthesis_preserves_overflow_links_and_labels_only_when_enabled(monkeypatch):
+    day = [_episode(number, minutes=number) for number in range(1, 13)]
+    reply = {**REPLY, 'threads': [dict(ids=[str(n)], title=f'Topic {n}', one_liner=f'Line {n}') for n in range(1, 13)]}
+    parsed = daily_synthesis.parse(json.dumps(reply))
+    result = daily_synthesis.to_summary_fields(parsed, day)['highlights']
+    assert len(result) == 10
+    assert result[-1]['conversation_ids'] == ['synthetic-10', 'synthetic-11', 'synthetic-12']
+    assert 'Topic 12' in result[-1]['summary']
+    monkeypatch.setenv(daily_synthesis.RECALL_ENV, 'off')
+    old = daily_synthesis.to_summary_fields(parsed, day)['highlights']
+    assert old[-1]['conversation_ids'] == ['synthetic-10']
+
+
+def test_synthesis_with_no_usable_threads_still_serves_and_unknown_shapes_fall_back():
+    end = START + timedelta(hours=12)
+    reply = {**REPLY, 'threads': 'not a list'}
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None and fields['highlights'] == []
+    assert (
+        daily_synthesis.summary_fields('u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: '') is None
+    )
+
+
 def test_synthesis_passes_the_depth_rule_as_its_own_system_message():
     prompts = []
     end = START + timedelta(hours=12)
@@ -826,3 +982,293 @@ def test_integration_redaction_strips_owner_profile_compared_receipt():
         'owner_profile_compared'
         not in redact_conversation_for_integration(conversation_to_dict(conv))['speaker_resolution']
     )
+
+
+@pytest.mark.parametrize(
+    'title',
+    [
+        'Unclear Japanese Fragment',
+        'Unclear Swedish Speech',
+        'Unclear Japanese and Swedish Speech',
+        'Unclear Multilingual Speech',
+        'Unclear Foreign-Language Audio',
+        'Brief Multilingual Room Talk',
+    ],
+)
+def test_sparse_script_placeholders_require_usable_clocks_and_restore(title):
+    segments = [
+        TranscriptSegment(is_user=False, text='かな漢字です' * 2, start=i * 40, end=i * 40 + 1) for i in range(6)
+    ]
+    row = _processed(
+        structured=Structured(title=title), transcript_segments=segments, finished_at=START + timedelta(minutes=4)
+    )
+    admission.apply_at_write(row, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert row.home_hidden_reason == 'fragment_title'
+    row.transcript_segments[-1].text += ' a substantive addition' * 30
+    admission.apply_at_write(row, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert not row.home_hidden
+    assert (
+        admission.home_hide_reason(title=title, words=72, seconds=240, manual_end=False, segments=[{'text': 'かな'}])
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    'title,continuous,manual,curated,hidden',
+    [
+        ('Unclear Japanese Speech', False, False, False, True),
+        ('Unclear Japanese Speech', True, False, False, False),
+        ('Japanese lessons for the Swedish exchange', False, False, False, False),
+        ('Unclear Japanese Speech', False, True, False, False),
+        ('Unclear Japanese Speech', False, False, True, False),
+    ],
+)
+def test_planner_sparse_script_admission(monkeypatch, title, continuous, manual, curated, hidden):
+    monkeypatch.setattr(planner, 'home_lists_short', lambda: True)
+    capture = recording('r', 0, 240)
+    lines = []
+    for i in range(6):
+        entry_line = line('r', i * 40, i * 40 + (40 if continuous else 1))
+        entry_line['text'] = entry_line['segment']['text'] = f'日本語の授業で漢字を学びます lesson {i}'
+        lines.append(entry_line)
+    (window,) = planner.windows([group(lines, legacy=manual, native=False)], [[entry(1, title=title)]])
+    recordings = {'r': capture}
+    row = planner.build('u', window, recordings)
+    if curated:
+        row['starred'] = True
+        row = planner.build('u', window, recordings, row)
+    assert row['home_hidden'] is hidden
+
+
+def test_sparse_script_placeholder_hides_velma_25s_spans_and_keeps_real_cjk_rate():
+    # Real Dec 7 0803044d shape: 1132.47s envelope, 12 Velma ~25s spans (~19% coverage, last end 1132.5s), 70 script words.
+    velma_long = [
+        TranscriptSegment(is_user=False, text='ただいま。' if i % 2 else 'Hmm.', start=i * 94.0, end=i * 94.0 + 18.0)
+        for i in range(11)
+    ] + [TranscriptSegment(is_user=False, text='いただきます。', start=1131.8, end=1132.5)]
+    assert (
+        admission.home_hide_reason(
+            title='Unclear Japanese Fragment',
+            words=70,
+            seconds=1132.47,
+            manual_end=False,
+            segments=velma_long,
+        )
+        == admission.FRAGMENT_TITLE_REASON
+    )
+    # Real Dec 6 13924b6d shape: 202.2s envelope, 5 Velma ~25s spans (~50% coverage), 78 script words, 20 whitespace tokens.
+    velma_brief = [
+        TranscriptSegment(is_user=False, text='Takk for at du sa pa! うん。', start=0.0, end=25.0),
+        TranscriptSegment(is_user=False, text='フフフ。', start=25.0, end=53.6),
+        TranscriptSegment(is_user=False, text='例えば、このような状況ではありません。', start=125.0, end=165.0),
+    ]
+    assert (
+        admission.home_hide_reason(
+            title='Brief Multilingual Room Talk',
+            words=78,
+            seconds=202.2,
+            manual_end=False,
+            segments=velma_brief,
+        )
+        == admission.FRAGMENT_TITLE_REASON
+    )
+    # Dense real CJK speech (1.6 script-words/sec) stays visible even with a generic title and 50% coverage.
+    dense_cjk = [
+        TranscriptSegment(is_user=False, text='我们今天讨论一下产品发布的进度安排和具体指标' * 3, start=0.0, end=45.0),
+        TranscriptSegment(is_user=False, text='好的我等下把文档整理完发给大家一起确认' * 3, start=60.0, end=105.0),
+    ]
+    assert (
+        admission.home_hide_reason(
+            title='Unclear Chinese Speech',
+            words=320,
+            seconds=200.0,
+            manual_end=False,
+            segments=dense_cjk,
+        )
+        is None
+    )
+
+
+def _timed_episode(number: int, start_min: int, dur_min: int, title: str, overview: str = 'Details.'):
+    row = _episode(number, minutes=start_min)
+    row.finished_at = row.started_at + timedelta(minutes=dur_min)
+    row.structured.title = title
+    row.structured.overview = overview
+    return row
+
+
+def test_daily_recall_short_cluster_and_isolated_money_without_passive_content(monkeypatch):
+    day = [_timed_episode(i, i * 5, 3, f'Session {i}') for i in range(1, 4)]
+    day[0].structured.title = 'Invoice review'
+    day += [
+        _timed_episode(4, 120, 4, 'Travel', 'The budget was approved.'),
+        _timed_episode(5, 126, 2, 'Coffee', 'Spend time with family.'),
+        _timed_episode(6, 210, 2, 'Payroll'),
+    ]
+    day[-1].kind = 'media'
+    reply = {**REPLY, 'threads': []}
+
+    def run():
+        return daily_synthesis.summary_fields(
+            'u', day, tz=timezone.utc, start=START, end=START + timedelta(hours=6), invoke=lambda p: json.dumps(reply)
+        )['highlights']
+
+    highlights = run()
+    assert [h['conversation_ids'] for h in highlights] == [
+        ['synthetic-1', 'synthetic-2', 'synthetic-3'],
+        ['synthetic-4'],
+    ]
+    assert 'Invoice review' in highlights[0]['topic']
+    monkeypatch.setenv(daily_synthesis.RECALL_ENV, 'off')
+    assert run() == []
+
+
+def test_synthesis_recall_guard_rescues_omitted_major_episode_and_cluster_in_order():
+    end = START + timedelta(hours=12)
+    day = [
+        _timed_episode(1, 0, 15, 'Morning sync', 'Short morning check-in.'),
+        _timed_episode(2, 60, 44, 'Design deep dive', 'Reviewed the full architecture roadmap.'),
+        _timed_episode(3, 180, 10, 'Passing chat', 'Quick hallway hello.'),
+        _timed_episode(4, 300, 12, 'Evening event part 1', 'Opening talk.'),
+        _timed_episode(5, 318, 25, 'Evening event main', 'Main panel on platform strategy.'),
+        _timed_episode(6, 350, 10, 'Evening event wrap', 'Wrap-up Q&A.'),
+        _timed_episode(7, 480, 15, 'Late wrap', 'Final check-in.'),
+    ]
+    reply = {
+        **REPLY,
+        'threads': [
+            {'ids': ['1'], 'local_time': '09:00', 'title': 'Morning sync', 'one_liner': 'Checked in.'},
+            {'ids': ['7'], 'local_time': '17:00', 'title': 'Late wrap', 'one_liner': 'Wrapped up.'},
+        ],
+    }
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    # Episode 2 (44m) and cluster 4+5+6 (3 episodes, 47m) are rescued in chronological order; 10m episode 3 stays omitted.
+    assert [h['conversation_ids'] for h in fields['highlights']] == [
+        ['synthetic-1'],
+        ['synthetic-2'],
+        ['synthetic-4', 'synthetic-5', 'synthetic-6'],
+        ['synthetic-7'],
+    ]
+    assert fields['highlights'][1]['topic'] == 'Design deep dive'
+    assert fields['highlights'][2]['topic'] == 'Evening event main'
+
+
+def test_synthesis_recall_guard_notes_omitted_major_event_in_overview_when_slots_full():
+    end = START + timedelta(hours=14)
+    day = [_timed_episode(n, n * 35, 10, f'Topic {n}') for n in range(1, 11)] + [
+        _timed_episode(11, 400, 45, 'Founder dinner', 'Long evening founder session.')
+    ]
+    reply = {
+        **REPLY,
+        'threads': [
+            {'ids': [str(n)], 'local_time': '10:00', 'title': f'Topic {n}', 'one_liner': 'Covered.'}
+            for n in range(1, 11)
+        ],
+    }
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    assert len(fields['highlights']) == daily_synthesis.MAX_THREADS == 10
+    assert '- Founder dinner (45m)' in fields['overview']
+    assert fields['overview'].endswith('Dictated two synthetic notes.')
+
+
+def _sparse_kana(*, owner=False):
+    # 6 one-second spans across 240 s (2.5% coverage), 12 script words each: a phantom placeholder.
+    return [
+        {'text': 'かなかなです' * 2, 'start': i * 40.0, 'end': i * 40.0 + 1.0, 'is_user': owner and i == 0}
+        for i in range(6)
+    ]
+
+
+@pytest.mark.parametrize(
+    'changes,expected',
+    [
+        ({}, admission.FRAGMENT_TITLE_REASON),
+        ({'title': 'Japanese Activity Discussion'}, admission.FRAGMENT_TITLE_REASON),
+        ({'outline_kind': 'conversation'}, None),
+        ({'outline_kind': None}, None),
+        ({'segments': _sparse_kana(owner=True)}, None),
+        ({'manual_end': True}, None),
+        ({'seconds': 80.0}, None),
+        ({'words': 150}, None),
+    ],
+)
+def test_background_outline_hides_sparse_script_whatever_its_title(changes, expected):
+    args = dict(
+        title='Brief Japanese Speech',
+        words=72,
+        seconds=240.0,
+        manual_end=False,
+        segments=_sparse_kana(),
+        outline_kind='background',
+    )
+    assert admission.home_hide_reason(**{**args, **changes}) == expected
+
+
+def test_background_outline_keeps_normal_rate_mandarin_and_english(monkeypatch):
+    # Real CJK speech runs at >= 1.56 script-words/s; English has no unspaced script.
+    mandarin = [
+        {'text': '我们今天讨论一下产品发布的进度安排和具体指标' * 3, 'start': 0.0, 'end': 45.0, 'is_user': False},
+        {'text': '好的我等下把文档整理完发给大家一起确认' * 3, 'start': 60.0, 'end': 105.0, 'is_user': False},
+    ]
+    english = [
+        {'text': 'we can ship it on friday', 'start': i * 40.0, 'end': i * 40.0 + 1, 'is_user': False} for i in range(6)
+    ]
+    for segments, words in ((mandarin, 320), (english, 36)):
+        assert (
+            admission.home_hide_reason(
+                title='Brief Chinese Speech',
+                words=words,
+                seconds=200.0,
+                manual_end=False,
+                segments=segments,
+                outline_kind='background',
+            )
+            is None
+        )
+    off(monkeypatch, v3_config.QUALITY_GUARDS_ENV)
+    assert (
+        admission.home_hide_reason(
+            title='Brief Japanese Speech',
+            words=72,
+            seconds=240.0,
+            manual_end=False,
+            segments=_sparse_kana(),
+            outline_kind='background',
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    'kind,continuous,manual,hidden',
+    [
+        ('background', False, False, True),
+        ('conversation', False, False, False),
+        ('background', True, False, False),
+        ('background', False, True, False),
+    ],
+)
+def test_planner_hides_background_sparse_script_with_a_non_fragment_title(
+    monkeypatch, kind, continuous, manual, hidden
+):
+    monkeypatch.setattr(planner, 'home_lists_short', lambda: True)
+    lines = []
+    for i in range(6):
+        entry_line = line('r', i * 40, i * 40 + (40 if continuous else 1))
+        entry_line['text'] = entry_line['segment']['text'] = f'日本語の授業で漢字を学びます lesson {i}'
+        lines.append(entry_line)
+    (window,) = planner.windows(
+        [group(lines, legacy=manual, native=False)], [[entry(1, title='Brief Japanese Speech', kind=kind)]]
+    )
+    row = planner.build('u', window, {'r': recording('r', 0, 240)})
+    assert row['home_hidden'] is hidden
+    if hidden:
+        assert row['home_hidden_reason'] == admission.FRAGMENT_TITLE_REASON

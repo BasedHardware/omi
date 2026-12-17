@@ -15,6 +15,14 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
+const refreshOwnersSQL = `
+		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
+		UNION
+		SELECT uid FROM session_chunks WHERE staging_purge_if_refused_at IS NOT NULL
+		UNION
+		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
+		  (dirty_since IS NOT NULL OR conversation_id IS NULL)`
+
 // Refresh reads one projection per owner with active work or deferred staging cleanup.
 // The database gives one replica each interval even when several workerd pods are running.
 func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
@@ -26,13 +34,7 @@ func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 	if err != nil || !claimed {
 		return err
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT uid FROM session_chunks WHERE state IN ('pending','reserved')
-		UNION
-		SELECT uid FROM session_chunks WHERE staging_purge_if_refused_at IS NOT NULL
-		UNION
-		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
-		  (dirty_since IS NOT NULL OR conversation_id IS NULL)`)
+	rows, err := s.pool.Query(ctx, refreshOwnersSQL)
 	if err != nil {
 		return err
 	}
@@ -75,6 +77,15 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		return errors.New("invalid session privacy projection")
 	}
 	fields := row.Fields
+	// Older projections may omit flags. A malformed flag must never be
+	// interpreted as a restore and cancel a pending owner purge.
+	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_deletion_refused"} {
+		if value, present := fields[name]; present {
+			if _, ok := value.(bool); !ok {
+				return errors.New("invalid session privacy flag")
+			}
+		}
+	}
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
 	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
 	var generation int64
@@ -97,13 +108,7 @@ type PublicationTarget struct{ UID, ID string }
 // PublicationTargets skips refused owners before the limit is applied so
 // their dirty sessions never displace other owners' work.
 func (s Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT s.uid,s.session_id FROM sessions s
-		WHERE s.deleted_at IS NULL AND (s.conversation_id IS NULL OR s.dirty_since IS NOT NULL AND
-		  (s.last_result_at <= $1::timestamptz-interval '10 seconds' OR s.dirty_since <= $1::timestamptz-interval '60 seconds'))
-		AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
-		AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=s.uid AND p.conversation_id<>''
-		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND p.conversation_id=s.session_id)))
-		ORDER BY COALESCE(s.last_result_at,s.last_chunk_at),s.uid,s.session_id LIMIT $2`, now, limit)
+	rows, err := s.pool.Query(ctx, `SELECT uid, session_id FROM session_publication_targets($1, $2)`, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +120,8 @@ func (s Store) PublicationRefused(ctx context.Context, uid, id string) (bool, er
 	var refused bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
 		OR EXISTS (SELECT FROM sessions s JOIN session_privacy_purges p ON p.uid=s.uid
-		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND p.conversation_id=s.session_id))
+		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND
+		    (p.conversation_id=s.session_id OR p.conversation_id=NULLIF(s.target_conversation_id,''))))
 		  WHERE s.uid=$1 AND s.session_id=$2)`, uid, id).Scan(&refused)
 	return refused, err
 }

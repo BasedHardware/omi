@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-unfinished-titles-light.png",
+      "platform": "mobile-ios",
+      "description": "Home, light, main (left) vs this change (right): unfinished rows read their start time and length instead of a full date or a second Transcribing…",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-unfinished-titles-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home, dark, main (left) vs this change (right)",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-unfinished-titles-xxxl.png",
+      "platform": "mobile-ios",
+      "description": "Home, largest text, main (left) vs this change (right): start times stay distinct; the length is cut by the existing one-line title",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-home-unfinished-titles-locales.png",
+      "platform": "mobile-ios",
+      "description": "Home after this change in German, Japanese and Spanish: each locale's own clock and length format",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

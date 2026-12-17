@@ -5,9 +5,9 @@ included, so the idle close is on by default. ``SONIOX_IDLE_CLOSE_SECONDS=0``
 (or ``off``/``false``) is the kill switch and restores the always-connected
 adapter. Every knob reads the current environment at call time.
 
-The VAD-silence policy keeps the values prod ran since 2026-10-06 (45 s close,
-60 s re-arm, 12 closes per session-hour). Each reopen starts a new provider
-speaker scope, so lowering these waits for speaker scope to survive a reopen.
+The ordinary close budget filters threshold flapping. Sustained refusals
+can close after one additional keepalive interval. Each reopen starts a new
+provider speaker scope, so capped sessions still respect the rearm floor.
 """
 
 import logging
@@ -20,7 +20,7 @@ MIN_IDLE_CLOSE_SECONDS = 20.0
 # A client that sends no frames at all is backgrounded or disconnected; every
 # keepalive second until the close is billed. The next frame reopens through
 # the onset path, so a shorter wait costs no audio.
-DEFAULT_NO_FRAMES_CLOSE_SECONDS = 20.0
+DEFAULT_NO_FRAMES_CLOSE_SECONDS = 10.0
 MIN_NO_FRAMES_CLOSE_SECONDS = 10.0
 # Mirrors utils.stt.vad_gate.VAD_GATE_HANGOVER_MS (pinned by a unit test). A
 # no-frames close never finalizes inside this tail after the last speech frame.
@@ -79,8 +79,12 @@ def idle_no_frames_seconds() -> float:
     return _seconds('SONIOX_IDLE_NO_FRAMES_SECONDS', DEFAULT_NO_FRAMES_CLOSE_SECONDS, MIN_NO_FRAMES_CLOSE_SECONDS)
 
 
+def idle_close_refused_enabled() -> bool:
+    return os.getenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'true').strip().lower() not in _OFF_VALUES | {'0'}
+
+
 def idle_rearm_seconds() -> float:
-    """Minimum connected time after a successful reopen before another planned close."""
+    """Reopen cooldown for ordinary closes and sustained hourly-cap overflow."""
     try:
         value = float(os.getenv('SONIOX_IDLE_REARM_SECONDS', str(DEFAULT_REARM_SECONDS)))
     except ValueError:
@@ -89,7 +93,7 @@ def idle_rearm_seconds() -> float:
 
 
 def idle_max_closes_per_hour() -> int:
-    """Rolling-hour cap on planned closes (VAD silence and no frames) per logical session."""
+    """Rolling-hour cap on ordinary closes (VAD silence and no frames) per logical session."""
     try:
         value = int(os.getenv('SONIOX_IDLE_MAX_CLOSES_PER_HOUR', str(DEFAULT_MAX_CLOSES_PER_HOUR)))
     except ValueError:
