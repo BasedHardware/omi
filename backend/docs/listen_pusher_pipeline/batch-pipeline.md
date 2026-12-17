@@ -187,11 +187,7 @@ runtime activation is implied by this contract.
 
 ### Dormant batch pull protocol
 
-`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED` defaults to true. On worker restart,
-`off`, `false` or `0` requires configured Go compute and runs only Go GPU flights.
-Local claims, recovery, shadow work and Firestore-backed queue and rollout
-sampling stop. Release must verify zero Python intake and an empty Python
-queue before switching. See the [restart and rollback checks](changes/2026-12-17-go-only-gpu-worker.md).
+`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
 
 [Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
 pull queue with 64 owner-hash scheduler shards and per-owner ordered result log.
