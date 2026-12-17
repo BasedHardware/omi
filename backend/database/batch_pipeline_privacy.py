@@ -235,7 +235,7 @@ def assert_batch_write_allowed(
         )
         and not shadow
         and not negative_shadow
-        and not (negative_cache.TRIPPED.is_set() and lever_percent('privacy_negative_lookup_cache') > 0)
+        and not negative_cache.memo_stopped()
     )
     # Materialize once when comparing, including one-shot source generators.
     ids = tuple(conversation_ids) if shadow else conversation_ids
