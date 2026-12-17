@@ -1067,7 +1067,8 @@ def test_sync_live_drift_holds_before_write(sync_release, monkeypatch, mode, dri
 
 LIVE_EXPORTER_ARGS = [
     '--monitoring.metrics-prefixes=loadbalancing.googleapis.com/https/backend_request_count',
-    '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x="a"',
+    '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x='
+    '"custom-domains-api-omi-me-listend-49a4-be"',
     '--web.listen-address=:9255',
 ]
 
@@ -1111,7 +1112,10 @@ def _run_exporter_gate(tmp_path, rendered, live):
 
 
 def test_exporter_gate_accepts_a_filter_only_change(tmp_path) -> None:
-    new_filter = '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x=one_of("a","b")'
+    new_filter = (
+        '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x='
+        'one_of("a","custom-domains-api-omi-me-listend-49a4-be")'
+    )
     rendered = _exporter_deployment([*LIVE_EXPORTER_ARGS[:1], new_filter, *LIVE_EXPORTER_ARGS[2:]])
     result = _run_exporter_gate(tmp_path, rendered, _exporter_deployment(LIVE_EXPORTER_ARGS))
     assert result.returncode == 0, result.stderr
@@ -1130,10 +1134,37 @@ def test_exporter_gate_accepts_a_filter_only_change(tmp_path) -> None:
             _exporter_deployment(LIVE_EXPORTER_ARGS),
             _exporter_deployment(LIVE_EXPORTER_ARGS, chart='prometheus-stackdriver-exporter-4.8.3'),
         ),
+        (
+            _exporter_deployment([a for a in LIVE_EXPORTER_ARGS if not a.startswith('--monitoring.filters=')]),
+            _exporter_deployment(LIVE_EXPORTER_ARGS),
+        ),
     ],
-    ids=('extra-arg', 'image', 'chart'),
+    ids=('extra-arg', 'image', 'chart', 'no-listend-filter'),
 )
 def test_exporter_gate_holds_on_unreviewed_drift(tmp_path, rendered, live) -> None:
     result = _run_exporter_gate(tmp_path, rendered, live)
     assert result.returncode != 0
     assert 'HOLD' in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize('value, ok', [('14500m', True), ('1', True), ('132m', False), ('0', False)])
+def test_adapter_upgrade_verify_requires_listend_samples(tmp_path, value, ok) -> None:
+    env = _adapter_verify_env(tmp_path, LIVE_HPAS, ())
+    env['ADAPTER_MODE'] = 'upgrade'
+    kubectl = Path(env['PATH'].split(os.pathsep)[0]) / 'kubectl'
+    kubectl.write_text(kubectl.read_text().replace('"value": "1"', f'"value": "{value}"'))
+    script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert (result.returncode == 0) is ok, result.stderr
+    if not ok:
+        assert 'listend samples are missing' in result.stderr
+
+
+def test_adapter_rollback_verify_skips_the_listend_value_check(tmp_path) -> None:
+    env = _adapter_verify_env(tmp_path, LIVE_HPAS, ())
+    env['ADAPTER_MODE'] = 'rollback'
+    kubectl = Path(env['PATH'].split(os.pathsep)[0]) / 'kubectl'
+    kubectl.write_text(kubectl.read_text().replace('"value": "1"', '"value": "0"'))
+    script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert result.returncode == 0, result.stderr

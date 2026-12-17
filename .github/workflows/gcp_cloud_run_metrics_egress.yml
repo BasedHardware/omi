@@ -39,7 +39,7 @@ on:
         default: false
         type: boolean
       adapter_only:
-        description: 'Upgrade only prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass. Skips the exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.'
+        description: 'Upgrade prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass, first applying the gated LB request exporter (prod-omi-prometheus-stackdriver-exporter) filter values. Skips the Cloud Run exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.'
         required: false
         default: false
         type: boolean
@@ -649,6 +649,10 @@ jobs:
               return [a for a in args if not a.startswith('--monitoring.filters=')]
           if kept(new.get('args', [])) != kept(old.get('args', [])):
               raise SystemExit('HOLD: exporter args differ beyond --monitoring.filters')
+          # The Listen request rule sums the listend backend; the render must export it.
+          if not any(a.startswith('--monitoring.filters=') and 'custom-domains-api-omi-me-listend-49a4-be' in a
+                     for a in new.get('args', [])):
+              raise SystemExit('HOLD: rendered exporter filters do not cover the listend LB backend')
           print('Exporter filters:', [a for a in new.get('args', []) if a.startswith('--monitoring.filters=')])
           PY
 
@@ -714,6 +718,8 @@ jobs:
             --atomic \
             --wait \
             --timeout 10m
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            rollout status "deployment/$LB_EXPORTER_RELEASE" --timeout=5m
 
       - name: Upgrade the production adapter
         if: env.ADAPTER_MODE == 'upgrade'
@@ -773,6 +779,24 @@ jobs:
             fi
             sleep 30
           done
+          # SCA-8856: after an upgrade the rule also sums the listend LB backend. The old
+          # backend alone reads about 0.1 per pod, so a value of at least 1 proves the
+          # exporter feeds listend samples rather than the or vector(0) fallback.
+          if [[ "${ADAPTER_MODE:-}" == upgrade ]]; then
+            for attempt in $(seq 1 20); do
+              if kubectl --context "$PROD_CONTEXT" get --raw "$metric" > "$RUNNER_TEMP/metric.json" \
+                && python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))["items"][0]["value"]; sys.exit(0 if (float(v[:-1]) / 1000 if v.endswith("m") else float(v)) >= 1 else 1)' "$RUNNER_TEMP/metric.json"; then
+                echo "Listen request rate per pod includes listend:"
+                cat "$RUNNER_TEMP/metric.json"
+                break
+              fi
+              if [[ "$attempt" == 20 ]]; then
+                echo "HOLD: backend_listen_requests_per_pod stayed below 1 after the upgrade; listend samples are missing." >&2
+                exit 1
+              fi
+              sleep 30
+            done
+          fi
           # Every adapter-served metric a live HPA consumes must still be
           # served; the pre-change HPA and ConfigMap captures are the source of
           # truth so a rule the change dropped cannot pass green on the Listen
