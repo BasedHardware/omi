@@ -440,3 +440,98 @@ def test_debug_named_events_are_capped_per_hour_and_day_but_product_and_billing_
     assert not telemetry.debug_cap_reached('Listen Socket Error', now=hour + 24 * 3600)
     assert not any(telemetry.debug_cap_reached('MCP Tool Call', now=hour) for _ in range(200))
     assert not telemetry.debug_cap_reached('Errored Thing', now=hour)
+
+
+# SCA-5516: anonymous-priced server diagnostics.
+_CONTRACT = __import__('pathlib').Path(__file__).resolve().parents[3] / 'contracts/analytics/posthog.json'
+# #28870 restores full coverage for these conversion events; they keep person profiles.
+_CONVERSION_EVENTS = frozenset(
+    {
+        'Subscription Auto Monthly Assigned',
+        'Subscription Yearly Switch Failed',
+        'Wear Morning Push Experiment Result',
+        'wear_starter_email_experiment_delivered',
+        'wear_starter_email_experiment_sent',
+    }
+)
+
+
+@pytest.mark.parametrize('event', sorted(telemetry.PROPERTYLESS_SERVER_EVENTS))
+def test_server_diagnostics_skip_person_processing(monkeypatch, event):
+    monkeypatch.delenv(telemetry.PROPERTYLESS_EVENTS_ENV, raising=False)
+    fake = Mock()
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    assert telemetry.emit_product_event(uid='account', event=event, properties={'count': 1})
+    call = fake.capture.call_args
+    assert call.kwargs['distinct_id'] == 'account'
+    assert call.kwargs['properties']['$process_person_profile'] is False
+    assert call.kwargs['properties']['count'] == 1
+
+
+@pytest.mark.parametrize(
+    'event',
+    sorted(
+        _CONVERSION_EVENTS
+        | telemetry.BILLING_EVENTS
+        | telemetry.EXPERIMENT_EVENTS
+        | telemetry.CAPTURE_MARK_EVENTS
+        | {'Task Extracted', 'MCP Key Created'}
+    ),
+)
+def test_person_events_keep_profiles(monkeypatch, event):
+    monkeypatch.delenv(telemetry.PROPERTYLESS_EVENTS_ENV, raising=False)
+    fake = Mock()
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    telemetry.emit_product_event(uid='account', event=event, properties={})
+    assert '$process_person_profile' not in fake.capture.call_args.kwargs['properties']
+
+
+@pytest.mark.parametrize('value', ['false', '0', 'off'])
+def test_propertyless_kill_switch_restores_identified_rows(monkeypatch, value):
+    monkeypatch.setenv(telemetry.PROPERTYLESS_EVENTS_ENV, value)
+    fake = Mock()
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    telemetry.emit_product_event(uid='account', event='Diarization Completed', properties={})
+    assert '$process_person_profile' not in fake.capture.call_args.kwargs['properties']
+
+
+def test_propertyless_events_have_no_person_reader_and_no_protected_event():
+    import json
+
+    contract = json.loads(_CONTRACT.read_text())['events']
+    protected = _CONVERSION_EVENTS | telemetry.BILLING_EVENTS | telemetry.EXPERIMENT_EVENTS
+    protected |= telemetry.CAPTURE_MARK_EVENTS | telemetry.MCP_EVENTS
+    assert not telemetry.PROPERTYLESS_SERVER_EVENTS & protected
+    for event in telemetry.PROPERTYLESS_SERVER_EVENTS:
+        entry = contract.get(event, {})
+        # A reader may break an event down by person; adding one needs that reader's sign-off first.
+        assert not entry.get('reader'), event
+        assert entry.get('purpose') in (None, 'debug'), event
+
+
+def test_propertyless_events_are_emitted_by_backend_source():
+    import subprocess
+
+    root = __import__('pathlib').Path(__file__).resolve().parents[2]
+    for event in telemetry.PROPERTYLESS_SERVER_EVENTS:
+        hits = subprocess.run(
+            ['grep', '-rlF', '--include=*.py', event, 'utils', 'routers', 'services', 'database'],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        assert [h for h in hits if h != 'utils/product_telemetry.py'], event
+
+
+def test_server_client_never_fetches_posthog_flags(monkeypatch):
+    """Backend flags come from the Omi flag store; the capture SDK must not poll or call /flags."""
+    created = []
+
+    class FakePosthog:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    monkeypatch.setenv('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'phc_' + 'a' * 43)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda name: SimpleNamespace(Posthog=FakePosthog))
+    telemetry.get_server_posthog_client('Diarization Completed')
+    assert created and all('personal_api_key' not in kwargs for kwargs in created)

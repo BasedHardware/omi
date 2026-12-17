@@ -44,6 +44,8 @@ EVENT_REGISTRY = 'contracts/analytics/events.json'
 SAMPLE_CEILING = 2.0
 WAIVER_SIGNER = 'David Zhang'
 FULL_REFRESH_ROW_LIMIT = 1_000_000
+# PostHog warehouse cadences scripts/posthog/apply.py may set, as runs per 30-day month.
+SYNC_FREQUENCY_RUNS = {'1hour': 720, '6hour': 120, '12hour': 60, '24hour': 30, '7day': 4.3, '30day': 1}
 # An expired debug/ops waiver fails only PRs that change one of these paths.
 OWNED_PATHS = ('contracts/analytics/posthog', 'scripts/check_posthog_config.py', 'scripts/posthog/')
 PURPOSES = ('product', 'debug', 'ops')
@@ -277,6 +279,12 @@ def validate(doc, today):
                 and not waiver_expired(entry.get('waiver'), today):
             errors.append(f'{name}: {purpose if purpose != "product" else "debug-named"} event kept at {pct:g}% (> {SAMPLE_CEILING:g}%) needs an unexpired waiver signed by {WAIVER_SIGNER}; PostHog is for product analytics only, send debugging signals to the client collector')
     for schema in doc['warehouse']['schemas']:
+        if 'sync_frequency' in schema:
+            runs = SYNC_FREQUENCY_RUNS.get(schema['sync_frequency'])
+            if runs is None:
+                errors.append(f"warehouse {schema['name']}: sync_frequency {schema['sync_frequency']!r} is not one of {sorted(SYNC_FREQUENCY_RUNS)}")
+            elif schema.get('runs_per_month') != runs:
+                errors.append(f"warehouse {schema['name']}: runs_per_month must be {runs:g} for sync_frequency {schema['sync_frequency']} so the estimate prices the cadence")
         if schema.get('should_sync') and schema.get('sync_type') == 'full_refresh' and schema.get('est_rows_per_run', 0) > FULL_REFRESH_ROW_LIMIT:
             errors.append(f"warehouse {schema['name']}: full_refresh re-bills {schema['est_rows_per_run']:,} rows every run; use incremental/append or a smaller view")
     kept = set(keep[0]['events']) | set(HOG_SYSTEM_KEEP)

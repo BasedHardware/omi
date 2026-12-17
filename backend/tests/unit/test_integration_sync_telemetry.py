@@ -81,6 +81,7 @@ def test_sync_success_telemetry_emits_bounded_posthog_payload(monkeypatch):
                 'source_platform': 'macos',
                 'emitter': 'server',
                 'test': False,
+                '$process_person_profile': False,
             },
         }
     ]
