@@ -12207,7 +12207,6 @@
     "deletedRecordingWillBeProcessed": "Obdelava tega posnetka se bo nadaljevala. Pogovor lahko izbrišeš, ko se prikaže.",
     "deleteRecordingKeepsConversation": "Brisanje tukaj odstrani kopijo s telefona. Pogovori že prepisanih posnetkov se ohranijo.",
     "batteryRestartToRefresh": "Ponovno zaženite Omi, da osvežite podatke",
-    "onTheWayDayProcessesOn": "Obdelani bodo {date}",
     "transcriptHoldLineHint": "Pritisnite in pridržite vrstico, da poimenujete, kdo govori.",
     "experimentalDesign": "Poskusni dizajn",
     "experimentalDesignDescription": "Preizkusite novi videz pred izidom.",

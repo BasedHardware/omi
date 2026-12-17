@@ -243,9 +243,8 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
   }
 }
 
-/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3, v4). A status,
-/// not a warning: the server processes it on idle capacity; Process Now spends this month's
-/// minutes to skip the wait.
+/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3). A status, not
+/// a warning: it waits until Process Now spends this month's minutes on it or a plan upgrade.
 class CloudHeldAudioCardView extends StatelessWidget {
   const CloudHeldAudioCardView({
     super.key,

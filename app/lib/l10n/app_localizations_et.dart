@@ -15686,11 +15686,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get batteryRestartToRefresh => 'Taaskäivitage Omi värskendamiseks';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Töödeldakse $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Vajuta ja hoia rida, et anda kõnelejale nimi.';
 
   @override

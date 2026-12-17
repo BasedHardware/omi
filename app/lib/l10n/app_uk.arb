@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Обробка цього запису триватиме. Коли розмова з’явиться, її можна буде видалити.",
     "deleteRecordingKeepsConversation": "Видалення тут прибирає копію з телефона. Розмови з уже транскрибованих записів залишаються.",
     "batteryRestartToRefresh": "Перезавантажте Omi, щоб оновити",
-    "onTheWayDayProcessesOn": "Буде оброблено {date}",
     "transcriptHoldLineHint": "Натисніть і утримуйте рядок, щоб указати, хто говорить.",
     "experimentalDesign": "Експериментальний дизайн",
     "experimentalDesignDescription": "Спробуйте новий дизайн до випуску.",

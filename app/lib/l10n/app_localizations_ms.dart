@@ -15732,11 +15732,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get batteryRestartToRefresh => 'Mulakan semula Omi untuk memuat semula';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Diproses pada $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tekan dan tahan satu baris untuk menamakan siapa yang bercakap.';
 
   @override

@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Šis įrašas ir toliau bus apdorojamas. Galėsi ištrinti pokalbį, kai jis pasirodys.",
     "deleteRecordingKeepsConversation": "Ištrynus čia, kopija pašalinama iš telefono. Jau transkribuotų įrašų pokalbiai išlieka.",
     "batteryRestartToRefresh": "Paleiskite Omi iš naujo, kad atnaujintumėte",
-    "onTheWayDayProcessesOn": "Apdorojama {date}",
     "transcriptHoldLineHint": "Paspauskite ir palaikykite eilutę, kad pavadintumėte kalbantįjį.",
     "experimentalDesign": "Eksperimentinis dizainas",
     "experimentalDesignDescription": "Išbandykite naują dizainą prieš jį išleidžiant.",

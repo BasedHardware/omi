@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "ستستمر معالجة هذا التسجيل. يمكنك حذف المحادثة عند ظهورها.",
     "deleteRecordingKeepsConversation": "يؤدي الحذف هنا إلى إزالة النسخة من الهاتف. وتبقى محادثات التسجيلات التي تم تفريغها بالفعل.",
     "batteryRestartToRefresh": "أعد تشغيل Omi لتحديث القراءة",
-    "onTheWayDayProcessesOn": "تتم المعالجة في {date}",
     "transcriptHoldLineHint": "اضغط مطولاً على أي سطر لتسمية المتحدث.",
     "experimentalDesign": "التصميم التجريبي",
     "experimentalDesignDescription": "جرّب التصميم الجديد قبل إصداره.",

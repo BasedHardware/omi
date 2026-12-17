@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Selle salvestise töötlemine jätkub. Saad vestluse kustutada, kui see ilmub.",
     "deleteRecordingKeepsConversation": "Siin kustutades eemaldad koopia telefonist. Juba transkribeeritud salvestiste vestlused jäävad alles.",
     "batteryRestartToRefresh": "Taaskäivitage Omi värskendamiseks",
-    "onTheWayDayProcessesOn": "Töödeldakse {date}",
     "transcriptHoldLineHint": "Vajuta ja hoia rida, et anda kõnelejale nimi.",
     "experimentalDesign": "Eksperimentaalne kujundus",
     "experimentalDesignDescription": "Proovi uut kujundust enne selle avaldamist.",

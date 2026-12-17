@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Questa registrazione verrà comunque elaborata. Puoi eliminare la conversazione quando compare.",
     "deleteRecordingKeepsConversation": "Eliminando qui rimuovi la copia dal telefono. Le conversazioni delle registrazioni già trascritte vengono conservate.",
     "batteryRestartToRefresh": "Riavvia Omi per aggiornare",
-    "onTheWayDayProcessesOn": "Elaborazione il {date}",
     "transcriptHoldLineHint": "Tieni premuta una riga per dare un nome a chi parla.",
     "experimentalDesign": "Design sperimentale",
     "experimentalDesignDescription": "Prova il nuovo design prima del rilascio.",

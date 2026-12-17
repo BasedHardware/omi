@@ -15437,11 +15437,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get batteryRestartToRefresh => '重启 Omi 以刷新';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '将于 $date 处理';
-  }
-
-  @override
   String get transcriptHoldLineHint => '长按某一行，可为说话人命名。';
 
   @override

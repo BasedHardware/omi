@@ -15770,11 +15770,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Reinicieu Omi per actualitzar el valor';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Es processaran el $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Mantén premuda una línia per posar nom a qui parla.';
 
   @override

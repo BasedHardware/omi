@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Opptaket blir fortsatt behandlet. Du kan slette samtalen når den vises.",
     "deleteRecordingKeepsConversation": "Hvis du sletter her, fjernes kopien fra telefonen. Samtaler fra opptak som allerede er transkribert, beholdes.",
     "batteryRestartToRefresh": "Start Omi på nytt for å oppdatere verdien",
-    "onTheWayDayProcessesOn": "Behandles {date}",
     "transcriptHoldLineHint": "Trykk og hold på en linje for å gi navn til den som snakker.",
     "experimentalDesign": "Eksperimentelt design",
     "experimentalDesignDescription": "Prøv det nye designet før det lanseres.",

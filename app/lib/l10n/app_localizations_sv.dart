@@ -15704,11 +15704,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get batteryRestartToRefresh => 'Starta om Omi för att uppdatera';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Bearbetas $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tryck och håll på en rad för att namnge den som talar.';
 
   @override

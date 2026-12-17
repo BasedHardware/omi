@@ -15686,11 +15686,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get batteryRestartToRefresh => 'রিফ্রেশ করতে Omi পুনরায় চালু করুন';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date তারিখে প্রসেস হবে';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'কে কথা বলছেন তার নাম দিতে যেকোনো লাইনে চেপে ধরে রাখুন।';
 
   @override

@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "この録音の処理は続行されます。会話が表示されたら削除できます。",
     "deleteRecordingKeepsConversation": "ここで削除すると、スマートフォン上のコピーが消去されます。文字起こし済みの録音の会話は残ります。",
     "batteryRestartToRefresh": "Omiを再起動して更新",
-    "onTheWayDayProcessesOn": "{date}に処理予定",
     "transcriptHoldLineHint": "行を長押しすると、話している人に名前を付けられます。",
     "experimentalDesign": "試験的デザイン",
     "experimentalDesignDescription": "新しいデザインをリリース前に試せます。",

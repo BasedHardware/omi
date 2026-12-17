@@ -4826,7 +4826,6 @@
     "deletedRecordingWillBeProcessed": "A felvétel feldolgozása folytatódik. A beszélgetést törölheted, miután megjelent.",
     "deleteRecordingKeepsConversation": "Az itteni törlés eltávolítja a másolatot a telefonról. A már átírt felvételekhez tartozó beszélgetések megmaradnak.",
     "batteryRestartToRefresh": "Indítsa újra az Omit a frissítéshez",
-    "onTheWayDayProcessesOn": "Feldolgozás: {date}",
     "transcriptHoldLineHint": "Tartsd lenyomva a sort, hogy elnevezd a beszélőt.",
     "experimentalDesign": "Kísérleti dizájn",
     "experimentalDesignDescription": "Próbáld ki az új dizájnt a kiadás előtt.",

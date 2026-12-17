@@ -15688,11 +15688,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get batteryRestartToRefresh => 'Pre obnovenie údajov reštartujte Omi';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Spracuje sa $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Podržaním riadka pomenujete, kto hovorí.';
 
   @override

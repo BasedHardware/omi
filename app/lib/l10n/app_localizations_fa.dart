@@ -15691,11 +15691,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get batteryRestartToRefresh => 'برای بازخوانی، Omi را دوباره راه‌اندازی کنید';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'در $date پردازش می‌شود';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.';
 
   @override

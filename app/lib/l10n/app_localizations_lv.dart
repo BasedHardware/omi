@@ -15725,11 +15725,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get batteryRestartToRefresh => 'Restartējiet Omi, lai atsvaidzinātu';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Apstrādās $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Nospiediet un turiet rindu, lai nosauktu runātāju.';
 
   @override

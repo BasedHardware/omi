@@ -15728,11 +15728,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get batteryRestartToRefresh => 'Перазагрузіце Omi, каб абнавіць паказанне';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Будуць апрацаваны $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Націсніце і ўтрымлівайце радок, каб назваць таго, хто гаворыць.';
 
   @override

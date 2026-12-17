@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Deze opname wordt nog verwerkt. Je kunt het gesprek verwijderen zodra het verschijnt.",
     "deleteRecordingKeepsConversation": "Als je hier verwijdert, verdwijnt de kopie van je telefoon. Gesprekken van opnamen die al zijn getranscribeerd, blijven bewaard.",
     "batteryRestartToRefresh": "Start Omi opnieuw op om te vernieuwen",
-    "onTheWayDayProcessesOn": "Worden verwerkt op {date}",
     "transcriptHoldLineHint": "Houd een regel ingedrukt om de spreker een naam te geven.",
     "experimentalDesign": "Experimenteel ontwerp",
     "experimentalDesignDescription": "Probeer het nieuwe ontwerp voordat het wordt uitgebracht.",

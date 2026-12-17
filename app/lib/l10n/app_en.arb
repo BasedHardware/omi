@@ -19272,16 +19272,6 @@
     "@batteryRestartToRefresh": {
         "description": "Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated."
     },
-    "onTheWayDayProcessesOn": "Processes {date}",
-    "@onTheWayDayProcessesOn": {
-        "description": "Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.",
-        "placeholders": {
-            "date": {
-                "type": "String",
-                "example": "Dec 1"
-            }
-        }
-    },
     "transcriptHoldLineHint": "Press and hold a line to name who's speaking.",
     "@transcriptHoldLineHint": {
         "description": "Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android."

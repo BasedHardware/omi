@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Bản ghi này vẫn sẽ được xử lý. Bạn có thể xóa cuộc trò chuyện khi nó xuất hiện.",
     "deleteRecordingKeepsConversation": "Xóa tại đây sẽ xóa bản sao trên điện thoại. Cuộc trò chuyện của những bản ghi đã được chép lời vẫn được giữ lại.",
     "batteryRestartToRefresh": "Khởi động lại Omi để làm mới",
-    "onTheWayDayProcessesOn": "Xử lý vào {date}",
     "transcriptHoldLineHint": "Nhấn và giữ một dòng để đặt tên cho người đang nói.",
     "experimentalDesign": "Thiết kế thử nghiệm",
     "experimentalDesignDescription": "Dùng thử thiết kế mới trước khi phát hành.",

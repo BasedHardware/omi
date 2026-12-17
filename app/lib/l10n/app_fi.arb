@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Tallenteen käsittely jatkuu. Voit poistaa keskustelun, kun se tulee näkyviin.",
     "deleteRecordingKeepsConversation": "Poistaminen tässä poistaa kopion puhelimesta. Jo litteroitujen tallenteiden keskustelut säilyvät.",
     "batteryRestartToRefresh": "Käynnistä Omi uudelleen päivittämiseksi",
-    "onTheWayDayProcessesOn": "Käsitellään {date}",
     "transcriptHoldLineHint": "Paina riviä pitkään nimetäksesi puhujan.",
     "experimentalDesign": "Kokeellinen ulkoasu",
     "experimentalDesignDescription": "Kokeile uutta ulkoasua ennen julkaisua.",

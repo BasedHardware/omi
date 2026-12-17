@@ -15707,11 +15707,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get batteryRestartToRefresh => 'Mulai ulang Omi untuk menyegarkan';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Diproses pada $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tekan dan tahan sebuah baris untuk menamai siapa yang berbicara.';
 
   @override

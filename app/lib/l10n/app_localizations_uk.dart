@@ -15722,11 +15722,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get batteryRestartToRefresh => 'Перезавантажте Omi, щоб оновити';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Буде оброблено $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Натисніть і утримуйте рядок, щоб указати, хто говорить.';
 
   @override

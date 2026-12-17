@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Spracovanie tejto nahrávky bude pokračovať. Konverzáciu môžeš odstrániť, keď sa zobrazí.",
     "deleteRecordingKeepsConversation": "Odstránením sa vymaže kópia z telefónu. Konverzácie z už prepísaných nahrávok zostanú zachované.",
     "batteryRestartToRefresh": "Pre obnovenie údajov reštartujte Omi",
-    "onTheWayDayProcessesOn": "Spracuje sa {date}",
     "transcriptHoldLineHint": "Podržaním riadka pomenujete, kto hovorí.",
     "experimentalDesign": "Experimentálny dizajn",
     "experimentalDesignDescription": "Vyskúšajte nový dizajn pred vydaním.",

@@ -15696,11 +15696,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get batteryRestartToRefresh => 'Käynnistä Omi uudelleen päivittämiseksi';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Käsitellään $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Paina riviä pitkään nimetäksesi puhujan.';
 
   @override

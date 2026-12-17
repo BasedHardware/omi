@@ -15740,11 +15740,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get batteryRestartToRefresh => 'Перезапустите Omi, чтобы обновить данные';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Будут обработаны $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Нажмите и удерживайте строку, чтобы указать, кто говорит.';
 
   @override

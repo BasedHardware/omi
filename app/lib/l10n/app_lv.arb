@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Šī ieraksta apstrāde turpināsies. Kad saruna parādīsies, to varēsi dzēst.",
     "deleteRecordingKeepsConversation": "Dzēšot šeit, tiek noņemta kopija no tālruņa. Jau transkribēto ierakstu sarunas saglabājas.",
     "batteryRestartToRefresh": "Restartējiet Omi, lai atsvaidzinātu",
-    "onTheWayDayProcessesOn": "Apstrādās {date}",
     "transcriptHoldLineHint": "Nospiediet un turiet rindu, lai nosauktu runātāju.",
     "experimentalDesign": "Eksperimentālais dizains",
     "experimentalDesignDescription": "Izmēģiniet jauno dizainu pirms tā izlaišanas.",

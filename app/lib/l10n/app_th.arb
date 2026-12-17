@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "ระบบจะประมวลผลการบันทึกนี้ต่อไป คุณสามารถลบการสนทนาได้เมื่อปรากฏขึ้น",
     "deleteRecordingKeepsConversation": "การลบจากที่นี่จะนำสำเนาออกจากโทรศัพท์ การสนทนาจากการบันทึกที่ถอดเสียงแล้วจะยังคงอยู่",
     "batteryRestartToRefresh": "รีสตาร์ท Omi เพื่อรีเฟรช",
-    "onTheWayDayProcessesOn": "ประมวลผลในวันที่ {date}",
     "transcriptHoldLineHint": "แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด",
     "experimentalDesign": "ดีไซน์ทดลอง",
     "experimentalDesignDescription": "ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว",

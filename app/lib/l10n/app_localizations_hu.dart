@@ -15747,11 +15747,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Feldolgozás: $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tartsd lenyomva a sort, hogy elnevezd a beszélőt.';
 
   @override

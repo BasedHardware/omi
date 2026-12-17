@@ -4768,7 +4768,6 @@
     "deletedRecordingWillBeProcessed": "Rekaman ini akan tetap diproses. Kamu bisa menghapus percakapan setelah muncul.",
     "deleteRecordingKeepsConversation": "Menghapus di sini menghapus salinan di ponsel. Percakapan dari rekaman yang sudah ditranskripsikan tetap tersimpan.",
     "batteryRestartToRefresh": "Mulai ulang Omi untuk menyegarkan",
-    "onTheWayDayProcessesOn": "Diproses pada {date}",
     "transcriptHoldLineHint": "Tekan dan tahan sebuah baris untuk menamai siapa yang berbicara.",
     "experimentalDesign": "Desain eksperimental",
     "experimentalDesignDescription": "Coba desain baru sebelum dirilis.",

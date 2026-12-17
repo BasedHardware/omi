@@ -4768,7 +4768,6 @@
     "deletedRecordingWillBeProcessed": "Обработка этой записи продолжится. Когда разговор появится, вы сможете удалить его.",
     "deleteRecordingKeepsConversation": "При удалении здесь копия удаляется с телефона. Разговоры по уже расшифрованным записям сохраняются.",
     "batteryRestartToRefresh": "Перезапустите Omi, чтобы обновить данные",
-    "onTheWayDayProcessesOn": "Будут обработаны {date}",
     "transcriptHoldLineHint": "Нажмите и удерживайте строку, чтобы указать, кто говорит.",
     "experimentalDesign": "Экспериментальный дизайн",
     "experimentalDesignDescription": "Попробуйте новый дизайн до выпуска.",

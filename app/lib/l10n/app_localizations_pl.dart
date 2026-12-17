@@ -15736,11 +15736,6 @@ class AppLocalizationsPl extends AppLocalizations {
   String get batteryRestartToRefresh => 'Uruchom ponownie Omi, aby odświeżyć odczyt';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Zostaną przetworzone $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Przytrzymaj wiersz, aby nazwać osobę, która mówi.';
 
   @override

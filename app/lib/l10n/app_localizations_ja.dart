@@ -15456,11 +15456,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Omiを再起動して更新';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$dateに処理予定';
-  }
-
-  @override
   String get transcriptHoldLineHint => '行を長押しすると、話している人に名前を付けられます。';
 
   @override

@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Inspelningen kommer fortfarande att bearbetas. Du kan radera konversationen när den visas.",
     "deleteRecordingKeepsConversation": "Om du raderar här tas kopian bort från telefonen. Konversationer från inspelningar som redan har transkriberats finns kvar.",
     "batteryRestartToRefresh": "Starta om Omi för att uppdatera",
-    "onTheWayDayProcessesOn": "Bearbetas {date}",
     "transcriptHoldLineHint": "Tryck och håll på en rad för att namnge den som talar.",
     "experimentalDesign": "Experimentell design",
     "experimentalDesignDescription": "Testa den nya designen innan den släpps.",

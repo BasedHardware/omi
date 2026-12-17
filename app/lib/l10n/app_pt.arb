@@ -4768,7 +4768,6 @@
     "deletedRecordingWillBeProcessed": "Esta gravação continuará a ser processada. Pode eliminar a conversa quando aparecer.",
     "deleteRecordingKeepsConversation": "Ao eliminar aqui, remove a cópia do telefone. As conversas das gravações já transcritas são mantidas.",
     "batteryRestartToRefresh": "Reinicie o Omi para atualizar",
-    "onTheWayDayProcessesOn": "Processa em {date}",
     "transcriptHoldLineHint": "Toque e segure uma linha para dar nome a quem fala.",
     "experimentalDesign": "Design experimental",
     "experimentalDesignDescription": "Experimente o novo design antes do lançamento.",

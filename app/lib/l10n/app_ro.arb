@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Această înregistrare va fi procesată în continuare. Poți șterge conversația când apare.",
     "deleteRecordingKeepsConversation": "Ștergerea de aici elimină copia de pe telefon. Conversațiile înregistrărilor deja transcrise rămân.",
     "batteryRestartToRefresh": "Repornește Omi pentru a actualiza valoarea",
-    "onTheWayDayProcessesOn": "Se procesează {date}",
     "transcriptHoldLineHint": "Ține apăsat pe un rând pentru a numi cine vorbește.",
     "experimentalDesign": "Design experimental",
     "experimentalDesignDescription": "Încearcă noul design înainte de lansare.",

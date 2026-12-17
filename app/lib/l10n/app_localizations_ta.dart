@@ -15802,11 +15802,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get batteryRestartToRefresh => 'புதுப்பிக்க Omi ஐ மறுதொடக்கம் செய்யவும்';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date அன்று செயலாக்கம்';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'யார் பேசுகிறார் என்று பெயரிட ஒரு வரியை அழுத்திப் பிடிக்கவும்.';
 
   @override

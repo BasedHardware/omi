@@ -15756,11 +15756,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get batteryRestartToRefresh => 'రిఫ్రెష్ చేయడానికి Omi ను రీస్టార్ట్ చేయండి';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$dateన ప్రాసెస్ అవుతుంది';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'ఎవరు మాట్లాడుతున్నారో పేరు పెట్టడానికి ఒక పంక్తిని నొక్కి పట్టుకోండి.';
 
   @override

@@ -15692,11 +15692,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get batteryRestartToRefresh => 'Restartujte Omi pro obnovení údaje';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Zpracuje se $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Podržením řádku pojmenujete, kdo mluví.';
 
   @override

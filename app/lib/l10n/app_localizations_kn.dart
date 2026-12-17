@@ -15742,11 +15742,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get batteryRestartToRefresh => 'ರಿಫ್ರೆಶ್ ಮಾಡಲು Omi ಅನ್ನು ಮರುಪ್ರಾರಂಭ ಮಾಡಿ';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date ರಂದು ಪ್ರಕ್ರಿಯೆ';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'ಯಾರು ಮಾತನಾಡುತ್ತಿದ್ದಾರೆ ಎಂದು ಹೆಸರಿಸಲು ಸಾಲನ್ನು ಒತ್ತಿ ಹಿಡಿಯಿರಿ.';
 
   @override

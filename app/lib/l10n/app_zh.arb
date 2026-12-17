@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "系统仍会处理这段录音。对话出现后，你可以将其删除。",
     "deleteRecordingKeepsConversation": "在此删除会移除手机上的副本。已转录录音对应的对话将保留。",
     "batteryRestartToRefresh": "重启 Omi 以刷新",
-    "onTheWayDayProcessesOn": "将于 {date} 处理",
     "transcriptHoldLineHint": "长按某一行，可为说话人命名。",
     "experimentalDesign": "实验性设计",
     "experimentalDesignDescription": "在正式发布前试用新设计。",

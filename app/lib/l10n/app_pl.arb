@@ -4768,7 +4768,6 @@
     "deletedRecordingWillBeProcessed": "Przetwarzanie tego nagrania będzie kontynuowane. Możesz usunąć rozmowę, gdy się pojawi.",
     "deleteRecordingKeepsConversation": "Usunięcie w tym miejscu usuwa kopię z telefonu. Rozmowy z nagrań, które już przepisano, pozostaną dostępne.",
     "batteryRestartToRefresh": "Uruchom ponownie Omi, aby odświeżyć odczyt",
-    "onTheWayDayProcessesOn": "Zostaną przetworzone {date}",
     "transcriptHoldLineHint": "Przytrzymaj wiersz, aby nazwać osobę, która mówi.",
     "experimentalDesign": "Eksperymentalny wygląd",
     "experimentalDesignDescription": "Wypróbuj nowy wygląd przed wydaniem.",

@@ -15699,11 +15699,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Поново покрените Omi да освежите податке';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Обрадиће се $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Притисните и држите ред да именујете ко говори.';
 
   @override

@@ -12207,7 +12207,6 @@
     "deletedRecordingWillBeProcessed": "Апрацоўка гэтага запісу працягнецца. Вы зможаце выдаліць размову, калі яна з’явіцца.",
     "deleteRecordingKeepsConversation": "Выдаленне тут прыбірае копію з тэлефона. Размовы для ўжо транскрыбаваных запісаў застаюцца.",
     "batteryRestartToRefresh": "Перазагрузіце Omi, каб абнавіць паказанне",
-    "onTheWayDayProcessesOn": "Будуць апрацаваны {date}",
     "transcriptHoldLineHint": "Націсніце і ўтрымлівайце радок, каб назваць таго, хто гаворыць.",
     "experimentalDesign": "Эксперыментальны дызайн",
     "experimentalDesignDescription": "Паспрабуйце новы дызайн да выхаду.",

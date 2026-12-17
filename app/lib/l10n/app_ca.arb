@@ -4733,7 +4733,6 @@
     "deletedRecordingWillBeProcessed": "Aquesta gravació es continuarà processant. Pots suprimir la conversa quan aparegui.",
     "deleteRecordingKeepsConversation": "Si suprimeixes aquí, s’elimina la còpia del telèfon. Es conserven les converses de les gravacions ja transcrites.",
     "batteryRestartToRefresh": "Reinicieu Omi per actualitzar el valor",
-    "onTheWayDayProcessesOn": "Es processaran el {date}",
     "transcriptHoldLineHint": "Mantén premuda una línia per posar nom a qui parla.",
     "experimentalDesign": "Disseny experimental",
     "experimentalDesignDescription": "Prova el nou disseny abans que es publiqui.",

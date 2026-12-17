@@ -15469,11 +15469,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get batteryRestartToRefresh => '새로고침하려면 Omi를 다시 시작하세요';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date에 처리';
-  }
-
-  @override
   String get transcriptHoldLineHint => '줄을 길게 누르면 말하는 사람의 이름을 지정할 수 있습니다.';
 
   @override

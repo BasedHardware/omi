@@ -12207,7 +12207,6 @@
     "deletedRecordingWillBeProcessed": "या रेकॉर्डिंगवर प्रक्रिया सुरू राहील. संभाषण दिसल्यानंतर तुम्ही ते हटवू शकता.",
     "deleteRecordingKeepsConversation": "इथून हटवल्यावर फोनवरील प्रत हटते. ज्या रेकॉर्डिंगचे लिप्यंतरण झाले आहे, त्यांची संभाषणे कायम राहतात.",
     "batteryRestartToRefresh": "रिफ्रेश करण्यासाठी Omi पुनः सुरू करा",
-    "onTheWayDayProcessesOn": "{date} रोजी प्रक्रिया",
     "transcriptHoldLineHint": "कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.",
     "experimentalDesign": "प्रायोगिक डिझाइन",
     "experimentalDesignDescription": "प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.",

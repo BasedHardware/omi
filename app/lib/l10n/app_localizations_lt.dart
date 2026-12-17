@@ -15713,11 +15713,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get batteryRestartToRefresh => 'Paleiskite Omi iš naujo, kad atnaujintumėte';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Apdorojama $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Paspauskite ir palaikykite eilutę, kad pavadintumėte kalbantįjį.';
 
   @override

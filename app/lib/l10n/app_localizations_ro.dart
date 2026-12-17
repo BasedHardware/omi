@@ -15756,11 +15756,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get batteryRestartToRefresh => 'Repornește Omi pentru a actualiza valoarea';
 
   @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Se procesează $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Ține apăsat pe un rând pentru a numi cine vorbește.';
 
   @override
