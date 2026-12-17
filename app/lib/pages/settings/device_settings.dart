@@ -549,12 +549,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
                     : null,
             onTap: connected != null ? () => _openProductUpdate(provider) : null,
           ),
-        // Roll back only when the current firmware differs from the latest stable.
+        // Roll back only to a stable release that differs from the current firmware and can install over it.
         if (!isRayBan &&
             firmwarePolicy.allowsOmiFirmwareUpdate &&
             connected != null &&
-            provider.latestStableFirmwareVersion.isNotEmpty &&
-            paired?.firmwareRevision != provider.latestStableFirmwareVersion)
+            provider.offersStableFirmwareRollback)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.rotateLeft),
             title: l10n.rollbackToStableFirmware,

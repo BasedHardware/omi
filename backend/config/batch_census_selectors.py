@@ -201,6 +201,16 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Delete with the parked empty_asr pass once the parked empty_asr stock is recovered or past day 59',
         '441dc71c2c6eb5022dcf2c8973eec18c8b9cca24aab40fdee22b73c7cf44309c',
     ),
+    'database.batch_pipeline_quarantine_recovery.parked_language_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked language holds have no due clock. The page is read only while the parked language '
+        'switch and an owner scope are set, and unparking moves a row out of the parked state',
+        64,
+        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept per instance',
+        date(2027, 2, 1),
+        'Delete with the parked language pass once the parked language stock is recovered or past day 59',
+        '5b58f0f1e747fc621bd1058e32f06385415238537351df431cbf141db3707917',
+    ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
         64,

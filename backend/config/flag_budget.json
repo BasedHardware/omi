@@ -1497,6 +1497,21 @@
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
       "reason": "#28410 parked empty_asr drain: bounded hourly unpark rate cap (default 200, clamped 1..2000, 0 disables); delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

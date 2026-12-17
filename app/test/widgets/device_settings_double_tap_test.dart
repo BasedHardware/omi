@@ -16,12 +16,14 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
-  _StubDeviceProvider({this.device, this.connected = true, this.findResult = true, this.findCompleter});
+  _StubDeviceProvider(
+      {this.device, this.connected = true, this.findResult = true, this.findCompleter, this.offersRollback = false});
 
   final BtDevice? device;
   final bool connected;
   final bool findResult;
   final Completer<bool>? findCompleter;
+  final bool offersRollback;
   int findCalls = 0;
 
   @override
@@ -64,6 +66,8 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => offersRollback;
 
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
@@ -242,4 +246,20 @@ void main() {
 
     findCompleter.complete(true);
   });
+
+  // DeviceProvider.offersStableFirmwareRollback decides the rollback (device_provider_stable_rollback_test.dart);
+  // Device Settings shows the row exactly when it says so.
+  for (final offered in [true, false]) {
+    testWidgets('Device Settings ${offered ? 'shows' : 'hides'} the stable firmware rollback row', (tester) async {
+      final provider = _StubDeviceProvider(
+        device: BtDevice(id: 'omi-1', name: 'Omi CV1', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21'),
+        offersRollback: offered,
+      );
+      addTearDown(provider.dispose);
+      await tester.pumpWidget(_app(provider));
+      await tester.pumpAndSettle();
+      final row = find.text('Roll Back to Stable Firmware', skipOffstage: false);
+      expect(row, offered ? findsOneWidget : findsNothing);
+    });
+  }
 }
