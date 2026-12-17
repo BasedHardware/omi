@@ -127,19 +127,69 @@ abstract final class OmiFeedback {
   ///
   /// There is deliberately no close button: nothing on an undo toast means "destroy this sooner".
   /// [icon] replaces the delete glyph when the deferred action is not a delete (a label, a mark).
+  ///
+  /// A screen opened meanwhile can lift the toast above its own buttons ([OmiUndoAbove]); it is still
+  /// this one Undo, with its 5 s counted again there.
   static Future<bool> undo(BuildContext context, String message, {required VoidCallback onUndo, IconData? icon}) async {
-    final controller = _show(
+    final open = _OpenUndo(message: message, icon: icon, onUndo: onUndo, clearance: _extraBottom(context));
+    var controller = _show(
       context,
       message,
       kind: OmiFeedbackKind.undo,
       duration: OmiFeedbackTiming.undo,
       actionLabel: context.l10n.undo,
-      onAction: onUndo,
+      onAction: open.use,
       icon: icon,
     );
     if (controller == null) return false;
-    final reason = await controller.closed;
-    return reason == SnackBarClosedReason.action;
+    _openUndo = open;
+    while (true) {
+      final reason = await controller!.closed;
+      final lifted = open.lifted;
+      if (lifted == null) {
+        if (identical(_openUndo, open)) _openUndo = null;
+        return reason == SnackBarClosedReason.action;
+      }
+      open.lifted = null;
+      controller = lifted;
+    }
+  }
+
+  static _OpenUndo? _openUndo;
+
+  /// Shows an Undo that is still up again, [clearance] above the safe area; does nothing without one.
+  static void _liftUndo(BuildContext context, double clearance) {
+    final open = _openUndo;
+    if (open == null || open.used || (open.clearance - clearance).abs() < 1) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    open.clearance = clearance;
+    messenger.removeCurrentSnackBar();
+    open.lifted = messenger.showSnackBar(
+      buildSnackBar(
+        context,
+        open.message,
+        kind: OmiFeedbackKind.undo,
+        duration: OmiFeedbackTiming.undo,
+        actionLabel: context.l10n.undo,
+        onAction: open.use,
+        icon: open.icon,
+        clearance: clearance,
+      ),
+    );
+  }
+
+  /// How far above the safe area a toast must sit to clear the widget at [context] (a page's pinned
+  /// buttons), from its place on the page now. 0 before it is laid out.
+  static double clearanceAbove(BuildContext context) {
+    final scaffold = Scaffold.maybeOf(context)?.context;
+    final page = scaffold?.findRenderObject();
+    final buttons = context.findRenderObject();
+    if (page is! RenderBox || buttons is! RenderBox || !page.hasSize || !buttons.hasSize) return 0;
+    // Measured inside the page, so a page still sliding or zooming in gives its final place.
+    final top = buttons.localToGlobal(Offset.zero, ancestor: page).dy;
+    final below = page.size.height - top - MediaQuery.viewPaddingOf(scaffold!).bottom;
+    return below.clamp(0, page.size.height / 2).toDouble();
   }
 
   /// Hides whatever feedback is showing.
@@ -157,6 +207,7 @@ abstract final class OmiFeedback {
   }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return null;
+    _openUndo = null;
     messenger.hideCurrentSnackBar();
     return messenger.showSnackBar(
       buildSnackBar(
@@ -173,7 +224,7 @@ abstract final class OmiFeedback {
   }
 
   /// The snackbar [OmiFeedback] shows; public for tests and for [ScaffoldMessenger] owners that
-  /// must show it themselves.
+  /// must show it themselves. [clearance] replaces the page's own ([OmiFeedbackClearance]).
   static SnackBar buildSnackBar(
     BuildContext context,
     String message, {
@@ -183,10 +234,11 @@ abstract final class OmiFeedback {
     VoidCallback? onAction,
     bool showClose = false,
     IconData? icon,
+    double? clearance,
   }) {
     return SnackBar(
       behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.fromLTRB(16, 0, 16, 12 + _extraBottom(context)),
+      margin: EdgeInsets.fromLTRB(16, 0, 16, 12 + (clearance ?? _extraBottom(context))),
       duration: duration,
       // Flutter persists any snackbar with an action unless told otherwise; ours time out, or an
       // Undo would never commit its delete.
@@ -252,4 +304,52 @@ class OmiFeedbackClearance extends InheritedWidget {
 
   @override
   bool updateShouldNotify(OmiFeedbackClearance oldWidget) => bottom != oldWidget.bottom;
+}
+
+/// The Undo on screen: what it takes to show it again somewhere else.
+class _OpenUndo {
+  _OpenUndo({required this.message, required this.icon, required VoidCallback onUndo, required this.clearance})
+      : _onUndo = onUndo;
+
+  final String message;
+  final IconData? icon;
+  final VoidCallback _onUndo;
+  double clearance;
+
+  /// Undo was tapped: the toast is on its way out and never shows again.
+  bool used = false;
+
+  /// The toast that took this one's place when a new screen lifted it.
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? lifted;
+
+  void use() {
+    used = true;
+    _onUndo();
+  }
+}
+
+/// Around a screen's pinned buttons ([child]) when the screen can open while an Undo from the one
+/// before is still showing: lifts that Undo above them, so both can be tapped. Draws nothing itself
+/// and does nothing when no Undo is showing.
+class OmiUndoAbove extends StatefulWidget {
+  const OmiUndoAbove({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<OmiUndoAbove> createState() => _OmiUndoAboveState();
+}
+
+class _OmiUndoAboveState extends State<OmiUndoAbove> {
+  @override
+  void initState() {
+    super.initState();
+    // After layout: where the buttons are is only known then.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) OmiFeedback._liftUndo(context, OmiFeedback.clearanceAbove(context));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

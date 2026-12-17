@@ -68,6 +68,69 @@ void main() {
       expect(find.text('Conversation deleted'), findsNothing);
       expect(find.text('Saved'), findsOneWidget);
     });
+
+    /// Opens a page with a 60 pt button pinned to its bottom, as onboarding steps have.
+    Future<void> openPageWithButton(WidgetTester tester, BuildContext context) async {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(
+          body: Column(children: [
+            Spacer(),
+            OmiUndoAbove(child: SizedBox(key: Key('pinned'), height: 60, width: double.infinity)),
+          ]),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a page opened meanwhile lifts it above its buttons, still one undecided Undo', (tester) async {
+      bool? undone;
+      var restores = 0;
+      late BuildContext captured;
+      await tester.pumpWidget(feedbackHarness((context) async {
+        captured = context;
+        undone = await OmiFeedback.undo(context, 'Memory deleted', onUndo: () => restores++);
+      }));
+      await tapTrigger(tester);
+      await openPageWithButton(tester, captured);
+      expect(undone, isNull, reason: 'lifting is not a decision: nothing is deleted yet');
+      expect((shownSnackBar(tester).margin as EdgeInsets).bottom, 12 + 60);
+      await tester.tap(find.text('Undo').last);
+      await tester.pumpAndSettle();
+      expect(undone, isTrue);
+      expect(restores, 1);
+    });
+
+    testWidgets('a lifted Undo left alone resolves false, once its 5 s there are over', (tester) async {
+      bool? undone;
+      late BuildContext captured;
+      await tester.pumpWidget(feedbackHarness((context) async {
+        captured = context;
+        undone = await OmiFeedback.undo(context, 'Memory deleted', onUndo: () {});
+      }));
+      await tapTrigger(tester);
+      await openPageWithButton(tester, captured);
+      await tester.pump(OmiFeedbackTiming.undo + const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(undone, isFalse);
+      expect(find.text('Memory deleted'), findsNothing);
+    });
+
+    testWidgets('only an Undo is lifted: after another toast took its place, that toast stays as it is',
+        (tester) async {
+      bool? undone;
+      late BuildContext captured;
+      await tester.pumpWidget(feedbackHarness((context) async {
+        captured = context;
+        undone = await OmiFeedback.undo(context, 'Memory deleted', onUndo: () {});
+      }));
+      await tapTrigger(tester);
+      OmiFeedback.error(captured, 'Could not save');
+      await tester.pumpAndSettle();
+      await openPageWithButton(tester, captured);
+      expect(undone, isFalse);
+      expect(find.text('Memory deleted'), findsNothing);
+      expect((shownSnackBar(tester).margin as EdgeInsets).bottom, 12);
+    });
   });
 
   testWidgets('timings and close button per kind', (tester) async {

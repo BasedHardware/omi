@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/ui/ui.dart';
 
 /// The black bottom card every first-run step sits in, pinned to the bottom of the step.
 ///
 /// [content] scrolls when they do not fit (large text, small phones); [footer] (the step's
-/// buttons) stays visible under them. The card reserves the bottom system inset once, through its
+/// buttons) stays visible under them, and an Undo still showing from the step before sits above it. The card reserves the bottom system inset once, through its
 /// [SafeArea], not twice.
 ///
 /// ```dart
@@ -49,7 +49,14 @@ class OnboardingCard extends StatelessWidget {
                 ),
               ),
             ),
-            ...footer,
+            if (footer.isNotEmpty)
+              OmiUndoAbove(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: footer,
+                ),
+              ),
           ],
         ),
       ),

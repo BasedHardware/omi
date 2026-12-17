@@ -103,7 +103,9 @@ class _OnboardingIntroScreenState extends State<OnboardingIntroScreen> with Sing
                 ],
               ),
               const Spacer(flex: 3),
-              OnboardingContinueButton(label: context.l10n.getStarted, onPressed: widget.onStart),
+              OmiUndoAbove(
+                child: OnboardingContinueButton(label: context.l10n.getStarted, onPressed: widget.onStart),
+              ),
               const SizedBox(height: 16),
             ],
           ),

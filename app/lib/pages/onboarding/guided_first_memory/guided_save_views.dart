@@ -177,11 +177,8 @@ class _GuidedSaveCardState extends State<GuidedSaveCard> {
   /// From the top of Done down to the bottom safe area: how far "Memory deleted · Undo" is lifted, so it
   /// never covers Done.
   double _footerHeight() {
-    final done = _doneKey.currentContext?.findRenderObject();
-    if (done is! RenderBox || !done.hasSize) return 0;
-    final media = MediaQuery.of(context);
-    final below = media.size.height - done.localToGlobal(Offset.zero).dy - media.viewPadding.bottom;
-    return below.clamp(0, media.size.height / 2).toDouble();
+    final done = _doneKey.currentContext;
+    return done == null ? 0 : OmiFeedback.clearanceAbove(done);
   }
 
   String _announcement(BuildContext context, GuidedSaveState state, int count) {
