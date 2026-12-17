@@ -975,10 +975,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get showShortConversationsDesc => 'Küszöbértéknél rövidebb beszélgetések megjelenítése';
 
   @override
-  String get showDiscardedConversations => 'Elvetett beszélgetések megjelenítése';
+  String get showDiscardedConversations => 'Szűrt beszélgetések megjelenítése';
 
   @override
-  String get showDiscardedConversationsDesc => 'Elvetettként megjelölt beszélgetések hozzáadása';
+  String get showDiscardedConversationsDesc =>
+      'Szűrt és háttérzajt tartalmazó beszélgetések megjelenítése a kezdőképernyőn';
 
   @override
   String get shortConversationThreshold => 'Rövid beszélgetés küszöbérték';
@@ -17639,4 +17640,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Emellett a mentett beszélgetések biztonsági mentéseit is törli ($duration). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'A kapcsolatelőzmények nem érhetők el';
 }

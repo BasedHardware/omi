@@ -973,10 +973,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get showShortConversationsDesc => 'Hiển thị cuộc trò chuyện ngắn hơn ngưỡng';
 
   @override
-  String get showDiscardedConversations => 'Hiển thị cuộc trò chuyện đã hủy';
+  String get showDiscardedConversations => 'Hiển thị các cuộc trò chuyện đã lọc';
 
   @override
-  String get showDiscardedConversationsDesc => 'Bao gồm cuộc trò chuyện được đánh dấu là đã hủy';
+  String get showDiscardedConversationsDesc =>
+      'Bao gồm các cuộc trò chuyện đã lọc và các cuộc trò chuyện có tiếng ồn nền trên Trang chủ';
 
   @override
   String get shortConversationThreshold => 'Ngưỡng cuộc trò chuyện ngắn';
@@ -17577,4 +17578,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Đồng thời xóa $duration bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Lịch sử kết nối không khả dụng';
 }

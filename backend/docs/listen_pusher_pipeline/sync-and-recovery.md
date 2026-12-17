@@ -172,7 +172,11 @@ and (2) the owner's cached transcription preference has `single_language_mode=Tr
 (failing open to auto-detect with `record_fallback` on `stt_prerecorded` or
 `conversations_v3`). Parakeet-served codes (`en`, `pt`, `es`, etc.),
 multilingual users (`single_language_mode=False`), `'multi'`/`'und'`, and
-unmapped values omit the field so Velma-2 auto-detects.
+unmapped values omit the field so Velma-2 auto-detects. The Go session vendor
+path (`backend-go/cmd/workerd`, owners pinned `to_go`) applies the same two
+gates to its Velma-2 upload (`backend-go/internal/adapters/speech/language_hint.go`),
+reading `single_language_mode` under the deletion fence with a 750 ms bound and
+failing open on `omi_fallback_total{component="stt_prerecorded"}`.
 An explicit `STT_ROUTING_TARGETS_JSON` registry overrides these defaults.
 Parakeet's live RNNT model is English-only.
 Listen startup loads transcription preferences once and uses its

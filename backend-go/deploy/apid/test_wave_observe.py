@@ -242,6 +242,18 @@ def test_status_poll_sample_includes_short_hex_but_excludes_legacy_and_head():
     assert '/v2/sync-local-files/bp_go_[a-f0-9]+' in wave_observe.log_filter(wave_plan.wave('status-poll'), 'a', 'b')
 
 
+def test_detail_and_poll_cannot_count_each_others_requests():
+    rows = [entry('GET', 200, '/v1/conversations/id?status_poll=1'),
+            entry('GET', 500, '/v1/conversations/id?source=omi'),
+            entry('GET', 200, '/v1/conversations/id?status_poll=', BACKEND),
+            entry('GET', 200, '/v1/conversations/live', BACKEND),
+            entry('GET', 200, '/v1/conversations/id?translation_cursor=', BACKEND)]
+    for name, failures in [('P2', 0), ('D1', 1)]:
+        obs = observe(name, rows)
+        assert obs['canary']['requests'] == 1 and obs['canary']['status_5xx'] == failures
+        assert obs['incumbent']['requests'] == 0
+
+
 def test_migration_compares_against_sync_only():
     path = '/v1/users/migration/batch-requests'
     obs = observe('user-migration', [

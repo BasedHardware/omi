@@ -33,6 +33,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -329,6 +330,13 @@ def _retry_title_tx(client, uid: str, cid: str, run: str, now: float) -> str:
         if not fresh:
             return 'waiting'
         prior_dispatch = (before or {}).get('dispatch')
+        # Older workerd rows stored the entire parent. Keep the server's routing and OIDC fields.
+        if isinstance(prior_dispatch, dict) and isinstance(prior_dispatch.get('queue'), str):
+            path = re.fullmatch(
+                r'projects/[A-Za-z0-9-]+/locations/[A-Za-z0-9-]+/queues/([A-Za-z0-9_-]+)', prior_dispatch['queue']
+            )
+            if path:
+                prior_dispatch = {**prior_dispatch, 'queue': path[1]}
         pending: list = []
         outbox.enqueue(
             key,

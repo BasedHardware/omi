@@ -90,7 +90,7 @@ func TestReservedSonioxPollBackoff(t *testing.T) {
 }
 
 func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
-	var creates, polls, reads atomic.Int32
+	var creates, polls, reads, limited atomic.Int32
 	writeBody := func(w http.ResponseWriter, body string) {
 		if _, err := w.Write([]byte(body)); err != nil {
 			t.Error(err)
@@ -131,8 +131,12 @@ func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
 	defer server.Close()
 	clk := &sonioxPollClock{}
 	transport := &ReservedSoniox{origin: server.URL, key: "synthetic", http: server.Client(), clock: clk}
+	transport.observe429 = func() { limited.Add(1) }
 	a := queuetest.Admitting(t, "owner")
 	got, err := transport.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Language: "en"})
+	if limited.Load() != 3 {
+		t.Fatalf("HTTP 429 count = %d, want 3", limited.Load())
+	}
 	if err != nil {
 		t.Fatalf("SendReserved after 429s: %v", err)
 	}
@@ -144,5 +148,25 @@ func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
 	}
 	if creates.Load() != 2 || polls.Load() != 2 || reads.Load() != 2 {
 		t.Fatalf("attempts create=%d poll=%d read=%d", creates.Load(), polls.Load(), reads.Load())
+	}
+}
+
+func TestReservedModulateCountsOnlyHTTP429(t *testing.T) {
+	var limited atomic.Int32
+	a := queuetest.Admitting(t, "owner")
+	for _, status := range []int{http.StatusPaymentRequired, http.StatusTooManyRequests} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		m := NewReservedModulate("synthetic", func() { limited.Add(1) })
+		m.endpoint, m.http = server.URL, server.Client()
+		_, err := m.SendReserved(t.Context(), a, Request{Audio: []byte("fixture")})
+		server.Close()
+		if err == nil {
+			t.Fatal("expected refusal")
+		}
+	}
+	if limited.Load() != 1 {
+		t.Fatalf("HTTP 429 count = %d, want 1", limited.Load())
 	}
 }

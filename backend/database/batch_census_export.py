@@ -1,9 +1,11 @@
 """Exact per-stock counts and oldest-age readings for the batch census registry.
 
-One pass over ``config.batch_census.ENTRIES``: each stock costs one ``count()``
-aggregation and, when the entry has a clock, at most one oldest-row projection
-read of that clock field. No document content, transcript, audio reference, uid
-or email is read: the oldest read selects only the clock path.
+One pass over ``config.batch_census.ENTRIES``: each stock costs one non-retrying
+``count()`` aggregation, except for the three approved large stocks, which use
+four bounded ranges in one read-only snapshot. Each clocked stock has at most
+one oldest-row projection read of that clock field. No document content,
+transcript, audio reference, uid or email is read: the oldest read selects only
+the clock path.
 
 A failure on one stock is isolated. The caller publishes the stocks that
 succeeded and counts the failures; a stock that never sampled has no series, so
@@ -22,10 +24,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
+from google.api_core.retry import Retry
 from google.cloud.firestore_v1 import FieldFilter
 
 from config.batch_census import (
     AGE_THRESHOLDS_DAYS,
+    COLLECTION,
     COLLECTION_GROUP,
     COLLECTIONS,
     WAITING_CLOCKS,
@@ -37,6 +41,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_RPC_TIMEOUT_SECONDS = 60.0
 MAX_RPC_TIMEOUT_SECONDS = 300.0
 MAX_WORKERS = 4
+PARTITIONED_COUNT_STOCKS = frozenset({'batch:ready_runnable', 'batch:committed', 'batch_projection:completed'})
+COUNT_PARTITION_RANGES = ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
+COUNT_PARTITION_CAP = len(COUNT_PARTITION_RANGES)
+PARTITIONED_COUNT_TIMEOUT_SECONDS = 20.0
+PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
+_NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
 COUNT_AGGREGATION = 'count_aggregation'
 OLDEST_CLOCK_PROJECTION = 'oldest_clock_projection'
 
@@ -120,14 +130,78 @@ def _epoch(value: object) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
+def _partitioned_count(client: Any, collection: Any, query: Any, *, timeout: float) -> int:
+    """Count the approved large stocks in fixed, exhaustive ID ranges.
+
+    One read-only transaction pins every range to the same Firestore snapshot.
+    Each aggregation disables retries, so one stock can issue at most the four
+    declared count requests, including transport failures.
+    """
+
+    transaction = client.transaction(max_attempts=1, read_only=True)
+    database = client._database_string
+    api = client._firestore_api
+    metadata = client._rpc_metadata
+    response = api.begin_transaction(
+        request={'database': database, 'options': {'read_only': {}}},
+        metadata=metadata,
+        retry=None,
+        timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
+    )
+    transaction._id = response.transaction
+    try:
+        units = 0
+        partition_timeout = min(timeout, PARTITIONED_COUNT_TIMEOUT_SECONDS)
+        for lower, upper in COUNT_PARTITION_RANGES:
+            partition = query
+            if lower is not None:
+                partition = partition.where(filter=FieldFilter('__name__', '>=', collection.document(lower)))
+            if upper is not None:
+                partition = partition.where(filter=FieldFilter('__name__', '<', collection.document(upper)))
+            result = partition.count().get(
+                transaction=transaction,
+                retry=_NO_COUNT_RETRY,
+                timeout=partition_timeout,
+            )
+            units += int(result[0][0].value)
+        api.commit(
+            request={'database': database, 'writes': [], 'transaction': transaction.id},
+            metadata=metadata,
+            retry=None,
+            timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
+        )
+        transaction._id = None
+        return units
+    except BaseException:
+        if transaction.in_progress:
+            try:
+                api.rollback(
+                    request={'database': database, 'transaction': transaction.id},
+                    metadata=metadata,
+                    retry=None,
+                    timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
+                )
+            except Exception:
+                # The read-only transaction expires server-side if cleanup cannot reach Firestore.
+                pass
+            transaction._id = None
+        raise
+
+
 def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> StockSample:
     """Count and oldest clock for one stock across its stage-scoped collections."""
     units = 0
     oldest: float | None = None
     for name in collection_names(entry):
-        query = _filtered(_scope(client, entry, name), entry, now)
+        collection = _scope(client, entry, name)
+        query = _filtered(collection, entry, now)
         try:
-            units += int(query.count().get(timeout=timeout)[0][0].value)
+            if entry.key in PARTITIONED_COUNT_STOCKS:
+                if entry.scope != COLLECTION or len(collection_names(entry)) != 1:
+                    raise ValueError('partitioned census stocks must remain single-collection scoped')
+                units += _partitioned_count(client, collection, query, timeout=timeout)
+            else:
+                units += int(query.count().get(retry=_NO_COUNT_RETRY, timeout=timeout)[0][0].value)
         except Exception as error:
             raise CensusOperationError(COUNT_AGGREGATION) from error
         if not entry.clock:

@@ -447,6 +447,13 @@
       "kind": "asyncio.ensure_future",
       "count": 1,
       "why": "Paged daily-recap tick (SCA-6618): at most one background recipient read per cohort, so a slow page or retry lookup yields its turn instead of holding other cohorts' dispatches. Each read is bounded by the tick deadline (asyncio.wait_for in PagedTick._query) and PagedTick.run awaits every one (_settle every=True) before the job returns. A read lost at SIGKILL moved no state: the frontier only advances when a finished read is saved."
+    },
+    {
+      "path": "utils/feature_activity.py",
+      "function": "note",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "On-demand gate activity marker (#28974): at most once per (uid, feature) per UTC day per process, one pipelined Redis SET with a 14-day TTL onto postprocess_executor so MCP auth and Chat never wait on Redis. Losing it at SIGKILL is safe: the next use that day in another process (or the next day) re-marks, and the gates fail open (a missing marker history or Redis error admits the owner)."
     }
   ]
 }

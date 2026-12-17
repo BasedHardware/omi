@@ -19,6 +19,7 @@ export const SCOPES = [
   "finance:write",
   "users:read",
   "users:write",
+  "users:content:read",
   "apps:read",
   "apps:write",
   "content:read",
@@ -40,9 +41,11 @@ export const SCOPE_LABELS: Record<Scope, string> = {
   "analytics:share": "Create and revoke TV wall links",
   "finance:read": "Revenue, subscriptions, payouts, affiliates",
   "finance:write": "Affiliate payout actions",
-  "users:read": "User support data (fair use, feedback, notification history)",
+  "users:read": "User support data (fair use, feedback, CSAT comments)",
   "users:write":
     "Change user state (fair-use resets, regenerate notifications)",
+  "users:content:read":
+    "User conversation content (notification context, Chat Lab message sampling)",
   "apps:read": "App store listings and review queue",
   "apps:write": "Approve, edit and feature apps",
   "content:read": "Announcements, prompts, CSAT, releases, Chat Lab",
@@ -196,6 +199,9 @@ export function accessFor(
   const scopes = new Set<Scope>(ROLES[raw].scopes);
   for (const scope of overrides.grant ?? []) scopes.add(scope);
   for (const scope of overrides.deny ?? []) scopes.delete(scope);
+  // Conversation content is a sub-scope of user data: denying users:read
+  // also denies it, and a grant cannot hand it out on its own.
+  if (!scopes.has("users:read")) scopes.delete("users:content:read");
   return {
     kind: "role",
     role: raw,
