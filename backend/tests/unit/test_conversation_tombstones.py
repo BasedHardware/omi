@@ -25,7 +25,7 @@ from database.legal_holds import (
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
 )
-from google.api_core.exceptions import AlreadyExists
+from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.log_sanitizer import sanitize
 
@@ -314,6 +314,8 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'MemoryService': lambda **kw: SimpleNamespace(retract_conversation_memories=retract),
         'retraction_can_be_skipped': lambda *a, **kw: False,
         'ConversationReplacementConflictError': Conflict,
+        'Aborted': Aborted,
+        'InvalidArgument': InvalidArgument,
         'DestructiveGateTakeover': DestructiveGateTakeover,
         'DestructiveOperationInProgress': DestructiveOperationInProgress,
         'LegalHoldActive': LegalHoldActive,
