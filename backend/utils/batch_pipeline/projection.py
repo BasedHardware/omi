@@ -60,7 +60,7 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
-from utils.batch_pipeline import missing_target_placement
+from utils.batch_pipeline import missing_target_placement, owner_cloud_sync
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
@@ -1219,6 +1219,10 @@ class Projector:
                             policy=policy,
                             receipt_source=None if context.target_id else item,
                         )
+                        # The row claims cloud sync only while the owner has it now (SCA-9622).
+                        incoming['private_cloud_sync_enabled'] = owner_cloud_sync.owner_cloud_sync(
+                            self.store.client, binding
+                        )
                     if historical_tier.batch_historical_only(entry, item, self.clock()):
                         incoming['_batch_historical_only'] = True
                     else:
@@ -1253,6 +1257,7 @@ class Projector:
                         frame_spans = frame_outcomes.segment_samples(incoming, item.capture_at)
                     admit_projection(binding.owner_id, incoming, manifest, capture_at=item.capture_at)
                     session.incoming_segment_count = len(incoming['transcript_segments'])
+                    session.content_assignment = True  # prepare reads the owner's sync: playback gate
                     receipt_box = []
 
                     def persisted(transaction, planned):

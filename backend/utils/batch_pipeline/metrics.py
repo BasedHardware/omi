@@ -202,6 +202,8 @@ VENDOR_HELD_REFRESH_SECONDS = 300.0
 LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep', Priority.BACKLOG: 'backlog'}
 AGE_TARGETS = {Priority.FRESH: 30, Priority.RECENT: 300, Priority.DEEP: 3600}
 PARK_REASONS = frozenset({'privacy', 'pool_duration'})
+# Retired dead-head reasons (utils/batch_pipeline/deleted_head.py, SCA-9622).
+PURGE_REASONS = frozenset({'conversation_deleted', 'recording_privacy_changed'})
 
 
 def age_seconds(started: float | None, now: float) -> float:
@@ -812,7 +814,7 @@ class QueueMetrics:
         )
         self.head_purged = Counter(
             'omi_batch_pipeline_head_purged_total',
-            'Ready FIFO heads retired to privacy_blocked because their conversation was deleted (SCA-9622)',
+            'Dead ready FIFO heads retired to privacy_blocked: deleted conversation, or sync-off recording (SCA-9622)',
             ['priority', 'reason', 'worker_release', 'namespace'],
             registry=registry,
         )
@@ -835,8 +837,8 @@ class QueueMetrics:
             self.predecessor_ready_age.labels(LABELS[priority], *self.scope).observe(age)
         elif event.startswith('parked_') and event[len('parked_') :] in PARK_REASONS:
             self.head_parked.labels(LABELS[priority], event[len('parked_') :], *self.scope).inc()
-        elif event == 'purged_conversation_deleted':
-            self.head_purged.labels(LABELS[priority], 'conversation_deleted', *self.scope).inc()
+        elif event.startswith('purged_') and event[len('purged_') :] in PURGE_REASONS:
+            self.head_purged.labels(LABELS[priority], event[len('purged_') :], *self.scope).inc()
         elif event == 'head_not_found':
             self.head_not_found.labels(LABELS[priority], *self.scope).inc()
         elif event == 'budget_exhausted':

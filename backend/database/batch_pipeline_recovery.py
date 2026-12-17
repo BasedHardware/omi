@@ -65,8 +65,8 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     return revoked
 
 
-def deleted_head_update(now: float) -> dict:
-    """The terminal fields of a ready FIFO head whose conversation the owner deleted (SCA-9622)."""
+def deleted_head_update(now: float, reason: BatchPrivacyReason = BatchPrivacyReason.CONVERSATION_DELETED) -> dict:
+    """The terminal fields of a retired ready FIFO head (SCA-9622)."""
     return {
         'state': 'privacy_blocked',
         'token': '',
@@ -74,15 +74,20 @@ def deleted_head_update(now: float) -> dict:
         'merge_pending': False,
         'next': '',
         'privacy_blocked_at': now,
-        'privacy_blocked_reason': BatchPrivacyReason.CONVERSATION_DELETED.value,
+        'privacy_blocked_reason': reason.value,
     }
 
 
-def conversation_deleted_for_synced_owner(client: Any, transaction: Any, job: dict) -> bool:
-    """True only if the fence refuses ``job`` for its deleted conversation and the owner's cloud sync is on.
+def retirable_head_reason(client: Any, transaction: Any, job: dict) -> BatchPrivacyReason | None:
+    """The refusal that retires ``job`` as a dead head, or None to keep it parked.
 
-    Every other refusal (pending account deletion, privacy hold, recording policy) and every
-    sync-off owner keeps its head parked: retiring the head would let the owner's later units run.
+    Two refusals never clear while the unit waits, so its head would block the owner forever:
+    - ``conversation_deleted``: the owner deleted the conversation (any cloud sync setting).
+    - ``recording_privacy_changed`` while the owner's cloud sync is off now: a ``batch_live_v1``
+      recording the owner opted out of keeping (David, 2026-12-17, SCA-9622: erase these heads,
+      transcribe the units behind them).
+    Pending account deletion, privacy holds, a generation change and a recording-policy refusal
+    of a sync-on owner keep the head parked.
     """
     try:
         assert_batch_write_allowed(
@@ -93,23 +98,27 @@ def conversation_deleted_for_synced_owner(client: Any, transaction: Any, job: di
             expected_generation=job.get('privacy_generation'),
         )
     except BatchPrivacyBlocked as error:
-        if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
-            return False
+        reason = error.reason
     else:
-        return False
+        return None
+    if reason == BatchPrivacyReason.CONVERSATION_DELETED:
+        return reason
+    if reason != BatchPrivacyReason.RECORDING_PRIVACY_CHANGED:
+        return None
     user = client.collection('users').document(job['owner_id']).get(transaction=transaction)
-    return user.exists and not account_recording_policy_denies(user.to_dict() or {})
+    return reason if user.exists and account_recording_policy_denies(user.to_dict() or {}) else None
 
 
-def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: str, now: float) -> bool:
-    """Unlink a ready FIFO head whose conversation was deleted and make it terminal ``privacy_blocked``.
+def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: str, now: float) -> str | None:
+    """Unlink a dead ready FIFO head and make it terminal ``privacy_blocked``; return the reason.
 
     The scheduler only rotates past a privacy-refused head, so every unit behind one waited
     forever (SCA-9622). Preconditions are re-read in this transaction: still ``ready``, no lease,
-    still its queue's head, and the fence still refuses it as ``conversation_deleted``. The unlink
-    is the conversation purge's own (``detach_job``); erasure of the row and its objects stays
-    with the conversation purge, as for every other fenced unit. A second caller finds the head
-    moved and writes nothing.
+    still its queue's head, and the fence still refuses it for a retirable reason
+    (``retirable_head_reason``). The unlink is the conversation purge's own (``detach_job``);
+    erasure of the row and its objects stays with the conversation purge or the recording-policy
+    late sweep, as for every other fenced unit. A second caller finds the head moved and writes
+    nothing (None).
     """
     from database.batch_pipeline_purge import detach_job
 
@@ -121,19 +130,20 @@ def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: st
         touched.clear()
         job = reference.get(transaction=transaction).to_dict() or {}
         if job.get('state') != 'ready' or job.get('token'):
-            return False
+            return None
         queue_key = f"{job['priority']}_{job['owner_key']}"
         queue = client.collection(f'{namespace}_queues').document(queue_key).get(transaction=transaction)
         if (queue.to_dict() or {}).get('head') != segment_id:
-            return False
-        if not conversation_deleted_for_synced_owner(client, transaction, job):
-            return False
-        update = deleted_head_update(now)
+            return None
+        reason = retirable_head_reason(client, transaction, job)
+        if reason is None:
+            return None
+        update = deleted_head_update(now, reason)
         flow.stage_job(transaction, job, {**job, **update})
         touched.extend(detach_job(client, namespace, segment_id, job, transaction))
         transaction.update(reference, update)
         touched.append(('jobs', segment_id))
-        return True
+        return reason.value
 
     retired = retire(client.transaction())
     if retired:
