@@ -1927,15 +1927,70 @@ class ServingReceiptTest(unittest.TestCase):
             "source_sha": "f" * 40, "prior_image": CANDIDATE, "candidate_image": OTHER_BASELINE,
         }
         with (
+            patch.object(control.time, "time", return_value=1800000000),
+            patch.object(control.time, "sleep"),
+            patch.object(control, "candidate_survivors", return_value={"pod"}),
+            patch.object(control, "observe_requests", side_effect=[
+                control.request_guard.Observation(1, 2, 100000, 1, 0, 100000, 20),
+                control.request_guard.CandidateObservation(3, 4, 100000, 1, 0, 100000, 20, "hash", 1),
+            ]) as observations,
             patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
             self.assertRaisesRegex(helper.Refused, "qualification_stop"),
         ):
             control.execute("auto-promote", packet, live, result, writer=object())
+        self.assertEqual(result["hold_recovery"]["request_guard"]["verdict"], "PASS")
+        self.assertEqual(self.receipt["request_guard"]["verdict"], "UNPROVEN")
+        self.assertEqual(observations.call_args_list[1].args[0], 1800000060)
         self.assertEqual(result["hold_recovery"]["status"], "SERVING")
         self.assertEqual(result["hold_recovery"]["serving_image"], CANDIDATE)
         self.assertEqual(result["incumbent_receipt"], {"run_id": 99, "artifact_id": 199})
         self.report.assert_called_once_with(strict=True)
         self.assertTrue(all(read_only for read_only, _ in live._cluster.requests))
+
+    def test_candidate_readback_requires_fresh_passing_guard(self):
+        live = self.held_candidate()
+        for failure in ("production_request_guard_trip", "production_request_guard_no_rows"):
+            result = {}
+            with (
+                self.subTest(failure=failure),
+                patch.object(control, "incumbent_requests"),
+                patch.object(control, "verify_candidate_requests", side_effect=helper.Refused(failure)),
+                self.assertRaisesRegex(helper.Refused, failure),
+            ):
+                control.latest_serving_receipt(102, recovery_live=live, result=result)
+            self.assertNotIn("hold_recovery", result)
+
+    def test_reversed_hold_uses_only_referenced_approved_helm_baseline(self):
+        live, _ = self.held_reverse()
+        self.receipt["reason"] = "PRODUCTION_REQUEST_GUARD_UNPROVEN"
+        self.helm_artifacts.append(self.artifacts.pop(0) | {"name": control.HELM_RECEIPT_ARTIFACT})
+        live._cluster.target["spec"]["template"]["spec"]["containers"][1]["env"] = [
+            {"name": "MEMORY_ENABLED", "value": "on"}
+        ]
+        fingerprint = control.canonical_sha256(control.pod_template_semantic_projection(
+            live.deployment()["spec"]["template"]
+        ))
+        helm = {
+            "schema_version": 1, "run_id": 98, "source_sha": SOURCE, "environment": "prod",
+            "image": {"repository": REPO, "digest": BASELINE.split("@")[1]},
+            "live_identity": {"deployment_uid": "deploy-uid", "namespace": control.NAMESPACE,
+                              "deployment_name": control.TARGET},
+            "expected_pod_template_sha256": fingerprint, "live_pod_template_sha256": fingerprint,
+        }
+        self.read.side_effect = lambda artifact_id, filename: (
+            (helm, False) if artifact_id == 198 else self.read_artifact(artifact_id, filename)
+        )
+        receipt = control.latest_serving_receipt(102, recovery_live=live, result={})
+        self.assertEqual(receipt["status"], "REVERSED")
+        self.assertEqual(receipt["serving_image"], BASELINE)
+        self.approvals.assert_called_once_with(98)
+        for obj, changes in (
+            (self.receipt["incumbent_receipt"], {"artifact_id": 197}),
+            (self.receipt, {"namespace_uid": "other"}),
+            (helm, {"expected_pod_template_sha256": "other", "live_pod_template_sha256": "other"}),
+        ):
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(helper.Refused):
+                control.latest_serving_receipt(102, recovery_live=live, result={})
 
     def test_candidate_readback_rejects_drift_and_incomplete_evidence(self):
         live = self.held_candidate()

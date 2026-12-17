@@ -536,8 +536,10 @@ def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
         artifact_id = artifact["id"]
         require(type(artifact_id) is int and artifact["expired"] is False, "serving_receipt_unavailable")
         if artifact["name"] == HELM_RECEIPT_ARTIFACT:
-            require(held is None, "serving_receipt_unresolved_write")
-            return helm_serving_receipt(run_id, artifact_id) | {"artifact_created_at": artifact["created_at"]}
+            baseline = helm_serving_receipt(run_id, artifact_id)
+            if held is not None:
+                return read_back_hold(recovery_live, held, baseline, result, status="REVERSED")
+            return baseline | {"artifact_created_at": artifact["created_at"]}
         receipt, marker = read_serving_artifact(artifact_id, "receipt.json")
         status = receipt["status"]
         if not marker and not receipt.get("live_write_attempted"):
@@ -572,15 +574,7 @@ def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
 
         verify_image_only_receipt(receipt, run_id)
         if held is not None:
-            # Only the immediately preceding write may attest the missing template.
-            require(
-                held["incumbent_receipt"] == {"run_id": run_id, "artifact_id": artifact_id}
-                and receipt["serving_image"] == held["prior_image"]
-                and receipt["serving_deployment_uid"] == held["deployment_uid_before"]
-                and receipt["namespace_uid"] == held["namespace_uid"],
-                "serving_receipt_mismatch",
-            )
-            return read_back_hold(recovery_live, held, receipt, result, status="REVERSED")
+            return read_back_hold(recovery_live, held, receipt | {"artifact_id": artifact_id}, result, status="REVERSED")
         return receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
     raise Refused("serving_receipt_missing")
 
@@ -647,10 +641,27 @@ def read_back_hold(live, held, baseline, result, *, status):
     """Prove the current incumbent without a writer. Keep the failed source and window boundary."""
     image = baseline["serving_image"]
     before = state(live)
+    if status == "REVERSED":
+        # Only the immediately preceding approved Helm or image-only write can attest the template.
+        require(
+            held["incumbent_receipt"] == {"run_id": baseline["run_id"], "artifact_id": baseline["artifact_id"]}
+            and image == held["prior_image"]
+            and baseline["serving_deployment_uid"] == held["deployment_uid_before"]
+            and before["namespace_uid"] == held["namespace_uid"],
+            "serving_receipt_mismatch",
+        )
     verify_incumbent(live, before, baseline, require_drained=True)
-    identity = verify_serving(live, before, live.deployment(), image, {})
+    changed = live.deployment()
+    identity = verify_serving(live, before, changed, image, {})
     require_unchanged(live, before, image)
+    recovery = {}
+    if status == "SERVING":
+        # The interrupted run saved no traffic samples. Compare a settled window on
+        # the held digest with a fresh, drained candidate window before accepting it.
+        incumbent = incumbent_requests(held, identity)
+        verify_candidate_requests(live, before, changed, image, incumbent, recovery)
     result["hold_recovery"] = {
+        **recovery,
         "status": status,
         "run_id": held["run_id"],
         "artifact_id": held["artifact_id"],
