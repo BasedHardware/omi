@@ -63,8 +63,8 @@ def mark(uid, rows, existing, now):
         and row.get('status') == 'processing'
         and row.get('transcript_segments')
         and not row.get('v3_process_retry_after')
-        and not row.get('v3_rewrites')
         and not (prior := existing.get(row['id'], {})).get('v3_process_pending')
+        and (prior.get('v3_unopened') or not row.get('v3_rewrites'))
         and isinstance(row.get('finished_at'), datetime)
         and row['finished_at'] <= now
         and (prior.get('v3_unopened') or now - FRESH < row['finished_at'])
@@ -73,11 +73,10 @@ def mark(uid, rows, existing, now):
         return
     try:
         redis = redis_db.request_deadline_redis_client()
-        reader = agent_reader.cached(redis, uid)
-        if reader is None:
-            reader = has_agent_credentials(uid)
-            agent_reader.remember(redis, uid, reader)
-        if reader:
+        if agent_reader.cached(redis, uid):
+            return
+        if has_agent_credentials(uid):
+            agent_reader.note(uid)
             return
         seen = redis.mget([f"v3:first_open:{uid}:{row['id']}" for row in candidates])
         waiting = [row for row, value in zip(candidates, seen, strict=True) if value is None]
@@ -93,10 +92,10 @@ def mark(uid, rows, existing, now):
         row.update(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
 
 
-def promote(uid, row):
+def promote(uid, row) -> bool:
     """Only an explicit GUI open may release a deferred row. Keep unrelated retry fences intact."""
     if not row.get('v3_unopened'):
-        return
+        return True
     try:
         client = store.get_firestore_client()
         ref = store.user_conversations(client, uid).document(row['id'])
@@ -104,17 +103,23 @@ def promote(uid, row):
         @firestore.transactional
         def release(tx):
             current = ref.get(transaction=tx).to_dict() or {}
-            if not current.get('v3_unopened') or current.get('v3_process_pending') or not eligible(current):
-                return None
-            if current.get('sync_content_revision') != row.get('sync_content_revision'):
-                return None
-            patch = {'v3_unopened': False, 'v3_process_pending': True}
+            # Detail and stream can race. Only the first releases and queues the latest revision.
+            if not current.get('v3_unopened'):
+                return bool(current.get('v3_process_pending') or current.get('v3_notes_written')), None
+            if current.get('v3_process_pending') or not eligible(current):
+                return False, None
+            patch = {'v3_unopened': False, 'v3_process_pending': True, 'tile_state': 'writing'}
             tx.update(ref, patch)
-            return {**current, **patch}
+            return True, {**current, **patch}
 
-        ready = release(client.transaction())
-        if ready:
-            # The pending marker also feeds the independent sweep if this dispatch fails.
-            triggers.enqueue_summary(uid, ready, source='summary_open', user_ended=True)
+        released, ready = release(client.transaction())
     except Exception as error:
         logger.warning('event=v3_unopened outcome=promotion_error exception_type=%s', type(error).__name__)
+        return False
+    if ready:
+        try:
+            # The pending marker also feeds the independent sweep if this dispatch fails.
+            triggers.enqueue_summary(uid, ready, source='summary_open', user_ended=True)
+        except Exception as error:
+            logger.warning('event=v3_unopened outcome=dispatch_error exception_type=%s', type(error).__name__)
+    return released

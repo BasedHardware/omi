@@ -54,7 +54,8 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
         finished_at=NOW - timedelta(minutes=19),
         transcript_segments=[{'text': 'a detailed synthetic plan for tomorrow ' * 40, 'start': 0, 'end': 60}],
     )
-    monkeypatch.setattr(unopened.store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
+    existing, cache = {}, []
+    monkeypatch.setattr(unopened.store, 'load', lambda *a, **kw: ({'r': recording}, existing, cache))
     queue = Mock(return_value=True)
     monkeypatch.setattr(triggers, 'enqueue_named_task', queue)
     await service.reconcile('u')
@@ -72,6 +73,16 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
     # No deadline: the row leaves the pending marker every scan and sweep queries, and no task is scheduled.
     assert encoded['v3_process_pending'] is False and not encoded.get('v3_process_retry_after')
 
+    # Rebuild this published card with late speech large enough to count as a rewrite.
+    existing[row['id']] = row
+    cache[:] = committed[-1][5]
+    recording['transcript_segments'].append({'text': 'late detail ' * 80, 'start': 4, 'end': 8})
+    await service.reconcile('u')
+    rebuilt = committed[-1][4][0]
+    assert rebuilt['v3_rewrites'] == 1
+    assert rebuilt['v3_unopened'] and not rebuilt['v3_process_pending']
+    queue.assert_not_called()
+
 
 @pytest.mark.parametrize('credential', [0, 1, 2, 'error', 'opened'])
 def test_exempt_accounts_and_prior_opens_stay_eager(account, credential):
@@ -87,7 +98,7 @@ def test_exempt_accounts_and_prior_opens_stay_eager(account, credential):
     assert row == candidate()
 
 
-@pytest.mark.parametrize('cached', ['1', b'1', '0'], ids=['reader', 'reader_bytes', 'not_reader'])
+@pytest.mark.parametrize('cached', ['1', b'1'])
 def test_cached_reader_answer_costs_no_lookups(account, cached):
     query, redis = account
     redis.get.return_value = cached
@@ -95,17 +106,29 @@ def test_cached_reader_answer_costs_no_lookups(account, cached):
     unopened.mark('u', [row], {}, NOW)
     query.stream.assert_not_called()
     redis.set.assert_not_called()
-    assert row.get('v3_unopened') is (None if cached != '0' else True)
+    assert row == candidate()
+
+
+def test_new_developer_key_overrides_legacy_negative(account):
+    query, redis = account
+    redis.get.return_value = b'0'
+    query.stream.side_effect = [[], [], [object()]]
+    row = candidate()
+    unopened.mark('u', [row], {}, NOW)
+    assert row == candidate()
+    redis.set.assert_called_once_with('v3:agent_reader:u', '1', ex=agent_reader.READER_SECONDS)
 
 
 @pytest.mark.parametrize('reader', [False, True])
-def test_unknown_reader_is_looked_up_once_and_cached(account, reader):
+def test_only_positive_credential_results_are_cached(account, reader):
     query, redis = account
     query.stream.return_value = [object()] if reader else []
     row = candidate()
     unopened.mark('u', [row], {}, NOW)
-    ttl = agent_reader.READER_SECONDS if reader else agent_reader.NON_READER_SECONDS
-    redis.set.assert_called_once_with('v3:agent_reader:u', '1' if reader else '0', ex=ttl, nx=True)
+    if reader:
+        redis.set.assert_called_once_with('v3:agent_reader:u', '1', ex=agent_reader.READER_SECONDS)
+    else:
+        redis.set.assert_not_called()
     assert row.get('v3_unopened') is (None if reader else True)
 
 
@@ -202,17 +225,19 @@ def enqueue_summary(strict, monkeypatch):
 
 
 @pytest.mark.parametrize('change', [{}, {'sync_content_revision': 4}, {'deleted': True}, {'is_locked': True}])
-def test_only_current_open_can_release_once(strict, enqueue_summary, change):
+def test_open_releases_latest_eligible_revision_once(strict, enqueue_summary, change):
     row = candidate(status='completed', v3_unopened=True, v3_process_pending=False)
     strict.rows[PATH] = {**row, **change}
-    unopened.promote('u', row)
-    unopened.promote('u', row)
-    if change:
+    blocked = 'deleted' in change or 'is_locked' in change
+    assert unopened.promote('u', row) is not blocked
+    assert unopened.promote('u', row) is not blocked
+    if blocked:
         enqueue_summary.assert_not_called()
         assert strict.rows[PATH]['v3_unopened'] and not strict.rows[PATH]['v3_process_pending']
     else:
         enqueue_summary.assert_called_once_with('u', strict.rows[PATH], source='summary_open', user_ended=True)
         assert strict.rows[PATH]['v3_process_pending'] and not strict.rows[PATH]['v3_unopened']
+        assert strict.rows[PATH]['tile_state'] == 'writing'
         assert policy.processing_due(strict.rows[PATH], NOW)
 
 
@@ -221,7 +246,7 @@ def test_only_current_open_can_release_once(strict, enqueue_summary, change):
     'intent,poll,opens', [(None, False, False), ('0', False, False), ('1', True, False), ('1', False, True)]
 )
 async def test_only_explicit_gui_detail_and_stream_promote(monkeypatch, intent, poll, opens):
-    row = candidate(status='completed', v3_unopened=True)
+    row = candidate(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
     request = SimpleNamespace(
         headers={'X-Omi-Recording-Detail': intent}, query_params={'status_poll': '1' if poll else '0'}
     )
@@ -234,8 +259,13 @@ async def test_only_explicit_gui_detail_and_stream_promote(monkeypatch, intent, 
     monkeypatch.setattr(unopened, 'promote', promote)
     prepare = AsyncMock(return_value=None)
     monkeypatch.setattr(routes.v3_summary, 'prepare', prepare)
-    detail = routes.get_conversation_by_id('c', source=None, uid='u', request=request)
+    tasks = routes.BackgroundTasks()
+    detail = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
     assert detail['transcript_segments'] == row['transcript_segments']
+    assert detail['tile_state'] == ('writing' if opens else 'done')
+    assert row['tile_state'] == 'done'
+    promote.assert_not_called()
+    await tasks()
     assert promote.call_count == int(opens)
     await routes.conversation_summary_stream('c', 'u', request=request)
     assert promote.call_count == 2 * int(opens)
@@ -246,6 +276,25 @@ def test_open_dispatch_failure_leaves_the_sweep_backstop(strict, enqueue_summary
     row = candidate(status='completed', v3_unopened=True, v3_process_pending=False)
     enqueue_summary.side_effect = TimeoutError()
     strict.rows[PATH] = row.copy()
-    unopened.promote('u', row)
+    assert unopened.promote('u', row)
     assert strict.rows[PATH]['v3_process_pending'] is True and not strict.rows[PATH]['v3_unopened']
     assert policy.processing_due(strict.rows[PATH], NOW)
+
+
+@pytest.mark.asyncio
+async def test_failed_promotion_releases_writer_and_stops_stream(monkeypatch):
+    row = candidate(status='completed', v3_unopened=True, v3_process_pending=False)
+    request = SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'}, query_params={})
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
+    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
+    monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
+    monkeypatch.setattr(unopened.store, 'get_firestore_client', Mock(side_effect=TimeoutError()))
+    monkeypatch.setattr(routes.v3_summary, 'prepare', AsyncMock(return_value='token'))
+    release, stream = Mock(), Mock()
+    monkeypatch.setattr(routes.v3_summary.leases, 'release', release)
+    monkeypatch.setattr(routes.v3_summary, 'stream', stream)
+    with pytest.raises(routes.HTTPException) as error:
+        await routes.conversation_summary_stream('c', 'u', request=request)
+    assert error.value.status_code == 409
+    release.assert_called_once_with('u', 'summary-c', 'token')
+    stream.assert_not_called()
