@@ -63,13 +63,15 @@ class BackgroundSTT:
     @classmethod
     def for_receiver(cls, receiver: Any) -> 'BackgroundSTT | None':
         host = receiver.host
-        request = getattr(host, 'request', None)
         if (
-            listen_background_stt.enabled()
-            and not getattr(host, 'use_custom_stt', False)
-            and not getattr(host, 'is_multi_channel', False)
-            and not getattr(request, 'onboarding_mode', False)
-            and listen_background_stt.selected(getattr(request, 'uid', ''))
+            not listen_background_stt.enabled()
+            or getattr(host, 'use_custom_stt', False)
+            or getattr(host, 'is_multi_channel', False)
+        ):
+            return None
+        request = getattr(host, 'request', None)
+        if not getattr(request, 'onboarding_mode', False) and listen_background_stt.selected(
+            getattr(request, 'uid', '')
         ):
             return cls(receiver)
         return None
