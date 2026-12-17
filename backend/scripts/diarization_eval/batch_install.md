@@ -152,7 +152,10 @@ done
 
 The helper returns success only after the HPA reports the one-replica floor and
 external metric in `status.currentMetrics`, the external sample is available,
-`ScalingActive` is true, and the fallback is retired. It detects and recovers an
+`ScalingActive` is true, and the fallback is retired. With the SCA-8387 zero
+overlay, the steady release instead has `replicas: 0`, and success requires
+that no HPA exists. The HPA checks below then apply only to a run that drains a
+serving fallback, or to one after the overlay is removed. It detects and recovers an
 interrupted retirement before a fresh drain. Before detachment it persists the
 routed Helm revision in a namespaced checkpoint ConfigMap, then records the
 detached Helm revision before starting the final image upgrade. If that upgrade
