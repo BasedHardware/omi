@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 func TestUploadAuthBeforeRead(t *testing.T) {
@@ -242,6 +244,10 @@ func TestUploadWaveOwnerAndDecode(t *testing.T) {
 func TestUploadWaveColdGateBudget(t *testing.T) {
 	var bill firestoreBill
 	f := openUploadOn(t, docstoretest.OpenAccounted(t, bill.accounting()))
+	f.b.redis = redistest.Open(t, os.Getenv)
+	t.Setenv("FAIR_USE_ENABLED", "true")
+	t.Setenv("UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "true")
+	t.Setenv("SYNC_LEDGER_FENCE_MODE", "legacy")
 	f.wave(t, func(_ *http.Request) (*http.Response, error) {
 		t.Error("ordinary upload forwarded")
 		return incumbentReply(500, ""), nil

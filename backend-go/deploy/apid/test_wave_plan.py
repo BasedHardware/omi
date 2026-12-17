@@ -102,7 +102,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-1] == "2E"  # appended: every earlier wave keeps its route-rule priority
+    assert NAMES[-2:] == ["2E", "sync-upload"]  # appended: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -161,8 +161,8 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_load_every_wave_ahead_of_its_routes():
-    expected = wave_plan.values(NAMES[-1])
+def test_prod_values_keep_sync_upload_unloaded_until_permissions_verified():
+    expected = wave_plan.values("2E")
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -183,7 +183,7 @@ def test_prod_values_load_every_wave_ahead_of_its_routes():
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
     c = container(render(*wave_values(tmp_path, "2C")))
     assert c["args"][1] == "--allowlist=desktop"
-    assert {v["name"] for v in c["env"]} == {"OMI_ENV_STAGE", "REDIS_DB_HOST", "REDIS_DB_PORT"}
+    assert {v["name"] for v in c["env"]} == {"OMI_ENV_STAGE", "REDIS_DB_HOST", "REDIS_DB_PORT", "GOMEMLIMIT"}
 
 
 @pytest.mark.parametrize("changes", [
@@ -221,7 +221,7 @@ def dumps():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True,
-                         "writable": r["unit"] == "user-migration"})
+                         "writable": r["unit"] in ("user-migration", "synchttp-upload")})
             python.append({"method": r["method"], "path": r["pattern"]})
     # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
     apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
@@ -533,7 +533,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "sync-upload": 185}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -1207,3 +1207,13 @@ def test_status_poll_sample_gate(minutes, requests, expected):
     assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
     obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
     assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected
+
+
+def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
+    w = wave_plan.wave("sync-upload")
+    for key, name in (("env", "GO_BATCH_SESSION_BUCKET"), ("secretEnv", "GO_BATCH_SESSION_UID_ALLOWLIST")):
+        changes = {key: [e for e in w[key] if e["name"] != name]}
+        assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, w["name"], **changes), *PROD_INSTALL[2:])
+    apid, python = dumps()
+    next(r for r in apid if r["unit"] == "synchttp-upload")["writable"] = False
+    assert any("exactly" in p for p in wave_plan.audit(apid, python)[0])

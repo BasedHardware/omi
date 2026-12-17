@@ -204,14 +204,18 @@ func (s *Store) resume(ctx context.Context, c apix.Call, h handback) error {
 	return api.ErrUnavailable
 }
 
+func externalEpoch(owner row) (int64, bool) {
+	epoch, ok := owner["batch_engine_epoch"].(int64)
+	return epoch, owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
+}
+
 func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
 	owner, err := read(tx, "batch_pipeline_prod_owners", hash)
 	if err != nil {
 		return authority{}, err
 	}
-	epoch, ok := owner["batch_engine_epoch"].(int64)
+	epoch, external := externalEpoch(owner)
 	engine, pinned := owner["batch_engine"]
-	external := owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
 	established := engine == "go" && external
 	if s.OrdinaryOnly && !established {
 		return authority{}, api.ErrUnavailable

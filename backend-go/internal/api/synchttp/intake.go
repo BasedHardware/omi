@@ -189,12 +189,12 @@ func submitted(ctx context.Context, c apix.Call, b Batch, raw [][]byte, intake U
 func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) output {
 	forward := output{ForwardUpload: true}
 	files, o := parts(in, false)
-	if o.Status != 0 || len(files) > 20 {
+	if o.Status != 0 {
 		return forward
 	}
 	count := len(files)
 	files = canonical(files)
-	if len(files) != count || !withinBounds(files) {
+	if len(files) != count {
 		return forward
 	}
 	b := Batch{Received: p.Clock.Now(), Device: device(in)}
