@@ -84,7 +84,7 @@ func source(files []api.File) string {
 // Submit holds the account and capture fences around original staging,
 // worker admission and replay. The SQL manifest checks the decoded spans
 // again in the commit transaction and rejects an epoch sealed mid-flight.
-func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]byte) (api.Status, error) {
+func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, p api.Admission, raw [][]byte) (api.Status, error) {
 	var status api.Status
 	spans := make([]pg.SessionCapture, len(b.Files))
 	for i, f := range b.Files {
@@ -102,7 +102,7 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 		return s.Intake.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			return sc.Subject(ctx, "sync.original", b.ContentID, func() error {
 				var e error
-				status, e = local.commit(ctx, sc.Admitting(), b, raw)
+				status, e = local.commit(ctx, sc.Admitting(), b, p.Grant, raw)
 				return e
 			})
 		})
@@ -131,8 +131,8 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	return status, nil
 }
 
-func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (api.Status, error) {
-	auth, decoded, err := s.claim(ctx, a, b, raw)
+func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, g api.Grant, raw [][]byte) (api.Status, error) {
+	auth, decoded, err := s.claim(ctx, a, b, g, raw)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -145,16 +145,16 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		if e != nil || status.JobID != handle {
 			return api.Status{}, api.ErrUnavailable
 		}
-		if err = s.recheck(ctx, a, b, auth); err != nil {
+		if _, err = s.recheck(ctx, a, b, auth); err != nil {
 			return api.Status{}, err
 		}
 		return status, nil
 	}
-	input, deadline, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
+	input, deadline, plan, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
 	if err != nil {
 		return api.Status{}, err
 	}
-	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline}
+	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline, Plan: plan}
 	meta, err := json.Marshal(session.Metadata{EngineEpoch: auth.epoch, PrivacyGeneration: auth.generation, Language: auth.language,
 		Source: source(b.Files), ClientDeviceID: b.Device, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh"})
 	if err != nil {
@@ -175,15 +175,21 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	if err != nil || committed != receipt.Handle {
 		return api.Status{}, api.ErrUnavailable
 	}
-	if err = s.recheck(ctx, a, b, auth); err != nil {
+	if _, err = s.recheck(ctx, a, b, auth); err != nil {
 		return api.Status{}, err
 	}
 	return api.Status{JobID: committed, State: "queued", Poll: new(3000), Segments: len(input), Files: len(raw), Lane: b.Lane}, nil
 }
 
-// claim runs under both SQL privacy and erasure barriers. No original can
-// be staged until the claim's exact epoch and privacy generation are visible.
-func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
+// claim runs under both SQL privacy and erasure barriers. An established
+// owner stages against its Preflight grant: the post-staging read under these
+// barriers must then return the same epoch, generation and target before
+// admission, or the new generation is discarded. A first upload still reads
+// and enrolls here, so no original is staged before its epoch is visible.
+func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, g api.Grant, raw [][]byte) (authority, []session.Audio, error) {
+	if auth, ok := granted(g, b); ok {
+		return auth, nil, a.Err()
+	}
 	auth, err := s.authorize(ctx, a, b, nil)
 	if err != nil || auth.epoch > 0 {
 		return auth, nil, err
@@ -198,31 +204,34 @@ func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [
 	if err != nil || auth.epoch <= 0 {
 		return authority{}, nil, api.ErrUnavailable
 	}
-	return auth, decoded, s.recheck(ctx, a, b, auth)
+	_, err = s.recheck(ctx, a, b, auth)
+	return auth, decoded, err
 }
 
-func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, auth authority) error {
+// recheck rereads the authority under the caller's barriers and returns that
+// snapshot, whose plan the admission then reserves against.
+func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, auth authority) (authority, error) {
 	next, err := s.authorize(ctx, a, b, nil)
 	if err != nil {
-		return err
+		return authority{}, err
 	}
-	if next != auth || a.Err() != nil {
-		return api.ErrUnavailable
+	if !next.same(auth) || a.Err() != nil {
+		return authority{}, api.ErrUnavailable
 	}
-	return nil
+	return next, nil
 }
 
-func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority, input []session.Audio) ([]session.Audio, time.Time, error) {
+func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority, input []session.Audio) ([]session.Audio, time.Time, *session.PlanObservation, error) {
 	key := session.OriginalKey(b.ContentID, auth.epoch)
 	bundle := pack(b.Files, raw)
 	ref, err := s.Intake.Objects.Stage(ctx, a, key, bundle)
 	if err != nil || ref.Generation <= 0 || ref.URI == "" {
-		return nil, time.Time{}, api.ErrUnavailable
+		return nil, time.Time{}, nil, api.ErrUnavailable
 	}
 	// A 412 is not evidence that an existing generation contains this WAL.
 	stored, err := s.Intake.Objects.Open(ctx, a, key, ref)
 	if err != nil || !bytes.Equal(stored, bundle) {
-		return nil, time.Time{}, api.ErrUnavailable
+		return nil, time.Time{}, nil, api.ErrUnavailable
 	}
 	if input == nil {
 		input, err = s.decode(ctx, b.Files, raw)
@@ -239,14 +248,17 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 		}
 	}
 	deadline := s.Clock.Now().Add(25 * time.Second)
+	var next authority
 	if err == nil {
-		err = s.recheck(ctx, a, b, auth)
+		next, err = s.recheck(ctx, a, b, auth)
 	}
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, nil, err
 	}
-
-	return input, deadline, nil
+	if !next.planOK {
+		return nil, time.Time{}, nil, api.ErrUnavailable
+	}
+	return input, deadline, &next.plan, nil
 }
 
 // Receipts reads the worker's current owner-bound projection.
@@ -293,7 +305,8 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 		if err != nil || status.JobID != id {
 			return api.ErrUnavailable
 		}
-		return s.recheck(ctx, a, b, auth)
+		_, err = s.recheck(ctx, a, b, auth)
+		return err
 	})
 	if errors.Is(err, api.ErrPrivacyBlocked) || errors.Is(err, queue.ErrErased) || errors.Is(err, session.ErrDeleted) {
 		return api.Status{}, api.ErrPrivacyBlocked

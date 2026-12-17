@@ -56,6 +56,17 @@ type UploadDetails struct {
 	// (SCA-9064): the store re-reads its clock inside the transaction, after
 	// every write and just before commit, and rolls back with ErrExpired after it.
 	AcceptBy time.Time
+	// Plan, when set, is the owner's plan from the edge's last fenced read
+	// before this admission. The store then does not read the account again.
+	Plan *PlanObservation
+}
+
+// PlanObservation is a server-side read of the owner's plan, never a client field.
+type PlanObservation struct {
+	Plan      string
+	PaidUntil int64
+	NewFree   bool
+	Now       time.Time
 }
 
 // ValidManifest keeps multipart receipts external-only. Staged parts carry

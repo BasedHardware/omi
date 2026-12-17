@@ -40,6 +40,26 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
 * sessionprivacy TestOriginalRollbackAndPurge checks shared generations,
   ambiguous commits and conversation deletion.
 
+## Firestore read budget
+
+Each authority walk reads the deletion marker, owner pin, stage ramp, privacy
+document, prior Python content receipt and account, plus a tombstone and row
+per target hop. An established owner's Preflight walk becomes a grant for the
+exact content ID and requested target. Inside the tenant, content and privacy
+barriers, Submit stages against that grant instead of walking again. The
+post-staging walk must return the same epoch, privacy generation, language and
+target before admission, or the request discards its new generation. Admission
+reserves against the plan from that same account read, with no second read.
+The post-commit walk still gates the receipt. A first upload still reads and
+enrolls under the barriers before staging. No result is cached across requests.
+
+For a new one-target upload, the walks take 24 reads, down from 34; an exact
+replay takes 16, down from 24. Record discovery adds two reads first. No path
+writes to Firestore. cmd/apid TestSyncUploadFirestoreBudget counts these reads
+on the emulator. TestSyncUploadGrantFences changes privacy, deletion,
+sync policy, the target, the owner pin or the prior receipt between Preflight
+and staging. TestGrantReuse covers grant scope.
+
 The conversation fence walks server-owned merge redirects and checks each
 deletion tombstone in the same snapshot. Missing account policy fields use
 the existing enhanced-protection and cloud-sync defaults. Fresh signed uploads

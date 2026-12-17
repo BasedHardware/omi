@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type row = map[string]any
@@ -25,6 +26,38 @@ type authority struct {
 	language, target  string
 	restrictUntil     time.Time
 	unlimited         bool
+	// plan is read from the same users snapshot; planOK is false when it is malformed.
+	plan   session.PlanObservation
+	planOK bool
+}
+
+func observePlan(user row, now time.Time) (session.PlanObservation, bool) {
+	plan, err := rules.ObserveAccountPlan(user, now)
+	return session.PlanObservation{Plan: plan.ID, PaidUntil: plan.PaidUntil, NewFree: plan.NewFree, Now: now}, err == nil
+}
+
+// same compares the custody fields. Policy and plan facts are not custody.
+func (a authority) same(b authority) bool {
+	return a.epoch == b.epoch && a.generation == b.generation && a.handback == b.handback &&
+		a.language == b.language && a.target == b.target
+}
+
+// grant carries an established owner's Preflight authority into Submit.
+func (a authority) grant(b api.Batch) api.Grant {
+	if a.epoch <= 0 || a.handback {
+		return api.Grant{}
+	}
+	return api.Grant{Epoch: a.epoch, Generation: a.generation, Content: b.ContentID,
+		Conversation: b.Conversation, Language: a.language, Target: a.target}
+}
+
+// granted reuses Preflight's read only for the same content and requested
+// target. Staging may follow it; admission still needs the post-staging read.
+func granted(g api.Grant, b api.Batch) (authority, bool) {
+	if g.Epoch <= 0 || g.Content == "" || g.Content != b.ContentID || g.Conversation != b.Conversation {
+		return authority{}, false
+	}
+	return authority{epoch: g.Epoch, generation: g.Generation, language: g.Language, target: g.Target}, true
 }
 
 func read(tx *docstore.Tx, collection, id string, more ...string) (row, error) {
@@ -95,6 +128,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 		if err != nil {
 			return err
 		}
+		auth.plan, auth.planOK = observePlan(user, s.Clock.Now().UTC())
 		if policy != nil {
 			return s.checkLimits(tx, uid, b, user, policy, &auth)
 		}
@@ -161,6 +195,9 @@ func (s *Store) Preflight(ctx context.Context, c apix.Call, b api.Batch) (api.Ad
 	}
 	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[c.Tenant()] {
 		err = s.checkSpeech(ctx, c, b.Received, auth, &p)
+	}
+	if err == nil {
+		p.Grant = auth.grant(b)
 	}
 	return p, err
 }

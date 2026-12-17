@@ -3,6 +3,7 @@ package syncintake
 import (
 	"errors"
 	"testing"
+	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -44,5 +45,44 @@ func TestResolveTargetMergedDonor(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGrantReuse(t *testing.T) {
+	b := api.Batch{ContentID: "content", Conversation: "a"}
+	auth := authority{epoch: 2, generation: 1, language: "multi", target: "c", restrictUntil: time.Unix(1, 0), unlimited: true, planOK: true}
+	g := auth.grant(b)
+	got, ok := granted(g, b)
+	if !ok || !got.same(auth) || got.restrictUntil != (time.Time{}) || got.planOK {
+		t.Fatalf("grant %+v carried %+v, %v", g, got, ok)
+	}
+	for name, other := range map[string]api.Batch{
+		"content":      {ContentID: "other", Conversation: "a"},
+		"target":       {ContentID: "content", Conversation: "checkpoint"},
+		"empty":        {},
+		"conversation": {ContentID: "content"},
+	} {
+		if _, ok := granted(g, other); ok {
+			t.Errorf("%s: a grant must not cover another request", name)
+		}
+	}
+	for name, a := range map[string]authority{
+		"candidate": {generation: 1},
+		"handback":  {epoch: 2, handback: true},
+	} {
+		if a.grant(b) != (api.Grant{}) {
+			t.Errorf("%s: only an established owner may carry a grant", name)
+		}
+	}
+	for name, next := range map[string]authority{
+		"generation": {epoch: 2, generation: 2, language: "multi", target: "c"},
+		"epoch":      {epoch: 3, generation: 1, language: "multi", target: "c"},
+		"target":     {epoch: 2, generation: 1, language: "multi", target: "d"},
+		"language":   {epoch: 2, generation: 1, language: "en", target: "c"},
+		"handback":   {epoch: 2, generation: 1, language: "multi", target: "c", handback: true},
+	} {
+		if next.same(auth) {
+			t.Errorf("%s change must fail the recheck", name)
+		}
 	}
 }

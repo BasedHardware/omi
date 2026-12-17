@@ -38,6 +38,7 @@ type originalObjects struct {
 	mu             sync.Mutex
 	staged         map[session.IdempotencyKey][]byte
 	attempts, fail int
+	beforeOriginal func()
 	afterOriginal  func()
 }
 
@@ -47,6 +48,9 @@ func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k sessio
 }
 
 func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, bool, error) {
+	if bytes.HasPrefix(b, []byte("WAL1")) && o.beforeOriginal != nil {
+		o.beforeOriginal()
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.attempts++
@@ -123,6 +127,11 @@ func (f *uploads) put(t *testing.T, path string, data map[string]any) {
 
 func openUpload(t *testing.T) uploads {
 	t.Helper()
+	return openUploadOn(t, docstoretest.Open(t))
+}
+
+func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
+	t.Helper()
 	t.Setenv("SYNC_CONTENT_ID_SECRET", "fixture")
 	t.Setenv("OMI_ENV_STAGE", "prod")
 	t.Setenv("BATCH_PIPELINE_ENABLED", "true")
@@ -143,7 +152,7 @@ func openUpload(t *testing.T) uploads {
 	if err = sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f := uploads{db: docstoretest.Open(t), objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
+	f := uploads{db: db, objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
 	f.b = &batch{uploadReady: true, jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner)))
 	f.put(t, "users/"+uploadOwner, map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "enhanced", "new_free_transcription_grant": true})

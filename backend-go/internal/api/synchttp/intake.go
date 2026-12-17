@@ -20,7 +20,7 @@ type UploadIntake interface {
 	retrySource
 	PacketEnforced(uid string) bool
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
-	Submit(context.Context, apix.Call, Batch, [][]byte) (Status, error)
+	Submit(context.Context, apix.Call, Batch, Admission, [][]byte) (Status, error)
 	LookupUpload(context.Context, apix.Call, string) (Status, error)
 }
 
@@ -154,7 +154,7 @@ func (p Ports) submitUpload(ctx context.Context, c apix.Call, b Batch, files []c
 	if o := policyResult(a, &b); o.Status != 0 {
 		return o
 	}
-	s, err := intake.Submit(ctx, c, b, raw)
+	s, err := intake.Submit(ctx, c, b, a, raw)
 	if err != nil {
 		return workerError(err)
 	}

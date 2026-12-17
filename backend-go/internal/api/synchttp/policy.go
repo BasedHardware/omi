@@ -15,6 +15,16 @@ type Admission struct {
 	Standby, BackfillPaused, DailyCap, Restricted, Locked bool
 	RetrySeconds, WaitSeconds                             int
 	CheckpointOwner                                       string
+	// Grant is the established owner's authority Preflight read. Submit may
+	// stage against it instead of reading it again; it never admits by itself.
+	Grant Grant
+}
+
+// Grant names the owner epoch, privacy generation, language and resolved
+// target one fenced read observed for an exact content ID and requested target.
+type Grant struct {
+	Epoch, Generation                       int64
+	Content, Conversation, Language, Target string
 }
 
 // PortError identifies an expected failure of the worker or storage boundary.
