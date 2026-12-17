@@ -5,18 +5,25 @@ server revision and the shared kill switch in the transaction conflict set.
 No positive snapshots or authorization decisions are cached here.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 import threading
+import time
 
 from config.firestore_read_levers import lever_percent
-from database.privacy_ttl_cache import BoundedTTLCache, KILL_COLLECTION, KILL_DOCUMENT, is_missing
+from database.privacy_ttl_cache import BoundedTTLCache, KILL_COLLECTION, KILL_POLL_SECONDS, is_missing
 from database import privacy_check_metrics as metrics
 
 logger = logging.getLogger(__name__)
 LOOKUPS = BoundedTTLCache()
 TRIPPED = threading.Event()
 _SWITCH = 'privacy_negative_lookup_cache'
+# Bounded cross-replica memo cooldown after a trip once the negative lever is
+# rolled back to 0: >15x the 60 s memo TTL, while avoiding a permanent manual
+# lock on proven owner/generation memos.
+MEMO_TRIP_WINDOW_SECONDS = 900.0
+_switch_lock = threading.Lock()
+_switch_state: list[tuple[float, dict | None, datetime | None, bool]] = []  # [(next_poll_at, data, update_time, err)]
 
 
 class _NotFound:
@@ -33,31 +40,66 @@ def _switch(client):
     return client.collection(KILL_COLLECTION).document(_SWITCH)
 
 
-def _decision_switch(client):
-    return client.collection(KILL_COLLECTION).document(KILL_DOCUMENT)
+def _read_negative_switch() -> tuple[dict | None, datetime | None]:
+    from database._client import get_data_plane_firestore_client
+
+    snapshot = _switch(get_data_plane_firestore_client()).get()
+    if not snapshot.exists:
+        return None, None
+    return (snapshot.to_dict() or {}), snapshot.update_time
 
 
-def _write_disabled(ref):
-    # The update is idempotent even if only its acknowledgement was lost.
-    for _ in range(2):
-        try:
-            ref.set({'disabled': True}, merge=True, timeout=1, retry=None)
-        except Exception:
-            continue
+def _poll_negative_switch() -> tuple[dict | None, datetime | None, bool]:
+    now = time.monotonic()
+    with _switch_lock:
+        if _switch_state and _switch_state[0][0] > now:
+            return _switch_state[0][1], _switch_state[0][2], _switch_state[0][3]
+    try:
+        data, update_time = _read_negative_switch()
+        err = False
+    except Exception:
+        data, update_time = None, None
+        err = True
+    with _switch_lock:
+        _switch_state[:] = [(now + KILL_POLL_SECONDS, data, update_time, err)]
+    return data, update_time, err
+
+
+def reset_switch_poll_for_tests():
+    with _switch_lock:
+        _switch_state.clear()
+
+
+def memo_stopped(now_utc: datetime | None = None) -> bool:
+    """True when local or shared negative-lookup trip must force live privacy reads."""
+    if TRIPPED.is_set():
         return True
-    return False
+    data, update_time, err = _poll_negative_switch()
+    lever_active = lever_percent(_SWITCH) > 0
+    if err:
+        return lever_active
+    if not data or data.get('disabled') is not True:
+        return False
+    if lever_active:
+        return True
+    if not isinstance(update_time, datetime):
+        return False
+    current = now_utc or datetime.now(timezone.utc)
+    if update_time.tzinfo is None:
+        update_time = update_time.replace(tzinfo=timezone.utc)
+    return (current - update_time).total_seconds() < MEMO_TRIP_WINDOW_SECONDS
 
 
 def trip(client, cause):
     # Latch before any IO or telemetry. Never stage this on the authorizing
     # transaction: a live denial normally rolls that transaction back.
     TRIPPED.set()
-    # Trip both the negative-lookup switch and the shared privacy decision
-    # kill switch so owner/generation memos and certificates also stop on
-    # every replica across the same Firestore plane.
-    negative_ok = _write_disabled(_switch(client))
-    decision_ok = _write_disabled(_decision_switch(client))
-    if negative_ok and decision_ok:
+    # The update is idempotent even if only its acknowledgement was lost.
+    for _ in range(2):
+        try:
+            _switch(client).set({'disabled': True}, merge=True, timeout=1, retry=None)
+        except Exception:
+            continue
         metrics.negative_lookup('other', 'shadow', 'guard_trip')
         logger.error('privacy negative lookup disabled cause=%s rollback=0/0', cause)
         return
