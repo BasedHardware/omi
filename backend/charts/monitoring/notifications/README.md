@@ -90,6 +90,13 @@ owner step, not an automated Grafana-to-Multica bridge. From the repository root
 authenticated Multica workspace, record only the UID, snapshot state, age when known, and
 firing window:
 
+When running from a comment-triggered Multica task, pass that task's triggering comment
+ID with `--parent`; Multica requires replies to stay in the triggering thread. For a
+standalone owner shell or an untriggered run, omit `--parent` and the script posts a
+top-level comment. Agent runs use `MULTICA_CLI_PATH` as supplied by the runtime; a
+standalone shell may resolve `multica` from `PATH`. If the CLI rejects the post, the
+script reports its final error line with credential-like values redacted.
+
 ```bash
 python3 backend/scripts/record_census_snapshot_incident.py \
   --state missing \
@@ -101,6 +108,13 @@ python3 backend/scripts/record_census_snapshot_incident.py \
   --age-seconds 901 \
   --window-start 2026-12-17T06:15:00Z \
   --window-end ongoing
+
+# Set TRIGGER_COMMENT_ID to the triggering comment ID from the task context.
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state missing \
+  --window-start 2026-12-17T06:00:00Z \
+  --window-end ongoing \
+  --parent "$TRIGGER_COMMENT_ID"
 ```
 
 Use the alert's `startsAt` for `--window-start` and its firing `endsAt`, or

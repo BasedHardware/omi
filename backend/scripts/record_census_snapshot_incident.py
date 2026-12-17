@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 
@@ -58,10 +60,33 @@ def idempotency_key(start: str) -> str:
     return 'census-' + hashlib.sha256(identity).hexdigest()[:32]
 
 
-def record_incident(state: str, age_seconds: int | None, start: str, end: str) -> None:
-    cli_path = os.environ.get('MULTICA_CLI_PATH')
+def safe_cli_error(stderr: str) -> str:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    if not lines:
+        return 'no CLI diagnostic was provided'
+    detail = lines[-1]
+    detail = re.sub(r'(?i)\bBearer\s+\S+', 'Bearer [REDACTED]', detail)
+    detail = re.sub(
+        r'(?i)\b(api[_ -]?key|access[_ -]?token|bot[_ -]?token|authorization|secret)(\s*[:=]\s*)\S+',
+        r'\1\2[REDACTED]',
+        detail,
+    )
+    detail = ''.join(character for character in detail if character.isprintable())
+    return detail[:500] or 'CLI returned an empty diagnostic line'
+
+
+def record_incident(
+    state: str,
+    age_seconds: int | None,
+    start: str,
+    end: str,
+    parent: str | None = None,
+) -> None:
+    # The runtime-provided path is authoritative in agent runs. PATH supports
+    # standalone owner shells where the runtime variable is not configured.
+    cli_path = os.environ.get('MULTICA_CLI_PATH') or shutil.which('multica')
     if not cli_path:
-        raise RuntimeError('MULTICA_CLI_PATH is unavailable; run inside an authenticated Multica workspace')
+        raise RuntimeError('Multica CLI is unavailable; set MULTICA_CLI_PATH or add multica to PATH')
     if end != 'ongoing' and datetime.fromisoformat(end.replace('Z', '+00:00')) < datetime.fromisoformat(
         start.replace('Z', '+00:00')
     ):
@@ -81,6 +106,8 @@ def record_incident(state: str, age_seconds: int | None, start: str, end: str) -
         '--output',
         'table',
     ]
+    if parent is not None:
+        command.extend(['--parent', parent])
     path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -100,7 +127,8 @@ def record_incident(state: str, age_seconds: int | None, start: str, end: str) -
         except (OSError, subprocess.TimeoutExpired) as error:
             raise RuntimeError('Multica incident comment could not be submitted') from error
         if result.returncode != 0:
-            raise RuntimeError(f'Multica incident comment failed with exit code {result.returncode}')
+            detail = safe_cli_error(result.stderr)
+            raise RuntimeError(f'Multica incident comment failed with exit code {result.returncode}: {detail}')
     finally:
         if path is not None:
             path.unlink(missing_ok=True)
@@ -113,8 +141,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--age-seconds', type=nonnegative_seconds)
     parser.add_argument('--window-start', type=utc_timestamp, required=True)
     parser.add_argument('--window-end', type=window_end, default='ongoing')
+    parser.add_argument('--parent', help='triggering Multica comment ID for a comment-triggered run')
     args = parser.parse_args(argv)
-    record_incident(args.state, args.age_seconds, args.window_start, args.window_end)
+    record_incident(args.state, args.age_seconds, args.window_start, args.window_end, args.parent)
     print(f'Incident recorded or already present on {MULTICA_ISSUE}.')
     return 0
 

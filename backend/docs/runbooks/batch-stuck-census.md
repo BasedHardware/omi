@@ -206,6 +206,23 @@ python3 backend/scripts/record_census_snapshot_incident.py \
   --window-end ongoing
 ```
 
+When the owner runs this from a comment-triggered Multica task, pass the triggering
+comment ID with `--parent` so the record replies in that thread. For a standalone shell
+or an untriggered run, omit `--parent` and the script posts a top-level comment. Agent
+runs use the runtime-provided `MULTICA_CLI_PATH`; standalone shells can use `multica` on
+`PATH`. A rejected CLI request includes its final error line, with credential-like values
+redacted, so the owner can correct a missing or invalid parent.
+
+```bash
+# Set TRIGGER_COMMENT_ID to the triggering comment ID from the task context.
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing \
+  --parent "$TRIGGER_COMMENT_ID"
+```
+
 The record contains only the rule UID, missing/stale state, age or `unknown`, and
 incident window. Reuse the original `startsAt` on repeat notifications: the script
 passes a stable Multica idempotency key, so retries and repeated firings for that
