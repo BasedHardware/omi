@@ -31,6 +31,8 @@ def read(uid: str, features: Iterable[str], *, client: Any = None) -> tuple[Opti
     """Return (markers_since epoch or None, whether any feature is marked) in one round trip."""
     keys = [MARKERS_SINCE_KEY, *(_key(uid, feature) for feature in features)]
     values = (client or redis_db.r).mget(keys)
+    if not isinstance(values, (list, tuple)) or len(values) != len(keys):
+        raise ValueError('malformed MGET reply')
     since_raw = values[0]
     since = int(since_raw) if since_raw is not None else None
     return since, any(value is not None for value in values[1:])

@@ -21,7 +21,6 @@ from typing import Iterable, Optional
 
 from config.on_demand_gates import ACTIVITY_WINDOW_SECONDS, FEATURES
 from database import feature_activity as activity_db
-from utils.executors import postprocess_executor, submit_with_context
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -59,6 +58,9 @@ def note(uid: Optional[str], feature: str) -> None:
     if not uid or feature not in FEATURES or not _first_today(uid, feature):
         return
     try:
+        # Imported at the call: hand-built test stubs of utils.executors load the routers that call note.
+        from utils.executors import postprocess_executor, submit_with_context
+
         submit_with_context(postprocess_executor, _write, uid, feature)
     except Exception as error:  # noqa: BLE001 - a marker is best effort
         logger.warning('feature_activity schedule failed feature=%s error=%s', feature, type(error).__name__)

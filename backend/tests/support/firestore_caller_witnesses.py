@@ -391,6 +391,7 @@ def _run_daily_summary_regenerate(monkeypatch: pytest.MonkeyPatch, capture: Help
     )
     _stub(monkeypatch, users_router, 'get_generic_cache', lambda key: None)
     _stub(monkeypatch, users_router, 'set_generic_cache', lambda *a, **k: None)
+    _stub(monkeypatch, users_router.feature_activity, 'note', lambda *a, **k: None)
     trial(capture, users_router.regenerate_daily_summary, 'sum-1', uid='u1', x_app_platform=None)
 
 

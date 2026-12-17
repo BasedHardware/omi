@@ -35,9 +35,17 @@ def test_redis_failure_admits(monkeypatch):
     assert feature_activity.recently_active('u', ('mcp',), now=NOW) is True
 
 
+@pytest.mark.parametrize('reply', [MagicMock(), [b'1'], None])
+def test_malformed_mget_reply_admits(monkeypatch, reply):
+    client = MagicMock()
+    client.mget.return_value = reply
+    monkeypatch.setattr(feature_activity.activity_db.redis_db, 'r', client)
+    assert feature_activity.recently_active('u', ('mcp',), now=NOW) is True
+
+
 def test_note_writes_once_per_owner_feature_and_day(monkeypatch):
     submitted = []
-    monkeypatch.setattr(feature_activity, 'submit_with_context', lambda _pool, fn, *args: submitted.append(args))
+    monkeypatch.setattr('utils.executors.submit_with_context', lambda _pool, fn, *args: submitted.append(args))
     monkeypatch.setattr(feature_activity, '_seen', type(feature_activity._seen)())
     feature_activity.note('u1', 'mcp')
     feature_activity.note('u1', 'mcp')
@@ -49,7 +57,7 @@ def test_note_writes_once_per_owner_feature_and_day(monkeypatch):
 
 def test_note_never_raises(monkeypatch):
     monkeypatch.setattr(feature_activity, '_seen', type(feature_activity._seen)())
-    monkeypatch.setattr(feature_activity, 'submit_with_context', MagicMock(side_effect=RuntimeError('saturated')))
+    monkeypatch.setattr('utils.executors.submit_with_context', MagicMock(side_effect=RuntimeError('saturated')))
     feature_activity.note('u2', 'mcp')
 
 
