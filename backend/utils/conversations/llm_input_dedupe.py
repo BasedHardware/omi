@@ -29,7 +29,7 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
-from openai import BadRequestError
+import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
@@ -304,7 +304,7 @@ def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict
     with margin_attribution.conversation_scope(getattr(conversation, 'id', None)):
         try:
             return (yield from _notes_steps(uid, conversation, prefix, generate, hashes, **kwargs))
-        except BadRequestError as error:
+        except openai.BadRequestError as error:
             if error.param != 'conversation_cap':
                 raise
             raise margin_attribution.SummaryCapReached from error
