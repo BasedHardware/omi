@@ -17,7 +17,7 @@ Firestore reads: a load reads the explicit and learned terms and People names
 (``include_memory=False``; about 3 documents, People served from the shared
 Redis seed). Its result is shared across pods in Redis for ``SHARED_TTL_SECONDS``
 and kept in-process for ``LOCAL_TTL_SECONDS``, so one owner costs at most one
-load per ``SHARED_TTL_SECONDS`` fleet-wide (``omi_batch_admission_vocabulary_total``
+load per ``SHARED_TTL_SECONDS`` fleet-wide (``omi_batch_pipeline_admission_vocabulary_total``
 counts them as ``outcome=loaded``).
 """
 
@@ -50,7 +50,7 @@ MAX_INFLIGHT = 4
 _SHARED_PREFIX = 'batch_phrase_vocabulary:v1:'
 
 VOCABULARY = Counter(
-    'omi_batch_admission_vocabulary_total',
+    'omi_batch_pipeline_admission_vocabulary_total',
     'Phrase-boost vocabularies on /authorize-compute: served, pending, skipped; loads: shared (Redis), loaded (Firestore), failed',
     ['outcome'],
 )

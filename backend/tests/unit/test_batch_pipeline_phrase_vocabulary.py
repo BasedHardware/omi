@@ -4,15 +4,21 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
+from pathlib import Path
+import re
 import threading
 import time
 from types import SimpleNamespace
 
 
 import pytest
+import yaml
 
 from diarizer import batch_pipeline_phrase_boost as pb
 from diarizer.batch_pipeline_models import ParakeetWords
+from tests.unit.test_batch_admission_stage_metric_is_scraped import (
+    _keep_regexes,  # pyright: ignore[reportPrivateUsage]
+)
 from tests.unit.test_batch_pipeline_admission import setup, tokens
 from tests.unit.test_batch_pipeline_phrase_boost import FakeBiasingASR, armed, vocab
 from tests.unit.test_batch_pipeline_worker import item, setup_worker
@@ -201,9 +207,8 @@ def test_held_owner_gets_no_vocabulary(monkeypatch):
 
 
 def lease(segment, owner):
-    return LeasedWork(
-        SimpleNamespace(segment_id=segment, owner_id=owner), 'token', 0, 0.0
-    )  # pyright: ignore[reportArgumentType]
+    work = SimpleNamespace(segment_id=segment, owner_id=owner)
+    return LeasedWork(work, 'token', 0, 0.0)  # pyright: ignore[reportArgumentType]
 
 
 def client(reply, seen=None):
@@ -355,3 +360,11 @@ def test_asr_call_site_is_unchanged_without_an_armed_boost():
     worker, words, *_ = setup_worker()
     worker.process_batch([item('a', 2)])
     assert words.calls == [[2]]  # The plain provider is called exactly as before, with no biasing argument.
+
+
+def test_vocabulary_counter_survives_the_backend_integration_keep_rule():
+    profile = Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_backend_integration.yaml'
+    regexes = [regex for doc in yaml.safe_load_all(profile.read_text()) for regex in _keep_regexes(doc)]
+    name = av.VOCABULARY._name + '_total'  # pyright: ignore[reportPrivateUsage]
+    assert name == 'omi_batch_pipeline_admission_vocabulary_total'
+    assert any(re.fullmatch(regex, name) for regex in regexes)

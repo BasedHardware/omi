@@ -42,7 +42,7 @@ Code: `backend/diarizer/batch_pipeline_phrase_boost.py`, `backend/diarizer/batch
   terms, then People names; at most 100). Shared across pods in Redis for 15 min and in-process for 60 s; a failed
   load is retried after 60 s. Loads run on their own 4-thread pool, start beside policy, and are awaited at most
   0.25 s after every decision is final (never past the deadline). Metric:
-  `omi_batch_admission_vocabulary_total{outcome=served|pending|skipped|shared|loaded|failed}`; `loaded` is the
+  `omi_batch_pipeline_admission_vocabulary_total{outcome=served|pending|skipped|shared|loaded|failed}`; `loaded` is the
   Firestore-read count.
 - **Worker.** `compute_client` parses entries leniently (leased owners only; a malformed entry is dropped, never a
   bad receipt) and hands them to `OwnerVocabularies.offer`, which keeps each owner's latest vocabulary (at most
