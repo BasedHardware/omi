@@ -7,13 +7,6 @@
       "description": "Rollback page, pendant 3.0.21, stable 3.0.26 needs 3.0.22: no install offer, too-old message",
       "captured_by": "agent",
       "source": "visual-audit"
-    },
-    {
-      "file": "002-mobile-ios-rollback-held-release.png",
-      "platform": "mobile-ios",
-      "description": "Rollback page, stable release held for this pendant: newest supported firmware, no install offer",
-      "captured_by": "agent",
-      "source": "visual-audit"
     }
   ]
 }

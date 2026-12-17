@@ -54,7 +54,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   DeviceProvider? _deviceProvider;
 
   @override
-  bool get holdsReleaseNotInstalled => true;
+  bool get holdsReleaseNotInstalled => !widget.isRollback;
 
   @override
   void onReleaseHeld() {
@@ -89,29 +89,27 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       final answered = await _answered(
           () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
       if (!answered) return _failCheck();
-      final stableVersion = latestFirmwareDetails['version']?.toString();
-      final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
-          device.firmwareRevision.trim() == stableVersion?.trim();
+      final stableVersion = DeviceUtils.normalizeFirmwareVersion(latestFirmwareDetails['version']);
+      final current = DeviceUtils.normalizeFirmwareVersion(device.firmwareRevision);
+      final alreadyStable = DeviceUtils.isValidFirmwareVersion(current) && current == stableVersion;
       final usable = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
       // The stable lookup ignores the release's minimum; the pendant's bootloader does not.
-      final tooOld = usable &&
-          DeviceUtils.isBelowMinimumFirmware(
-              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version']);
-      // This pendant already took this release and kept its firmware.
-      final held =
-          usable && !tooOld && (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: stableVersion!);
+      final floor = usable
+          ? DeviceUtils.firmwareFloor(
+              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version'])
+          : FirmwareFloor.met;
       if (mounted) {
         setState(() {
-          isHeldRelease = held;
-          shouldUpdate = usable && !tooOld && !held;
-          isConfirmedCurrent = alreadyStable || held;
+          shouldUpdate = usable && floor == FirmwareFloor.met;
+          isConfirmedCurrent = alreadyStable;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
-              : tooOld
-                  ? context.l10n.firmwareUpdateFirmwareTooOld
-                  : usable
-                      ? ''
-                      : context.l10n.noStableFirmwareFound;
+              : switch (floor) {
+                  FirmwareFloor.belowMinimum => context.l10n.firmwareUpdateFirmwareTooOld,
+                  FirmwareFloor.currentUnknown => context.l10n.unableToDetermineFirmwareVersion,
+                  FirmwareFloor.met when usable => '',
+                  FirmwareFloor.met || FirmwareFloor.floorUnreadable => context.l10n.noStableFirmwareFound,
+                };
           isLoading = false;
         });
       }
@@ -538,11 +536,11 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
               children: [
                 Flexible(
                   child: Text(
-                    // Held, or the server offers nothing newer (CV1 may be held back by its bootloader).
-                    isHeldRelease || (!widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails))
-                        ? context.l10n.firmwareNewestSupportedForDevice
-                        : widget.isRollback
-                            ? context.l10n.alreadyOnStableFirmware
+                    widget.isRollback
+                        ? context.l10n.alreadyOnStableFirmware
+                        // Held, or the server offers nothing newer (CV1 may be held back by its bootloader).
+                        : isHeldRelease || DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
+                            ? context.l10n.firmwareNewestSupportedForDevice
                             : context.l10n.yourDeviceIsUpToDate,
                     // The CV1 result is the page's main answer: primary foreground for 4.5:1 contrast.
                     style: !widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)

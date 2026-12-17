@@ -377,7 +377,7 @@ void main() {
   // The stable lookup ignores minimum_firmware_required, so the rollback page applies min_version itself.
   testWidgets('rollback refuses a stable release whose minimum is above the pendant firmware', (tester) async {
     _offerZip = true;
-    _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
+    _lookupBody = <String, dynamic>{'version': 'v3.0.26', 'min_version': ' v3.0.22 '};
     await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
         rollback: true, firmwareVersion: '3.0.21', expectOffer: false);
     expect(find.text(en.firmwareUpdateFirmwareTooOld), findsOneWidget);
@@ -392,21 +392,30 @@ void main() {
       _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
       await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true, firmwareVersion: firmware);
       expect(find.text(en.firmwareUpdateFirmwareTooOld), findsNothing);
-      // A rollback upload the pendant does not install holds that release, as a forward update does.
-      expect((tester.state(find.byType(FirmwareUpdate)) as dynamic).holdsReleaseNotInstalled, isTrue);
       debugDefaultTargetPlatformOverride = null;
     });
   }
 
-  testWidgets('rollback to a stable release this pendant already kept its firmware through is held', (tester) async {
-    final holds = await FirmwareUpdateHold.load();
-    await holds.hold(deviceId: 'fixture-pendant', version: '3.0.1');
-    addTearDown(() => holds.clear('fixture-pendant'));
+  // The DIS read-failure sentinels say nothing about the pendant's firmware, so a release with a minimum is
+  // not offered over them. A custom non-semver build may still roll back.
+  for (final (revision, offered) in [('', false), ('Unknown', false), ('not-a-version', true)]) {
+    testWidgets('rollback from revision "$revision" against a stable minimum offers=$offered', (tester) async {
+      _offerZip = true;
+      _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
+      await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
+          rollback: true, firmwareVersion: revision, expectOffer: offered);
+      expect(find.text(en.unableToDetermineFirmwareVersion), offered ? findsNothing : findsOneWidget);
+      expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  testWidgets('rollback refuses a stable release whose minimum does not parse', (tester) async {
+    _offerZip = true;
+    _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': 'not-a-version'};
     await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
-        rollback: true, firmwareVersion: '3.0.2', expectOffer: false);
-    expect(find.text(en.firmwareNewestSupportedForDevice), findsOneWidget);
-    expect(find.text(en.alreadyOnStableFirmware), findsNothing);
-    await capture(tester, '002-mobile-ios-rollback-held-release.png');
+        rollback: true, firmwareVersion: '3.0.27', expectOffer: false);
+    expect(find.text(en.noStableFirmwareFound), findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
   });
 

@@ -237,14 +237,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   bool get offersStableFirmwareRollback {
     final current = pairedDevice?.firmwareRevision ?? '';
     return latestStableFirmwareVersion.isNotEmpty &&
-        current != latestStableFirmwareVersion &&
-        !DeviceUtils.isBelowMinimumFirmware(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion);
-  }
-
-  @visibleForTesting
-  void setStableFirmwareForTesting(String version, {String minVersion = ''}) {
-    _latestStableFirmwareVersion = version;
-    _latestStableFirmwareMinVersion = minVersion;
+        DeviceUtils.normalizeFirmwareVersion(current) != latestStableFirmwareVersion &&
+        DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion) ==
+            FirmwareFloor.met;
   }
 
   // OmiGlass firmware update details from GitHub releases
@@ -1893,9 +1888,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             Logger.debug('Discarding stable firmware result from a stale device session');
             return false;
           }
-          var stableVersion = stableDetails['version']?.toString() ?? '';
-          if (stableVersion.startsWith('v')) stableVersion = stableVersion.substring(1);
-          latestStableFirmwareVersion = stableVersion;
+          latestStableFirmwareVersion = DeviceUtils.normalizeFirmwareVersion(stableDetails['version']);
           latestStableFirmwareMinVersion = stableDetails['min_version']?.toString() ?? '';
         } catch (e) {
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
