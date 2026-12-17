@@ -977,10 +977,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get showShortConversationsDesc => 'Unterhaltungen anzeigen, die kürzer als der Schwellenwert sind';
 
   @override
-  String get showDiscardedConversations => 'Verworfene Unterhaltungen anzeigen';
+  String get showDiscardedConversations => 'Gefilterte Unterhaltungen anzeigen';
 
   @override
-  String get showDiscardedConversationsDesc => 'Als verworfen markierte Unterhaltungen einschließen';
+  String get showDiscardedConversationsDesc =>
+      'Gefilterte Unterhaltungen und Unterhaltungen mit Hintergrundgeräuschen auf dem Startbildschirm einbeziehen';
 
   @override
   String get shortConversationThreshold => 'Schwellenwert für kurze Unterhaltungen';
@@ -17720,4 +17721,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Löscht auch $duration an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Verbindungsverlauf nicht verfügbar';
 }

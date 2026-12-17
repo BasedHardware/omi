@@ -970,10 +970,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get showShortConversationsDesc => 'Vis samtaler kortere end tærsklen';
 
   @override
-  String get showDiscardedConversations => 'Vis kasserede samtaler';
+  String get showDiscardedConversations => 'Vis filtrerede samtaler';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkluder samtaler markeret som kasseret';
+  String get showDiscardedConversationsDesc =>
+      'Inkluder filtrerede samtaler og samtaler med baggrundsstøj på hjemmeskærmen';
 
   @override
   String get shortConversationThreshold => 'Kort samtale-tærskel';
@@ -17573,4 +17574,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Sletter også $duration sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Forbindelseshistorik er ikke tilgængelig';
 }

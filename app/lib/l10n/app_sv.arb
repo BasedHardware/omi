@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kontrollera vilka konversationer som visas i din lista",
     "showShortConversations": "Visa korta konversationer",
     "showShortConversationsDesc": "Visa konversationer som är kortare än tröskelvärdet",
-    "showDiscardedConversations": "Visa kasserade konversationer",
-    "showDiscardedConversationsDesc": "Inkludera konversationer markerade som kasserade",
+    "showDiscardedConversations": "Visa filtrerade konversationer",
+    "showDiscardedConversationsDesc": "Inkludera filtrerade konversationer och konversationer med bakgrundsbrus på Hem",
     "shortConversationThreshold": "Kort konversationströskel",
     "shortConversationThresholdSubtitle": "Konversationer kortare än detta döljs om de inte aktiveras ovan",
     "durationThreshold": "Varaktighetströskel",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Radera säkerhetskopior från den här telefonen",
     "storageDeleteBackupsTitle": "Ta bort säkerhetskopior av konversationer ({duration})?",
     "storageDeleteBackupsMessage": "Dina sparade konversationer finns kvar. Korta avbrott som transkriptionen på enheten missade kan inte återställas från dessa kopior efteråt. Synkroniseringen pausar medan de raderas.",
-    "storageDeleteAllBackupsNote": "Raderar även säkerhetskopior av sparade konversationer ({duration}). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt."
+    "storageDeleteAllBackupsNote": "Raderar även säkerhetskopior av sparade konversationer ({duration}). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.",
+    "diagnosticsHistoryUnavailable": "Anslutningshistorik är inte tillgänglig"
 }
