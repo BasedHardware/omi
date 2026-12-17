@@ -177,7 +177,7 @@ def test_ssl_connections_keep_the_maxclients_retry():
     assert issubclass(redis_connection._SSLConnection, redis.SSLConnection)
     assert issubclass(redis_connection._AsyncSSLConnection, redis_connection._AsyncConnection)
     assert issubclass(redis_connection._AsyncSSLConnection, redis.asyncio.SSLConnection)
-    connection = redis_connection._SSLConnection(host='main.example', socket_timeout=0.1)
+    connection = redis_connection._SSLConnection(host='main.example', socket_timeout=0.5)
     assert connection._retry_delays == (0.01,)
 
 

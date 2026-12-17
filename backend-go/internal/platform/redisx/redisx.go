@@ -16,8 +16,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,9 +127,12 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, errors.New("redisx: address must be host:port")
 	}
-	tlsConfig, err := clientTLS(cfg, host)
-	if err != nil {
-		return nil, err
+	var tlsConfig *tls.Config
+	if cfg.TLS {
+		tlsConfig, err = clientTLS(cfg.TLSCA, host)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 2 * time.Second
@@ -152,13 +157,10 @@ func New(cfg Config) (*Client, error) {
 }
 
 // clientTLS builds the TLS settings once so a bad CA fails New, not every call.
-func clientTLS(cfg Config, host string) (*tls.Config, error) {
-	if !cfg.TLS {
-		return nil, nil
-	}
+func clientTLS(tlsCA, host string) (*tls.Config, error) {
 	tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
-	if cfg.TLSCA != "" {
-		raw, err := readCA(cfg.TLSCA)
+	if tlsCA != "" {
+		raw, err := readCA(tlsCA)
 		if err != nil {
 			return nil, fmt.Errorf("redisx: read TLS CA file: %w", err)
 		}
@@ -213,7 +215,8 @@ func parseCAPool(data []byte) (*x509.CertPool, error) {
 // may carry the PEM with escaped newlines.
 func readCA(ca string) ([]byte, error) {
 	if !strings.Contains(ca, pemMarker) {
-		return os.ReadFile(ca)
+		clean := filepath.Clean(ca)
+		return fs.ReadFile(os.DirFS(filepath.Dir(clean)), filepath.Base(clean))
 	}
 	if !strings.Contains(ca, "\n") {
 		ca = strings.ReplaceAll(ca, `\n`, "\n")

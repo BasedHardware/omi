@@ -2,6 +2,7 @@ package redisx_test
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -259,20 +260,21 @@ type stub struct {
 
 func startStub(t *testing.T, config *tls.Config) *stub {
 	t.Helper()
-	var ln net.Listener
-	var err error
-	if config != nil {
-		ln, err = tls.Listen("tcp", "127.0.0.1:0", config)
-	} else {
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
-	}
+	ctx := t.Context()
+	rawLn, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
+	}
+	ln := rawLn
+	if config != nil {
+		ln = tls.NewListener(rawLn, config)
 	}
 	s := &stub{addr: ln.Addr().String()}
 	var wg sync.WaitGroup
 	t.Cleanup(func() {
-		_ = ln.Close()
+		if closeErr := ln.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Errorf("close stub listener: %v", closeErr)
+		}
 		wg.Wait()
 	})
 	wg.Go(func() {
@@ -281,17 +283,23 @@ func startStub(t *testing.T, config *tls.Config) *stub {
 			if err != nil {
 				return
 			}
-			wg.Go(func() { s.serve(nc) })
+			wg.Go(func() { s.serve(ctx, nc) })
 		}
 	})
 	return s
 }
 
-func (s *stub) serve(nc net.Conn) {
-	defer nc.Close()
-	_ = nc.SetDeadline(time.Now().Add(5 * time.Second))
+func (s *stub) serve(ctx context.Context, nc net.Conn) {
+	defer func() {
+		if err := nc.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			return
+		}
+	}()
+	if err := nc.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return
+	}
 	if tc, ok := nc.(*tls.Conn); ok {
-		if tc.Handshake() != nil {
+		if tc.HandshakeContext(ctx) != nil {
 			return
 		}
 		s.mu.Lock()
