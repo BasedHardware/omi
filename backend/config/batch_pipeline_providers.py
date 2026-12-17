@@ -44,6 +44,11 @@ class ProviderConfig:
     # CUDA graph TDT label-looping decoding: same greedy algorithm and words as
     # eager; the chosen mode is asserted around every transcription. Kill switch.
     asr_cuda_graphs: bool = True
+    # Dev-L4 Bench A kernel fast path (SCA-5987): reserve the TDT CUDA graph at
+    # 8 rows x 900 steps on first capture, TF32 for the WeSpeaker trunk only, and
+    # the two-anchor single-speaker clustering bypass. 244/244 identical words
+    # and speaker counts on the replay. Kill switch; false restores all three.
+    kernel_fastpath: bool = True
     # Per-owner Parakeet phrase boosting (NeMo per-stream GPU biasing, alpha 0.8,
     # 128-tree GPU LRU). Reserves ~145 MiB before the first graph capture; until
     # callers pass vocabularies every window decodes unboosted. Off restores the
@@ -117,6 +122,11 @@ def provider_config() -> ProviderConfig:
         asr_cuda_graphs=rollout_default_on(
             'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED',
             os.getenv('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED', 'true').strip().lower() != 'false',
+        ),
+        # Ship-on: only an explicit 'false' restores stock decoder capture, FP32 embedding and VBx on every unit.
+        kernel_fastpath=rollout_default_on(
+            'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED',
+            os.getenv('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED', 'true').strip().lower() != 'false',
         ),
         # Dark until vocabularies flow and a canary qualifies it: only an explicit 'true' enables it.
         parakeet_phrase_boosting=rollout_default_off(
