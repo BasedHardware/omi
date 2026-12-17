@@ -173,6 +173,21 @@ def test_settled_entries_rebuild_owned_cards_and_refuse_unsettled():
     assert outline_reuse.settled_entries(stretch, None) is None
 
 
+def test_settled_hit_is_never_a_growth_baseline():
+    stretch = group(10)
+    owners = Owners(
+        [
+            settled('a', T0, T0 + timedelta(seconds=270)),
+            settled('b', T0 + timedelta(seconds=300), T0 + timedelta(hours=1)),
+        ]
+    )
+    hit = outline_reuse.reuse(stretch, owners, paid_row(), P, 'lk', {})
+    assert hit['settled'] and not any(field in hit for field in outline_reuse.GROWTH_FIELDS)
+    assert outline_reuse.row_fields(stretch, hit['entries'], P, hit) == {}
+    # its row stores no c_key, so the next growth finds no paid row to re-anchor the copied card titles onto
+    assert outline_reuse.paid_rows([{'entries': hit['entries'], 'lines_key': 'lk'}]) == {}
+
+
 def test_transcript_breakpoint_splits_on_a_line_end():
     text = 'Transcript:\n' + '\n'.join('x' * 99 for _ in range(60))
     message = models._transcript_breakpoint(('human', text))

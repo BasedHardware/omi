@@ -184,13 +184,18 @@ def reuse(group, ownership, paid, prompt, lines_key, report) -> dict[str, Any] |
         return None
     report[f'outline_growth_reused_{source}'] = report.get(f'outline_growth_reused_{source}', 0) + 1
     logger.info('event=v3_outline_growth_reused source=%s lines=%d', source, len(group['lines']))
-    base = {k: paid[k] for k in GROWTH_FIELDS if k in paid} if source == 'growth' and paid else {}
+    if source == 'settled':
+        return {'fingerprint': lines_key, 'entries': entries, 'settled': True}
+    base = {k: paid[k] for k in GROWTH_FIELDS if k in paid} if paid else {}
     return {'fingerprint': lines_key, 'entries': entries, **base}
 
 
 def row_fields(group, entries, prompt, hit):
     """The growth fields a stored row carries: a hit keeps the baseline it was stored with; a fresh model outline
-    starts a new one."""
+    starts a new one. A settled hit carries none: its entries are copied from finished cards, never a model outline
+    a later growth may re-anchor, so the stretch's next growth pays for a fresh outline."""
+    if hit and hit.get('settled'):
+        return {}
     return growth_fields(group, entries, prompt, hit if hit and hit.get('c_key') == group['key'] else None)
 
 
