@@ -611,9 +611,14 @@ def reconcile(
         if error := census_info_contact_error(contacts):
             raise ValueError(error)
     queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
+    desired_phone_uids = {
+        uid
+        for uid in queue_uids
+        if (bulk_desired[uid].get('notification_settings') or {}).get('receiver') == QUEUE_PAGE_RECEIVER
+    }
     deferred = set()
     if (
-        queue_uids
+        desired_phone_uids
         and not scoped
         and not any(
             isinstance(point, dict)
@@ -626,20 +631,24 @@ def reconcile(
             del bulk_desired[uid]
             print(f'DEFERRED {uid}: queue contact not installed')
     elif queue_uids:
-        # Same reviewed Cloud Run origin as the live Redis pilot; the queue
-        # publisher has its own contact, endpoint, and signing secret.
-        publisher_url = os.environ.get('PAGER_QUEUE_PUBLISHER_URL')
-        if not publisher_url:
-            redis_urls = [
-                (point.get('settings') or {}).get('url')
-                for point in contacts
-                if isinstance(point, dict) and point.get('uid') == REDIS_CONTACT_UID
-            ]
-            if len(redis_urls) != 1 or not isinstance(redis_urls[0], str):
-                raise ValueError('queue publisher requires a reviewed PAGER_QUEUE_PUBLISHER_URL')
-            validate_publisher_url(redis_urls[0])
-            publisher_url = redis_urls[0].removesuffix(PUBLISHER_PATH) + QUEUE_PUBLISH_PATH
-        if error := queue_contact_error(contacts, live, api.request(POLICIES_PATH), publisher_url):
+        publisher_url = None
+        if desired_phone_uids:
+            # Same reviewed Cloud Run origin as the live Redis pilot; the queue
+            # publisher has its own contact, endpoint, and signing secret.
+            publisher_url = os.environ.get('PAGER_QUEUE_PUBLISHER_URL')
+            if not publisher_url:
+                redis_urls = [
+                    (point.get('settings') or {}).get('url')
+                    for point in contacts
+                    if isinstance(point, dict) and point.get('uid') == REDIS_CONTACT_UID
+                ]
+                if len(redis_urls) != 1 or not isinstance(redis_urls[0], str):
+                    raise ValueError('queue publisher requires a reviewed PAGER_QUEUE_PUBLISHER_URL')
+                validate_publisher_url(redis_urls[0])
+                publisher_url = redis_urls[0].removesuffix(PUBLISHER_PATH) + QUEUE_PUBLISH_PATH
+        if error := queue_contact_error(
+            contacts, live, api.request(POLICIES_PATH), publisher_url, desired_rules=bulk_desired
+        ):
             raise ValueError(error)
     for folder in sorted({rule['folderUID'] for rule in bulk_desired.values()}):
         api.request('/api/folders/' + urllib.parse.quote(folder, safe=''))

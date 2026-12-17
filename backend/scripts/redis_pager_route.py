@@ -215,12 +215,21 @@ def _receiver_scope_error(rules, root_policy, receiver, allowed_uids, label):
     return None
 
 
-def queue_contact_error(contacts, rules, root_policy, publisher_url):
-    # Release verifies the relay origin out of band and configures only its own
-    # timestamped HMAC. Grafana redacts that secret during contact readback.
-    issue = _contact_error(contacts, publisher_url, (), QUEUE_PAGE_RECEIVER, QUEUE_CONTACT_UID, QUEUE_PUBLISH_PATH)
-    if issue:
-        return issue
+def queue_contact_error(contacts, rules, root_policy, publisher_url, desired_rules):
+    desired_phone_uids = {
+        uid
+        for uid, rule in desired_rules.items()
+        if isinstance(rule.get('notification_settings'), dict)
+        and rule['notification_settings'].get('receiver') == QUEUE_PAGE_RECEIVER
+    }
+    if desired_phone_uids:
+        if not publisher_url:
+            return 'Queue phone wake requires a reviewed publisher URL'
+        # Release verifies the relay origin out of band and configures only its
+        # own timestamped HMAC. Grafana redacts that secret during readback.
+        issue = _contact_error(contacts, publisher_url, (), QUEUE_PAGE_RECEIVER, QUEUE_CONTACT_UID, QUEUE_PUBLISH_PATH)
+        if issue:
+            return issue
     owner_points = [p for p in contacts if isinstance(p, dict) and p.get('name') == QUEUE_OWNER_RECEIVER]
     if (
         len(owner_points) != 1
@@ -228,7 +237,22 @@ def queue_contact_error(contacts, rules, root_policy, publisher_url):
         or owner_points[0].get('disableResolveMessage') is True
     ):
         return 'Queue flow requires a dedicated Goal Pipeline Telegram contact with resolves enabled'
-    phone_uids = QUEUE_PAGE_INSTANCES.keys() - QUEUE_SILENT_UIDS
+    # During a scoped cutover, live rules still have the old phone receiver
+    # until the desired export is written. Permit only those known queue rules
+    # whose committed destination has moved away from the phone receiver.
+    migrating_phone_uids = {
+        uid
+        for uid, live_rule in rules.items()
+        if uid in QUEUE_PAGE_INSTANCES
+        and uid in desired_rules
+        and isinstance(live_rule.get('notification_settings'), dict)
+        and live_rule['notification_settings'].get('receiver') == QUEUE_PAGE_RECEIVER
+        and (
+            not isinstance(desired_rules[uid].get('notification_settings'), dict)
+            or desired_rules[uid]['notification_settings'].get('receiver') != QUEUE_PAGE_RECEIVER
+        )
+    }
+    phone_uids = (desired_phone_uids & QUEUE_PAGE_INSTANCES.keys()) | migrating_phone_uids
     owner_uids = QUEUE_OWNER_UIDS | QUEUE_SILENT_UIDS
     for receiver, uids in ((QUEUE_PAGE_RECEIVER, phone_uids), (QUEUE_OWNER_RECEIVER, owner_uids)):
         if issue := _receiver_scope_error(rules, root_policy, receiver, uids, 'Queue flow'):
