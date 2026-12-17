@@ -324,6 +324,7 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
                     usage_month_total=0,
                     bpp_decision_cache=0,
                     privacy_checks_shadow=0,
+                    privacy_negative_lookup_cache=0,
                     bpp_owner_memo_enforce=0,
                 )
             else:
@@ -1268,6 +1269,7 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
         usage_month_total=0,
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
+        privacy_negative_lookup_cache=0,
         bpp_owner_memo_enforce=0,
     )
     assert worker['effective'] == dict(
@@ -1276,6 +1278,7 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
         usage_month_total=0,
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
+        privacy_negative_lookup_cache=0,
         bpp_owner_memo_enforce=0,
         bpp_late_erasure_execute=0,
     )
