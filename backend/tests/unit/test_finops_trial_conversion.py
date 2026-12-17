@@ -250,6 +250,8 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     assert bq_calls[0][0][0] == 'load'
     assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in bq_calls[1][1]
     assert 'SET standard_trialing_subs = s.standard_trialing_subs' in bq_calls[1][1]
+    # Fill-only: a settled day keeps the credit written beside its own mrr_usd (audit F1).
+    assert 'WHERE t.date = s.date AND t.trial_credit_usd_day IS NULL;' in bq_calls[1][1]
     assert removed  # temp stage table cleaned up
 
 
@@ -436,3 +438,70 @@ def test_trial_windows_hash_the_owner_and_keep_only_omi_plan_trials():
     assert by_hash[user_b]['ended_at'] == utc_ts('2026-11-03')
     text = json.dumps(art)
     assert 'user-' not in text and 'sub_' not in text  # no raw uid or subscription id on disk
+
+
+def test_trial_converting_between_day_and_snapshot_is_never_in_both_mrr_and_trial_credit():
+    """Astra FinOps audit 2026-12-17: day D's mrr_usd comes from the book pulled about D+2, while
+    trial credit is rebuilt as-of the end of D. A trial converting between the two must land in
+    exactly one of them: the book's MRR once it pays, the trial credit while it still trials."""
+    ps = load('pull_stripe')
+    # Cohort: one 14d monthly trial ended 2026-11-03 and paid -> 100% monthly conversion.
+    cohort = make_sub('cohort', created='2026-10-20', trial_start='2026-10-20', trial_end='2026-11-03', status='active')
+    invoices = [make_invoice('cohort', '2026-11-04')]
+    # Trialing at the end of 2026-12-13; converts 2026-12-15, before the pull that snapshots the book.
+    converted = make_sub(
+        'converted', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-15', status='active'
+    )
+    # Same dates, still trialing when the book is pulled.
+    still_trialing = make_sub(
+        'still', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-16', status='trialing'
+    )
+    subs = [cohort, converted, still_trialing]
+    for i, s in enumerate(subs):
+        s['customer'] = f'cus_{i}'
+        s['items']['data'][0]['price']['id'] = 'price_neo_month'
+
+    day = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13')[0]
+    book = ps.summarize_book(subs, {'price_neo_month': 'neo'})
+    neo = next(r for r in book['by_plan'] if r['plan'] == 'neo')
+
+    assert day['date'] == '2026-12-13'
+    assert day['conversion_rate_month'] == 1.0
+    # Only the subscription still trialing in the book is credited: $19.99 × 100% ÷ 30.44.
+    assert day['standard_trialing_subs'] == 1
+    assert day['trial_credit_usd_day'] == round(19.99 / ps.TRIAL_DAYS_PER_MONTH, 4)
+    # The converted one is in the book's MRR (with the cohort payer), the still-trialing one is not.
+    assert neo['mrr_usd'] == round(2 * 19.99, 2)
+    assert neo['trialing_subs'] == 1
+    # Together: each subscription's $19.99 counted once.
+    assert neo['mrr_usd'] + day['trial_credit_usd_day'] * ps.TRIAL_DAYS_PER_MONTH == pytest.approx(3 * 19.99, abs=0.01)
+
+    # Snapshot taken before the conversion: the same subscription is a trial, not MRR.
+    converted['status'] = 'trialing'
+    day = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13')[0]
+    neo = next(r for r in ps.summarize_book(subs, {'price_neo_month': 'neo'})['by_plan'] if r['plan'] == 'neo')
+    assert day['standard_trialing_subs'] == 2
+    assert neo['mrr_usd'] == round(19.99, 2)
+
+
+def test_spend_only_backfill_keeps_trial_credit_for_a_sub_that_converted_after_the_day():
+    """Astra FinOps audit F1/F2: a spend-only backfill writes no mrr_usd, so excluding today's
+    payers would drop a trial that converted after day D from both legs of D."""
+    ps = load('pull_stripe')
+    cohort = make_sub('cohort', created='2026-10-20', trial_start='2026-10-20', trial_end='2026-11-03', status='active')
+    invoices = [make_invoice('cohort', '2026-11-04')]
+    converted = make_sub(
+        'converted', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-15', status='active'
+    )
+    for i, s in enumerate((cohort, converted)):
+        s['customer'] = f'cus_{i}'
+        s['items']['data'][0]['price']['id'] = 'price_neo_month'
+    subs = [cohort, converted]
+
+    full = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13')[0]
+    assert full['standard_trialing_subs'] == 0  # counted once, in the same run's mrr_usd
+
+    rows = ps.compute_trial_conversion_daily(subs, invoices, '2026-12-13', '2026-12-13', exclude_paying_book=False)
+    backfill = rows[0]
+    assert backfill['standard_trialing_subs'] == 1
+    assert backfill['trial_credit_usd_day'] == round(19.99 / ps.TRIAL_DAYS_PER_MONTH, 4)

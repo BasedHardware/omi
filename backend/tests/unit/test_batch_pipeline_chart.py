@@ -489,6 +489,22 @@ def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
 
+def test_production_projection_jobs_discover_regional_audio_without_assigning_writes():
+    result = render_prod(
+        '-f', str(CHART / 'prod_projection_jobs_values.yaml'), '--set', 'recordProjectionRebuild.sweepEnabled=true'
+    )
+    assert result.returncode == 0, result.stderr
+    jobs = by_name(yaml.safe_load_all(result.stdout), 'CronJob')
+    for mode in ('consume', 'census', 'sweep'):
+        pod = jobs[f'record-projection-{mode}']['spec']['jobTemplate']['spec']['template']['spec']
+        container = next(c for c in pod['containers'] if c['name'] == 'projection')
+        env = {entry['name']: entry.get('value') for entry in container['env']}
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
+        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
     result = render_prod()
     assert result.returncode == 0, result.stderr
@@ -890,6 +906,16 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
     assert env[env_name] == ('false' if kill else 'true')
+
+
+@pytest.mark.parametrize('arguments,expected', [((), ''), (('--set', 'parakeetPhraseBoostingEnabled=true'), 'true')])
+def test_phrase_boosting_ships_unset_and_arms_only_from_the_top_level_value(arguments, expected):
+    # SCA-9157: unset is off; worker-env-primary moves the top-level value on the primary only.
+    result = render(*enabled_arguments(), *arguments)
+    assert result.returncode == 0, result.stderr
+    deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
+    env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'] == expected
 
 
 @pytest.mark.parametrize(
@@ -1372,6 +1398,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
     'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS': {'value': '0'},
+    'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED': {'value': 'true'},
 }
 
 

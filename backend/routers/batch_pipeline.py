@@ -18,6 +18,7 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_record_dead_letter import requeue_record as requeue_record_job
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.admission import authorize
+from utils.batch_pipeline import admission_vocabulary
 from utils.batch_pipeline.serving import serving_for_stage
 from utils.batch_pipeline.shadow_projection import run as run_shadow_projection
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
@@ -298,8 +299,11 @@ async def metrics():
 @router.post('/authorize-compute', include_in_schema=False)
 async def authorize_compute(body: HeartbeatRequest, request: Request):
     # Workers advertise their client budget in a header so either side may roll first.
+    # Only a worker with phrase boosting armed asks for vocabularies (SCA-9157); others
+    # get today's receipt and cost no vocabulary read.
     return await authorize(
         body.service().store,
         [lease.model_dump() for lease in body.leases],
         budget=request.headers.get('x-omi-admission-seconds'),
+        vocabularies=admission_vocabulary.CACHE if admission_vocabulary.requested(request.headers) else None,
     )

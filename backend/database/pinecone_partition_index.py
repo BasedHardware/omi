@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from typing import Any, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 
@@ -24,6 +25,63 @@ logger = logging.getLogger(__name__)
 # Pinecone fetch is a GET with every id in the query string. 1,000 production
 # ids (~69 KB) get HTTP 413 while 800 pass (measured 2026-11-14).
 _FETCH_QUERY_BUDGET_BYTES = 16_000
+
+# Families whose first-seen owners start in their partition when the shared
+# namespace holds nothing of theirs (1 RU/q instead of ~76 RU/q on omi-uc1).
+# Off unless explicitly opted in (e.g. "ns2,ns4"); "off" or empty disables it.
+# Owners already registered keep their committed route either way.
+NEW_OWNER_PARTITION_FAMILIES_ENV = 'PINECONE_NEW_OWNER_PARTITION_FAMILIES'
+DEFAULT_NEW_OWNER_PARTITION_FAMILIES: frozenset[str] = frozenset()
+# Only accounts created at or after this instant may start partitioned. Every
+# serving writer registered a route row before provider IO long before it, so
+# such an owner cannot hold shared-namespace vectors without a route row. Older,
+# dormant or unreadable accounts always register legacy without any provider IO.
+NEW_OWNER_CUTOFF_ENV = 'PINECONE_NEW_OWNER_CUTOFF_ISO'
+DEFAULT_NEW_OWNER_CUTOFF_ISO = '2026-12-17T00:00:00Z'
+# One filtered top-1 query, run once per first-seen post-cutoff owner and family.
+_NEW_OWNER_PROBE_TIMEOUT_SECONDS = 2.0
+
+
+def new_owner_partition_families() -> frozenset[str]:
+    raw = os.getenv(NEW_OWNER_PARTITION_FAMILIES_ENV)
+    if raw is None:
+        return DEFAULT_NEW_OWNER_PARTITION_FAMILIES
+    names = {part.strip() for part in raw.split(',')} - {''}
+    if names & {'off', 'none', 'false', '0'}:
+        return frozenset()
+    return frozenset(names & state.FAMILIES)
+
+
+def aware_utc(value: Any) -> datetime | None:
+    """An aware datetime from a Firestore timestamp or an ISO string with an offset; else None."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        return None
+    return value.astimezone(timezone.utc)
+
+
+def new_owner_cutoff() -> datetime | None:
+    """The account-creation cutoff, or None (nobody qualifies) when it is unparseable."""
+    return aware_utc(os.getenv(NEW_OWNER_CUTOFF_ENV) or DEFAULT_NEW_OWNER_CUTOFF_ISO)
+
+
+def account_created_at(firestore_client: Any, uid: str) -> datetime | None:
+    """``users/<uid>.created_at`` as aware UTC, or None when missing or unusable."""
+    snapshot = firestore_client.collection('users').document(uid).get()
+    if not snapshot.exists:
+        return None
+    row = snapshot.to_dict()
+    return aware_utc(row.get('created_at')) if isinstance(row, dict) else None
+
+
+def created_after_cutoff(firestore_client: Any, uid: str) -> bool:
+    cutoff = new_owner_cutoff()
+    created = account_created_at(firestore_client, uid) if cutoff is not None else None
+    return cutoff is not None and created is not None and created >= cutoff
 
 
 def _fetch_batches(ids: list[str]) -> Iterator[list[str]]:
@@ -90,7 +148,52 @@ class OwnerIndex:
         return state.PartitionKey(self.index_name, family, self.uid)
 
     def _route(self, family: str) -> str:
-        return state.get_route(self._key(family), firestore_client=self.firestore_client).primary_namespace
+        return state.get_route(
+            self._key(family),
+            firestore_client=self.firestore_client,
+            new_owner_probe=self._new_owner_probe(family),
+        ).primary_namespace
+
+    def _new_owner_probe(self, family: str) -> state.NewOwnerProbe | None:
+        if family not in new_owner_partition_families():
+            return None
+
+        def shared_namespace_is_empty() -> bool:
+            # Authoritative account age first: a pre-cutoff, dormant or unreadable
+            # account stays legacy with no provider IO, so an eventually consistent
+            # empty probe can never strand its shared-namespace vectors.
+            if not created_after_cutoff(state.route_authority_client(self.firestore_client), self.uid):
+                logger.info('event=pinecone_new_owner_probe outcome=skipped reason=account_not_after_cutoff')
+                return False
+            dimension = _field(self.index.describe_index_stats(), 'dimension')
+            response: Any = None
+            error: BaseException | None = None
+            succeeded = False
+            try:
+                response = self.index.query(
+                    namespace=family,
+                    vector=[1.0] + [0.0] * (dimension - 1),
+                    filter={'uid': {'$eq': self.uid}},
+                    top_k=1,
+                    include_values=False,
+                    include_metadata=False,
+                    _request_timeout=_NEW_OWNER_PROBE_TIMEOUT_SECONDS,
+                )
+                succeeded = True
+            except BaseException as exc:
+                error = exc
+                raise
+            finally:
+                try:
+                    self._meter_query(
+                        family, family, 'new_owner_route_probe', response, succeeded=succeeded, error=error
+                    )
+                finally:
+                    error = None
+            # Any match, or a response without a matches list, keeps the owner legacy.
+            return list(_field(response, 'matches')) == []
+
+        return shared_namespace_is_empty
 
     def _check_filter(self, value: Any) -> None:
         if not _owner_filter(value, self.uid):
@@ -172,6 +275,7 @@ class OwnerIndex:
             attempted_namespaces=[key.family, key.partition_namespace] if method == 'delete' else None,
             filter_digest=filter_digest,
             firestore_client=self.firestore_client,
+            new_owner_probe=self._new_owner_probe(family),
         )
         other = key.partition_namespace if ticket.primary_namespace == key.family else key.family
         try:

@@ -98,6 +98,28 @@ class ApplyDiff(unittest.TestCase):
         self.assertEqual(bodies[('schema', 'raw')], {'should_sync': False})
         self.assertNotIn(('fn', 'keep'), bodies)
 
+    def test_sync_frequency_is_managed_only_where_the_file_pins_it(self):
+        functions, listing, schemas = in_sync()
+        schemas['raw']['sync_frequency'] = '24hour'
+        self.assertEqual(apply.diff(CONFIG, functions, listing, schemas), [])
+        config = copy.deepcopy(CONFIG)
+        config['warehouse']['schemas'][0]['sync_frequency'] = '7day'
+        changes = apply.diff(config, functions, listing, schemas)
+        self.assertEqual([(c['target'], c['field'], c['live'], c['desired']) for c in changes],
+                         [('raw', 'sync_frequency', '24hour', '7day')])
+        self.assertIn("raw sync_frequency: '24hour' -> '7day'", apply.describe(changes[0]))
+        schemas['raw']['should_sync'] = True
+        bodies = apply.patch_bodies(config, functions, apply.diff(config, functions, listing, schemas))
+        self.assertEqual(bodies[('schema', 'raw')], {'should_sync': False, 'sync_frequency': '7day'})
+
+    def test_repository_ad_creatives_sync_weekly(self):
+        doc = json.loads(apply.SOURCE.read_text())
+        creatives = [s for s in doc['warehouse']['schemas'] if s['name'].endswith('ad_creatives')]
+        self.assertEqual(len(creatives), 4)
+        for schema in creatives:
+            self.assertTrue(schema['should_sync'])
+            self.assertEqual((schema['sync_frequency'], schema['runs_per_month']), ('7day', 4.3))
+
     def test_hog_diff_and_patch_preserve_dynamic_canary_builds(self):
         config = copy.deepcopy(CONFIG)
         functions, listing, schemas = in_sync()

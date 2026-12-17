@@ -975,10 +975,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get showShortConversationsDesc => 'Ipakita ang mga pag-uusap na mas maikli kaysa threshold';
 
   @override
-  String get showDiscardedConversations => 'Ipakita ang Discarded Conversations';
+  String get showDiscardedConversations => 'Ipakita ang mga Na-filter na Pag-uusap';
 
   @override
-  String get showDiscardedConversationsDesc => 'Isama ang mga pag-uusap na markadong discarded';
+  String get showDiscardedConversationsDesc => 'Isama ang mga na-filter at background noise na pag-uusap sa Home';
 
   @override
   String get shortConversationThreshold => 'Short Conversation Threshold';
@@ -17725,4 +17725,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Tatanggalin din nito ang $duration na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Hindi available ang kasaysayan ng koneksyon';
 }

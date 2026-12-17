@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
@@ -226,25 +228,39 @@ void main() {
   });
 
   group('drain-scan cost', () {
-    test('expired waits answer every WAL without hashing; live waits parse each name once', () async {
+    final paths = ['/docs/audio_a.bin', '/docs/audio_b.bin', for (var i = 0; i < 500; i++) '/docs/other_$i.bin'];
+
+    test('drain lookups never hash, and a save never rebuilds the index', () async {
       final waits = restart();
       final key = WalCoverageWaits.bundleKey(device, url, [a, b]);
       await waits.remember(owner, [a, b], key, null, 120);
-      final paths = ['/docs/audio_a.bin', '/docs/audio_b.bin', for (var i = 0; i < 500; i++) '/docs/other_$i.bin'];
 
-      WalCoverageWaits.lookupMissesForTesting = 0;
+      WalCoverageWaits.keyHashesForTesting = 0;
+      final decodes = WalCoverageWaits.decodesForTesting;
       for (var pass = 0; pass < 3; pass++) {
         expect(paths.where((p) => waits.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
         expect(paths.where((p) => waits.recoveryDueForFilePath(owner, p)), isEmpty);
+        expect(paths.where((p) => waits.hasTrackedFilePath(owner, p)), hasLength(2));
+        // A probe between drain passes saves; the next pass must reuse the index.
+        await waits.remember(owner, [a], key, null, 120);
       }
-      expect(WalCoverageWaits.lookupMissesForTesting, paths.length, reason: 'each name hashed and parsed once');
+      expect(WalCoverageWaits.decodesForTesting, decodes, reason: 'our own saves never re-decode the stored index');
+      WalCoverageWaits.keyHashesForTesting = 0;
+      for (final path in paths) {
+        waits.isPacedFilePath(owner, path);
+      }
+      expect(WalCoverageWaits.keyHashesForTesting, 0, reason: 'no SHA-256 or jsonEncode per lookup');
+
+      // A restart decodes once and still finds both files by name, without hashing.
+      final restarted = restart();
+      WalCoverageWaits.keyHashesForTesting = 0;
+      expect(paths.where((p) => restarted.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
+      expect(WalCoverageWaits.keyHashesForTesting, 0);
 
       // Past every due time: the pacing check needs no lookup at all.
       now = now.add(const Duration(minutes: 3));
       final fresh = restart();
-      WalCoverageWaits.lookupMissesForTesting = 0;
       expect(paths.where((p) => fresh.isPacedFilePath(owner, p)), isEmpty);
-      expect(WalCoverageWaits.lookupMissesForTesting, 0);
       expect(fresh.hasTrackedFilePath(owner, '/docs/audio_a.bin'), isTrue);
 
       // A retained file paces indefinitely after recovery, so the fast path must not skip it.
@@ -254,11 +270,80 @@ void main() {
       expect(fresh.isPacedFilePath(owner, '/docs/audio_b.bin'), isFalse);
       expect(fresh.recoveryDueForFilePath(owner, '/docs/audio_b.bin'), isTrue);
 
-      // A changed wait invalidates the cached answers.
+      // A changed wait changes the answers.
       await fresh.clear(owner, [a], key);
       expect(fresh.isPacedFilePath(owner, '/docs/audio_a.bin'), isFalse);
       await fresh.remember(owner, [a], key, null, 60);
       expect(fresh.isPacedFilePath(owner, '/docs/audio_a.bin'), isTrue);
+    });
+
+    test('rows an older build stored without names are found by hash once, then by name', () async {
+      final key = WalCoverageWaits.bundleKey(device, url, [a, b]);
+      await restart().remember(owner, [a, b], key, null, 120);
+      // An older build wrote the same rows without the name field.
+      final stored = preferences.entries.single;
+      final legacy = jsonDecode(stored.value) as Map<String, dynamic>;
+      for (final row in (legacy['files'] as Map<String, dynamic>).values) {
+        (row as Map<String, dynamic>).remove('name');
+      }
+      preferences[stored.key] = jsonEncode(legacy);
+
+      final waits = restart();
+      WalCoverageWaits.keyHashesForTesting = 0;
+      expect(paths.where((p) => waits.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
+      final warmUp = WalCoverageWaits.keyHashesForTesting;
+      expect(warmUp, lessThanOrEqualTo(paths.length), reason: 'each name hashed at most once');
+      for (var pass = 0; pass < 3; pass++) {
+        expect(paths.where((p) => waits.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
+      }
+      expect(WalCoverageWaits.keyHashesForTesting, warmUp, reason: 'zero hashes after warm-up');
+      expect(waits.waitFor(owner, a), isNotNull);
+
+      // The next save stores the learned names; a restart then never hashes.
+      await waits.remember(owner, [b], key, null, 120);
+      expect((jsonDecode(preferences[stored.key]!)['files'] as Map).values.map((row) => row['name']),
+          unorderedEquals(['audio_a.bin', 'audio_b.bin']));
+      final upgraded = restart();
+      WalCoverageWaits.keyHashesForTesting = 0;
+      expect(paths.where((p) => upgraded.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
+      expect(WalCoverageWaits.keyHashesForTesting, 0);
+    });
+
+    test('9,000 names, a failed write, an external replacement and an owner switch keep exact answers', () async {
+      final key = WalCoverageWaits.bundleKey(device, url, [a, b]);
+      var failWrites = false;
+      final waits = WalCoverageWaits(() => now, (k) => preferences[k] ?? '', (k, value) async {
+        if (failWrites) throw StateError('preferences unavailable');
+        preferences[k] = value;
+        return true;
+      });
+      await waits.remember(owner, [a], key, null, 120);
+      final many = ['/docs/audio_a.bin', for (var i = 0; i < 9000; i++) '/docs/many_$i.bin'];
+      WalCoverageWaits.keyHashesForTesting = 0;
+      for (var pass = 0; pass < 2; pass++) {
+        expect(many.where((p) => waits.isPacedFilePath(owner, p)), ['/docs/audio_a.bin']);
+      }
+      expect(WalCoverageWaits.keyHashesForTesting, 0, reason: 'past the old 8,192-name memo, still no hashing');
+
+      // A failed write keeps the pacing hint in memory, as before.
+      failWrites = true;
+      await waits.remember(owner, [b], key, null, 120);
+      expect(waits.isPacedFilePath(owner, '/docs/audio_b.bin'), isTrue);
+      failWrites = false;
+
+      // Another writer replaced the stored index: it is decoded and wins.
+      final other = WalCoverageWaits(() => now, (k) => preferences[k] ?? '', (k, value) async {
+        preferences[k] = value;
+        return true;
+      });
+      await other.clear(owner, [a], key);
+      final decodes = WalCoverageWaits.decodesForTesting;
+      expect(waits.isPacedFilePath(owner, '/docs/audio_a.bin'), isFalse);
+      expect(WalCoverageWaits.decodesForTesting, decodes + 1);
+
+      // Another account sees none of this owner's waits.
+      expect(many.where((p) => waits.isPacedFilePath(otherOwner, p)), isEmpty);
+      expect(waits.isPacedFilePath(owner, '/docs/audio_a.bin'), isFalse);
     });
   });
 }

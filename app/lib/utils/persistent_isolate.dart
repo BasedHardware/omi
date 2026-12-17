@@ -3,54 +3,61 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
-/// One long-lived background isolate that runs synchronous [work] closures in
-/// FIFO order.
+/// Answers one request message on the worker isolate. Must be a top-level or
+/// static function: it crosses to the worker once, at spawn.
+typedef PersistentIsolateHandler = Object? Function(Object? message);
+
+/// One long-lived background isolate that answers plain-data request
+/// messages in FIFO order with a fixed [handler].
 ///
-/// `Isolate.run` spawns and tears down a whole isolate per call. For small,
-/// frequent jobs (a one-row SQLite commit) the spawn is the cost: on a phone
-/// with a few thousand WALs it took a third of all locked-screen CPU, while
-/// the SQLite work itself took 0.08%. This worker is spawned lazily on the
-/// first call and kept until [dispose].
+/// `Isolate.run` spawns and tears down a whole isolate per call, and sending
+/// a closure deep-copies everything its context chain reaches. For small,
+/// frequent jobs (a one-row SQLite commit) both cost far more than the work:
+/// on a phone with ~7,000 WALs, first the spawn and then the closure copy
+/// each took a third of all locked-screen CPU, while SQLite took 0.08%. So
+/// callers send only data (primitives, lists, maps), never a closure, and the
+/// worker keeps its own state (an open database) between requests.
 ///
-/// The worker runs one job at a time, in the order the jobs were sent. A job
-/// must not wait on another job of the same worker. Closures cross to the
-/// worker the same way `Isolate.run` sends them (same isolate group), so the
-/// same captures are allowed. A closure whose captures cannot be sent runs
-/// inline instead, counted in [fallbacksForTesting] (tests keep it at zero). An
-/// error thrown by [work] is rethrown to the caller and never retried. If the
+/// The worker answers one request at a time, in the order they were sent. A
+/// request must not wait on another request of the same worker. An error
+/// thrown by [handler] is rethrown to the caller and never retried. If the
 /// isolate dies, pending calls fail and the next call spawns a new one.
 class PersistentIsolate {
-  PersistentIsolate(this.debugName);
+  PersistentIsolate(this.debugName, this.handler);
+
+  /// Sent to [handler] when [dispose] stops the worker, after every earlier
+  /// request, so it can release what it holds.
+  static const stop = #persistentIsolateStop;
 
   final String debugName;
+  final PersistentIsolateHandler handler;
 
   Future<_Worker>? _worker;
   int _spawns = 0;
-  int _fallbacks = 0;
-
-  /// Jobs that ran inline because a capture could not be sent, for tests.
-  @visibleForTesting
-  int get fallbacksForTesting => _fallbacks;
 
   /// Isolates spawned so far, for tests.
   @visibleForTesting
   int get spawnCountForTesting => _spawns;
 
-  Future<R> run<R>(R Function() work) async {
-    if (kIsWeb) return work();
+  /// Sees every request just before it is sent, for tests.
+  @visibleForTesting
+  void Function(Object? message)? onRequestForTesting;
+
+  Future<R> request<R>(Object? message) async {
+    if (kIsWeb) return handler(message) as R;
     final worker = await (_worker ??= _spawn());
     if (worker.dead) {
       if (identical(_worker, worker.future)) _worker = null;
-      return run(work);
+      return request(message);
     }
     final reply = RawReceivePort(null, '$debugName.reply');
     final completer = Completer<R>();
     worker.pending.add(reply);
-    reply.handler = (Object? message) {
+    reply.handler = (Object? answer) {
       reply.close();
       worker.pending.remove(reply);
       if (completer.isCompleted) return;
-      switch (message) {
+      switch (answer) {
         case (true, final Object? value):
           completer.complete(value as R);
         case (false, final Object error, final StackTrace? stack):
@@ -59,13 +66,13 @@ class PersistentIsolate {
           completer.completeError(RemoteError('$debugName: worker exited', ''), StackTrace.current);
       }
     };
+    onRequestForTesting?.call(message);
     try {
-      worker.port.send((work, reply.sendPort));
-    } on ArgumentError {
+      worker.port.send((message, reply.sendPort));
+    } catch (_) {
       reply.close();
       worker.pending.remove(reply);
-      _fallbacks++;
-      return work();
+      rethrow;
     }
     return completer.future;
   }
@@ -91,6 +98,7 @@ class PersistentIsolate {
           return;
         }
         dead.dead = true;
+        dead.exited.complete();
         if (identical(_worker, future)) _worker = null;
         for (final reply in dead.pending.toList()) {
           reply.sendPort.send(null);
@@ -100,7 +108,7 @@ class PersistentIsolate {
       try {
         isolate = await Isolate.spawn(
           _workerMain,
-          control.sendPort,
+          (control.sendPort, handler),
           onExit: control.sendPort,
           errorsAreFatal: false,
           debugName: debugName,
@@ -117,7 +125,9 @@ class PersistentIsolate {
     return future;
   }
 
-  /// Stops the worker. Calls still in flight fail; a later [run] spawns again.
+  /// Stops the worker once it has answered every earlier request; [handler]
+  /// sees [stop] last. Completes when the worker has exited. A later [request]
+  /// spawns a new worker.
   Future<void> dispose() async {
     final pending = _worker;
     _worker = null;
@@ -128,12 +138,9 @@ class PersistentIsolate {
     } catch (_) {
       return;
     }
-    worker.dead = true;
-    worker.control.close();
-    worker.isolate.kill(priority: Isolate.immediate);
-    for (final reply in worker.pending.toList()) {
-      reply.sendPort.send(null);
-    }
+    if (worker.dead) return;
+    worker.port.send(stop);
+    await worker.exited.future; // [handler] released what it holds: callers may delete its files.
   }
 }
 
@@ -145,16 +152,25 @@ class _Worker {
   final RawReceivePort control;
   final Future<_Worker> future;
   final pending = <RawReceivePort>{};
+  final exited = Completer<void>();
   bool dead = false;
 }
 
-void _workerMain(SendPort control) {
+void _workerMain((SendPort, PersistentIsolateHandler) start) {
+  final (control, handler) = start;
   final requests = RawReceivePort(null, 'PersistentIsolate.requests');
   requests.handler = (Object? message) {
-    final (work, reply) = message as (Object? Function(), SendPort);
+    if (message == PersistentIsolate.stop) {
+      try {
+        handler(PersistentIsolate.stop);
+      } finally {
+        Isolate.exit();
+      }
+    }
+    final (request, reply) = message as (Object?, SendPort);
     Object? result;
     try {
-      result = work();
+      result = handler(request);
     } catch (error, stack) {
       _sendError(reply, error, stack);
       return;

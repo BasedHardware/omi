@@ -64,7 +64,9 @@ def outline_gateway(monkeypatch, stall):
     async def gateway(request):
         payload = json.loads(request.content)
         assert payload['stream'] is True
-        assert payload['prompt_cache_key'] == prefix_cache_key('v3-outline', models.OUTLINE_CACHE_PREFIX, owner_uid='u')
+        assert payload['prompt_cache_key'] == prefix_cache_key(
+            'v3-outline', models.OUTLINE_CACHE_PREFIX_COMPACT, owner_uid='u'
+        )
         assert request.extensions['timeout']['read'] == 30
         return httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, stream=stream)
 
@@ -80,7 +82,7 @@ def outline_gateway(monkeypatch, stall):
 @pytest.mark.parametrize('stall', [False, True])
 def test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream(outline_gateway, stall):
     models, stream = outline_gateway
-    messages = [('system', models.OUTLINE_CACHE_PREFIX), ('human', 'synthetic speech')]
+    messages = [('system', models.OUTLINE_CACHE_PREFIX_COMPACT), ('human', 'synthetic speech')]
     assert models.outline('u', messages) == ('' if stall else 'outline')
     assert stream.closed
 
@@ -344,7 +346,6 @@ async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, 
     async def blocking(_pool, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
     monkeypatch.setattr(routes, 'run_blocking', blocking)
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
@@ -364,34 +365,6 @@ async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, 
         reconcile.assert_not_awaited()
         prepare.assert_awaited_once_with('u', row, promote_llm=False)
     assert 'v3_process_pending' not in row
-
-
-@pytest.mark.asyncio
-async def test_explicit_read_only_summary_serves_stored_row_without_paid_work(monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
-    row = {
-        'id': 'c',
-        'finished_at': AT,
-        'summary_covers_through': AT - timedelta(minutes=10),
-        'structured': {'title': 'Stored'},
-    }
-
-    async def blocking(pool, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    monkeypatch.setattr(routes, 'run_blocking', blocking)
-    monkeypatch.setattr(summary, 'run_blocking', blocking)
-    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
-    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
-    monkeypatch.setattr(service, 'reconcile', lambda *a, **kw: pytest.fail('ordinary read reconciled'))
-    monkeypatch.setattr(summary, 'prepare', lambda *a, **kw: pytest.fail('ordinary read prepared paid work'))
-
-    response = await routes.conversation_summary_stream(
-        'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': '0'})
-    )
-    (frame,) = [event async for event in response.body_iterator]
-    payload = json.loads(base64.b64decode(frame[6:].strip()))
-    assert payload['structured']['title'] == 'Stored'
 
 
 @pytest.mark.asyncio
@@ -424,7 +397,6 @@ async def test_legacy_summary_does_not_generate_from_live_v3_rows(monkeypatch, c
 @pytest.mark.asyncio
 @pytest.mark.parametrize('becomes_live', [False, True])
 async def test_legacy_summary_reconciles_other_v3_rows_and_rechecks_live_admission(monkeypatch, becomes_live):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     row = {
         'id': 'c',
         'v3_derived': True,
@@ -763,7 +735,7 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
         ),
     )
     monkeypatch.setattr(service.store, 'outline_attempt', lambda *a: True)
-    monkeypatch.setattr(service.store, 'save_outline', lambda *a: None)
+    monkeypatch.setattr(service.store, 'save_outline', lambda *a, **kw: None)
     monkeypatch.setattr(service.store, 'adoptable', lambda *a: {})
     monkeypatch.setattr(service.store, 'backoff_state', lambda *a: (None, None))
     monkeypatch.setattr(service.store, 'clear_terminal_pending', lambda *a: None)
@@ -1126,7 +1098,6 @@ def test_completed_note_detail_repairs_uuid_citations_without_rewriting_storage(
 @pytest.mark.asyncio
 @pytest.mark.parametrize('detail_intent', [None, '1'])
 async def test_summary_open_locks_configured_preview_with_live_recap_present(monkeypatch, detail_intent):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     row = {
         'id': 'c',
         'v3_derived': True,
@@ -1185,7 +1156,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         assert payload['prompt_cache_options'] == {'mode': 'explicit', 'ttl': '30m'}
         assert payload['messages'][0]['content'][0] == {
             'type': 'text',
-            'text': outline.OUTLINE_CACHE_PREFIX,
+            'text': outline.outline_cache_prefix(),
             'prompt_cache_breakpoint': {'mode': 'explicit'},
         }
         if gateway_timeout:
@@ -1223,7 +1194,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
             async_client=async_client.chat.completions,
         )
         monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: model)
-        messages = [('system', outline.OUTLINE_CACHE_PREFIX), ('human', 'Synthetic speech')]
+        messages = [('system', outline.outline_cache_prefix()), ('human', 'Synthetic speech')]
 
         async def claim():
             return 83_000
@@ -1232,7 +1203,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         for uid in owners:
             assert await models.background_outline(uid, messages, claim=claim) == ('' if gateway_timeout else '{}')
         assert cache_keys == [
-            prefix_cache_key('v3-outline', outline.OUTLINE_CACHE_PREFIX, owner_uid=uid) for uid in owners
+            prefix_cache_key('v3-outline', outline.outline_cache_prefix(), owner_uid=uid) for uid in owners
         ]
         assert cache_keys[0] != cache_keys[1]
 
@@ -1263,17 +1234,16 @@ def test_outline_budgets_finished_automatic_stretches_within_publication_headroo
 @pytest.mark.asyncio
 @pytest.mark.parametrize('foreground', [False, True])
 @pytest.mark.parametrize(
-    'gating, flex, task, preemptible',
-    [(False, False, False, False), (True, False, False, True), (False, True, False, False), (False, True, True, True)],
+    'flex, task, preemptible',
+    [(False, False, False), (False, True, False), (True, False, False), (True, True, True)],
 )
 async def test_summary_model_marks_only_the_background_attempt_preemptible(
-    monkeypatch, foreground, gating, flex, task, preemptible
+    monkeypatch, foreground, flex, task, preemptible
 ):
     from utils.conversations.v3 import models
     from utils.llm import background_flex
 
     marks = []
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', str(gating))
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
     monkeypatch.setattr(models.pass_budget, 'active', lambda: task)
 

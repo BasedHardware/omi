@@ -1832,7 +1832,7 @@ class ServingReceiptTest(unittest.TestCase):
         self.helm_artifacts = []
         self.enterContext(patch.object(
             control, "run",
-            side_effect=lambda args, reason: json.dumps({
+            side_effect=lambda args, reason, **kwargs: json.dumps({
                 "artifacts": self.helm_artifacts if f"name={control.HELM_RECEIPT_ARTIFACT}" in args[2] else self.artifacts,
             }),
         ))
@@ -1861,6 +1861,93 @@ class ServingReceiptTest(unittest.TestCase):
         self.assertEqual(control.latest_serving_receipt(102)["serving_image"], BASELINE)
         self.metadata.assert_any_call(99, control.PROMOTION_WORKFLOW, require_success=False, event="workflow_run")
         self.approvals.assert_not_called()
+
+    def held_reverse(self):
+        fake = FakeLive()
+        live = control.ReadOnlyCluster(fake)
+        before = control.state(live)
+        uid = before["deployment"][0]
+        baseline = self.receipt | {
+            "run_id": 98, "mode": "auto-promote", "namespace_uid": before["namespace_uid"],
+            "serving_deployment_uid": uid, "serving_template_sha256": before["template_sha256"],
+            "serving_image": BASELINE,
+            **control.evidence_binding(packet_for("auto-promote") | {
+                "candidate_image": BASELINE, "prior_image": OTHER_BASELINE,
+            }),
+        }
+        self.receipt.update(
+            status="HOLD", stage="hold", mode="auto-promote", reason="UNCERTAIN_AFTER_WRITE",
+            hold_stage="reverse_serving_unverified", reverse_patch="succeeded",
+            deployment_uid_before=uid, patched_deployment_uid=uid, reverse_patched_deployment_uid=uid,
+            deployment_uid_observed=uid, serving_image_observed=BASELINE, namespace_uid=before["namespace_uid"],
+            incumbent_receipt={"run_id": 98, "artifact_id": 198},
+        )
+        for key in ("serving_image", "serving_template_sha256", "deploy_status_report"):
+            del self.receipt[key]
+        self.read.side_effect = lambda artifact_id, filename: (
+            (baseline, True) if artifact_id == 198 else self.read_artifact(artifact_id, filename)
+        )
+        self.metadata.side_effect = lambda run_id, *args, **kwargs: run_metadata_for_lookup(
+            run_id, *args, **kwargs
+        ) | {"conclusion": "failure" if run_id == 99 else "success"}
+        self.enterContext(patch.object(control, "verify_ready", return_value={
+            "deployment_uid": uid, "generation": before["generation"], "ready_replicas": 3,
+        }))
+        self.report = self.enterContext(patch.object(control, "deploy_status_report"))
+        return live, baseline
+
+    def test_auto_readback_records_reverse_and_retains_failed_source_guard(self):
+        live, baseline = self.held_reverse()
+        result = {"run_id": 102}
+        with self.assertRaisesRegex(helper.Refused, "automatic_source_already_attempted"):
+            control.execute("auto-promote", packet_for("auto-promote"), live, result, writer=object())
+        self.report.assert_called_once_with(strict=True)
+        self.assertEqual(result["hold_recovery"]["status"], "REVERSED")
+        self.assertEqual(result["hold_recovery"]["serving_template_sha256"], baseline["serving_template_sha256"])
+        self.assertEqual(result["incumbent_receipt"], {"run_id": 99, "artifact_id": 199})
+        self.assertTrue(all(read_only for read_only, _ in live._cluster.requests))
+
+    def test_next_source_reaches_qualification_after_readback(self):
+        live, _ = self.held_reverse()
+        for reason in ("UNCERTAIN_AFTER_WRITE", "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP"):
+            with self.subTest(reason=reason), patch.dict(self.receipt, reason=reason):
+                result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
+                packet = packet_for("auto-promote") | {"source_sha": "f" * 40}
+                with (
+                    patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
+                    self.assertRaisesRegex(helper.Refused, "qualification_stop"),
+                ):
+                    control.execute("auto-promote", packet, live, result, writer=object())
+                self.assertEqual(result["stage"], "verify_qualified_candidate")
+                self.assertEqual(result["hold_recovery"]["serving_image"], BASELINE)
+                self.assertEqual(result["hold_recovery"]["status"], "REVERSED")
+
+    def test_auto_readback_rejects_unconfirmed_reverse_or_wrong_evidence(self):
+        live, baseline = self.held_reverse()
+        for obj, field, value in (
+            (self.receipt, "reason", "REFUSED_INVERSE"),
+            (self.receipt, "deployment_uid_observed", "replaced"),
+            (self.receipt, "serving_image_observed", CANDIDATE),
+            (self.receipt, "reverse_patch", "unconfirmed"),
+            (self.receipt, "hold_stage", "reverse_patch_failed"),
+            (self.receipt, "reverse_patched_deployment_uid", "replaced"),
+            (self.receipt, "binding_sha256", "changed"),
+            (self.receipt, "incumbent_receipt", {"run_id": 98, "artifact_id": 197}),
+            (baseline, "serving_template_sha256", "changed"),
+            (baseline, "serving_image", CANDIDATE),
+        ):
+            with self.subTest(field=field), patch.dict(obj, {field: value}), self.assertRaises(helper.Refused):
+                control.latest_serving_receipt(102, recovery_live=live, result={})
+        self.report.assert_not_called()
+
+    def test_failed_readback_never_acknowledges_hold(self):
+        live, _ = self.held_reverse()
+        result = {}
+        self.report.side_effect = helper.Refused("deploy_status_report_failed")
+        with self.assertRaisesRegex(helper.Refused, "deploy_status_report_failed"):
+            control.latest_serving_receipt(102, recovery_live=live, result=result)
+        self.assertNotIn("hold_recovery", result)
+        self.assertTrue(all(read_only for read_only, _ in live._cluster.requests))
 
     def test_newer_approved_helm_receipt_establishes_the_incumbent(self):
         self.helm_artifacts.append({

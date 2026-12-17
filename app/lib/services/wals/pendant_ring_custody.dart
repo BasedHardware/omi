@@ -21,6 +21,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
+import 'package:omi/services/wals/ring_custody_progress.dart';
 
 part 'pendant_custody_validation.dart';
 
@@ -426,7 +427,7 @@ class CustodyReadValidation {
   Future<bool> call(CustodyWalRef ref) async => isCurrent && await _validate(ref) && isCurrent;
 }
 
-class PendantRingCustody {
+class PendantRingCustody with RingCustodyProgress {
   final Map<String, _DeviceCustody> _devices = {};
   final PendantCustodyStore _store;
   final CustodyWalValidator _walValidator;
@@ -762,6 +763,7 @@ class PendantRingCustody {
 
     _foldProvenRanges(state);
     _queuePersistThenAdvance(state, deviceId, epoch);
+    notifyCustodyProgress(deviceId);
   }
 
   void _queuePersistThenAdvance(_DeviceCustody state, String deviceId, int epoch) {
@@ -818,6 +820,7 @@ class PendantRingCustody {
 
     _foldProvenRanges(state);
     _persistSoon(state.checkpoint);
+    notifyCustodyProgress(deviceId);
   }
 
   Future<void> recordDurableRingRange(

@@ -36,6 +36,10 @@ _LIST_FIELDS_FLAG_KEY = 'PRIVATE_SYNC_LIST_FIELDS_ENABLED'
 _DISCOVERY_FIELDS = 'nextPageToken,prefixes,items(name,bucket,generation,metageneration,size,metadata,timeCreated,md5Hash,crc32c,storageClass)'
 
 
+def admission_reuse_enabled() -> bool:
+    return default_on('PRIVATE_SYNC_ADMISSION_REUSE_ENABLED')
+
+
 def discovery_fields() -> dict[str, str]:
     return {'fields': _DISCOVERY_FIELDS} if default_on(_LIST_FIELDS_FLAG_KEY) else {}
 

@@ -230,6 +230,17 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   // Latest stable firmware version (for rollback comparison)
   String _latestStableFirmwareVersion = '';
   String get latestStableFirmwareVersion => _latestStableFirmwareVersion;
+  String _latestStableFirmwareMinVersion = '';
+
+  /// Rollback is offered only when the stable release differs from the pendant's firmware and its
+  /// declared minimum lets it install there.
+  bool get offersStableFirmwareRollback {
+    final current = pairedDevice?.firmwareRevision ?? '';
+    return latestStableFirmwareVersion.isNotEmpty &&
+        DeviceUtils.normalizeFirmwareVersion(current) != latestStableFirmwareVersion &&
+        DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion) ==
+            FirmwareFloor.met;
+  }
 
   // OmiGlass firmware update details from GitHub releases
   Map<String, dynamic> _latestOmiGlassFirmwareDetails = {};
@@ -387,6 +398,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _havingNewFirmware = false;
     _latestFirmwareVersion = '';
     _latestStableFirmwareVersion = '';
+    _latestStableFirmwareMinVersion = '';
     _latestOmiGlassFirmwareDetails = {};
     _ringStatus = null;
     _resetOfflineStorageCapability();
@@ -1866,6 +1878,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
         // Fetch latest stable version for rollback comparison
         String? latestStableFirmwareVersion;
+        String latestStableFirmwareMinVersion = '';
         try {
           var stableDetails = await getStableFirmwareVersion(
                   deviceModelNumber: pairedDevice?.modelNumber ?? '',
@@ -1875,9 +1888,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             Logger.debug('Discarding stable firmware result from a stale device session');
             return false;
           }
-          var stableVersion = stableDetails['version']?.toString() ?? '';
-          if (stableVersion.startsWith('v')) stableVersion = stableVersion.substring(1);
-          latestStableFirmwareVersion = stableVersion;
+          latestStableFirmwareVersion = DeviceUtils.normalizeFirmwareVersion(stableDetails['version']);
+          latestStableFirmwareMinVersion = stableDetails['min_version']?.toString() ?? '';
         } catch (e) {
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
             Logger.debug('Discarding firmware update result from a stale device session');
@@ -1901,6 +1913,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         }
         if (latestStableFirmwareVersion != null) {
           _latestStableFirmwareVersion = latestStableFirmwareVersion;
+          _latestStableFirmwareMinVersion = latestStableFirmwareMinVersion;
         }
         notifyListeners();
         return hasUpdate;

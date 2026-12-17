@@ -431,8 +431,16 @@ def trigger_widened(before: dict, after: dict) -> bool:
             new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else set()
             if not old_set <= new_set:
                 return True
-        if any(field not in ("branches", "paths", "types", "branches-ignore", "paths-ignore") and old.get(field) != new.get(field) for field in set(old) | set(new)):
-            return True
+        for field in set(old) | set(new):
+            if field in ("branches", "paths", "types", "branches-ignore", "paths-ignore"):
+                continue
+            old_val = old.get(field)
+            new_val = new.get(field)
+            if event == "workflow_dispatch" and field == "inputs" and isinstance(old_val, dict) and isinstance(new_val, dict):
+                old_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in old_val.items()}
+                new_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in new_val.items()}
+            if old_val != new_val:
+                return True
     return False
 
 

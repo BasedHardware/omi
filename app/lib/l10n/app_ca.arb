@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Controleu quines converses apareixen a la vostra llista",
     "showShortConversations": "Mostrar converses curtes",
     "showShortConversationsDesc": "Mostrar converses més curtes que el llindar",
-    "showDiscardedConversations": "Mostrar converses descartades",
-    "showDiscardedConversationsDesc": "Incloure converses marcades com a descartades",
+    "showDiscardedConversations": "Mostrar les converses filtrades",
+    "showDiscardedConversationsDesc": "Incloure les converses filtrades i amb soroll de fons a la pantalla d'inici",
     "shortConversationThreshold": "Llindar de conversa curta",
     "shortConversationThresholdSubtitle": "Les converses més curtes que això s'amagaran tret que s'activi a dalt",
     "durationThreshold": "Llindar de durada",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Suprimeix les còpies de seguretat d'aquest telèfon",
     "storageDeleteBackupsTitle": "Suprimir {duration} de còpies de seguretat de converses?",
     "storageDeleteBackupsMessage": "Les converses desades es conserven. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar d'aquestes còpies més endavant. La sincronització s'atura mentre se suprimeixen.",
-    "storageDeleteAllBackupsNote": "També suprimeix {duration} de còpies de seguretat de converses desades. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar més endavant."
+    "storageDeleteAllBackupsNote": "També suprimeix {duration} de còpies de seguretat de converses desades. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar més endavant.",
+    "diagnosticsHistoryUnavailable": "L'historial de connexions no està disponible"
 }

@@ -440,3 +440,17 @@ def test_debug_named_events_are_capped_per_hour_and_day_but_product_and_billing_
     assert not telemetry.debug_cap_reached('Listen Socket Error', now=hour + 24 * 3600)
     assert not any(telemetry.debug_cap_reached('MCP Tool Call', now=hour) for _ in range(200))
     assert not telemetry.debug_cap_reached('Errored Thing', now=hour)
+
+
+def test_server_client_never_fetches_posthog_flags(monkeypatch):
+    """Backend flags come from the Omi flag store; the capture SDK must not poll or call /flags."""
+    created = []
+
+    class FakePosthog:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    monkeypatch.setenv('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'phc_' + 'a' * 43)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda name: SimpleNamespace(Posthog=FakePosthog))
+    telemetry.get_server_posthog_client('Diarization Completed')
+    assert created and all('personal_api_key' not in kwargs for kwargs in created)

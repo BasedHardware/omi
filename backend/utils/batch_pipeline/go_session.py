@@ -8,6 +8,7 @@ import logging
 import re
 import struct
 import time
+from functools import partial
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
@@ -16,7 +17,12 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, workerd_endpoint
-from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable, read_workerd_receipt
+from utils.batch_pipeline.go_transport import (
+    AdmissionFailure,
+    GoAdmissionRefused,
+    GoAdmissionUnavailable,
+    read_workerd_receipt,
+)
 
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
@@ -173,7 +179,34 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
-def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
+def _submit_failure(status, phase, error):
+    """Classify the edge failure independently of the workerd rejection tag."""
+    if status not in (0, 200):
+        return {
+            401: AdmissionFailure.UNAUTHORIZED,
+            403: AdmissionFailure.FORBIDDEN,
+            404: AdmissionFailure.MISSING,
+            410: AdmissionFailure.GONE,
+            422: AdmissionFailure.INVALID,
+        }.get(status, AdmissionFailure.HTTP)
+    if phase == 'identity':
+        return AdmissionFailure.IDENTITY
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return AdmissionFailure.CONNECT
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        return AdmissionFailure.TIMEOUT
+    if status == 200 and not isinstance(error, httpx.TransportError):
+        return AdmissionFailure.RECEIPT_BODY
+    return AdmissionFailure.TRANSPORT
+
+
+PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
+
+
+def _call(
+    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -200,7 +233,9 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     status = 0
     reason = 'identity'
     try:
-        token = fetch_id_token(GoogleRequest(), audience)
+        token = fetch_id_token(
+            GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
+        )
         if send_by is not None and time.time() >= send_by:
             raise _NotSent
         if not isinstance(token, str) or not token:
@@ -215,11 +250,12 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
             },
-            timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
+            timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
         ) as response:
             status = response.status_code
-            if status in {404, 410} and path != ADMISSION_PATH:
+            # A paid release must not read a workerd without the route as done: only 410 is final there.
+            if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
             if status != 200:
                 tag = response.headers.get('X-Omi-Session-Rejection')
@@ -233,6 +269,7 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
+        failure = _submit_failure(status, reason, error)
         if path == ADMISSION_PATH:
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
@@ -241,8 +278,28 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
         if status in {401, 403, 422}:
-            raise GoAdmissionRefused('session workerd refused the request') from None
-        raise GoAdmissionUnavailable('session workerd request unavailable') from None
+            raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
+        raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+def release_paid_held(uid, key, *, timeout, dry_run=False):
+    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+
+    A dry run answers what the release would do and writes nothing. None when workerd has
+    erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
+    """
+    body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
+    if reply is None:
+        return None
+    if (
+        reply.get('version') != 1
+        or reply.get('state') not in PAID_RELEASE_STATES
+        or type(reply.get('chunks')) is not int
+        or not isinstance(reply.get('seconds'), (int, float))
+    ):
+        raise GoAdmissionUnavailable('paid release receipt mismatch')
+    return reply
 
 
 def require_ready_transport(uid):
@@ -268,7 +325,10 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
         or reply.get('upload_id') != handle
     ):
         _warn(200 if reply is not None else 0, 'receipt_mismatch')
-        raise GoAdmissionUnavailable('session admission has no accepted receipt')
+        failure = AdmissionFailure.RECEIPT_MISMATCH
+        if reply and reply.get('disposition') == 'staged':
+            failure = AdmissionFailure.STAGED
+        raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
 
 

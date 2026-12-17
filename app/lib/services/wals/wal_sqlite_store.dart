@@ -7,9 +7,22 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
+
+/// Tests set this to model one kind of storage; null reads the platform.
+bool? walStorageFoldsCaseOverride;
+
+/// iOS (APFS) and Android app storage are case-sensitive: names differing only in case are two
+/// files, and a reference to one never keeps the other. Only macOS's default volume folds case.
+bool get walStorageFoldsCase => walStorageFoldsCaseOverride ?? Platform.isMacOS;
+
+/// The key two stored file names share exactly when they are one file on this phone's storage.
+String walStoredFileKey(String name, {bool? foldCase}) => (foldCase ?? walStorageFoldsCase) ? name.toLowerCase() : name;
+
+bool sameStoredFile(String a, String b) => walStoredFileKey(a) == walStoredFileKey(b);
 
 /// Another writer (a headless engine, or a second foreground engine) changed a
 /// row this writer also changed. Nothing from the transaction is applied; the
@@ -40,12 +53,20 @@ typedef WalSqliteCommit = ({int generation, Map<String, Map<String, dynamic>> up
 const _equality = DeepCollectionEquality();
 
 class WalSqliteStore {
-  WalSqliteStore._(this._db);
+  WalSqliteStore._(this._db) {
+    opensForTesting++;
+  }
+
+  /// Stores opened on this isolate. Workers are separate isolates, so in a test this counts
+  /// opens on the UI isolate only (foreground work budget).
+  @visibleForTesting
+  static int opensForTesting = 0;
 
   static const schemaVersion = 1;
   static const fileName = 'wal_index.sqlite';
   static const _authorityKey = 'migrated_from_json';
   static const _generationKey = 'generation';
+  // Set when a sign-out could not stamp an ownerless cold row: cold reads then list none.
 
   /// Terminal statuses whose rows can leave the UI isolate's working set.
   static const terminalStatuses = {'synced', 'outsideRecoveryWindow', 'unsupportedAudio'};
@@ -88,6 +109,8 @@ class WalSqliteStore {
       // Insertion order, as rows sat in wals.json: custody proofs take the first or last of duplicate names.
       db.execute('CREATE INDEX IF NOT EXISTS wals_seq ON wals(seq)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_working_set ON wals(owner_uid, resident, timer_start DESC)');
+      // Cold history (SCA-6336 PR 2): the recent-terminal boundary and every cold range are one index range.
+      db.execute('CREATE INDEX IF NOT EXISTS wals_terminal_recent ON wals(resident, timer_start DESC)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_file_path ON wals(file_path)');
       db.execute("CREATE INDEX IF NOT EXISTS wals_retention ON wals(synced_at) "
           "WHERE status='synced' AND storage='disk' AND hold_for_user=0 AND file_path IS NOT NULL");
@@ -109,6 +132,20 @@ class WalSqliteStore {
     return WalSqliteStore._(db);
   }
 
+  /// A read-only connection for the cold-history reader worker: it waits for
+  /// another engine's lock like a writer would, but never runs schema setup or
+  /// writes metadata, so it can open while a long write holds the store.
+  static WalSqliteStore openReader(String path) {
+    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      db.execute('PRAGMA busy_timeout=5000');
+    } catch (_) {
+      db.dispose();
+      rethrow;
+    }
+    return WalSqliteStore._(db);
+  }
+
   // A normal open can create/remove -wal and -shm, invalidating the directory
   // fence of our own census. A checkpointed DB needs no side files. If a WAL
   // exists we must read it too; the census fences both files and their parent.
@@ -122,9 +159,13 @@ class WalSqliteStore {
 
   void dispose() => _db.dispose();
 
+  /// Row keys built on this isolate (one jsonEncode each), for the locked-minute budget test.
+  static int rowKeysForTesting = 0;
+
   /// Durable identity of an index row: owner + file for file-backed rows,
   /// otherwise the device-storage coordinates. Matches `WalIndexRebaser`.
   static String rowKey(Map<String, dynamic> row) {
+    rowKeysForTesting++;
     final path = row['file_path'];
     if (path is String && path.isNotEmpty) return jsonEncode(['f', row['owner_uid'], path]);
     return jsonEncode([
@@ -324,6 +365,18 @@ class WalSqliteStore {
     });
   }
 
+  /// Replaces the working set only (see [warmRows]): cold rows stay as stored.
+  /// For full-snapshot writers whose ledger loaded only the working set.
+  int replaceWarm(Iterable<Map<String, dynamic>> rows, int coldBefore, {bool requireAuthority = false, int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() {
+      if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
+      _db.execute('DELETE FROM wals WHERE resident=1 OR timer_start >= ?', [coldBefore]);
+      _insertAll(rows, now);
+      return _bumpGeneration();
+    });
+  }
+
   void _insertAll(Iterable<Map<String, dynamic>> rows, int now) {
     final insert = _db.prepare(_upsertSql);
     try {
@@ -450,6 +503,127 @@ class WalSqliteStore {
     }
   }
 
+  /// The cold boundary of a load that keeps the newest [recentTerminal]
+  /// non-resident rows: the timer_start of the [recentTerminal]-th newest one.
+  /// Cold history is every non-resident row that started strictly before it.
+  /// Null when there are no more than [recentTerminal] such rows: nothing is cold.
+  int? coldBefore(int recentTerminal) {
+    if (recentTerminal <= 0) return null;
+    final rows = _db.select(
+        'SELECT timer_start FROM wals WHERE resident=0 ORDER BY timer_start DESC LIMIT 1 OFFSET ?', [recentTerminal]);
+    if (rows.isEmpty) return null;
+    // The (N+1)-th newest exists, so the N-th newest bounds the kept window.
+    final kept = _db.select('SELECT timer_start FROM wals WHERE resident=0 ORDER BY timer_start DESC LIMIT 1 OFFSET ?',
+        [recentTerminal - 1]);
+    final boundary = kept.single['timer_start'] as int;
+    // Rows tied with the boundary stay warm; cold only when something is strictly older.
+    final older = _db.select('SELECT 1 FROM wals WHERE resident=0 AND timer_start < ? LIMIT 1', [boundary]);
+    return older.isEmpty ? null : boundary;
+  }
+
+  /// The UI isolate's working set: every resident row plus every non-resident
+  /// row at or after [coldBefore] (all rows when null), in insertion order.
+  List<Map<String, dynamic>> warmRows(int? coldBefore) {
+    if (coldBefore == null) return allRows();
+    return _payloads(_db.select(
+        'SELECT seq, payload_json FROM wals WHERE resident=1 '
+        'UNION ALL SELECT seq, payload_json FROM wals WHERE resident=0 AND timer_start >= ? ORDER BY seq',
+        [coldBefore]));
+  }
+
+  /// Cold rows (non-resident, started before [coldBefore]) matching [where],
+  /// newest first, with their row keys. [where] and [args] are fixed SQL
+  /// fragments built by [WalColdQuery]; nothing here interpolates row data.
+  /// Rows keyed in [exclude] are left out in SQL, before any payload is decoded.
+  List<(String, Map<String, dynamic>)> coldRows(
+    int coldBefore, {
+    String where = '',
+    List<Object?> args = const [],
+    int? limit,
+    Iterable<String> exclude = const [],
+  }) {
+    final (notExcluded, excludeArgs) = _notExcluded(exclude);
+    final rows = _db.select(
+        'SELECT row_key, payload_json FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
+        '${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC'
+        '${limit == null ? '' : ' LIMIT $limit'}',
+        [coldBefore, ...excludeArgs, ...args]);
+    return [
+      for (final row in rows)
+        (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
+    ];
+  }
+
+  /// Sign-out: stamps [uid] on cold rows with no owner, as the ledger stamps the
+  /// rows it holds, so the next account cannot admit them. Native batch receipts
+  /// (never admitted without an owner) and rows in [exclude] (the ledger's own) keep
+  /// no owner. A terminal row whose stamped identity is already taken is a twin of
+  /// that account's row (same file or device slot): only the twin's row goes, its
+  /// file stays with the row that owns it, so no later stamp, load, warm promotion
+  /// or JSON export can hand it to another account. Each row keeps its insertion
+  /// order. Returns the rows stamped or collapsed. A null [coldBefore] stamps every
+  /// ownerless row, warm and resident too (a sign-out the next launch completes).
+  int stampOwnerlessCold(int? coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() {
+      if (!authoritative) throw WalSqliteNotAuthoritative();
+      final rows = coldBefore == null
+          ? _db.select('SELECT row_key, seq, payload_json FROM wals WHERE owner_uid IS NULL')
+          : _db.select(
+              'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
+              [coldBefore]);
+      final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
+      final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
+      final upsert = _db.prepare(_upsertSql);
+      var stamped = 0;
+      try {
+        for (final row in rows) {
+          final key = row['row_key'] as String;
+          if (exclude.contains(key)) continue;
+          final payload = jsonDecode(row['payload_json'] as String) as Map<String, dynamic>;
+          final file = payload['file_path'];
+          if (file is String && file.split('/').last.startsWith('audio_omibatch')) continue;
+          payload['owner_uid'] = uid;
+          final next = rowKey(payload);
+          delete.execute([key]);
+          stamped++;
+          if (taken.select([next]).isNotEmpty) continue;
+          upsert.execute(_columns(next, payload, jsonEncode(payload), now, row['seq'] as int));
+        }
+      } finally {
+        taken.dispose();
+        delete.dispose();
+        upsert.dispose();
+      }
+      if (stamped > 0) _bumpGeneration();
+      return stamped;
+    });
+  }
+
+  /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.
+  /// [exclude] row keys (rows the caller already holds) do not count.
+  Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames,
+      {Iterable<String> exclude = const [], bool foldCase = true}) {
+    final counts = <String, int>{};
+    if (basenames.isEmpty) return counts;
+    final (notExcluded, excludeArgs) = _notExcluded(exclude);
+    final rows = _db.select(
+        'SELECT file_path FROM wals WHERE resident=0 AND timer_start < ? AND file_path IS NOT NULL$notExcluded',
+        [coldBefore, ...excludeArgs]);
+    for (final row in rows) {
+      final name = walStoredFileKey((row['file_path'] as String).split('/').last, foldCase: foldCase);
+      if (!basenames.contains(name)) continue;
+      counts.update(name, (n) => n + 1, ifAbsent: () => 1);
+    }
+    return counts;
+  }
+
+  /// An anti-join on [exclude] row keys, bound as one JSON array: rows the
+  /// caller already holds are skipped by SQLite, never decoded.
+  static (String, List<Object?>) _notExcluded(Iterable<String> exclude) => exclude.isEmpty
+      ? ('', const [])
+      : (' AND row_key NOT IN (SELECT value FROM json_each(?))', [jsonEncode(exclude.toList())]);
+
   /// Candidate payloads only. Reserve aliases across owners with a covering
   /// file-path index scan, including rows outside the loaded working set.
   List<Map<String, dynamic>> retainedCopies(int cutoff) {
@@ -487,6 +661,12 @@ class WalSqliteStore {
 
   List<Map<String, dynamic>> byFilePath(String filePath) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE file_path=?', [filePath]));
+
+  /// Whether a row names [name] as its whole file path or as that path's basename
+  /// (a row may keep an old container's absolute path to the same file).
+  bool namesFile(String name) => _db.select(
+      "SELECT 1 FROM wals WHERE file_path=?1 OR substr(file_path, -length(?1) - 1)='/' || ?1 LIMIT 1",
+      [name]).isNotEmpty;
 
   List<Map<String, dynamic>> byConversation(String conversationId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE conversation_id=?', [conversationId]));

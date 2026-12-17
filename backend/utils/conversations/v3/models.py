@@ -16,7 +16,10 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from langchain_core.callbacks import BaseCallbackHandler
 from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
 
-from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
+from config.llm_spend import (
+    background_outline_flex_enabled,
+    v3_outline_compact_reuse_enabled,
+)
 from database import conversations_v3_leases as leases
 from utils.executors import db_executor, run_blocking
 from utils.llm import background_flex
@@ -24,7 +27,7 @@ from utils.llm.gateway_client import feature_auto_lane_id
 from utils.llm.usage_tracker import track_usage
 from utils.generated_compute import require_current_generated_compute
 from utils.conversations.v3 import metrics, pass_budget
-from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX
+from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX, OUTLINE_CACHE_PREFIX_COMPACT
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
 from utils.summary_quality import valid_title
 from utils.conversations.admission import blocks_personal_extraction
@@ -198,12 +201,8 @@ async def summary_model_attempt():
     if foreground or background_lease is None:
         yield
         return
-    if background_outline_flex_enabled():
-        # Only authenticated, bounded Cloud Tasks deliveries can opt in.
-        preemptible = pass_budget.active()
-    else:
-        preemptible = v3_summary_first_open_gating_enabled()
-    if not preemptible:
+    # Only authenticated, bounded Cloud Tasks deliveries can opt in.
+    if not (background_outline_flex_enabled() and pass_budget.active()):
         yield
         return
     cid, token, closed_at = background_lease
@@ -295,23 +294,50 @@ async def background_outline(uid, messages, *, claim):
         return response.content
 
 
+# OMI_V3_OUTLINE_COMPACT_REUSE: a growing stretch's transcript is an append, so a breakpoint at a whole multiple of
+# this many characters (on a line end) lets the next growth pass read the earlier transcript from the cache.
+TRANSCRIPT_BREAKPOINT_CHARS = 4096
+
+
+def _transcript_breakpoint(message):
+    """The transcript message split into a cached head and the rest, or the message unchanged."""
+    role, text = message
+    if role != 'human' or not isinstance(text, str) or len(text) < TRANSCRIPT_BREAKPOINT_CHARS:
+        return message
+    cut = text.rfind('\n', 0, (len(text) // TRANSCRIPT_BREAKPOINT_CHARS) * TRANSCRIPT_BREAKPOINT_CHARS) + 1
+    if cut <= 0:
+        return message
+    return {
+        'role': 'user',
+        'content': [
+            {'type': 'text', 'text': text[:cut], 'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT)},
+            {'type': 'text', 'text': text[cut:]},
+        ],
+    }
+
+
 def _outline_cache_request(uid: str, messages) -> tuple[Any, dict[str, Any]]:
-    if not messages or messages[0] != ('system', OUTLINE_CACHE_PREFIX):
+    compact = v3_outline_compact_reuse_enabled()
+    cached_prefix = OUTLINE_CACHE_PREFIX_COMPACT if compact else OUTLINE_CACHE_PREFIX
+    if not messages or messages[0] != ('system', cached_prefix):
         return messages, {}
     prefix = {
         'role': 'system',
         'content': [
             {
                 'type': 'text',
-                'text': OUTLINE_CACHE_PREFIX,
+                'text': cached_prefix,
                 'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT),
             }
         ],
     }
-    return [prefix, *messages[1:]], {
+    rest = list(messages[1:])
+    if compact and len(rest) >= 2:
+        rest[1] = _transcript_breakpoint(rest[1])
+    return [prefix, *rest], {
         'extra_body': {
             'prompt_cache_options': dict(EXPLICIT_CACHE_OPTIONS),
-            'prompt_cache_key': prefix_cache_key('v3-outline', OUTLINE_CACHE_PREFIX, owner_uid=uid),
+            'prompt_cache_key': prefix_cache_key('v3-outline', cached_prefix, owner_uid=uid),
         }
     }
 

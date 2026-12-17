@@ -35,8 +35,8 @@ CONTROL_CHECKOUT = (
 GATEWAY_WORKFLOW = Path(".github/workflows/gcp_llm_gateway.yml")
 LISTEN_WORKFLOW = Path(".github/workflows/gcp_backend_listen_helm.yml")
 LISTEN_PINNED_CHECKOUT = (
-    "ref: ${{ inputs.control_sha != '' && github.sha || "
-    "(github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch) }}"
+    "ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || "
+    "github.event.inputs.branch }}"
 )
 LISTEN_EXACT_CONTROL_STEP = """name: Verify exact listen control SHA
         if: ${{ inputs.control_sha != '' }}

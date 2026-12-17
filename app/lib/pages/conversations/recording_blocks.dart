@@ -4,6 +4,10 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
+/// Calls of [groupRecordingBlocks] (foreground work budget).
+@visibleForTesting
+int groupRecordingBlocksCallsForTesting = 0;
+
 /// Offline Sync lists recordings, not backup files. Capture writes a file every
 /// 75 s on the phone and the device hands storage over in fixed chunks, so one
 /// continuous recording used to read as a column of identical 1–3 minute rows.
@@ -98,6 +102,7 @@ bool _copiedFromDevice(Wal wal) =>
 /// that stopped part way leaves copied pieces beside the rest still on the device, and both are one
 /// recording still on its way.
 List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDeviceCopies = false}) {
+  groupRecordingBlocksCallsForTesting++;
   final blocks = <List<Wal>>[];
   final open = <(String, bool), List<Wal>>{};
   for (final wal in newestFirst) {
@@ -114,6 +119,35 @@ List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDevic
     }
   }
   return [for (final wals in blocks) RecordingBlock(wals)];
+}
+
+/// [groupRecordingBlocks] for a list rebuilt on every notify: regroups only when a row, or a field
+/// the grouping reads, changed. Blocks read their state live, so a reused block never shows stale status.
+class RecordingBlocksMemo {
+  /// Test-only: how many groupings ran.
+  static int groupings = 0;
+  List<(Wal, String, WalStorage, WalStorage?, int, int)>? _input;
+  List<RecordingBlock> _blocks = const [];
+
+  List<RecordingBlock> of(List<Wal> newestFirst) {
+    final previous = _input;
+    if (previous != null && previous.length == newestFirst.length) {
+      var same = true;
+      for (var i = 0; i < newestFirst.length && same; i++) {
+        final w = newestFirst[i], p = previous[i];
+        same = identical(p.$1, w) &&
+            p.$2 == w.device &&
+            p.$3 == w.storage &&
+            p.$4 == w.originalStorage &&
+            p.$5 == w.timerStart &&
+            p.$6 == w.seconds;
+      }
+      if (same) return _blocks;
+    }
+    groupings++;
+    _input = [for (final w in newestFirst) (w, w.device, w.storage, w.originalStorage, w.timerStart, w.seconds)];
+    return _blocks = groupRecordingBlocks(newestFirst);
+  }
 }
 
 /// The files the multi-file Pending list groups into rows: everything not synced, except a backup

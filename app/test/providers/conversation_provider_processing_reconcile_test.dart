@@ -1295,7 +1295,7 @@ void main() {
     expect(provider.isLoadingConversations, isFalse);
   });
 
-  test('load-more filter key changes when short or discarded filters change', () {
+  test('load-more filter key changes when the discarded filter changes', () {
     final base = conversationLoadMoreFilterKey(
       query: '',
       folderId: null,
@@ -1304,8 +1304,6 @@ void main() {
       endDate: null,
       starredOnly: false,
       discarded: false,
-      shortOnly: false,
-      shortThreshold: 0,
     );
     expect(
       conversationLoadMoreFilterKey(
@@ -1316,22 +1314,6 @@ void main() {
         endDate: null,
         starredOnly: false,
         discarded: true,
-        shortOnly: false,
-        shortThreshold: 0,
-      ),
-      isNot(base),
-    );
-    expect(
-      conversationLoadMoreFilterKey(
-        query: '',
-        folderId: null,
-        speakerId: null,
-        startDate: null,
-        endDate: null,
-        starredOnly: false,
-        discarded: false,
-        shortOnly: true,
-        shortThreshold: 30,
       ),
       isNot(base),
     );

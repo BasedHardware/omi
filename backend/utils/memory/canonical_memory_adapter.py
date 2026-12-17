@@ -20,6 +20,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from config import firestore_read_levers
+from config.llm_spend import pinecone_enabled
 from database._client import db as default_db_client
 from database import knowledge_graph as kg_db
 from database import rpc_deadline
@@ -1217,7 +1218,8 @@ def search_canonical_memories(
 
     if budget is not None:
         budget.check()
-    if vector_only:
+    # Pinecone Exit: a vector-only caller gets the keyword index instead of an empty answer.
+    if vector_only and pinecone_enabled():
         keyword_ids = []
     elif ledger_kinds is None:
         keyword_ids = keyword_search_memory_ids(uid, normalized_query, limit=fetch_limit, db_client=client)
