@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestPythonCommitLostResponseThenApidRetry(t *testing.T) {
