@@ -461,9 +461,15 @@
         {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/previews/{slug}/{source_sha}"}
       ],
       "guards": [
+        {"method": "GET", "pattern": "/v1/goals/all"},
         {"method": "GET", "pattern": "/v1/goals/suggest"},
         {"method": "GET", "pattern": "/v1/goals/advice"},
+        {"method": "GET", "pattern": "/v1/announcements/all"},
+        {"method": "GET", "pattern": "/v1/announcements/changelogs"},
+        {"method": "GET", "pattern": "/v1/announcements/features"},
+        {"method": "GET", "pattern": "/v1/announcements/general"},
         {"method": "GET", "pattern": "/v1/announcements/pending"},
+        {"method": "GET", "pattern": "/v1/candidates/control"},
         {"method": "GET", "pattern": "/v1/candidates/migrate-staged"}
       ]
     }

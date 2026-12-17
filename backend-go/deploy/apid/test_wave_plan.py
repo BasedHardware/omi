@@ -106,10 +106,14 @@ def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units()
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
-    # Templates are pathTemplateMatch (one segment); these Python GET literals sit under them.
+    # Templates are pathTemplateMatch (one segment); these Python GET literals (and 2B fallback
+    # literals when 2B rolls back to 0) sit under them.
     assert [wave_plan.route_key(g) for g in w["guards"]] == [
-        "GET /v1/goals/suggest", "GET /v1/goals/advice", "GET /v1/announcements/pending",
-        "GET /v1/candidates/migrate-staged"]  # 2D's POST path: Python has no GET there
+        "GET /v1/goals/all", "GET /v1/goals/suggest", "GET /v1/goals/advice",
+        "GET /v1/announcements/all", "GET /v1/announcements/changelogs",
+        "GET /v1/announcements/features", "GET /v1/announcements/general",
+        "GET /v1/announcements/pending", "GET /v1/candidates/control",
+        "GET /v1/candidates/migrate-staged"]
 
 
 # --- Chart -----------------------------------------------------------------------------------
