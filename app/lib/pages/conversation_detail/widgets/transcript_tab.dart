@@ -19,6 +19,8 @@ import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart'
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
+import 'package:omi/pages/conversation_detail/widgets.dart'
+    show ProcessingSurface, conversationProgressLabel, transcriptProcessingSurface, transcriptStillProcessing;
 import 'package:omi/pages/conversation_detail/page.dart' show detailFloatingBarBottom, detailFloatingBarHeight;
 import 'package:omi/pages/conversation_detail/widgets/earlier_voice_matches_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
@@ -326,18 +328,28 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return null;
     final l10n = context.l10n;
     final Widget state;
-    if (provider.detailLoad == ConversationDetailLoad.loading) {
-      state = OmiLoadingState(key: const Key('transcript_loading'), label: l10n.loadingTranscript);
-    } else if (provider.detailLoad == ConversationDetailLoad.failed) {
+    final surface = transcriptProcessingSurface(provider);
+    if (surface == ProcessingSurface.paused) {
+      // The strip's "Still working on it" with Try Again is the one surface; nothing spins here.
+      return const SizedBox.shrink(key: Key('transcript_processing_paused'));
+    } else if (surface == ProcessingSurface.loader) {
+      // The page's one progress surface while the transcript is not here yet: it names the step the
+      // server is on, as the Summary tab does, and the activity strip above the tabs stays out.
+      if (transcriptStillProcessing(provider, conversation)) {
+        final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
+        state = OmiLoadingState(
+          key: const Key('transcript_processing'),
+          label: conversationProgressLabel(l10n, conversation, v3: v3) ?? l10n.processingConversationProgress,
+        );
+      } else {
+        state = OmiLoadingState(key: const Key('transcript_loading'), label: l10n.loadingTranscript);
+      }
+    } else if (surface == ProcessingSurface.readFailed) {
       state = OmiErrorState(
         key: const Key('transcript_load_failed'),
         message: l10n.transcriptLoadFailed,
         onRetry: () => provider.refreshConversation(trackLoad: true),
       );
-    } else if (conversation.status == ConversationStatus.processing ||
-        conversation.status == ConversationStatus.in_progress ||
-        provider.isReprocessingOpenConversation) {
-      state = OmiLoadingState(key: const Key('transcript_processing'), label: l10n.processingConversationProgress);
     } else if (conversation.status == ConversationStatus.failed) {
       state = OmiErrorState(
         key: const Key('transcript_processing_failed'),

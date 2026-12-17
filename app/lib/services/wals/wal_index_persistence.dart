@@ -42,12 +42,16 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
 
   Future<void> _commitIndexDelta() async {
     final delta = _indexInventory.takeDelta();
-    if (delta.isEmpty && !_forceIndexWrite) return;
+    if (delta.isEmpty && !_forceIndexWrite) {
+      _indexInventory.settle(delta);
+      return;
+    }
     _forceIndexWrite = false;
     // Capture keys at admission, never from mutable rows after an await.
     final confirmedKeys = delta.disk.map(_durableKey).toList();
     try {
       await _writeIndexDelta(delta);
+      _indexInventory.settle(delta);
       _confirmedDurableWalKeys.addAll(confirmedKeys);
     } catch (_) {
       _indexInventory.retry(delta);

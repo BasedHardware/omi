@@ -81,14 +81,27 @@ def test_shards_use_separate_frontiers_without_overwriting_the_single_pod_cursor
         }
         cursor.write(value, SweepBudget(10))
         assert cursor.read(SweepBudget(10)) == value
-    assert len(refs) == 6
+    one_pod = RepairCursor(client, b'x' * 32, jobs=True, backlog=True, partition=(0, 1))
+    assert len(refs) == 7
     assert single.read(SweepBudget(10)) is None
+    assert one_pod.read(SweepBudget(10)) is None
+    assert 'record_seal_repair_backlog_cursor_v1_1_0' in refs  # One pod never resumes the legacy cursor.
     assert len({cursor.read(SweepBudget(10))['path'] for cursor in cursors}) == 5
+
+
+def test_prod_repair_is_one_pod_without_hostname_spread():
+    job = documents()['CronJob', 'record-seal-repair']['spec']['jobTemplate']['spec']
+    pod = job['template']['spec']
+    assert job['completions'] == job['parallelism'] == 1
+    assert 'podAntiAffinity' not in pod['affinity']
+    assert 'args' not in pod['containers'][0]
 
 
 def test_five_shards_are_cpu_only_spread_and_do_not_change_gpu_deployments():
     before = documents('--set', 'recordSealRepair.shards=1')
     after = documents(
+        '--set',
+        'recordSealRepair.shards=5',
         '--set-string',
         'recordSealRepair.imageRepository=synthetic/backend',
         '--set-string',

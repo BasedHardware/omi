@@ -2,11 +2,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -106,4 +108,63 @@ void main() {
       expect(key, isNot('uid'));
     }
   });
+
+  // #28819 residual: the sign-out wipe must never leave a moment with the kept keys gone from disk.
+  for (var survives = 1; survives <= 3; survives++) {
+    test('a process death after $survives disk write(s) of the sign-out wipe keeps the kept keys', () async {
+      final store = _DyingStore({
+        'flutter.uid': 'user-123',
+        'flutter.givenName': 'Ada',
+        'flutter.onboardingCompleted': true,
+        'flutter.${WalFileManager.ownerStampPendingKey}': 'user-123',
+        'flutter.$deletedAccountUidsKey': <String>['dead-a'],
+      });
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init();
+      store.writesBeforeDeath = survives;
+
+      await expectLater(clearPreferencesForSignOut(), throwsA(isA<StateError>()));
+
+      // Next launch: what reached the disk.
+      expect(store.data['flutter.${WalFileManager.ownerStampPendingKey}'], 'user-123');
+      expect(store.data['flutter.$deletedAccountUidsKey'], ['dead-a']);
+    });
+  }
+}
+
+/// A store whose process dies (throws) after [writesBeforeDeath] writes reached the disk.
+class _DyingStore extends SharedPreferencesStorePlatform {
+  _DyingStore(Map<String, Object> initial) : data = Map.of(initial);
+
+  final Map<String, Object> data;
+  int writesBeforeDeath = 1 << 30;
+
+  void _write() {
+    if (writesBeforeDeath-- <= 0) throw StateError('process died');
+  }
+
+  @override
+  Future<Map<String, Object>> getAll() async => Map<String, Object>.from(data);
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    _write();
+    data[key] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    _write();
+    data.remove(key);
+    return true;
+  }
+
+  @override
+  Future<bool> clear() async {
+    _write();
+    data.clear();
+    return true;
+  }
 }

@@ -2,6 +2,9 @@ package com.friend.ios.batch
 
 import android.content.Context
 import android.util.Log
+import androidx.work.Constraints
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -32,13 +35,17 @@ class OmiLockedParkUploader(context: Context, params: WorkerParameters) : Worker
         private val pending = ConcurrentHashMap<String, Pending>()
         private val client by lazy { OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build() }
 
+        // Offline, a start would only fail and could renew the token for nothing: wait for a network.
+        // Handback, release or process death still leaves the cut to WAL intake.
+        internal fun request(name: String): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<OmiLockedParkUploader>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInputData(workDataOf("name" to name)).build()
+
         internal fun enqueue(context: Context, file: File, config: JSONObject) {
             pending[file.name] = Pending(file, config)
             try {
-                WorkManager.getInstance(context).enqueue(
-                    OneTimeWorkRequestBuilder<OmiLockedParkUploader>()
-                        .setInputData(workDataOf("name" to file.name)).build()
-                )
+                WorkManager.getInstance(context).enqueue(request(file.name))
             } catch (_: Exception) {
                 pending.remove(file.name)
                 Log.w("LockedPark", "enqueue failed, retaining audio")

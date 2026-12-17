@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
@@ -85,8 +86,10 @@ LockedUplinkParkInputs _with({
 
 /// The pure state machine over a manual clock, with every effect recorded in order.
 class _Harness {
-  _Harness({Future<bool> Function()? enter, bool disabled = false}) {
+  _Harness({Future<bool> Function()? enter, bool disabled = false, bool Function()? retryReady, this.held}) {
     park = LockedUplinkPark(
+      nativeRetryReady: retryReady,
+      heldDispatches: held == null ? null : () => held!.value,
       scheduling: scheduler,
       now: clock.now,
       inputs: () => inputs,
@@ -101,6 +104,7 @@ class _Harness {
     );
   }
 
+  final ValueNotifier<int>? held;
   final clock = VirtualClock(DateTime.utc(2026, 12, 6));
   late final scheduler = ManualScheduler(clock: clock);
   LockedUplinkParkInputs inputs = _clear;
@@ -181,6 +185,267 @@ void main() {
     }
   });
 
+  group('quiet locked capture: park entry and native retry (SCA-9445)', () {
+    // Fake time: pause at t=0, BLE stream lost at 29–31 s, live marks back at 32 s, disk proof at 35 s.
+    test('a BLE blip across the debounce parks when marks return at 32 s, not at the 60 s recheck', () async {
+      final h = _Harness();
+      h.park.appPaused();
+      await h.elapse(const Duration(seconds: 29));
+      h.inputs = _with(pendantLive: false, pendantRingCustody: false);
+      h.park.custodyChanged(); // no custody event can park inside the debounce
+      await h.elapse(const Duration(seconds: 1)); // 30 s recheck sees the loss
+      expect(h.park.parked, isFalse);
+      expect(h.park.blocker, LockedUplinkParkBlocker.notPendantLive);
+      await h.elapse(const Duration(seconds: 1));
+      h.inputs = _with(pendantRingCustody: false); // stream back at 31 s, marks not yet
+      h.park.custodyChanged();
+      expect(h.park.parked, isFalse);
+      await h.elapse(const Duration(seconds: 1));
+      h.inputs = _clear; // live marks back at 32 s
+      h.park.custodyChanged();
+      expect(h.park.parked, isTrue);
+      expect(h.clock.now().difference(DateTime.utc(2026, 12, 6)), const Duration(seconds: 32));
+      await h.park.beforeEnd();
+      expect(h.intervals.single.properties['entry_wait_s'], 32);
+    });
+
+    test('custody events never park inside the debounce or past a non-custody blocker', () async {
+      final h = _Harness()..inputs = _with(voiceCommand: true);
+      h.park.appPaused();
+      h.park.custodyChanged();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.blocker, LockedUplinkParkBlocker.voiceCommand);
+      h.inputs = _clear;
+      for (var i = 0; i < 20; i++) {
+        h.park.custodyChanged();
+      }
+      expect(h.park.parked, isFalse, reason: 'a voice question waits for the 30 s recheck');
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.parked, isTrue);
+    });
+
+    test('storage refusal and retention risk never park on custody events', () async {
+      for (final inputs in [
+        _with(lastFrameAccepted: false),
+        _with(retentionRisk: true),
+        _with(storageBackpressure: true),
+      ]) {
+        final h = _Harness()..inputs = _with(pendantRingCustody: false);
+        h.park.appPaused();
+        await h.elapse(LockedUplinkPark.debounce);
+        h.inputs = inputs;
+        h.park.custodyChanged();
+        expect(h.park.parked, isFalse);
+        h.park.custodyChanged();
+        await h.elapse(const Duration(minutes: 5));
+        expect(h.park.parked, isFalse);
+        h.park.close();
+      }
+    });
+
+    test('a refused WAL frame held across an unpark blocks custody re-entry until the socket replays it', () async {
+      final h = _Harness();
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.park.holdRefusedFrame([1, 2, 3]);
+      h.park.unpark('wal_refused');
+      h.park.custodyChanged();
+      expect(h.park.parked, isFalse, reason: 'held audio must reach the live socket first');
+      h.park.drainRefusedFrames((_) {});
+      h.park.custodyChanged();
+      expect(h.park.parked, isTrue);
+    });
+
+    test('a background custody unpark re-parks on custody progress; other unparks wait 30 s', () async {
+      final h = _Harness();
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.inputs = _with(pendantRingCustody: false);
+      h.park.unpark('no_durable_custody');
+      h.inputs = _clear;
+      h.park.custodyChanged();
+      expect(h.park.parked, isTrue);
+      h.park.unpark('native_fallback');
+      h.park.custodyChanged();
+      expect(h.park.parked, isFalse, reason: 'a native fallback does not flap back at custody speed');
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.parked, isTrue);
+    });
+
+    test('repeated pauses keep one debounce per pause and custody re-entry only after it', () async {
+      final h = _Harness();
+      for (var i = 0; i < 3; i++) {
+        h.park.appPaused();
+        await h.elapse(const Duration(seconds: 10));
+        h.park.custodyChanged();
+        expect(h.park.parked, isFalse);
+        h.park.appResumed();
+      }
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.parked, isTrue);
+      expect(h.log, ['park']);
+    });
+
+    test('a transient native refusal retries once the proof catches up (delayed proof at 35 s)', () async {
+      final replies = <bool>[false, true];
+      var attempts = 0;
+      var proofCaughtUp = false;
+      final h = _Harness(
+        enter: () async {
+          attempts++;
+          return replies.removeAt(0);
+        },
+        retryReady: () => proofCaughtUp,
+      );
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(attempts, 1);
+      expect(h.park.nativeActive, isFalse);
+      for (var i = 0; i < 4; i++) {
+        h.park.custodyChanged(); // marks at 31–34 s, proof still behind: no seal, no attempt
+        await h.elapse(const Duration(seconds: 1));
+      }
+      expect(attempts, 1);
+      proofCaughtUp = true;
+      h.park.custodyChanged(); // disk proof reaches the write head at 35 s
+      h.park.custodyChanged(); // single-flight
+      await pumpEventQueue();
+      expect(attempts, 2);
+      expect(h.park.nativeActive, isTrue);
+      await h.elapse(LockedUplinkPark.burstInterval * 2);
+      expect(h.log, ['park'], reason: 'no Dart bursts after native acceptance');
+      await h.park.beforeEnd();
+      expect(h.intervals.single.properties['park_kind'], 'native');
+      expect(h.intervals.single.properties['native_attempts'], 2);
+      expect(h.log, ['park', 'unpark:end', 'exit+intake', 'seal', 'wake']);
+    });
+
+    test('native retries are single-flight and capped per park; a new park starts fresh', () async {
+      var attempts = 0;
+      final pending = <Completer<bool>>[];
+      final h = _Harness(
+        enter: () {
+          attempts++;
+          final reply = Completer<bool>();
+          pending.add(reply);
+          return reply.future;
+        },
+        retryReady: () => true,
+      );
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.park.custodyChanged();
+      expect(attempts, 1, reason: 'single-flight while the first entry is pending');
+      for (var i = 0; i < 10; i++) {
+        if (!pending.last.isCompleted) pending.last.complete(false);
+        await pumpEventQueue();
+        h.park.custodyChanged();
+        h.park.custodyChanged();
+      }
+      expect(attempts, LockedUplinkPark.maxNativeRetries + 1);
+      expect(h.park.nativeActive, isFalse);
+      h.park.appResumed();
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(attempts, LockedUplinkPark.maxNativeRetries + 2, reason: 'the next park tries again');
+      pending.last.complete(false);
+      await h.park.beforeEnd();
+    });
+
+    test('no retry when the refusal is not transient or the owner, recording or session changed', () async {
+      var attempts = 0;
+      final h = _Harness(
+        enter: () async {
+          attempts++;
+          return false;
+        },
+        retryReady: () => false,
+      );
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      for (var i = 0; i < 5; i++) {
+        h.park.custodyChanged();
+        await pumpEventQueue();
+      }
+      expect(attempts, 1);
+      await h.elapse(LockedUplinkPark.burstInterval);
+      expect(h.log, ['park', 'wake'], reason: 'the Dart fallback keeps bursting');
+    });
+
+    test('End during a pending retry hands back an acceptance that lands late, before the End wakes', () async {
+      final reply = Completer<bool>();
+      var attempts = 0;
+      final h = _Harness(
+        enter: () {
+          attempts++;
+          return attempts == 1 ? Future.value(false) : reply.future;
+        },
+        retryReady: () => true,
+      );
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.park.custodyChanged();
+      expect(attempts, 2);
+      final end = h.park.beforeEnd();
+      reply.complete(true);
+      await end;
+      expect(h.log, ['park', 'unpark:end', 'exit+intake', 'seal', 'wake']);
+      expect(h.park.nativeActive, isFalse);
+      h.park.custodyChanged();
+      await pumpEventQueue();
+      expect(attempts, 2, reason: 'no retry outside a park');
+    });
+
+    test('awaitsCustody is false unless a custody event could act', () async {
+      final h = _Harness(enter: () async => false, retryReady: () => true);
+      expect(h.park.awaitsCustody, isFalse, reason: 'in front');
+      h.park.appPaused();
+      expect(h.park.awaitsCustody, isFalse, reason: 'inside the debounce');
+      h.inputs = _with(pendantRingCustody: false);
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.awaitsCustody, isTrue, reason: 'a custody blip blocks the park');
+      h.inputs = _clear;
+      h.park.custodyChanged();
+      await pumpEventQueue();
+      expect(h.park.parked, isTrue);
+      expect(h.park.awaitsCustody, isTrue, reason: 'the first native entry was refused and may retry');
+      h.park.appResumed();
+      expect(h.park.awaitsCustody, isFalse);
+      await h.park.beforeEnd();
+    });
+
+    test('with the experiment off custody events do nothing', () async {
+      var attempts = 0;
+      final h = _Harness(
+        enter: () async {
+          attempts++;
+          return true;
+        },
+        retryReady: () => true,
+      )..inputs = _with(experimentEnabled: false);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      for (var i = 0; i < 10; i++) {
+        h.park.custodyChanged();
+      }
+      expect(h.park.parked, isFalse);
+      expect(attempts, 0);
+      expect(h.scheduler.hasPendingTimers, isFalse);
+      expect(h.log, isEmpty);
+    });
+
+    test('interval telemetry reports the held dispatch delta for that park only', () async {
+      final held = ValueNotifier<int>(7);
+      final h = _Harness(held: held);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      held.value = 10;
+      await h.park.beforeEnd();
+      expect(h.intervals.single.properties['held_dispatches'], 3);
+    });
+  });
+
   group('park state machine', () {
     test('only completed admissions emit, with fresh duration and burst count on re-entry', () async {
       final h = _Harness(enter: () async => false);
@@ -197,6 +462,9 @@ void main() {
         'unpark_reason': 'app_resumed',
         'park_kind': 'dart',
         'bursts': 2,
+        'entry_wait_s': 30,
+        'native_attempts': 1,
+        'held_dispatches': 0,
       });
 
       h.park.appPaused();
@@ -210,6 +478,9 @@ void main() {
         'unpark_reason': 'retention_risk',
         'park_kind': 'dart',
         'bursts': 0,
+        'entry_wait_s': 30,
+        'native_attempts': 1,
+        'held_dispatches': 0,
       });
       h.park.close();
     });
@@ -227,6 +498,9 @@ void main() {
         'unpark_reason': 'end',
         'park_kind': 'native',
         'bursts': 0,
+        'entry_wait_s': 30,
+        'native_attempts': 1,
+        'held_dispatches': 0,
       });
       expect(h.log, ['park', 'unpark:end', 'exit+intake', 'seal', 'wake']);
       expect(h.park.nativeActive, isFalse);
@@ -442,6 +716,62 @@ void main() {
         expect(log.last, 'uploaded');
         expect(park.beforeEnd(), isNull, reason: 'the tail belongs to one End');
       }
+    });
+
+    test('a fast re-park waits for the prior handback, and End waits for every outstanding tail (review F9)', () async {
+      final first = Completer<bool>();
+      final firstUpload = Completer<void>();
+      final log = <String>[];
+      var enters = 0, wakes = 0;
+      var inputs = _clear;
+      final clock = VirtualClock(DateTime.utc(2026, 12, 6));
+      final scheduler = ManualScheduler(clock: clock);
+      final park = LockedUplinkPark(
+        scheduling: scheduler,
+        now: clock.now,
+        inputs: () => inputs,
+        onPark: () => log.add('park'),
+        onUnpark: (reason) => log.add('unpark:$reason'),
+        sealAndFlush: () async => log.add('seal'),
+        wake: () async {
+          log.add('wake');
+          if (++wakes == 1) await firstUpload.future; // the first tail's upload is still running
+        },
+        enterNative: () {
+          enters++;
+          log.add('enter$enters');
+          return enters == 1 ? first.future : Future.value(true);
+        },
+        exitNative: () async => log.add('exit+intake'),
+        nativeDisabled: () => false,
+      );
+      park.appPaused();
+      scheduler.elapse(LockedUplinkPark.debounce);
+      expect(park.parked, isTrue);
+      // A custody blip while the first native entry is still pending, then custody returns on the next mark.
+      inputs = _with(pendantRingCustody: false);
+      park.unpark('no_durable_custody');
+      inputs = _clear;
+      park.custodyChanged();
+      expect(park.parked, isTrue);
+      await pumpEventQueue();
+      expect(enters, 1, reason: 'the second entry waits for the first handback');
+      final end = park.beforeEnd();
+      expect(end, isNotNull);
+      var forwarded = false;
+      unawaited(end!.then((_) => forwarded = true));
+      await pumpEventQueue();
+      expect(forwarded, isFalse, reason: 'End must not finish before the first handback and its tail');
+      first.complete(true);
+      await pumpEventQueue();
+      expect(forwarded, isFalse, reason: "End also waits for the first tail's upload");
+      firstUpload.complete();
+      await pumpEventQueue();
+      expect(forwarded, isTrue);
+      expect(log.where((e) => e == 'exit+intake').length, 2, reason: 'both late acceptances are handed back');
+      expect(log.where((e) => e == 'wake').length, 2);
+      expect(log.indexOf('enter2'), greaterThan(log.indexOf('exit+intake')));
+      expect(park.nativeActive, isFalse);
     });
 
     test('an End is held at most endTailTimeout by a stuck upload', () {
@@ -760,6 +1090,85 @@ void main() {
       expect(events, ['end_forwarded']);
     });
 
+    test('SCA-9445: a reconnect across the debounce parks on the first live mark; every frame stays in order',
+        () async {
+      final park = world.controller.lockedUplinkParkForTesting;
+      final emitted = <int>[];
+      var id = 0;
+      void emitId([int count = 1]) {
+        for (var i = 0; i < count; i++) {
+          final counter = nextSeq++;
+          final frame = id++;
+          emitted.add(frame);
+          link.emitRawAudio([counter & 0xff, (counter >> 8) & 0xff, 0, 0xA7, frame & 0xff, (frame >> 8) & 0xff]);
+        }
+      }
+
+      Future<List<int>> persistedIds() async {
+        final ids = <int>[];
+        void take(List<int> payload) {
+          if (payload.length == 3 && payload[0] == 0xA7) ids.add(payload[1] | (payload[2] << 8));
+        }
+
+        final wals = (await phone().getAllWals()).toList()..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+        for (final wal in wals) {
+          final path = wal.storage == WalStorage.disk ? await Wal.getFilePath(wal.filePath) : null;
+          if (path != null && File(path).existsSync()) {
+            final bytes = File(path).readAsBytesSync();
+            final view = ByteData.sublistView(bytes);
+            var offset = 0;
+            while (offset + 4 <= bytes.length) {
+              final length = view.getUint32(offset, Endian.little);
+              offset += 4;
+              if (length == 0 || offset + length > bytes.length) break;
+              take(bytes.sublist(offset, offset + length));
+              offset += length;
+            }
+          } else {
+            for (final payload in wal.data) {
+              take(payload);
+            }
+          }
+        }
+        for (final frame in phone().testFrames) {
+          take(frame.payload);
+        }
+        return ids;
+      }
+
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(const Duration(seconds: 29));
+      PendantRingCustody.shared.endConnection(pendant.id, 1); // BLE stream lost at 29 s
+      await world.elapse(const Duration(seconds: 1));
+      expect(park.parked, isFalse);
+      expect(park.blocker, LockedUplinkParkBlocker.noDurableCustody);
+      await world.elapse(const Duration(seconds: 1));
+      await PendantRingCustody.shared.beginConnection(
+        pendant.id,
+        2,
+        RingInfo(readSeq: 10, writeSeq: 10, capacityPackets: 1000, droppedPackets: 0, packetSize: 444, ringId: 42),
+        effectiveCaps: RingProtocol.capRingId,
+      );
+      addTearDown(() => PendantRingCustody.shared.endConnection(pendant.id, 2));
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 2, true);
+      await world.elapse(const Duration(seconds: 1));
+      expect(park.parked, isFalse, reason: 'reconnected, but no live mark has proved custody yet');
+      PendantRingCustody.shared
+          .observeLiveMark(pendant.id, 2, const LiveMarkNotification(ringId: 42, ringSeq: 11, liveIndex: 0)); // 32 s
+      await world.settle();
+      expect(park.parked, isTrue, reason: 'parks on the mark at 32 s, not at the 60 s recheck');
+      expect(world.controller.transcriptServiceReady, isFalse);
+
+      emitId(200);
+      await world.settle();
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      await world.settle();
+      emitId(20);
+      await world.settle();
+      final ids = await persistedIds();
+      expect(ids, emitted, reason: 'every frame once, in arrival order, across park entry and exit');
+    });
+
     test('F4: refuses to park without active pendant ring custody and unparks if custody breaks', () async {
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
       world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
@@ -932,6 +1341,29 @@ void main() {
       expect(events, ['end_forwarded']);
       expect(world.processCalls, 1);
     });
+
+    for (final checkpoint in [false, true]) {
+      test(
+          'an End survives recovery reopening the same capture\'s socket while the parked tail uploads'
+          '${checkpoint ? ' (end_checkpoint)' : ''}', () async {
+        if (checkpoint) ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
+        await lockAndPark();
+        final upload = Completer<void>();
+        world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+        world.onProcessInProgress = () => events.add('end_forwarded');
+        final socketsBefore = world.sockets.length;
+        final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+        // Same owner, device and recording: recovery publishes a fresh socket before the tail is up.
+        await world.elapse(const Duration(seconds: 25));
+        expect(world.sockets.length, greaterThan(socketsBefore), reason: 'recovery reopened the socket');
+        expect(world.controller.transcriptServiceReady, isTrue);
+        upload.complete();
+        await end;
+        await world.settle();
+        expect(events, ['end_forwarded']);
+        expect(world.processCalls, 1);
+      });
+    }
 
     Future<void> engageCountCap() async {
       final pending = List.generate(
