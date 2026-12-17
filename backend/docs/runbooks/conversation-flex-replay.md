@@ -23,6 +23,8 @@ already in flight can still charge. The Flex attempt has its own counter and
 leaves both realtime attempts available. On a background gateway timeout the
 builder can publish the deterministic outline within its publication budget.
 The fallback stays out of the result cache so an open can try Standard.
+Check [recording-detail recovery](../listen_pusher_pipeline/changes/2026-12-10-v3-flex-outline-open-recovery.md)
+separately from summary takeover when validating an open race.
 
 Set `LLM_GATEWAY_BACKGROUND_FLEX_RETRY=off` in the gateway and backend to disable
 scoped Flex. Structure never enters legacy Flex-first. Other configured lanes may. Legacy Flex-first
@@ -52,6 +54,9 @@ less 15 seconds while that deadline is still ahead. The SDK timeout is 152
 seconds with no retries. If the original pass cannot fit 12 seconds of Flex,
 42 of Standard and five of transport, it gets no extension. Publication and
 subsequent memory admission keep the same pass clock.
+Compare [summary latency from speech landing](../listen_pusher_pipeline/changes/2026-11-30-v3-summary-latency-observability.md)
+and check [continuation after a settled summary](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)
+when a later stage runs out of time.
 An explicit recording detail open can take over the model lease and use the
 Standard summary-open lane. The previous token cannot persist a result. The gateway requires the
 summary-specific budget header, which old backends do not send. Roll the
