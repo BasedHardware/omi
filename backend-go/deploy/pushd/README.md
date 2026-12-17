@@ -58,3 +58,19 @@ after those readbacks are recorded.
 Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
 replicas, shadow mode, Service opt-in, live sizing, credential isolation, image pinning, drain and
 termination grace, and the environment guards.
+
+## Protected dark dispatch
+
+Release runs `gcp_backend.yml` from main with `environment=prod`, `requested_by`,
+the full admitted `release_sha` and `pushd_digest=sha256:<64 lowercase hex>`.
+Use the workerd digest whose OCI revision **and** backend-go tree match that
+source. A reused tree tag with a different revision will fail admission.
+
+- `mode=pushd-install` installs or upgrades one shadow replica.
+- `mode=pushd-rollback` resets an existing release to zero replicas. Supply the
+  verified source and digest to retain at rest. To restore the previous one-pod
+  shadow, use install with its previously verified pair.
+
+Both modes reset Helm values, disable the Service and live adapters, and refuse
+an existing pushd Service. Neither changes Listen mirroring. After rollout,
+record the running pod image ID and effective Helm values on the Release issue.

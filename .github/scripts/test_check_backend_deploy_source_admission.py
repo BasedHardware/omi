@@ -295,6 +295,43 @@ class AutomaticReleaseAdmissionVerifierTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_pushd_exact_image_proof(self):
+        jobs = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]
+        job = jobs["pushd-helm"]
+        self.assertEqual(job["needs"], ["validate-production-boundary", "firestore_readiness"])
+        self.assertEqual(job["environment"], "prod")
+        self.assertIn("needs.firestore_readiness.outputs.break_glass == 'false'", job["if"])
+        steps = job["steps"]
+        proof = next(step for step in steps if step["name"].startswith("Bind the workerd digest"))
+        self.assertLess(steps.index(proof), next(i for i, s in enumerate(steps) if "helm upgrade" in s.get("run", "")))
+        digest = "sha256:" + "1" * 64
+        tree = "b" * 40
+        # Simulate a tree-tag reuse with an older revision, including the
+        # otherwise tempting case where the tree is exactly right.
+        stubs = """
+        git() { if [[ "$2" == HEAD ]]; then echo "$SOURCE"; else echo "$TREE"; fi; }
+        docker() {
+          [[ "$*" == "buildx imagetools inspect gcr.io/based-hardware/workerd@$PUSHD_DIGEST "* ]] || return 1
+          echo "$LABELS"
+        }
+        """
+        for pin, revision, image_tree, accepted in (
+            (digest, SHA, tree, True),
+            (digest, "c" * 40, tree, False),
+            (digest, None, tree, False),
+            (digest, SHA, None, False),
+            ("latest", SHA, tree, False),
+        ):
+            labels = {"org.opencontainers.image.revision": revision, "omi.workerd.backend-go-tree": image_tree}
+            with self.subTest(pin=pin, labels=labels):
+                result = subprocess.run(
+                    ["bash", "-c", stubs + proof["run"]],
+                    env=dict(os.environ, SOURCE=SHA, REQUESTED_SHA=SHA, TREE=tree, LABELS=json.dumps(labels),
+                             PUSHD_DIGEST=pin, GITHUB_STEP_SUMMARY=os.devnull),
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
     def fixture_root(self) -> Path:
         temp = Path(tempfile.mkdtemp())
         for relative in (
@@ -1146,8 +1183,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 
