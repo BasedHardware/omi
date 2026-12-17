@@ -13889,16 +13889,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return '今月の上限に達しました。録音は保存され、上限が$dateにリセットされた後に文字起こしされます。';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return '新しい録音はこの端末で文字起こしされます。待機中の録音は、上限が$dateにリセットされた後に文字起こしされます。';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return '録音、$time';
   }
@@ -13920,18 +13910,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return '上限が$dateにリセットされた後に文字起こし';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration待機中';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return '上限が$dateにリセットされた後に文字起こし';
   }
 
   @override
@@ -15476,19 +15456,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Omiを再起動して更新';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return '分数が更新される$dateに処理されます';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'またはプランのアップグレードですぐに処理できます';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$dateに処理予定';
-  }
-
-  @override
   String get transcriptHoldLineHint => '行を長押しすると、話している人に名前を付けられます。';
 
   @override
@@ -16254,21 +16221,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => '処理待ちの録音はありません';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$dateに今月の利用分が更新された後、無料で処理されます';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$dateに今月の利用分が更新された後、無料で処理されます。今月分を使って今すぐ処理するか、アップグレードしてください。';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date以降は無料で処理されます。今すぐ処理するにはアップグレードしてください';
-  }
 
   @override
   String get onDeviceChargingOnly => '充電中のみダウンロード';

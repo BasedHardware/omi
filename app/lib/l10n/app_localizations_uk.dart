@@ -14124,16 +14124,6 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Ви досягли ліміту цього місяця. Записи збережено, і їх буде розшифровано після скидання ліміту $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Нові записи буде розшифровано на цьому телефоні. Записи в очікуванні буде розшифровано після скидання ліміту $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Запис, $time';
   }
@@ -14155,18 +14145,8 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Розшифрування після скидання ліміту $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration в очікуванні';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Розшифровується після скидання ліміту $date';
   }
 
   @override
@@ -15742,19 +15722,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get batteryRestartToRefresh => 'Перезавантажте Omi, щоб оновити';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Буде оброблено $date, коли відновляться ваші хвилини';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Або обробіть їх одразу, покращивши план';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Буде оброблено $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Натисніть і утримуйте рядок, щоб указати, хто говорить.';
 
   @override
@@ -16541,21 +16508,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Немає записів, що очікують обробки';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Буде оброблено безкоштовно після поновлення хвилин $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Буде оброблено безкоштовно після поновлення хвилин $date. Обробіть зараз за хвилини цього місяця або оновіть план.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Безкоштовна обробка після $date або оновіть план, щоб обробити зараз';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Завантажувати лише під час заряджання';

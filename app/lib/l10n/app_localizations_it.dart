@@ -14167,16 +14167,6 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Hai raggiunto il limite di questo mese. Le registrazioni sono salvate e verranno trascritte dopo il ripristino del limite il $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Le nuove registrazioni verranno trascritte su questo telefono. Le registrazioni in attesa verranno trascritte dopo il ripristino del limite il $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Registrazione, $time';
   }
@@ -14198,18 +14188,8 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Trascrizione dopo il ripristino del limite il $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration in attesa';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Trascritto dopo il ripristino del limite il $date';
   }
 
   @override
@@ -15788,19 +15768,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get batteryRestartToRefresh => 'Riavvia Omi per aggiornare';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Verranno elaborate il $date quando si rinnovano i tuoi minuti';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Oppure elaborale subito con un upgrade del piano';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Elaborazione il $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tieni premuta una riga per dare un nome a chi parla.';
 
   @override
@@ -16593,21 +16560,6 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Non c’è nulla in attesa di elaborazione';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Elaborazione gratuita dopo il rinnovo dei minuti il $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Elaborazione gratuita dopo il rinnovo dei minuti il $date. Elaboralo ora usando i minuti di questo mese oppure passa a un piano superiore.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Elaborazione gratuita dopo il $date, oppure passa a un piano superiore per elaborarlo ora';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Scarica solo durante la ricarica';

@@ -14102,16 +14102,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'तुम्ही या महिन्याची मर्यादा गाठली आहे. तुमच्या रेकॉर्डिंग जतन केल्या आहेत आणि मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिल्या जातील.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'नवीन रेकॉर्डिंग या फोनवर लिहिल्या जातील. प्रतीक्षेतील रेकॉर्डिंग मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिल्या जातील.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'रेकॉर्डिंग, $time';
   }
@@ -14133,18 +14123,8 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिले जाईल';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration प्रतीक्षेत';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिले जाईल';
   }
 
   @override
@@ -15717,19 +15697,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get batteryRestartToRefresh => 'रिफ्रेश करण्यासाठी Omi पुनः सुरू करा';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'आपले मिनिटे नूतनीकृत झाल्यावर $date रोजी प्रक्रिया होईल';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'किंवा प्लॅन अपग्रेड करून त्यांची लगेच प्रक्रिया करा';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date रोजी प्रक्रिया';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.';
 
   @override
@@ -16514,21 +16481,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'प्रक्रियेसाठी काहीही प्रतीक्षेत नाही';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा';
-  }
 
   @override
   String get onDeviceChargingOnly => 'चार्जिंग सुरू असतानाच डाउनलोड करा';

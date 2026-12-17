@@ -14111,16 +14111,6 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'آپ اس مہینے کی حد تک پہنچ گئے ہیں۔ آپ کی ریکارڈنگز محفوظ ہیں اور حد $date کو ری سیٹ ہونے کے بعد نقل کی جائیں گی۔';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'نئی ریکارڈنگز اس فون پر نقل کی جائیں گی۔ انتظار میں ریکارڈنگز حد $date کو ری سیٹ ہونے کے بعد نقل کی جائیں گی۔';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'ریکارڈنگ، $time';
   }
@@ -14142,18 +14132,8 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'حد $date کو ری سیٹ ہونے کے بعد نقل ہوگی';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration انتظار میں';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'حد $date کو ری سیٹ ہونے کے بعد نقل ہوگی';
   }
 
   @override
@@ -15727,19 +15707,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get batteryRestartToRefresh => 'ریفریش کرنے کے لیے Omi کو دوبارہ شروع کریں';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'آپ کے منٹ تجدید ہونے پر $date کو پروسیس ہوں گے';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'یا پلان اپ گریڈ کے ساتھ انہیں فوراً پروسیس کریں';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date کو پروسیس ہوں گے';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'بولنے والے کا نام رکھنے کے لیے کسی سطر کو دبا کر رکھیں۔';
 
   @override
@@ -16522,21 +16489,6 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'پروسیس کرنے کے لیے کچھ انتظار میں نہیں';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'آپ کے منٹس کی $date کو تجدید کے بعد مفت پروسیس ہوگا';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'آپ کے منٹس کی $date کو تجدید کے بعد مفت پروسیس ہوگا۔ ابھی پروسیس کرنے کے لیے اس ماہ کے منٹس استعمال کریں، یا اپ گریڈ کریں۔';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date کے بعد مفت پروسیس ہوگا، یا ابھی پروسیس کرنے کے لیے اپ گریڈ کریں';
-  }
 
   @override
   String get onDeviceChargingOnly => 'صرف چارجنگ کے دوران ڈاؤن لوڈ کریں';

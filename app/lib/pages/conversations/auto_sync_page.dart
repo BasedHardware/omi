@@ -184,6 +184,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
     final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
+    final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
+    // Every upload is held for the monthly allowance: it waits, nothing is transcribing.
+    final heldOnly = amounts.onlyAllowanceHeldUploads;
     final sorted = p.displaySortedWals;
     final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
     final waitingWals = p.derivedWals.pendingWork
@@ -205,7 +208,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         !ringFirmware || readyWals.any((wal) => wal.storage == WalStorage.sdcard && wal.fileNum == -1)
             ? 0
             : p.readyRingSeconds;
-    final bool showSpinner = ringDownloading || ((isActive || uploaded > 0) && !paused);
+    final bool showSpinner = ringDownloading || ((isActive || (uploaded > 0 && !heldOnly)) && !paused);
 
     String title;
     String? subtitle;
@@ -217,6 +220,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     Future<void> startSync() async {
       if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWalsAfterConfirmation();
     }
+
+    // Audio held for the monthly allowance is waiting, never counted as transcribing.
+    final heldTitle = amounts.allowanceHeldSeconds > 0
+        ? '${l.heldAudioWaitingStatus} · ${dur(amounts.allowanceHeldSeconds)}'
+        : l.heldAudioWaitingStatus;
 
     if (isActive && step != null && step.step != SyncStep.transcribe) {
       final run = _runTracker.runSeconds ?? 0;
@@ -248,16 +256,20 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (isActive || uploaded > 0) {
+    } else if (isActive || (uploaded > 0 && !heldOnly)) {
       // Uploads finished; the server is turning them into conversations.
-      final job = p.offlineServerProcessingSeconds;
-      final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
-      title = amounts.processingSeconds > 0
-          ? '${l.syncDetailsTranscribing} · ${dur(amounts.processingSeconds)}'
-          : l.syncCardProcessing;
-      subtitle = l.syncProcessingBackgroundHint;
-      barStep = SyncStep.transcribe;
-      barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+      if (heldOnly) {
+        title = heldTitle;
+        subtitle = l.heldAudioKeptNotice;
+      } else {
+        final job = p.offlineServerProcessingSeconds;
+        title = amounts.transcribingSeconds > 0
+            ? '${l.syncDetailsTranscribing} · ${dur(amounts.transcribingSeconds)}'
+            : l.syncCardProcessing;
+        subtitle = l.syncProcessingBackgroundHint;
+        barStep = SyncStep.transcribe;
+        barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+      }
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (attentionWals.isNotEmpty) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
@@ -285,6 +297,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
+    } else if (heldOnly) {
+      // Only after every action the user can take: held audio needs nothing from them here.
+      title = heldTitle;
+      subtitle = l.heldAudioKeptNotice;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
@@ -925,6 +941,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
+    // Held for the monthly allowance, as the server last said: it waits in any month.
+    if (wal.status == WalStatus.uploaded && wal.allowanceHeldByServer) {
+      return (OmiColors.textSecondary, context.l10n.heldAudioWaitingStatus);
+    }
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       final label = walsAwaitServerConfirmation(block ?? [wal])
           ? context.l10n.deviceUploadsWaitingOnServer

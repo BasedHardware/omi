@@ -14207,16 +14207,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Naabot mo na ang limitasyon ngayong buwan. Naka-save ang mga recording mo at ita-transcribe pagkatapos i-reset ang limitasyon sa $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Ang mga bagong recording ay ita-transcribe sa teleponong ito. Ang naghihintay na recording ay ita-transcribe pagkatapos i-reset ang limitasyon sa $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Recording, $time';
   }
@@ -14238,18 +14228,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Ita-transcribe pagkatapos i-reset ang limitasyon sa $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration naghihintay';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Ita-transcribe pagkatapos i-reset ang limitasyon sa $date';
   }
 
   @override
@@ -15837,19 +15817,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get batteryRestartToRefresh => 'I-restart ang Omi upang i-refresh';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Ipo-proseso sa $date kapag mag-renew na ang iyong mga minuto';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'O mag-plan upgrade para maiproseso agad ang mga ito';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Maiiproseso sa $date';
-  }
-
-  @override
   String get transcriptHoldLineHint =>
       'Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.';
 
@@ -16643,21 +16610,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Walang naghihintay iproseso';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date. Gamitin ang minutes ngayong buwan para iproseso ito ngayon, o mag-upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Ipoproseso nang libre pagkatapos ng $date, o mag-upgrade para iproseso ito ngayon';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Mag-download lang habang nagcha-charge';

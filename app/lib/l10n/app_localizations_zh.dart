@@ -13874,16 +13874,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return '你已达到本月的用量上限。录音已保存，将在你的用量于 $date 重置后转写。';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return '新的录音将在这台手机上转写。等待中的录音将在你的用量于 $date 重置后转写。';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return '录音，$time';
   }
@@ -13905,18 +13895,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return '将在用量于 $date 重置后转写';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration 等待中';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return '将在用量于 $date 重置后转写';
   }
 
   @override
@@ -15457,19 +15437,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get batteryRestartToRefresh => '重启 Omi 以刷新';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return '将在您的分钟数于 $date 刷新时处理';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => '或升级套餐以立即处理';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '将于 $date 处理';
-  }
-
-  @override
   String get transcriptHoldLineHint => '长按某一行，可为说话人命名。';
 
   @override
@@ -16234,21 +16201,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => '没有待处理内容';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '您的分钟数将于 $date 续订，之后录音会免费处理';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '您的分钟数将于 $date 续订，之后录音会免费处理。您可以使用本月分钟数立即处理，或升级。';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date 后免费处理，或升级以立即处理';
-  }
 
   @override
   String get onDeviceChargingOnly => '仅在充电时下载';
