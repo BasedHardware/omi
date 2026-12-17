@@ -2211,9 +2211,6 @@ async def reconcile(
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
         pass_timing.mark('commit')
-        delayed = [row for row in rows if row.get('v3_unopened') and not existing.get(row['id'], {}).get('v3_unopened')]
-        if delayed:
-            await run_blocking(db_executor, unopened.schedule, uid, delayed)
         if not derive and continuity:
             applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
             if applied_cuts:

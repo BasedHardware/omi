@@ -1,4 +1,4 @@
-"""Admission, durable deadline and explicit-open promotion for automatic V3 work."""
+"""Admission, on-demand deferral with no deadline, and explicit-open promotion for automatic V3 work."""
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -45,7 +45,7 @@ def candidate(**extra):
 
 @pytest.mark.parametrize('switch', ['off', 'on'])
 @pytest.mark.asyncio
-async def test_builder_commits_transcript_before_one_deadline(builder, account, monkeypatch, switch):
+async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, account, monkeypatch, switch):
     committed, _ = builder
     monkeypatch.setenv('OMI_V3_UNOPENED_DELAY', switch)
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://example.invalid')
@@ -59,21 +59,18 @@ async def test_builder_commits_transcript_before_one_deadline(builder, account, 
     monkeypatch.setattr(triggers, 'enqueue_named_task', queue)
     await service.reconcile('u')
     (row,) = committed[0][4]
-    assert row['v3_process_pending']
+    queue.assert_not_called()
     if switch == 'off':
         account[0].stream.assert_not_called()
-        assert not row.get('v3_unopened')
-        queue.assert_not_called()
+        assert row['v3_process_pending'] and not row.get('v3_unopened')
         return
     assert row['v3_unopened']
     encoded = row[size_check.CHECKED_ENCODING]
     assert encoded['status'] == 'completed' and encoded['transcript_segments']
     assert mcp_conversation_pages.is_listed_card(encoded)
     assert not encoded.get('processing_deferred')
-    deadline = row['finished_at'] + unopened.DELAY
-    assert not policy.processing_due(encoded, NOW) and policy.processing_due(encoded, deadline)
-    queue.assert_called_once()
-    assert deadline.timestamp() <= queue.call_args.kwargs['schedule_at'] < deadline.timestamp() + 1
+    # No deadline: the row leaves the pending marker every scan and sweep queries, and no task is scheduled.
+    assert encoded['v3_process_pending'] is False and not encoded.get('v3_process_retry_after')
 
 
 @pytest.mark.parametrize('credential', [0, 1, 2, 'error', 'opened'])
@@ -148,7 +145,7 @@ def test_reader_stamp_then_admission_stays_eager(account, monkeypatch):
         dict(manual_end=True),
         dict(backfilled=True),
         dict(is_locked=True),
-        dict(finished_at=NOW - unopened.DELAY),
+        dict(finished_at=NOW - unopened.FRESH),
         dict(v3_rewrites=1),
     ],
 )
@@ -156,6 +153,44 @@ def test_exclusions_cost_no_lookups(account, change):
     row = candidate(**change)
     unopened.mark('u', [row], {}, NOW)
     account[0].stream.assert_not_called()
+
+
+def test_replanned_deferred_row_stays_deferred_after_fresh_window(account):
+    row = candidate(finished_at=NOW - 10 * unopened.FRESH)
+    unopened.mark('u', [row], {'c': {'v3_unopened': True, 'v3_process_pending': False}}, NOW)
+    assert row['v3_unopened'] and row['v3_process_pending'] is False
+
+
+class PendingScan:
+    """The owner-scoped pending scan's query shape, filtering on the equality the real index serves."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def where(self, *, filter):
+        assert (filter.field_path, filter.op_string, filter.value) == ('v3_process_pending', '==', True)
+        return PendingScan([row for row in self.rows if row.get('v3_process_pending') is True])
+
+    def order_by(self, *_):
+        return self
+
+    def limit(self, _):
+        return self
+
+    def stream(self):
+        return [
+            SimpleNamespace(id=row['id'], exists=True, update_time=None, to_dict=lambda row=row: dict(row))
+            for row in self.rows
+        ]
+
+
+def test_deferred_row_is_invisible_to_pending_scans_until_open(account):
+    deferred, eager = candidate(), candidate(id='e')
+    unopened.mark('u', [deferred], {}, NOW)
+    # The account fixture already stubs the shared store client; route its owner collection to the scan.
+    client = service.store.get_firestore_client()
+    client.collection.return_value.document.return_value.collection.return_value = PendingScan([deferred, eager])
+    assert [row['id'] for row in service.pending_processing('u')] == ['e']
 
 
 @pytest.fixture
@@ -168,15 +203,16 @@ def enqueue_summary(strict, monkeypatch):
 
 @pytest.mark.parametrize('change', [{}, {'sync_content_revision': 4}, {'deleted': True}, {'is_locked': True}])
 def test_only_current_open_can_release_once(strict, enqueue_summary, change):
-    row = candidate(v3_unopened=True, v3_process_retry_after=NOW + unopened.DELAY)
+    row = candidate(status='completed', v3_unopened=True, v3_process_pending=False)
     strict.rows[PATH] = {**row, **change}
     unopened.promote('u', row)
     unopened.promote('u', row)
     if change:
         enqueue_summary.assert_not_called()
-        assert strict.rows[PATH]['v3_unopened']
+        assert strict.rows[PATH]['v3_unopened'] and not strict.rows[PATH]['v3_process_pending']
     else:
         enqueue_summary.assert_called_once_with('u', strict.rows[PATH], source='summary_open', user_ended=True)
+        assert strict.rows[PATH]['v3_process_pending'] and not strict.rows[PATH]['v3_unopened']
         assert policy.processing_due(strict.rows[PATH], NOW)
 
 
@@ -206,12 +242,10 @@ async def test_only_explicit_gui_detail_and_stream_promote(monkeypatch, intent, 
     assert prepare.await_count == int(opens)
 
 
-def test_dispatch_failure_preserves_sweep_and_open_removes_only_delay(strict, enqueue_summary):
-    row = candidate(v3_unopened=True, v3_process_retry_after=NOW + unopened.DELAY)
+def test_open_dispatch_failure_leaves_the_sweep_backstop(strict, enqueue_summary):
+    row = candidate(status='completed', v3_unopened=True, v3_process_pending=False)
     enqueue_summary.side_effect = TimeoutError()
     strict.rows[PATH] = row.copy()
-    unopened.schedule('u', [row])
-    assert strict.rows[PATH] == row
     unopened.promote('u', row)
-    assert strict.rows[PATH]['v3_process_pending']
+    assert strict.rows[PATH]['v3_process_pending'] is True and not strict.rows[PATH]['v3_unopened']
     assert policy.processing_due(strict.rows[PATH], NOW)

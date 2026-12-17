@@ -161,23 +161,28 @@ full MCP and API agent read access to deferred conversations. Set the
 switch back to `off` to restore the default behavior. The switch is
 independent of the background Flex recovery and outline switches.
 
-## Bounded first-open delay (SCA-3655)
+## On-demand first summary (SCA-3655)
 
 Deploy the detail and streaming readers before setting `OMI_V3_UNOPENED_DELAY=on` on a canary builder.
 The switch defaults off. Admission excludes MCP keys, OAuth grants and developer keys, including revoked
-credentials still present. The answer lives in Redis `v3:agent_reader:{uid}` (`database/agent_reader.py`):
-every authenticated hosted MCP request stamps `1` for 30 days, so an active MCP account costs admission no
-Firestore read. A missing key costs one credential lookup (at most three indexed one-document reads), cached
-as `1` for 30 days or `0` for one day. A failed lookup keeps eager processing. A conversation already delayed
-stays delayed after its owner's first MCP call: agent reads never promote it (SCA-3677). Automatic, visible V3 transcripts retain
-their title and outline. The first summary and downstream extraction stay pending until a GUI detail open
-or close + 110 minutes, leaving ten minutes before the two-hour target. Manual Finish and rewrites stay eager.
-Turning the switch off stops new admissions. Existing deadlines and explicit opens still drain.
+credentials still present: hosted MCP and API/OAuth accounts stay fully eager. The answer lives in Redis
+`v3:agent_reader:{uid}` (`database/agent_reader.py`): every authenticated hosted MCP request stamps `1` for
+30 days, so an active MCP account costs admission no Firestore read. A missing key costs one credential lookup
+(at most three indexed one-document reads), cached as `1` for 30 days or `0` for one day. A failed lookup keeps
+eager processing. Manual Finish, rewrites and hidden rows stay eager.
 
-Compare a full day of like-for-like traffic after the last deadline drains. Split the existing
-`omi_conversations_v3_wakes_total` by source (`unopened_deadline`, `summary_open`) and result.
-Check fresh transcript list, search and detail counts against control and ensure agent reads cause zero
-promotions. Compare matched client open-to-first-text and open-to-summary p50, p95 and p99 by platform
-and recording length. Stop admission on a regression or a missed deadline. Compare gateway estimated
-USD/day for outline, summary, foreground summary and memory L1 by tier, including retries, adjusted for
-volume and overlapping Flex changes. A shifted call alone earns no savings.
+An admitted automatic conversation publishes its transcript, title and outline as `completed` and carries
+`v3_unopened=True` with `v3_process_pending=False`. There is no deadline: no pending scan, sweep, retry or
+memory redrive reads or wakes it. Only an explicit GUI open (detail read or summary stream with
+`X-Omi-Recording-Detail: 1`) releases it, in one transaction that clears `v3_unopened`, restores
+`v3_process_pending` and queues the summary as user-ended; the stream writes the summary in the foreground and
+the queued task reuses it for memories. A conversation never opened never pays for its summary or memories. A
+conversation already deferred stays deferred after its owner's first MCP call: agent reads never promote it
+(SCA-3677). Turning the switch off stops new admissions; rows already deferred still wait for an open.
+
+Compare a full day of like-for-like traffic. Split `omi_conversations_v3_wakes_total` by source
+(`summary_open`) and result, and confirm no sweep wake touches a deferred row. Check fresh transcript list,
+search and detail counts against control and ensure agent reads cause zero promotions. Compare matched client
+open-to-first-text and open-to-summary p50, p95 and p99 by platform and recording length. Stop admission on a
+regression. Compare gateway estimated USD/day for outline, summary, foreground summary and memory L1 by tier,
+including retries, adjusted for volume and overlapping Flex changes.

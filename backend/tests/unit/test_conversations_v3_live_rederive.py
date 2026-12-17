@@ -496,6 +496,8 @@ def test_protection_reasons():
     }
     for reason, patch in cases.items():
         assert rederive_store.live_row_protection({**base, **patch}, **window) == reason
+    # A first summary deferred until a GUI open (SCA-3655) is still owed.
+    assert rederive_store.live_row_protection({**base, 'v3_unopened': True}, **window) == 'notes_pending'
     # A row an earlier live re-derive rebuilt is backfilled but may be rebuilt again.
     assert (
         rederive_store.live_row_protection({**base, 'backfilled': True, 'v3_rederive_live_run': 'old'}, **window)

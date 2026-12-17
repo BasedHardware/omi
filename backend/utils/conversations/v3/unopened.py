@@ -1,4 +1,8 @@
-"""Delay a first automatic summary and its downstream memory work, keeping the transcript readable."""
+"""Defer a first automatic summary and its downstream memory work until a GUI open, keeping the transcript readable.
+
+A deferred row has no deadline. It carries ``v3_unopened`` instead of ``v3_process_pending``, so no pending scan,
+sweep or retry reads or wakes it; only an explicit GUI open (``promote``) owes its summary again.
+"""
 
 import logging
 from datetime import datetime, timedelta
@@ -13,15 +17,14 @@ from utils.conversations.v3 import triggers
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
-# Leave ten minutes for delivery, generation and retry before close + 2h.
-DELAY = timedelta(minutes=110)
+# Admit only a fresh close, never an old row a later pass replans (a row already deferred stays deferred).
+FRESH = timedelta(hours=2)
 CREDENTIALS = (('mcp_api_keys', 'user_id'), ('mcp_oauth_grants', 'uid'), ('dev_api_keys', 'user_id'))
 
 
 def eligible(row):
     return (
         row.get('v3_derived')
-        and row.get('v3_process_pending')
         and python_owns_finalization(row)
         and not is_pre_pairing_quarantined(row)
         and not any(
@@ -56,13 +59,15 @@ def mark(uid, rows, existing, now):
         row
         for row in rows
         if eligible(row)
+        and row.get('v3_process_pending')
         and row.get('status') == 'processing'
         and row.get('transcript_segments')
         and not row.get('v3_process_retry_after')
         and not row.get('v3_rewrites')
-        and not existing.get(row['id'], {}).get('v3_process_pending')
+        and not (prior := existing.get(row['id'], {})).get('v3_process_pending')
         and isinstance(row.get('finished_at'), datetime)
-        and now - DELAY < row['finished_at'] <= now
+        and row['finished_at'] <= now
+        and (prior.get('v3_unopened') or now - FRESH < row['finished_at'])
     ]
     if not candidates:
         return
@@ -83,23 +88,13 @@ def mark(uid, rows, existing, now):
         )
         return
     for row in waiting:
-        # This is a complete transcript. Never use processing_deferred (a consent hold).
-        row.update(
-            status='completed', tile_state='done', v3_unopened=True, v3_process_retry_after=row['finished_at'] + DELAY
-        )
-
-
-def schedule(uid, rows):
-    for row in rows:
-        try:
-            triggers.enqueue_summary(uid, row, source='unopened_deadline')
-        except Exception as error:
-            # The pending marker also feeds the independent sweep.
-            logger.warning('event=v3_unopened outcome=sweep exception_type=%s', type(error).__name__)
+        # This is a complete transcript. Never use processing_deferred (a consent hold). Clearing the pending
+        # marker takes the row out of every pending scan and sweep: nothing but a GUI open drains it.
+        row.update(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
 
 
 def promote(uid, row):
-    """Only an explicit GUI open may release this delay. Keep unrelated retry fences intact."""
+    """Only an explicit GUI open may release a deferred row. Keep unrelated retry fences intact."""
     if not row.get('v3_unopened'):
         return
     try:
@@ -109,16 +104,17 @@ def promote(uid, row):
         @firestore.transactional
         def release(tx):
             current = ref.get(transaction=tx).to_dict() or {}
-            if not current.get('v3_unopened') or not eligible(current):
+            if not current.get('v3_unopened') or current.get('v3_process_pending') or not eligible(current):
                 return None
             if current.get('sync_content_revision') != row.get('sync_content_revision'):
                 return None
-            patch = {'v3_unopened': False, 'v3_process_retry_after': None}
+            patch = {'v3_unopened': False, 'v3_process_pending': True}
             tx.update(ref, patch)
             return {**current, **patch}
 
         ready = release(client.transaction())
         if ready:
+            # The pending marker also feeds the independent sweep if this dispatch fails.
             triggers.enqueue_summary(uid, ready, source='summary_open', user_ended=True)
     except Exception as error:
         logger.warning('event=v3_unopened outcome=promotion_error exception_type=%s', type(error).__name__)
