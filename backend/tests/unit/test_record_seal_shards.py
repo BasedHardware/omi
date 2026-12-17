@@ -81,8 +81,11 @@ def test_shards_use_separate_frontiers_without_overwriting_the_single_pod_cursor
         }
         cursor.write(value, SweepBudget(10))
         assert cursor.read(SweepBudget(10)) == value
-    assert len(refs) == 6
+    one_pod = RepairCursor(client, b'x' * 32, jobs=True, backlog=True, partition=(0, 1))
+    assert len(refs) == 7
     assert single.read(SweepBudget(10)) is None
+    assert one_pod.read(SweepBudget(10)) is None
+    assert 'record_seal_repair_backlog_cursor_v1_1_0' in refs  # One pod never resumes the legacy cursor.
     assert len({cursor.read(SweepBudget(10))['path'] for cursor in cursors}) == 5
 
 
