@@ -1983,6 +1983,7 @@ async def test_company_paid_legacy_alias_uses_reserved_gateway_lane_even_when_fl
 
 @pytest.mark.asyncio
 async def test_company_paid_embed_content_hops_the_gateway_embeddings_surface(monkeypatch):
+    monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
     _gateway_feature_mode(monkeypatch)
     _install_gateway_doubles(monkeypatch)
 
@@ -2009,6 +2010,7 @@ async def test_company_paid_embed_content_hops_the_gateway_embeddings_surface(mo
 
 @pytest.mark.asyncio
 async def test_company_paid_batch_embed_contents_hops_the_gateway_embeddings_surface(monkeypatch):
+    monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
     monkeypatch.delenv("OMI_LLM_GATEWAY_FEATURE_MODE", raising=False)
     _install_gateway_doubles(monkeypatch)
 
@@ -2424,3 +2426,28 @@ async def test_unknown_embedding_entitlement_is_unavailable_not_a_free_plan_deni
     with pytest.raises(HTTPException) as error:
         await desktop_proxy._enforce_managed_plan_gate('synthetic', 'models/gemini-embedding-001:embedContent', '1')
     assert error.value.status_code == 503
+
+
+def _ocr_batch(task_type="RETRIEVAL_DOCUMENT"):
+    return json.dumps(
+        {"requests": [{"content": {"parts": [{"text": "frame"}]}, "taskType": task_type} for _ in range(2)]}
+    ).encode()
+
+
+@pytest.mark.asyncio
+async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(monkeypatch):
+    monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
+    provider = AsyncMock()
+    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy._proxy(
+            make_request(_ocr_batch()), "models/gemini-embedding-001:batchEmbedContents", False, "user-1"
+        )
+
+    assert refused.value.status_code == 402
+    assert refused.value.detail == {"error": "plan_gated", "reason": "cloud_ocr_embedding_disabled"}
+    assert refused.value.headers["X-Omi-Retryable"] == "false"
+    provider.assert_not_called()
