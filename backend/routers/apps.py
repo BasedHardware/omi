@@ -244,9 +244,7 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
 def _invalidate_catalog_update(app: dict, updates: dict) -> None:
     if app.get('approved') and not app.get('private'):
         invalidate_approved_apps_cache()
-    if app.get('is_popular') and (
-        'approved' in updates or 'is_popular' in updates or ('private' in updates and has_mcp_integration(app))
-    ):
+    if app.get('is_popular') and ('approved' in updates or 'is_popular' in updates or 'private' in updates):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(updates['id'])
 
@@ -1392,13 +1390,8 @@ def get_app_details(
 ):
     app = get_available_app_by_id_with_reviews(app_id, uid)
     app = _safe_app_from_dict(app)
-    if not app:
+    if not app or (app.uid != uid and (app.private or not app.approved)):
         raise HTTPException(status_code=404, detail='App not found')
-    if not app.approved and app.uid != uid:
-        raise HTTPException(status_code=404, detail='App not found')
-    if app.private is not None:
-        if app.private and app.uid != uid:
-            raise HTTPException(status_code=403, detail='You are not authorized to view this app')
     if app.uid != uid:
         for field in _OWNER_ONLY_APP_FIELDS:
             setattr(app, field, None)
@@ -1626,6 +1619,9 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
 
 @router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
 def app_reviews(app_id: str):
+    app = get_app_by_id_db(app_id)
+    if not app or app.get('private'):
+        return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
     return reviews
@@ -1653,7 +1649,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular is True and (private or (app_data and has_mcp_integration(app_data))):
+    if app.is_popular is True:
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}

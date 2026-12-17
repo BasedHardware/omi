@@ -403,7 +403,7 @@ def get_popular_apps() -> List[App]:
             app
             for app in _records_with_ids(popular_apps)
             # Cached entries predate later visibility changes, so recheck them here.
-            if is_listable_popular_app(app) and (not has_mcp_integration(app) or app.get('approved'))
+            if is_listable_popular_app(app) and app.get('approved')
         ]
 
         # Process apps (add installs, reviews, ratings)
