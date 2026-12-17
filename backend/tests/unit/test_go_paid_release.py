@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import base64
 import json
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ import pytest
 
 from database import go_paid_release as store
 from models.users import PlanType, Subscription, SubscriptionStatus
+from scripts import go_paid_release_backfill as backfill
 from utils.batch_pipeline import go_paid_release, go_session
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 
@@ -49,7 +51,7 @@ class Seams:
 
     def __init__(self):
         self.configured = True
-        self.arm_fails = self.submit_fails = False
+        self.arm_fails = self.submit_fails = self.run_queued = False
         self.reply = None  # workerd's answer: a dict, None (erased), an exception, or a function of uid
         self.due_rows = []
         self.calls, self.queued, self.workerd, self.fallbacks = [], [], [], []
@@ -75,9 +77,13 @@ class Seams:
         if self.submit_fails:
             raise RuntimeError('executor shut down')
         self.queued.append(args)
+        attempt = Future()
+        if self.run_queued:
+            attempt.set_result(fn(*args))
+        return attempt
 
-    def release(self, uid, key, *, timeout):
-        self.workerd.append((uid, key, timeout))
+    def release(self, uid, key, *, timeout, dry_run=False):
+        self.workerd.append((uid, key, timeout, 'dry_run') if dry_run else (uid, key, timeout))
         reply = self.reply(uid) if callable(self.reply) else self.reply
         if isinstance(reply, Exception):
             raise reply
@@ -101,7 +107,7 @@ def seams(monkeypatch):
 
 def test_after_paid_save_arms_then_queues_only_a_new_payment_and_never_raises(seams):
     go_paid_release.after_paid_save('owner', 'checkout:cs_1', FREE, PAID)
-    go_paid_release.after_paid_save('owner', 'subscription:evt_2', PAID, PAID)
+    assert go_paid_release.after_paid_save('owner', 'subscription:evt_2', PAID, PAID) is None
     assert seams.calls == [('arm', 'owner', 'paid-release:checkout:cs_1', go_paid_release.RETRY_AFTER_SECONDS)]
     assert seams.queued == [('owner', 'paid-release:checkout:cs_1', True)]
 
@@ -126,7 +132,7 @@ def test_release_key_is_bounded():
 
 def test_first_attempt_settles_the_intent_once_workerd_answers(seams):
     seams.reply = {'version': 1, 'state': 'processing', 'chunks': 27, 'seconds': 1100.0}
-    go_paid_release.first_attempt('owner', 'paid-release:checkout:cs_1', True)
+    assert go_paid_release.first_attempt('owner', 'paid-release:checkout:cs_1', True) == (None, seams.reply)
     assert seams.workerd == [('owner', 'paid-release:checkout:cs_1', go_paid_release.INLINE_TIMEOUT_SECONDS)]
     assert seams.calls == [('settle', 'owner', 'paid-release:checkout:cs_1')]
     assert seams.fallbacks == []
@@ -134,7 +140,7 @@ def test_first_attempt_settles_the_intent_once_workerd_answers(seams):
 
 def test_first_attempt_leaves_a_failed_call_to_the_reconciler(seams):
     seams.reply = GoAdmissionUnavailable('down', reason=AdmissionFailure.TIMEOUT)
-    go_paid_release.first_attempt('owner', 'paid-release:checkout:cs_1', True)
+    assert go_paid_release.first_attempt('owner', 'paid-release:checkout:cs_1', True) == ('timeout', None)
     assert seams.calls == []
     assert seams.outcomes('to_mode', 'reason', 'outcome') == [('reconcile', 'timeout', 'degraded')]
 
@@ -163,18 +169,18 @@ def test_reconcile_retries_with_backoff_and_gives_up_after_the_park_window(seams
         Snapshot('a', 'paid-release:a', armed),
         Snapshot('b', 'paid-release:b', armed, attempts=2),
         Snapshot('c', 'paid-release:c', armed - timedelta(days=7)),
+        Snapshot('d', 'paid-release:d', armed),  # deleted or erased: workerd answers 410
     ]
-    seams.reply = lambda uid: (
-        GoAdmissionUnavailable('down') if uid == 'b' else {'version': 1, 'state': 'none', 'chunks': 0, 'seconds': 0}
-    )
+    replies = {'b': GoAdmissionUnavailable('down'), 'd': None}
+    seams.reply = lambda uid: replies.get(uid, {'version': 1, 'state': 'none', 'chunks': 0, 'seconds': 0})
 
-    assert go_paid_release.reconcile() == 1
-    assert seams.calls == [('finish', 'a'), ('defer', 'b', 960, 3), ('finish', 'c')]
-    assert seams.outcomes('outcome') == [('recovered',), ('exhausted',)]
+    assert go_paid_release.reconcile(limit=5) == 2
+    assert seams.calls == [('finish', 'a'), ('defer', 'b', 960, 3), ('finish', 'c'), ('finish', 'd')]
+    assert seams.outcomes('outcome') == [('recovered',), ('exhausted',), ('recovered',)]
 
     seams.configured = False
     assert go_paid_release.reconcile() == 0
-    assert len(seams.workerd) == 2
+    assert len(seams.workerd) == 3
 
 
 def _workerd(monkeypatch, respond):
@@ -204,6 +210,8 @@ def test_release_paid_held_signs_the_owner_and_reads_the_receipt(monkeypatch):
     assert subject == base64.urlsafe_b64encode(b'owner').decode().rstrip('=') + f':{int(NOW) + 30}'
     expected = hmac.digest(b'k' * 32, f'POST\n{go_session.PAID_RELEASE_PATH}\n{subject}'.encode(), hashlib.sha256)
     assert proof == base64.urlsafe_b64encode(expected).decode().rstrip('=')
+    assert go_session.release_paid_held('owner', 'paid-release:k', timeout=5, dry_run=True) == reply
+    assert json.loads(seen[-1].content) == {'key': 'paid-release:k', 'dry_run': True}
 
 
 @pytest.mark.parametrize(
@@ -255,3 +263,72 @@ def test_arm_keeps_the_first_intent_for_a_key():
     assert row['armed_at'] == datetime.fromtimestamp(NOW, tz=timezone.utc) and row['attempts'] == 0
     store.settle('owner', 'paid-release:k', firestore_client=client)
     assert docs == {}
+
+
+PROCESSING = {'version': 1, 'state': 'processing', 'chunks': 3, 'seconds': 120.0}
+
+
+@pytest.fixture
+def backfill_run(seams, monkeypatch, capsys):
+    """Runs the backfill CLI against the seams; owners are named by their plan."""
+    plans = {'paid': PAID, 'also-paid': PAID, 'free': FREE}
+    monkeypatch.setattr(backfill.users_db, 'get_existing_user_subscription', plans.get)
+    monkeypatch.setattr(backfill, 'session_log_configured', lambda: seams.configured)
+
+    def run(*argv):
+        code = backfill.main(list(argv))
+        return code, [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    return run
+
+
+def test_backfill_dry_run_asks_workerd_and_writes_nothing(seams, backfill_run):
+    seams.reply = PROCESSING
+    code, lines = backfill_run('--uid', 'paid', '--uid', 'free', '--uid', 'paid', '--uid', 'nobody')
+    assert code == 1
+    assert [(line['uid'], line['outcome']) for line in lines] == [
+        ('paid', 'would_release'),
+        ('free', 'refused_not_paid'),
+        ('nobody', 'refused_not_paid'),
+    ]
+    assert lines[0]['key'] == 'paid-release:backfill:paid'
+    assert (lines[0]['chunks'], lines[0]['seconds'], lines[0]['paced_seconds']) == (3, 120.0, 30.0)
+    assert seams.workerd == [('paid', 'paid-release:backfill:paid', 5, 'dry_run')]
+    assert seams.calls == [] and seams.queued == []
+
+
+def test_backfill_apply_takes_the_webhook_path(seams, backfill_run):
+    seams.run_queued, seams.reply = True, PROCESSING
+    code, [line] = backfill_run('--uid', 'paid', '--apply')
+    assert code == 0 and (line['outcome'], line['chunks']) == ('released', 3)
+    key = 'paid-release:backfill:paid'
+    assert seams.calls == [('arm', 'paid', key, go_paid_release.RETRY_AFTER_SECONDS), ('settle', 'paid', key)]
+    assert seams.workerd == [('paid', key, go_paid_release.INLINE_TIMEOUT_SECONDS)]
+
+    # A failed call leaves the armed intent to the reconciler; workerd's own paid check still refuses.
+    seams.calls.clear()
+    seams.reply = GoAdmissionUnavailable('down')
+    code, [line] = backfill_run('--uid', 'paid', '--apply')
+    assert code == 1 and (line['outcome'], line['retry']) == ('unavailable', 'reconciler')
+    assert seams.calls == [('arm', 'paid', key, go_paid_release.RETRY_AFTER_SECONDS)]
+    seams.reply = {'version': 1, 'state': 'unpaid', 'chunks': 0, 'seconds': 0}
+    code, [line] = backfill_run('--uid', 'paid', '--apply')
+    assert code == 1 and line['outcome'] == 'refused_not_paid_by_workerd'
+
+
+def test_backfill_refuses_without_workerd_or_a_valid_uid(seams, backfill_run):
+    seams.configured = False
+    assert backfill_run('--uid', 'paid', '--apply') == (1, [{'outcome': 'refused_workerd_not_configured'}])
+    seams.configured = True
+    code, [line] = backfill_run('--uid', 'users/paid')
+    assert code == 1 and line['outcome'] == 'refused_invalid_uid'
+    assert seams.workerd == [] and seams.calls == []
+
+
+def test_backfill_apply_waits_out_each_owner_before_the_next(seams, backfill_run, monkeypatch):
+    waits = []
+    monkeypatch.setattr(backfill.time, 'sleep', waits.append)
+    seams.run_queued, seams.reply = True, PROCESSING
+    code, lines = backfill_run('--uid', 'paid', '--uid', 'also-paid', '--apply')
+    assert code == 0 and [line['outcome'] for line in lines] == ['released', 'released']
+    assert waits == [30.0]  # 120 s released at 4 s per second, and none after the last owner

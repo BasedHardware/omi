@@ -12,12 +12,14 @@ timeout. A failed or lost attempt leaves the intent to the backend's Go notice r
 (``reconcile``).
 """
 
+from concurrent.futures import Future
 import hashlib
 import logging
 import time
 
 from config.go_batch import session_log_configured
 from database import go_paid_release as store
+from database import users as users_db
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.executors import db_executor, submit_with_context
@@ -30,6 +32,7 @@ INLINE_TIMEOUT_SECONDS = 5
 # The inline attempt gets the first try; the reconciler only picks a row up after this.
 RETRY_AFTER_SECONDS = 120
 MAX_RETRY_WAIT_SECONDS = 3600
+RECONCILE_INTERVAL_SECONDS = 60
 # workerd fails a parked chunk 6 days after staging, so a release owed longer finds nothing.
 GIVE_UP_SECONDS = 6 * 24 * 3600
 _MAX_KEY = 256
@@ -44,6 +47,26 @@ def became_paid(previous, current, now: float) -> bool:
     return paid_for_workerd(current, now) and not paid_for_workerd(previous, now)
 
 
+def stored_plan(uid: str):
+    """The plan workerd reads, users/{uid}.subscription with no promotion; None when unreadable. Never raises.
+
+    None reads as unpaid, so a failed read can only add a keyed, idempotent release call.
+    """
+    try:
+        return users_db.get_existing_user_subscription(uid)
+    except Exception as error:  # noqa: BLE001 - billing must never fail on a release
+        logger.warning('event=go_paid_release outcome=plan_unread uid=%s exception_type=%s', uid, type(error).__name__)
+        record_fallback(
+            component='audio_custody',
+            from_mode='stored_plan',
+            to_mode='assume_unpaid',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+
+
 def release_key(source: str) -> str:
     key = f'paid-release:{source}'
     if len(key) > _MAX_KEY:
@@ -51,17 +74,18 @@ def release_key(source: str) -> str:
     return key
 
 
-def after_paid_save(uid: str, source: str, previous, current) -> None:
+def after_paid_save(uid: str, source: str, previous, current) -> Future | None:
     """Call after a subscription write; never raises.
 
     When the write made the owner paid, record the owed release (one Firestore create, 3 s
-    timeout) and start the first attempt in the background.
+    timeout) and start the first attempt in the background. Returns that attempt, or None
+    when nothing is owed. The webhooks drop it; the backfill waits on it.
     """
     armed = False
     try:
         now = time.time()
         if not uid or not became_paid(previous, current, now) or not session_log_configured():
-            return
+            return None
         key = release_key(source)
         try:
             store.arm(uid, key, now=now, due_at=now + RETRY_AFTER_SECONDS)
@@ -70,7 +94,7 @@ def after_paid_save(uid: str, source: str, previous, current) -> None:
             logger.warning(
                 'event=go_paid_release outcome=arm_failed uid=%s exception_type=%s', uid, type(error).__name__
             )
-        submit_with_context(db_executor, first_attempt, uid, key, armed)
+        return submit_with_context(db_executor, first_attempt, uid, key, armed)
     except Exception as error:  # noqa: BLE001 - billing must never fail on a release
         logger.warning('event=go_paid_release outcome=not_queued uid=%s exception_type=%s', uid, type(error).__name__)
         record_fallback(
@@ -81,16 +105,17 @@ def after_paid_save(uid: str, source: str, previous, current) -> None:
             outcome='degraded' if armed else 'exhausted',
             log=logger,
         )
+        return None
 
 
-def _attempt(uid: str, key: str, timeout: float) -> str | None:
-    """None when workerd answered for good; otherwise the bounded failure reason."""
+def _attempt(uid: str, key: str, timeout: float) -> tuple[str | None, dict | None]:
+    """(None, workerd's reply, None once erased) when workerd answered for good; else (bounded reason, None)."""
     try:
         reply = go_session.release_paid_held(uid, key, timeout=timeout)
     except GoAdmissionUnavailable as error:
         reason = getattr(error, 'reason', None)
         logger.warning('event=go_paid_release outcome=unavailable uid=%s reason=%s', uid, reason)
-        return 'timeout' if reason == 'timeout' else 'unavailable'
+        return ('timeout' if reason == 'timeout' else 'unavailable'), None
     if reply is None:
         logger.info('event=go_paid_release outcome=erased uid=%s', uid)
     else:
@@ -101,12 +126,12 @@ def _attempt(uid: str, key: str, timeout: float) -> str | None:
             reply['chunks'],
             reply['seconds'],
         )
-    return None
+    return None, reply
 
 
-def first_attempt(uid: str, key: str, armed: bool) -> None:
-    """Background: try workerd once and settle the intent on an answer."""
-    failure = _attempt(uid, key, INLINE_TIMEOUT_SECONDS)
+def first_attempt(uid: str, key: str, armed: bool) -> tuple[str | None, dict | None]:
+    """Background: try workerd once and settle the intent on an answer. Returns _attempt's result."""
+    failure, reply = _attempt(uid, key, INLINE_TIMEOUT_SECONDS)
     if failure is not None:
         record_fallback(
             component='audio_custody',
@@ -116,7 +141,7 @@ def first_attempt(uid: str, key: str, armed: bool) -> None:
             outcome='degraded' if armed else 'exhausted',
             log=logger,
         )
-        return
+        return failure, None
     if armed:
         try:
             store.settle(uid, key)
@@ -124,6 +149,7 @@ def first_attempt(uid: str, key: str, armed: bool) -> None:
             logger.warning(
                 'event=go_paid_release outcome=settle_failed uid=%s exception_type=%s', uid, type(error).__name__
             )
+    return None, reply
 
 
 def reconcile(limit: int = 4) -> int:
@@ -148,7 +174,7 @@ def reconcile(limit: int = 4) -> int:
             )
             store.finish(snapshot)
             continue
-        failure = _attempt(uid, key, INLINE_TIMEOUT_SECONDS)
+        failure, _ = _attempt(uid, key, INLINE_TIMEOUT_SECONDS)
         if failure is None:
             answered += 1
             record_fallback(

@@ -131,8 +131,9 @@ type PaidRelease struct {
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
 // statement, paced at PaidReleaseRate. It reads the plan itself and never acts
 // for an unpaid owner, so it cannot spend the free allowance. A repeated key
-// returns its first state and releases nothing.
-func (s *Store) ReleasePaid(ctx context.Context, uid, key string) (PaidRelease, error) {
+// returns its first state and releases nothing. A dry run reports the same
+// answer and writes nothing.
+func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (PaidRelease, error) {
 	out := PaidRelease{State: "unpaid"}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -143,7 +144,7 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string) (PaidRelease, 
 		if err != nil || !plan.paid() {
 			return err
 		}
-		backlog, done, err := s.processHeld(ctx, a, key, plan, PaidReleaseRate)
+		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
 		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
 		return err
 	})

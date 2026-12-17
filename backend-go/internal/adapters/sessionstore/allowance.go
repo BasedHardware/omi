@@ -166,9 +166,22 @@ const releaseHeldSQL = `WITH held AS (
 // ProcessHeld only releases the authenticated owner's currently funded rows.
 // Never clear a tenant-wide entitlement or grant permission for future uploads.
 func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan) (userstail.Backlog, error) {
-	out, _, err := s.processHeld(ctx, a, key, plan, 0)
+	out, _, err := s.processHeld(ctx, a, key, plan, releaseMode{})
 	return out, err
 }
+
+// releaseMode tunes processHeld for ReleasePaid. The zero value is ProcessHeld's.
+type releaseMode struct {
+	// Rate paces released rows oldest first, Rate seconds of audio per
+	// wall-clock second; zero makes every released row claimable now.
+	Rate float64
+	// DryRun runs the same statement and rolls it back, reporting what a
+	// release would do without writing a row or a receipt.
+	DryRun bool
+}
+
+// errDryRun rolls back a dry run's transaction.
+var errDryRun = errors.New("dry run")
 
 // released is what one ProcessHeld statement unparked.
 type released struct {
@@ -176,16 +189,14 @@ type released struct {
 	Seconds float64
 }
 
-// processHeld is ProcessHeld with an optional pace. A positive rate makes the
-// released rows claimable oldest first, rate seconds of audio per wall-clock
-// second; zero makes every released row claimable now.
-func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, rate float64) (userstail.Backlog, released, error) {
+// processHeld is ProcessHeld with a release mode.
+func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, released, error) {
 	var out userstail.Backlog
 	var done released
 	if err := a.Err(); err != nil {
 		return out, done, err
 	}
-	if key == "" || plan.Now.IsZero() || rate < 0 {
+	if key == "" || plan.Now.IsZero() || mode.Rate < 0 {
 		return out, done, session.ErrInvalid
 	}
 	uid := a.Tenant()
@@ -205,7 +216,7 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		var waiting bool
 		var seconds float64
 		err = tx.QueryRow(ctx, releaseHeldSQL,
-			uid, plan.paid(), remaining, plan.PaidUntil, rate).Scan(&waiting, &seconds, &done.Chunks)
+			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate).Scan(&waiting, &seconds, &done.Chunks)
 		if err != nil {
 			return err
 		}
@@ -221,8 +232,16 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if plan.paid() {
 			seconds = 0
 		}
-		return reserve(ctx, tx, uid, digest, plan.period(), out.State, seconds)
+		if err := reserve(ctx, tx, uid, digest, plan.period(), out.State, seconds); err != nil || !mode.DryRun {
+			return err
+		}
+		return errDryRun
 	})
+	// The rolled-back transaction committed nothing; a failed rollback leaves an
+	// uncommitted transaction that Postgres discards with the connection.
+	if mode.DryRun && errors.Is(err, errDryRun) {
+		err = nil
+	}
 	out.Exhausted = out.State == "capped"
 	return out, done, err
 }

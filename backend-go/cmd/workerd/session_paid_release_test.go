@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -40,16 +41,22 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	}
 	now := time.Now()
 	db := docstoretest.Open(t)
-	const uid = "paid-release-owner"
+	const uid, deleting, erased = "paid-release-owner", "paid-release-deleting", "paid-release-erased"
+	paidPlan := map[string]any{"subscription": map[string]any{
+		"plan": "unlimited_v2", "status": "active", "current_period_end": now.Add(7 * 24 * time.Hour).Unix(),
+	}}
 	user := db.Raw.Collection("users").Doc(uid)
-	if _, err := user.Set(ctx, map[string]any{}); err != nil {
-		t.Fatal(err)
+	for owner, fields := range map[string]map[string]any{uid: {}, deleting: {}, erased: paidPlan} {
+		if _, err := db.Raw.Collection("users").Doc(owner).Set(ctx, fields); err != nil {
+			t.Fatal(err)
+		}
 	}
 	store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.Fixed{T: now}}
-	for _, capture := range []float64{100, 200} {
-		err := h.Store.Tenant(ctx, uid, func(sc *queue.Scope) error {
-			_, _, err := store.Admit(ctx, sc.Admitting(), session.Chunk{UID: uid,
-				Key:   session.Key(uid, capture, sha256.Sum256([]byte{byte(capture)})),
+	admit := func(owner string, capture float64) {
+		t.Helper()
+		err := h.Store.Tenant(ctx, owner, func(sc *queue.Scope) error {
+			_, _, err := store.Admit(ctx, sc.Admitting(), session.Chunk{UID: owner,
+				Key:   session.Key(owner, capture, sha256.Sum256([]byte{byte(capture)})),
 				State: session.Pending, Route: session.Soniox, CaptureStart: capture, CaptureEnd: capture + 8,
 				Object: session.ObjectRef{URI: "gs://fixture/clip", Generation: 5}})
 			return err
@@ -58,6 +65,9 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	admit(uid, 100)
+	admit(uid, 200)
+	admit(deleting, 100)
 	secret := []byte("synthetic-edge-key-at-least-32-bytes")
 	states := map[string]int{}
 	edge := sessionHTTP{queue: h.Store, store: store, secret: secret, clock: clock.Fixed{T: now},
@@ -88,10 +98,12 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	if code, got := call(uid, key); code != http.StatusOK || got != reply("unpaid", 0, 0) {
 		t.Fatalf("free owner = %d %v", code, got)
 	}
-	if _, err := user.Set(ctx, map[string]any{"subscription": map[string]any{
-		"plan": "unlimited_v2", "status": "active", "current_period_end": now.Add(7 * 24 * time.Hour).Unix(),
-	}}); err != nil {
+	if _, err := user.Set(ctx, paidPlan); err != nil {
 		t.Fatal(err)
+	}
+	dryRun := `{"key":"paid-release:backfill:owner","dry_run":true}`
+	if code, got := call(uid, dryRun); code != http.StatusOK || got != reply("processing", 2, 16) {
+		t.Fatalf("dry run = %d %v", code, got)
 	}
 	if code, got := call(uid, key); code != http.StatusOK || got != reply("processing", 2, 16) {
 		t.Fatalf("paid owner = %d %v", code, got)
@@ -101,6 +113,28 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	}
 	if states["unpaid"] != 1 || states["processing"] != 2 {
 		t.Fatalf("observed = %v", states)
+	}
+	// An owner being deleted or already erased is gone for good: 410, nothing released.
+	if _, err := db.Raw.Collection("users").Doc(deleting).Set(ctx, paidPlan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Raw.Collection(docstore.MarkerCollection).Doc(deleting).Set(ctx, map[string]any{"status": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Store.EraseQueue(ctx, erased); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{deleting, erased} {
+		if code, _ := call(owner, key); code != http.StatusGone {
+			t.Fatalf("%s = %d, want 410", owner, code)
+		}
+	}
+	var parked int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE uid=$1 AND ready_at='infinity'", deleting).Scan(&parked); err != nil || parked != 1 {
+		t.Fatalf("deleting owner parked = %d, %v", parked, err)
+	}
+	if len(states) != 2 {
+		t.Fatalf("a refused owner was counted: %v", states)
 	}
 	for _, body := range []string{`{}`, `{"key":""}`, `{"key":"` + strings.Repeat("k", 257) + `"}`, `{"key":"a","uid":"other"}`, `{"key":"a"}{}`} {
 		if code, _ := call(uid, body); code != http.StatusUnprocessableEntity {

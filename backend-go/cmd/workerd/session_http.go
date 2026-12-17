@@ -17,6 +17,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -443,10 +444,12 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 
 // paidRelease unparks the proved owner's held chunks once Python has saved a
 // paid plan. workerd reads the plan itself; the key makes a retry return the
-// first call's state without releasing anything again.
+// first call's state without releasing anything again. A dry run answers the
+// same and writes nothing, so an operator can see what a release would do.
 func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
-		Key string `json:"key"`
+		Key    string `json:"key"`
+		DryRun bool   `json:"dry_run"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
@@ -457,19 +460,20 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid str
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	release, err := s.store.ReleasePaid(ctx, uid, request.Key)
+	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
 	switch {
-	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted):
+	// An owner being deleted never gets a release; a retry would only wait out the park window.
+	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
 		batchComputeError(w, http.StatusGone)
 	case err != nil:
 		slog.WarnContext(ctx, "go_session_paid_release", "uid", uid, "outcome", "error")
 		batchComputeError(w, http.StatusServiceUnavailable)
 	default:
-		if s.observeRelease != nil {
+		if s.observeRelease != nil && !request.DryRun {
 			s.observeRelease(release.State)
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "uid", uid, "state", release.State,
-			"chunks", release.Chunks, "seconds", release.Seconds)
+			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
 		})

@@ -476,10 +476,13 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                     new_subscription = _build_subscription_from_stripe_object(stripe_sub.to_dict())
                     if new_subscription is None:
                         return False
+                    # workerd reads the stored plan, never a promotion.
+                    stored = go_paid_release.stored_plan(uid)
                     users_db.update_user_subscription(
                         uid,
                         _subscription_write_data(new_subscription, stripe_sub.to_dict()),
                     )
+                    go_paid_release.after_paid_save(uid, f'checkout:{session.get("id")}', stored, new_subscription)
                     logger.info(f"Subscription for user {uid} updated from session {session.id}.")
         except FirestoreNotFound:
             logger.warning(
@@ -1163,13 +1166,13 @@ def _store_modified_subscription(
     new_subscription = _build_subscription_from_stripe_object(updated_sub_dict)
     if new_subscription:
         users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
-        set_credits_invalidation_signal(uid)
         go_paid_release.after_paid_save(
             uid,
             f'plan-change:{new_subscription.stripe_subscription_id}:{price_id}:{new_subscription.current_period_end}',
             current_subscription,
             new_subscription,
         )
+        set_credits_invalidation_signal(uid)
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
             memories_db.unlock_all_memories(uid)
@@ -2174,14 +2177,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             # A stored paid label with a missing, zero, or past period is Basic
             # on get_user_valid_subscription. Unlock only an open paid period.
             subscription = await run_blocking(db_executor, users_db.get_user_valid_subscription, uid)
-            await run_blocking(
-                db_executor,
-                go_paid_release.after_paid_save,
-                uid,
-                f'checkout:{session.get("id")}',
-                existing_subscription,
-                subscription,
-            )
             period_open = subscription is not None and _paid_period_still_open(
                 subscription.current_period_end, datetime.fromtimestamp(time.time(), tz=timezone.utc)
             )
@@ -2460,6 +2455,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             event.get('data', {}).get('previous_attributes'),
                         ),
                     )
+                    await run_blocking(
+                        db_executor,
+                        go_paid_release.after_paid_save,
+                        uid,
+                        f'subscription:{event.get("id")}',
+                        previous_subscription,
+                        new_subscription,
+                    )
                     event_subscription_id = subscription_obj.get('id')
                     if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES and isinstance(
                         event_subscription_id, str
@@ -2505,14 +2508,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             ),
                         )
                     await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-                    await run_blocking(
-                        db_executor,
-                        go_paid_release.after_paid_save,
-                        uid,
-                        f'subscription:{event.get("id")}',
-                        previous_subscription,
-                        new_subscription,
-                    )
                     if 'clear_fair_use' in decision.effects:
                         await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
                     if funded_processing_enabled(uid) and not adopted_active_paid:

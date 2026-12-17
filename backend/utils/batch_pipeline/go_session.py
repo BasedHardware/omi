@@ -8,6 +8,7 @@ import logging
 import re
 import struct
 import time
+from functools import partial
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
@@ -203,7 +204,9 @@ PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
-def _call(method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS):
+def _call(
+    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -230,7 +233,9 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None, timeout=H
     status = 0
     reason = 'identity'
     try:
-        token = fetch_id_token(GoogleRequest(), audience)
+        token = fetch_id_token(
+            GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
+        )
         if send_by is not None and time.time() >= send_by:
             raise _NotSent
         if not isinstance(token, str) or not token:
@@ -277,12 +282,14 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None, timeout=H
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
-def release_paid_held(uid, key, *, timeout):
+def release_paid_held(uid, key, *, timeout, dry_run=False):
     """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
 
-    None when workerd has erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
+    A dry run answers what the release would do and writes nothing. None when workerd has
+    erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
     """
-    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes({'key': key}), timeout=timeout)
+    body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
     if reply is None:
         return None
     if (

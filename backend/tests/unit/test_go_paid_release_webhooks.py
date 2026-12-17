@@ -86,3 +86,62 @@ def test_an_immediate_plan_change_is_handed_over_after_the_write(lane, releases)
     assert source == f'plan-change:sub-current:price_unlimited_v2:{NOW + 100}'
     names = [name for name, _ in lane.calls]
     assert names.index('write') < names.index('paid_release')
+
+
+@pytest.fixture
+def armed(lane, monkeypatch):
+    """The real after_paid_save; only the Firestore intent and the background attempt are recorded."""
+    intents = []
+    monkeypatch.setattr(go_paid_release, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_paid_release.store, 'arm', lambda uid, key, **kwargs: intents.append((uid, key)))
+    monkeypatch.setattr(go_paid_release, 'submit_with_context', lambda *args: None)
+    return intents
+
+
+def _fail_after_the_write(monkeypatch):
+    def signal_down(*args):
+        raise RuntimeError('signal store down')
+
+    monkeypatch.setattr(payment, 'set_credits_invalidation_signal', signal_down)
+
+
+def test_a_failure_after_the_write_leaves_the_release_armed_for_the_retry(lane, armed, monkeypatch):
+    _fail_after_the_write(monkeypatch)
+    lane.event = event('customer.subscription.created', 'trialing', PlanType.unlimited_v2)
+    with pytest.raises(RuntimeError):
+        run(lane)
+    assert armed == [('fixture-user', 'paid-release:subscription:evt-fixture')]
+    # Stripe's retry finds the plan already paid and arms nothing new; the first intent stands.
+    monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
+    assert run(lane) == {'status': 'success'}
+    assert len(armed) == 1
+
+    previous = Subscription(plan=PlanType.basic, stripe_subscription_id='sub-current')
+    updated = event(EVENTS[1], 'active', PlanType.unlimited_v2)['data']['object']
+    _fail_after_the_write(monkeypatch)
+    with pytest.raises(RuntimeError):
+        payment._store_modified_subscription('fixture-user', 'price_unlimited_v2', previous, updated)
+    assert armed[-1] == ('fixture-user', f'paid-release:plan-change:sub-current:price_unlimited_v2:{NOW + 100}')
+
+
+def test_a_checkout_that_fails_after_the_write_is_armed_before_the_duplicate_retry(lane, armed, monkeypatch):
+    lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
+    lane.event = _checkout_event()
+    _fail_after_the_write(monkeypatch)
+    assert _post_webhook().status_code == 500
+    assert armed == [('fixture-user', 'paid-release:checkout:cs-fixture')]
+    monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
+    assert _post_webhook().status_code == 200
+    assert len(armed) == 1
+
+
+def test_a_promo_owner_checkout_compares_the_stored_plan_workerd_reads(lane, releases, monkeypatch):
+    # The promotion makes the owner look paid to Python; workerd reads only users/{uid}.subscription.
+    promo = Subscription(plan=PlanType.unlimited_v2, current_period_end=NOW + 30 * 24 * 3600)
+    monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid, **kwargs: promo)
+    lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
+    lane.event = _checkout_event()
+    assert _post_webhook().status_code == 200
+    [(_, _, previous, current)] = [r for r in releases if r[1] == 'checkout:cs-fixture']
+    assert previous is None
+    assert go_paid_release.became_paid(previous, current, NOW)
