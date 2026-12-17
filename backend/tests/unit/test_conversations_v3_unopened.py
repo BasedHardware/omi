@@ -158,20 +158,25 @@ def test_exclusions_cost_no_lookups(account, change):
     account[0].stream.assert_not_called()
 
 
-@pytest.mark.parametrize('change', [{}, {'sync_content_revision': 4}, {'deleted': True}, {'is_locked': True}])
-def test_only_current_open_can_release_once(strict, monkeypatch, change):
-    row = candidate(v3_unopened=True, v3_process_retry_after=NOW + unopened.DELAY)
-    strict.rows[PATH] = {**row, **change}
+@pytest.fixture
+def enqueue_summary(strict, monkeypatch):
     monkeypatch.setattr(unopened.store, 'get_firestore_client', lambda: strict)
     enqueue = Mock()
     monkeypatch.setattr(triggers, 'enqueue_summary', enqueue)
+    return enqueue
+
+
+@pytest.mark.parametrize('change', [{}, {'sync_content_revision': 4}, {'deleted': True}, {'is_locked': True}])
+def test_only_current_open_can_release_once(strict, enqueue_summary, change):
+    row = candidate(v3_unopened=True, v3_process_retry_after=NOW + unopened.DELAY)
+    strict.rows[PATH] = {**row, **change}
     unopened.promote('u', row)
     unopened.promote('u', row)
     if change:
-        enqueue.assert_not_called()
+        enqueue_summary.assert_not_called()
         assert strict.rows[PATH]['v3_unopened']
     else:
-        enqueue.assert_called_once_with('u', strict.rows[PATH], source='summary_open', user_ended=True)
+        enqueue_summary.assert_called_once_with('u', strict.rows[PATH], source='summary_open', user_ended=True)
         assert policy.processing_due(strict.rows[PATH], NOW)
 
 
@@ -201,10 +206,9 @@ async def test_only_explicit_gui_detail_and_stream_promote(monkeypatch, intent, 
     assert prepare.await_count == int(opens)
 
 
-def test_dispatch_failure_preserves_sweep_and_open_removes_only_delay(strict, monkeypatch):
+def test_dispatch_failure_preserves_sweep_and_open_removes_only_delay(strict, enqueue_summary):
     row = candidate(v3_unopened=True, v3_process_retry_after=NOW + unopened.DELAY)
-    monkeypatch.setattr(unopened.store, 'get_firestore_client', lambda: strict)
-    monkeypatch.setattr(triggers, 'enqueue_summary', Mock(side_effect=TimeoutError()))
+    enqueue_summary.side_effect = TimeoutError()
     strict.rows[PATH] = row.copy()
     unopened.schedule('u', [row])
     assert strict.rows[PATH] == row
