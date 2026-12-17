@@ -210,6 +210,21 @@ the next. Any increase means a pre-partition process, such as an old checkout's
 script, wrote the legacy copy. Stop and resync that owner from its bucket. The
 count cannot see an old-code update to an existing ID, so it detects inserts only.
 
+## New owners start partitioned (ns2, ns4)
+
+Serving code registers a route row the first time it sees an owner in a family.
+For the families in `PINECONE_NEW_OWNER_PARTITION_FAMILIES` (default `ns2,ns4`)
+that registration first runs one filtered top-1 query of the shared namespace
+(`caller=new_owner_route_probe`). No match registers the owner as `partitioned`,
+so a new account never reads the shared namespace; any match, a timeout or an
+error registers `legacy` exactly as before. Owners that already have a row are
+never probed and pay nothing extra. A missing row with shared data is safe
+because every admitted write creates its row before provider IO.
+
+Kill switch: set `PINECONE_NEW_OWNER_PARTITION_FAMILIES=off` and roll the fleet.
+New owners then register as `legacy`; owners already registered keep their
+committed route. Move one back with this tool's `--rollback`.
+
 ## Receipts, interruption and recovery
 
 Each run atomically writes `run-<UTC>-<id>.json`; per-family owner journals live
