@@ -5,7 +5,7 @@
   drift  print the differences; exit 1 when there are any (run daily)
   apply  snapshot live state and require sampler enablement to match the plan
          before any PATCH. Reconcile differing Hog source, inputs, names and warehouse
-         should_sync. Execution order and untracked functions require manual repair.
+         should_sync and (where the file sets it) sync_frequency. Execution order and untracked functions require manual repair.
 
 canaryBuilds is written by the mobile release train. A legal live value (at most
 2 ios:<build> and 2 android:<build> entries, on the keep-list function only) is left
@@ -151,8 +151,12 @@ def diff(config, live_functions, live_list, live_schemas):
         live = live_schemas.get(schema['schema_id'])
         if live is None:
             changes.append({'target': schema['name'], 'field': 'exists', 'live': None, 'desired': schema['schema_id']})
-        elif bool(live.get('should_sync')) != bool(schema['should_sync']):
-            changes.append({'target': schema['schema_id'], 'field': 'should_sync', 'live': live.get('should_sync'), 'desired': schema['should_sync']})
+        else:
+            if bool(live.get('should_sync')) != bool(schema['should_sync']):
+                changes.append({'target': schema['schema_id'], 'field': 'should_sync', 'live': live.get('should_sync'), 'desired': schema['should_sync']})
+            # Only schemas that pin a cadence manage it; the rest keep PostHog's value.
+            if 'sync_frequency' in schema and live.get('sync_frequency') != schema['sync_frequency']:
+                changes.append({'target': schema['schema_id'], 'field': 'sync_frequency', 'live': live.get('sync_frequency'), 'desired': schema['sync_frequency']})
     return changes
 
 
@@ -208,8 +212,8 @@ def patch_bodies(config, live_functions, changes):
             inputs = body.setdefault('inputs', {k: dict(v) for k, v in live_inputs.items()})
             kept = {k: v for k, v in (live_inputs.get(key) or {}).items() if k not in ('value', 'bytecode', 'bytecode_contract')}
             inputs[key] = dict(kept, value=want)
-        elif field == 'should_sync':
-            bodies.setdefault(('schema', target), {})['should_sync'] = change['desired']
+        elif field in ('should_sync', 'sync_frequency'):
+            bodies.setdefault(('schema', target), {})[field] = change['desired']
     return bodies
 
 
