@@ -120,6 +120,9 @@ get_uid_with_mcp_conversations_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get
 get_uid_with_mcp_conversations_list_read = require_mcp_scope(
     TOOL_REQUIRED_SCOPE["get_conversations"], auth_timeout_route="mcp_conversations"
 )
+get_uid_with_mcp_conversations_detail_read = require_mcp_scope(
+    TOOL_REQUIRED_SCOPE["get_conversation_by_id"], auth_timeout_route="mcp_conversation_detail"
+)
 get_auth_with_mcp_conversations_read = require_mcp_scope_auth(TOOL_REQUIRED_SCOPE["get_daily_summaries"])
 get_uid_with_mcp_action_items_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_action_items"])
 get_uid_with_mcp_action_items_write = require_mcp_scope(TOOL_REQUIRED_SCOPE["create_action_item"])
@@ -946,7 +949,7 @@ async def get_conversation_by_id(
     conversation_id: str,
     response: Response = None,
     request: Request = None,
-    uid: str = Depends(get_uid_with_mcp_conversations_read),
+    uid: str = Depends(get_uid_with_mcp_conversations_detail_read),
 ):
     logger.info(f"get_conversation_by_id {uid} {conversation_id}")
     if not mcp_conversation_handlers.is_safe_conversation_id(conversation_id):
