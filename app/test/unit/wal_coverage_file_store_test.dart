@@ -37,6 +37,8 @@ void main() {
         encode: WalCoverageFileStore.encodeOffIsolate,
         ready: files.ready,
         append: files.append,
+        purgeOwner: files.purgeOwner,
+        purgeAll: files.purgeAll,
       );
 
   List<File> storedFiles() {
@@ -54,18 +56,31 @@ void main() {
     legacyWrites = 0;
   });
 
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() async {
+    for (var i = 0; i < 5; i++) {
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+        return;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+  });
 
   test('a drain turn over 6,800 WALs reads storage once, not once per WAL', () async {
     var reads = 0;
     final stored = <String, String>{};
-    final waits = WalCoverageWaits(() => now, (key) {
-      reads++;
-      return stored[key] ?? '';
-    }, (key, value) async {
-      stored[key] = value;
-      return true;
-    });
+    final waits = WalCoverageWaits(
+      () => now,
+      (key) {
+        reads++;
+        return stored[key] ?? '';
+      },
+      (key, value) async {
+        stored[key] = value;
+        return true;
+      },
+    );
     await waits.remember(owner, [a, b], WalCoverageWaits.bundleKey(device, url, [a, b]), null, 120);
     final names = ['audio_a.bin', 'audio_b.bin', for (var i = 0; i < 6798; i++) 'audio_omi_$i.bin'];
 
@@ -385,7 +400,9 @@ void main() {
       expect(files.compactionsForTesting, 1);
       expect(deltaLog(), isNull);
       expect(
-          (jsonDecode(baseFile().readAsStringSync())['files'] as Map), hasLength(WalCoverageFileStore.maxDeltaLines));
+        (jsonDecode(baseFile().readAsStringSync())['files'] as Map),
+        hasLength(WalCoverageFileStore.maxDeltaLines),
+      );
       await waits.remember(owner, [a], 'ka', null, 120);
       expect(deltaLog()!.readAsLinesSync(), hasLength(1));
       final reloaded = waitsOn(store());
@@ -417,8 +434,11 @@ void main() {
 
       final afterRestart = waitsOn(store());
       await afterRestart.ready(owner);
-      expect(await afterRestart.reserveRecovery(owner, a), isFalse,
-          reason: 'the recovery checkpoint landed on its own line and survived restart');
+      expect(
+        await afterRestart.reserveRecovery(owner, a),
+        isFalse,
+        reason: 'the recovery checkpoint landed on its own line and survived restart',
+      );
     });
 
     test('preferences fallback after failed migration preserves newer daily recovery reservation on restart', () async {
@@ -443,16 +463,93 @@ void main() {
       final duringOutage = waitsOn(store());
       await duringOutage.ready(owner);
       now = now.add(const Duration(hours: 24));
-      expect(await duringOutage.reserveRecovery(owner, a), isTrue,
-          reason: 'preferences fallback persists the newer daily reservation');
+      expect(
+        await duringOutage.reserveRecovery(owner, a),
+        isTrue,
+        reason: 'preferences fallback persists the newer daily reservation',
+      );
 
       // Restart once disk writes work again: merge must keep A's newer nextRecovery from prefs.
       blocker.deleteSync();
       final restarted = waitsOn(store());
       await restarted.ready(owner);
-      expect(await restarted.reserveRecovery(owner, a), isFalse,
-          reason: 'same-digest nextRecovery from preferences fallback survived reconciliation');
+      expect(
+        await restarted.reserveRecovery(owner, a),
+        isFalse,
+        reason: 'same-digest nextRecovery from preferences fallback survived reconciliation',
+      );
       expect(restarted.hasTrackedName(owner, 'audio_b.bin'), isTrue);
+    });
+  });
+
+  group('account purge and sign-out cleanup (F2)', () {
+    test('purgeOwner removes only the outgoing owner base, delta log and memory state', () async {
+      final files = store();
+      final waits = waitsOn(files);
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      await waits.remember('account-b', [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      // Compact owner's log into a base file, then append another delta so both .json and .jsonl exist.
+      final restarted = waitsOn(store());
+      await restarted.ready(owner);
+      await restarted.ready('account-b');
+      await restarted.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      expect(storedFiles().length, 3);
+
+      await restarted.purgeOwner(owner);
+      expect(restarted.hasTrackedName(owner, 'audio_a.bin'), isFalse);
+      expect(restarted.hasTrackedName(owner, 'audio_b.bin'), isFalse);
+      expect(restarted.hasTrackedName('account-b', 'audio_b.bin'), isTrue);
+      expect(storedFiles(), hasLength(1), reason: 'only account-b base file remains');
+
+      final fresh = waitsOn(store());
+      await fresh.ready(owner);
+      await fresh.ready('account-b');
+      expect(fresh.hasTrackedName(owner, 'audio_a.bin'), isFalse);
+      expect(fresh.hasTrackedName('account-b', 'audio_b.bin'), isTrue);
+    });
+
+    test('purgeAll empties wal_coverage_waits folder and clears in-memory state even across queued writes', () async {
+      final files = store();
+      final waits = waitsOn(files);
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      await waits.remember('account-b', [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      expect(storedFiles(), hasLength(2));
+
+      // Queue a save right before purgeAll; purgeAll must serialize after it and leave disk empty.
+      final pendingSave = waits.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      await waits.purgeAll();
+      await pendingSave;
+
+      expect(storedFiles(), isEmpty);
+      expect(Directory('${dir.path}/${WalCoverageFileStore.folder}').existsSync(), isFalse);
+      expect(waits.hasTrackedName(owner, 'audio_a.bin'), isFalse);
+      expect(waits.hasTrackedName('account-b', 'audio_b.bin'), isFalse);
+
+      // Signing back in later still writes cleanly.
+      await waits.remember('account-c', [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      expect(storedFiles(), hasLength(1));
+      expect(waits.hasTrackedName('account-c', 'audio_a.bin'), isTrue);
+    });
+
+    test('purgeAllActiveOrDisk wipes disk on cold-start sign-out and delegates when registered', () async {
+      addTearDown(() => WalCoverageFileStore.registerClearAllHandler(null));
+      final files = store();
+      final waits = waitsOn(files);
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      expect(storedFiles(), hasLength(1));
+
+      // Simulate cold-start sign-out before singleton registration: handler is null, disk folder is still deleted.
+      WalCoverageFileStore.registerClearAllHandler(null);
+      await WalCoverageFileStore.purgeAllActiveOrDisk(directory: () async => dir.path);
+      expect(Directory('${dir.path}/${WalCoverageFileStore.folder}').existsSync(), isFalse);
+
+      // With a registered handler, purgeAllActiveOrDisk invokes it to clear both memory and disk.
+      await waits.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      expect(storedFiles(), hasLength(1));
+      WalCoverageFileStore.registerClearAllHandler(waits.purgeAll);
+      await WalCoverageFileStore.purgeAllActiveOrDisk();
+      expect(storedFiles(), isEmpty);
+      expect(waits.hasTrackedName(owner, 'audio_b.bin'), isFalse);
     });
   });
 }

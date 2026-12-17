@@ -139,6 +139,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       await _saveWalsToFile(generation);
       _notifyUpdated(generation);
     }
+    await purgeWalCoverageWaitsForOwner(uid);
     if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {
       'phase': 'account_deleted',

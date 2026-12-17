@@ -92,7 +92,7 @@ import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/backend/http/api/conversations.dart'
-    show syncWalCoverageReady, syncWalCoverageTurn, syncWalHasUnresolvedCoverage;
+    show purgeWalCoverageWaitsForOwner, syncWalCoverageReady, syncWalCoverageTurn, syncWalHasUnresolvedCoverage;
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageTurn;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/wal_evidence_runs.dart';
@@ -5128,6 +5128,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return null;
     }
     final walToSync = matches.first;
+    await syncWalCoverageReady();
+    if (!_isCurrent(generation)) return null;
     if (_isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
     // A deliberate single-recording retry is a fresh start, so it restores the
     // auto-upload budget a previous failure spent. It costs at most one extra

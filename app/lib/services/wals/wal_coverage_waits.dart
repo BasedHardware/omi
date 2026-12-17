@@ -3,14 +3,20 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:omi/utils/hot_path.dart';
 
-import 'package:omi/utils/off_ui_isolate.dart';
+Future<({String raw, bool compacted})> _compactCoverageFiles(String path) => WalCoverageFileStore._compactFiles(path);
+
+String? _mergeLegacyCoverage((String, String) args) => WalCoverageFileStore._mergeLegacy(args.$1, args.$2);
+
+List<int> _utf8EncodeCoverage(String value) => utf8.encode(value);
+
+String _jsonEncodeCoverage(Map<String, Object?> json) => jsonEncode(json);
 
 typedef CoverageWait = ({int firstMs, int dueMs, int nextRecoveryMs, bool retain});
 
@@ -27,9 +33,13 @@ class WalCoverageWaits {
     Future<String> Function(Map<String, Object?> json)? encode,
     Future<void> Function(String key)? ready,
     Future<bool>? Function(String key, List<Object?> ops)? append,
+    Future<void> Function(String key)? purgeOwner,
+    Future<void> Function()? purgeAll,
   })  : _encode = encode ?? _encodeHere,
         _ready = ready,
-        _append = append;
+        _append = append,
+        _purgeOwner = purgeOwner,
+        _purgeAll = purgeAll;
 
   final DateTime Function() _now;
   final String Function(String key) _read;
@@ -39,9 +49,15 @@ class WalCoverageWaits {
   // Appends one save's changed rows (`[kind, key, value]` ops) to a delta log,
   // or returns null when the store has no log: then the whole index is written.
   final Future<bool>? Function(String key, List<Object?> ops)? _append;
+  final Future<void> Function(String key)? _purgeOwner;
+  final Future<void> Function()? _purgeAll;
   // Saves land in call order: an off-isolate encode must never let an older
   // index overwrite a newer one.
   Future<void> _saveChain = Future.value();
+  final _ownerPurgeEpoch = <String, int>{};
+  int _allPurgeEpoch = 0;
+
+  int _epochFor(String key) => _allPurgeEpoch + (_ownerPurgeEpoch[key] ?? 0);
 
   static Future<String> _encodeHere(Map<String, Object?> json) async => jsonEncode(json);
 
@@ -49,6 +65,33 @@ class WalCoverageWaits {
   Future<void> ready(String owner) async {
     final ready = _ready;
     if (ready != null && owner.isNotEmpty) await ready(_ownerKey(owner));
+  }
+
+  /// Drops [owner]'s in-memory index and deletes its durable coverage files.
+  /// Serialized on [_saveChain] so an already-queued save cannot resurrect them.
+  Future<void> purgeOwner(String owner) {
+    if (owner.isEmpty) return Future.value();
+    final key = _ownerKey(owner);
+    _ownerPurgeEpoch[key] = (_ownerPurgeEpoch[key] ?? 0) + 1;
+    _indexes.remove(key);
+    final result = _saveChain.then((_) async {
+      _indexes.remove(key);
+      await _purgeOwner?.call(key);
+    });
+    _saveChain = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// Drops every in-memory index and deletes all durable coverage files.
+  Future<void> purgeAll() {
+    _allPurgeEpoch++;
+    _indexes.clear();
+    final result = _saveChain.then((_) async {
+      _indexes.clear();
+      await _purgeAll?.call();
+    });
+    _saveChain = result.then((_) {}, onError: (Object _) {});
+    return result;
   }
 
   /// One drain turn's view of [owner]'s waits: the index is resolved once, so
@@ -201,7 +244,7 @@ class WalCoverageWaits {
                     // Older builds stored no name; lookup learns it on the first match.
                     switch ((entry.value as Map<dynamic, dynamic>)['name']) {
                       String name => name,
-                      _ => null
+                      _ => null,
                     },
                   ),
             },
@@ -308,7 +351,10 @@ class WalCoverageWaits {
     int retrySeconds,
   ) async {
     if (owner.isEmpty) return;
+    final ownerKey = _ownerKey(owner);
+    final epoch = _epochFor(ownerKey);
     if (_ready != null) await ready(owner);
+    if (_epochFor(ownerKey) != epoch) return;
     final index = _load(owner);
     final now = _nowMs;
     final delay = min(max(1, retrySeconds), maxWait.inSeconds);
@@ -318,12 +364,14 @@ class WalCoverageWaits {
       final first = previous?.firstMs ?? now;
       final bound = recoveryAt(claim['name']!, first);
       final proposedDue = now + delay * 1000;
-      ops.add(index.put(claim, (
-        firstMs: first,
-        dueMs: min(proposedDue, bound),
-        nextRecoveryMs: previous?.nextRecoveryMs ?? 0,
-        retain: previous?.retain ?? false,
-      )));
+      ops.add(
+        index.put(claim, (
+          firstMs: first,
+          dueMs: min(proposedDue, bound),
+          nextRecoveryMs: previous?.nextRecoveryMs ?? 0,
+          retain: previous?.retain ?? false,
+        )),
+      );
     }
     index.tickets.removeWhere((ticketKey, value) {
       if (validTicket(value)) return false;
@@ -340,11 +388,15 @@ class WalCoverageWaits {
   /// Checkpoint before requesting a grant so restart and lost responses cannot
   /// cause another full recovery send in the same day.
   Future<bool> reserveRecovery(String owner, Map<String, String> claim) async {
+    if (owner.isEmpty) return false;
+    final ownerKey = _ownerKey(owner);
+    final epoch = _epochFor(ownerKey);
     if (_ready != null) await ready(owner);
+    if (_epochFor(ownerKey) != epoch) return false;
     final index = _load(owner);
     final name = claim['name']!;
     final wait = index.waitFor(claim);
-    if (owner.isEmpty || wait == null || !recoveryDue(owner, name) || isPaced(owner, name)) return false;
+    if (wait == null || !recoveryDue(owner, name) || isPaced(owner, name)) return false;
     final op = index.put(claim, (
       firstMs: wait.firstMs,
       dueMs: wait.dueMs,
@@ -356,18 +408,28 @@ class WalCoverageWaits {
 
   Future<void> retainLocally(String owner, Map<String, String> claim) async {
     if (owner.isEmpty) return;
+    final ownerKey = _ownerKey(owner);
+    final epoch = _epochFor(ownerKey);
     if (_ready != null) await ready(owner);
+    if (_epochFor(ownerKey) != epoch) return;
     final index = _load(owner);
     final wait = index.waitFor(claim);
     if (wait == null) return;
-    final op =
-        index.put(claim, (firstMs: wait.firstMs, dueMs: wait.dueMs, nextRecoveryMs: wait.nextRecoveryMs, retain: true));
+    final op = index.put(claim, (
+      firstMs: wait.firstMs,
+      dueMs: wait.dueMs,
+      nextRecoveryMs: wait.nextRecoveryMs,
+      retain: true,
+    ));
     await _save(owner, index, [op]);
   }
 
   Future<void> clear(String owner, List<Map<String, String>> claims, String key) async {
     if (owner.isEmpty || claims.isEmpty) return;
+    final ownerKey = _ownerKey(owner);
+    final epoch = _epochFor(ownerKey);
     if (_ready != null) await ready(owner);
+    if (_epochFor(ownerKey) != epoch) return;
     final index = _load(owner);
     final ops = <Object?>[
       if (index.tickets.remove(key) != null) ['t', key, null],
@@ -498,7 +560,62 @@ class WalCoverageFileStore {
   final _unmigrated = <String>{};
   // Keys whose files could not be read this session: never written over.
   final _unreadable = <String>{};
+  // Monotonic purge generations so an in-flight load or queued write never
+  // resurrects an owner's files after sign-out or account deletion.
+  final _purgeEpoch = <String, int>{};
+  int _purgeAllEpoch = 0;
   Future<void> _writes = Future.value();
+
+  static Future<void> Function()? _clearAllHandler;
+
+  /// Registers the active file-backed store's purge callback so sign-out clears
+  /// both in-memory caches and on-disk files through the same serialized queue.
+  static void registerClearAllHandler(Future<void> Function()? handler) {
+    _clearAllHandler = handler;
+  }
+
+  /// Purges all file-backed coverage waits on sign-out or account reset, even if
+  /// the lazy coverage singleton was never initialized during this process.
+  static Future<void> purgeAllActiveOrDisk({Future<String?> Function()? directory}) async {
+    final handler = _clearAllHandler;
+    if (handler != null) {
+      try {
+        await handler();
+      } catch (_) {}
+      return;
+    }
+    if (directory == null && Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      final Future<String?> rootFuture = directory != null
+          ? directory().then<String?>((v) => v)
+          : getApplicationDocumentsDirectory().then<String?>((d) => d.path);
+      final root = await rootFuture.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => null,
+      );
+      if (root == null) return;
+      final dir = Directory('$root/$folder');
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  int _epochFor(String key) => _purgeAllEpoch + (_purgeEpoch[key] ?? 0);
+
+  void _clearKeyState(String key) {
+    _memory.remove(key);
+    _deltaLines.remove(key);
+    _tornLogs.remove(key);
+    _unmigrated.remove(key);
+    _unreadable.remove(key);
+  }
+
+  void _clearAllState() {
+    _memory.clear();
+    _deltaLines.clear();
+    _tornLogs.clear();
+    _unmigrated.clear();
+    _unreadable.clear();
+  }
 
   /// Delta lines a log may hold before it is compacted into its base file.
   static const maxDeltaLines = 256;
@@ -541,8 +658,9 @@ class WalCoverageFileStore {
   }
 
   Future<void> _load(String key) async {
+    final epoch = _epochFor(key);
     final root = await _resolve();
-    if (_memory.containsKey(key)) return;
+    if (_epochFor(key) != epoch || _memory.containsKey(key)) return;
     legacyReadsForTesting++;
     final legacy = _legacyRead(key);
     if (root == null) {
@@ -557,11 +675,11 @@ class WalCoverageFileStore {
       if (await File(_deltaPath(path)).exists()) {
         // Replay and compact on a worker: only the path crosses isolates.
         compactionsForTesting++;
-        final compacted = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+        final compacted = await compute(_compactCoverageFiles, path, debugLabel: 'wal_coverage_waits_compact');
         raw = compacted.raw;
         // If compaction couldn't replace the log, it may end in an unterminated
         // torn line: start the next append on a fresh line.
-        if (!compacted.compacted) _tornLogs.add(key);
+        if (!compacted.compacted && _epochFor(key) == epoch) _tornLogs.add(key);
       } else {
         final file = File(path);
         raw = await file.exists() ? _text(await file.readAsBytes()) : '';
@@ -570,19 +688,20 @@ class WalCoverageFileStore {
       // Unreadable (e.g. locked): leave the files and preferences as they are.
       // This session paces from preferences and saves there; the next load
       // merges both.
-      if (_memory.containsKey(key)) return;
+      if (_epochFor(key) != epoch || _memory.containsKey(key)) return;
       _unreadable.add(key);
       _memory[key] = legacy;
       return;
     }
-    if (_memory.containsKey(key)) return;
+    if (_epochFor(key) != epoch || _memory.containsKey(key)) return;
     if (legacy.isEmpty) {
       _memory[key] = raw;
       return;
     }
-    final merged = await offUiIsolate(() => _mergeLegacy(raw, legacy),
-        size: raw.length + legacy.length, threshold: 64 * 1024, debugName: 'wal_coverage_waits_merge');
-    if (_memory.containsKey(key)) return;
+    final merged = kIsWeb || raw.length + legacy.length < 64 * 1024
+        ? _mergeLegacy(raw, legacy)
+        : await compute(_mergeLegacyCoverage, (raw, legacy), debugLabel: 'wal_coverage_waits_merge');
+    if (_epochFor(key) != epoch || _memory.containsKey(key)) return;
     if (merged == null) {
       // The file already holds every legacy row (a crash between the file
       // write and the preferences removal).
@@ -704,14 +823,16 @@ class WalCoverageFileStore {
       return null;
     }
     if (ops.isEmpty) return Future.value(true);
+    final epoch = _epochFor(key);
     // Only the changed rows are encoded: a few hundred bytes, on any isolate.
     final line = '${jsonEncode(ops)}\n';
-    final result = _writes.then((_) => _appendLine(root, key, line));
+    final result = _writes.then((_) => _appendLine(root, key, line, epoch));
     _writes = result.then((_) {}, onError: (Object _) {});
     return result;
   }
 
-  Future<bool> _appendLine(String root, String key, String line) async {
+  Future<bool> _appendLine(String root, String key, String line, int epoch) async {
+    if (_epochFor(key) != epoch) return false;
     final path = _pathFor(root, key);
     try {
       final log = File(_deltaPath(path));
@@ -728,7 +849,7 @@ class WalCoverageFileStore {
     if (lines >= maxDeltaLines) {
       try {
         compactionsForTesting++;
-        final compacted = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+        final compacted = await compute(_compactCoverageFiles, path, debugLabel: 'wal_coverage_waits_compact');
         if (compacted.compacted) {
           _deltaLines[key] = 0;
         } else {
@@ -791,18 +912,23 @@ class WalCoverageFileStore {
 
   /// Durable once the returned future completes with true.
   Future<bool> write(String key, String value) {
+    final epoch = _epochFor(key);
     _memory[key] = value;
-    final result = _writes.then((_) => _persist(key, value));
+    final result = _writes.then((_) => _persist(key, value, epoch));
     _writes = result.then((_) {}, onError: (Object _) {});
     return result;
   }
 
-  Future<bool> _persist(String key, String value) async {
+  Future<bool> _persist(String key, String value, int epoch) async {
+    if (_epochFor(key) != epoch) return false;
     final root = await _resolve();
+    if (_epochFor(key) != epoch) return false;
     if (root == null || _unreadable.contains(key)) return _legacyWrite(key, value);
     try {
-      final bytes = await offUiIsolate(() => utf8.encode(value),
-          size: value.length, threshold: 64 * 1024, debugName: 'wal_coverage_waits_utf8');
+      final bytes = kIsWeb || value.length < 64 * 1024
+          ? utf8.encode(value)
+          : await compute(_utf8EncodeCoverage, value, debugLabel: 'wal_coverage_waits_utf8');
+      if (_epochFor(key) != epoch) return false;
       final path = _pathFor(root, key);
       final tmp = File('$path.tmp');
       await tmp.parent.create(recursive: true);
@@ -829,12 +955,67 @@ class WalCoverageFileStore {
     return true;
   }
 
+  /// Deletes [key]'s base file, delta log, temp file, legacy preference copy,
+  /// and in-memory state. Serialized after any in-flight load/write.
+  Future<void> purgeOwner(String key) {
+    _purgeEpoch[key] = (_purgeEpoch[key] ?? 0) + 1;
+    _clearKeyState(key);
+    final loading = _loading[key];
+    final result = _writes.then((_) async {
+      if (loading != null) {
+        try {
+          await loading;
+        } catch (_) {}
+      }
+      _clearKeyState(key);
+      final root = await _resolve();
+      if (root != null) {
+        final path = _pathFor(root, key);
+        for (final target in [File(path), File(_deltaPath(path)), File('$path.tmp')]) {
+          try {
+            if (await target.exists()) await target.delete();
+          } catch (_) {}
+        }
+      }
+      try {
+        await _legacyRemove(key);
+      } catch (_) {}
+    });
+    _writes = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// Deletes every owner's files in `<root>/wal_coverage_waits` and clears all
+  /// in-memory state. Serialized after any in-flight load/write.
+  Future<void> purgeAll() {
+    _purgeAllEpoch++;
+    _clearAllState();
+    final loading = List<Future<void>>.of(_loading.values);
+    final result = _writes.then((_) async {
+      for (final task in loading) {
+        try {
+          await task;
+        } catch (_) {}
+      }
+      _clearAllState();
+      final root = await _resolve();
+      if (root != null) {
+        final dir = Directory('$root/$folder');
+        try {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        } catch (_) {}
+      }
+    });
+    _writes = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// [WalCoverageWaits] `encode` that runs [jsonEncode] off the UI isolate
   /// once the index is large enough to cost a frame.
-  static Future<String> encodeOffIsolate(Map<String, Object?> json) {
+  static Future<String> encodeOffIsolate(Map<String, Object?> json) async {
     final files = json['files'];
-    return offUiIsolate(() => jsonEncode(json),
-        size: files is Map ? files.length : 0, threshold: 128, debugName: 'wal_coverage_waits_encode');
+    if (kIsWeb || (files is Map ? files.length : 0) < 128) return jsonEncode(json);
+    return compute(_jsonEncodeCoverage, json, debugLabel: 'wal_coverage_waits_encode');
   }
 }
 

@@ -98,9 +98,7 @@ Native: `ruby ios/test/batch_audio_energy_test.rb`.
 ### Performance
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
 Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/README.md)).
-- Foreground work over the WAL ledger must scale: test it at two sizes (`N=20` and `N=6,800` rows) and assert
-  the large case does no extra full-ledger copies or scans (e.g. `test/unit/local_conversation_audio_test.dart`).
-  Main-thread call-site guards live in `test/unit/mobile_main_thread_guard_test.dart`; extend them, never bypass.
+Scale (`N=20` vs `6,800`) & main-thread guards: `test/unit/mobile_main_thread_guard_test.dart`.
 
 ### Battery
 The UI isolate never scans, deletes or hydrates history; persistence, indexing and grouping run in the data isolate and return paged immutable view models; `build()` is pure O(visible). Cost is counted, never timed, at 10 and 6,800 recordings: `test/perf/locked_minute_budget_test.dart` and `foreground_budget_test.dart` fail on overage against their JSON budgets; `mobile-battery-lint` checks isolate closures, UI sync I/O (incl. `services/wals`, `services/capture`), `sqlite3` imports, proxy-hook allowances, unpaused timers and `@hotPath` work. Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).
