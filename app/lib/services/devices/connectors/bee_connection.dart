@@ -10,6 +10,7 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/connectors/custom_connection.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
 const int beeCmdGetFirmwareVersion = 0xC005;
@@ -108,7 +109,26 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// a link that comes up during it must not start a second one.
   bool _inConnect = false;
 
+  /// Started when [connect] starts, so each setup step is logged with the
+  /// milliseconds since then.
+  final Stopwatch _sinceConnect = Stopwatch();
+
+  /// The first audio packet of this link has been logged.
+  bool _firstAudioLogged = false;
+
   BeeDeviceConnection(super.device, super.transport);
+
+  /// One step of connection setup, written to the debug log file when the
+  /// user has turned file logging on. Holds only the step, timing and
+  /// command/status codes: no device ids, keys, nonces, tokens or audio.
+  void _trace(String step, [Map<String, Object?> fields = const {}]) {
+    final ms = _sinceConnect.isRunning ? _sinceConnect.elapsedMilliseconds : null;
+    Logger.debug('[Bee] $step${fields.isEmpty ? '' : ' $fields'}${ms == null ? '' : ' at ${ms}ms'}');
+    unawaited(DebugLogManager.logEvent('bee_setup', {'step': step, if (ms != null) 'ms': ms, ...fields})
+        .catchError((Object _) {}));
+  }
+
+  static String _hex(int code) => '0x${code.toRadixString(16).toUpperCase()}';
 
   /// Audio is subscribed only after the key and session nonce are in place,
   /// the same order Bee's own app uses.
@@ -267,6 +287,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
   @override
   List<List<int>> processAudioFrames(List<int> data) {
+    if (!_firstAudioLogged) {
+      _firstAudioLogged = true;
+      _trace('first_audio_packet', {'bytes': data.length, 'encrypted': _encrypted});
+    }
     if (!_encrypted) return super.processAudioFrames(data);
     final decryptor = _decryptor;
     final nonce = _nonce;
@@ -294,24 +318,29 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   void _checkKey(int decryptedBytes) {
     if (_adts.framesFound > 0) {
       _keyVerified = true;
-      Logger.debug('[Bee] decrypted audio holds AAC frames; key ok');
+      _trace('key_ok', {'frames': _adts.framesFound});
       // Only now is the key known to work. This also takes back a slow start
       // that was called a wrong key.
-      _report(device.id, BeeEncryptionStatus.ready);
+      _status(BeeEncryptionStatus.ready);
       return;
     }
     final before = _unverifiedBytes;
     _unverifiedBytes += decryptedBytes;
     if (before < keyCheckBytes && _unverifiedBytes >= keyCheckBytes) {
-      Logger.debug('[Bee] $_unverifiedBytes decrypted bytes with no AAC frame (wrong key?)');
-      _report(device.id, BeeEncryptionStatus.keyDoesNotDecrypt);
+      _trace('key_no_frames', {'decrypted_bytes': _unverifiedBytes});
+      _status(BeeEncryptionStatus.keyDoesNotDecrypt);
     }
   }
 
   void _dropOnce(String why) {
     if (_dropLogged) return;
     _dropLogged = true;
-    Logger.debug('[Bee] encrypted audio not decoding: $why');
+    _trace('audio_dropped', {'why': why});
+  }
+
+  void _status(BeeEncryptionStatus status) {
+    _trace('status', {'status': status.name});
+    _report(device.id, status);
   }
 
   static void _report(String deviceId, BeeEncryptionStatus status) {
@@ -336,6 +365,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _dropLogged = false;
     _keyVerified = false;
     _unverifiedBytes = 0;
+    _firstAudioLogged = false;
   }
 
   /// Drops everything kept for [deviceId]: its stored key, and the status and
@@ -361,6 +391,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   void onPhysicalConnectionEstablished() {
     super.onPhysicalConnectionEstablished();
     if (!_setupStarted) return;
+    _trace('link_up', {'in_connect': _inConnect});
     _resetSession();
     // A reconnect through connect() (a saved device's forced reconnect) brings
     // the link up inside it; connect() runs the handshake, so don't run two at
@@ -374,6 +405,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   @override
   void onPhysicalConnectionLost() {
     super.onPhysicalConnectionLost();
+    _trace('link_lost');
     _resetSession();
   }
 
@@ -389,10 +421,16 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
     _inConnect = true;
+    _sinceConnect
+      ..reset()
+      ..start();
+    _trace('connect_start');
     try {
       await BeeKeyStore.warmUp(device.id);
       await super.connect(onConnectionStateChanged: onConnectionStateChanged);
+      _trace('services_discovered');
       await _queryFirmwareVersion();
+      _trace('firmware', {'version': _cachedFirmwareVersion ?? 'no reply'});
       if (_cachedFirmwareVersion != null) {
         device = device.copyWith(firmwareRevision: _cachedFirmwareVersion);
       }
@@ -411,16 +449,17 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     try {
       await _setUpEncryptionIfNeeded(epoch);
     } catch (e) {
-      Logger.debug('[Bee] encrypted audio setup failed: $e');
-      _report(device.id, BeeEncryptionStatus.setupFailed);
+      _trace('setup_failed', {'error': e.runtimeType.toString()});
+      _status(BeeEncryptionStatus.setupFailed);
     }
     // Always subscribe once setup has finished or failed (pendant audio
     // retention), but never on a link that dropped while the handshake ran.
     if (_stillConnected(epoch)) {
       startAudioSubscription();
+      _trace('audio_subscribed');
       return true;
     }
-    Logger.debug('[Bee] link dropped during setup; not subscribing to audio');
+    _trace('link_dropped_during_setup');
     return false;
   }
 
@@ -458,47 +497,47 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     if (ids == null) {
       if (usesEncryption == true) {
         _encrypted = true;
-        _report(id, BeeEncryptionStatus.noSecureIds);
+        _status(BeeEncryptionStatus.noSecureIds);
       }
       return;
     }
     _encrypted = true;
     secureDeviceIds.value = {...secureDeviceIds.value, id: ids.deviceIdHex};
-    Logger.debug('[Bee] secure IDs read, sealed=${ids.isSealed}');
+    _trace('secure_ids', {'sealed': ids.isSealed});
 
     final material = await BeeKeyStore.load(id);
     if (material != null && material.isForAnotherBracelet(ids.deviceIdHex)) {
       // A token only works on the bracelet it was issued for. Don't install it
       // or decrypt with it. A bare key names no bracelet, so it is tried, and
       // the first decrypted audio decides whether it is this one's.
-      _report(id, BeeEncryptionStatus.wrongDevice);
+      _status(BeeEncryptionStatus.wrongDevice);
       return;
     }
     if (ids.isSealed) {
       if (material == null) {
-        _report(id, BeeEncryptionStatus.sealedNoKey);
+        _status(BeeEncryptionStatus.sealedNoKey);
         return;
       }
     } else {
       // The firmware only takes Bee's full signed token on 0xC018. A bare 16-byte
       // key can decrypt a bracelet already sealed with it, but can't be installed.
       if (material == null || !material.isInstallable) {
-        _report(id, BeeEncryptionStatus.needsFullToken);
+        _status(BeeEncryptionStatus.needsFullToken);
         return;
       }
       if (!_stillConnected(epoch)) return;
       final reply = await _request(beeCmdSetEncryptionKey, material.bytes, epoch: epoch);
       if (reply == null) {
-        _report(id, BeeEncryptionStatus.installNoReply);
+        _status(BeeEncryptionStatus.installNoReply);
         return;
       }
       if (reply.isKeyAlreadySet) {
         // Carry on: if it was a different key, the decrypted audio holds no AAC
         // frames, so the status goes to keyDoesNotDecrypt, never to ready.
-        Logger.debug('[Bee] key already set on the bracelet; continuing with the stored key');
+        _trace('key_already_set');
       } else if (reply.answers != beeCmdSetEncryptionKey) {
-        Logger.debug('[Bee] key install refused, status 0x${reply.status.toRadixString(16)}');
-        _report(id, BeeEncryptionStatus.installRejected);
+        _trace('key_install_refused', {'status': _hex(reply.status)});
+        _status(BeeEncryptionStatus.installRejected);
         return;
       }
     }
@@ -509,7 +548,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         ? beeParseSessionNonce(nonceReply.payload)
         : null;
     if (nonce == null) {
-      _report(id, BeeEncryptionStatus.noSessionNonce);
+      _status(BeeEncryptionStatus.noSessionNonce);
       return;
     }
 
@@ -524,7 +563,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _nonce = nonce;
     // Not ready yet: ready waits for the first decrypted audio to hold whole
     // AAC frames (see _checkKey).
-    _report(id, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.awaitingAudio);
+    _status(codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.awaitingAudio);
   }
 
   /// The bracelet answers on the control characteristic, so the first command after a connect is
@@ -534,7 +573,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     final link = transport;
     if (link is NativeBleTransport) {
       if (!await link.ensureNotifying(serviceUuid, controlCharacteristicUuid)) {
-        Logger.debug('[Bee] control notifications not confirmed; writing anyway');
+        _trace('control_notify', {'confirmed': false});
+      } else {
+        _trace('control_notify', {'confirmed': true});
       }
     }
   }
@@ -561,8 +602,16 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         if (!_stillConnected(epoch)) return null;
       }
       await transport.writeCharacteristic(serviceUuid, controlCharacteristicUuid, encodeCommand(command, payload));
-      return await completer.future.timeout(timeout);
+      _trace('write', {'cmd': _hex(command)});
+      final reply = await completer.future.timeout(timeout);
+      _trace('reply', {
+        'cmd': _hex(command),
+        'answers': reply.answers == null ? 'none' : _hex(reply.answers!),
+        'status': _hex(reply.status)
+      });
+      return reply;
     } on TimeoutException {
+      _trace('no_reply', {'cmd': _hex(command)});
       return null;
     } finally {
       await sub.cancel();
