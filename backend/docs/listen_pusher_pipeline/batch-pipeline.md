@@ -605,7 +605,10 @@ transaction work; it does not limit positions searched within an owner. The
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
 head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
-names a parked owner. Unit ceilings compare at frame resolution: admitted record
+names a parked owner. One exception (SCA-9622): a ready head refused only because a cloud-sync-on owner deleted
+its conversation is retired as terminal `privacy_blocked` after the pull commits
+(`omi_batch_pipeline_head_purged_total{reason="conversation_deleted"}`), and the unit behind it passes its own privacy and
+pool checks before any lease (PL-322). Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
 Strict ordered merge remains authoritative; compute remains concurrent per owner.
