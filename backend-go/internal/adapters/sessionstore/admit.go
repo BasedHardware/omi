@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -78,6 +79,20 @@ func (s *Store) Admit(ctx context.Context, a queue.Admitting, c session.Chunk) (
 	return rows[0], inserted, nil
 }
 
+// The signed BYOK decision and silent receipts do not depend on platform billing.
+func requiresPlan(chunks []session.Chunk) bool {
+	for _, c := range chunks {
+		if c.State != session.Pending {
+			continue
+		}
+		var meta session.Metadata
+		if json.Unmarshal(c.Metadata, &meta) != nil || meta.Funding != session.BYOKFunded {
+			return true
+		}
+	}
+	return false
+}
+
 // AdmitUpload records the upload and its chunks in one owner-scoped transaction.
 func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, bool, error) {
 	if err := a.Err(); err != nil {
@@ -85,7 +100,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	kind, known := details.Kind.Normalize()
 	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
-		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !validRecord(kind, details, chunks) {
+		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !details.ValidManifest() || !validRecord(kind, details, chunks) {
 		return nil, false, session.ErrInvalid
 	}
 	details.Kind = kind
@@ -95,16 +110,60 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		}
 	}
 	var out admittedUpload
+	var plan *AudioPlan
+	if s.Plans != nil && (details.ContentID != "" || requiresPlan(chunks)) {
+		observation, err := s.Plans.read(ctx, a)
+		if err != nil {
+			return nil, false, err
+		}
+		plan = &observation
+	}
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details)
+		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
+		if err == nil {
+			err = s.fence(ctx, tx, handle, details.AcceptBy)
+		}
 		return err
 	})
+	if err == nil && out.silent > 0 && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, uid, []string{handle})
+	}
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
+	s.observeAdmissions(out.routes, err)
 	return out.chunks, out.inserted && err == nil, err
+}
+
+// acceptBy is the admission's last statement before commit: the database's own
+// clock must still be before the deadline, or the whole admission, including
+// its queued downstream work, rolls back. Only the commit itself follows it.
+// fence refuses an admission past its acceptance deadline. AfterFence runs only
+// for an admission that passed it, still inside the transaction.
+func (s *Store) fence(ctx context.Context, tx pgx.Tx, handle string, deadline time.Time) error {
+	if deadline.IsZero() {
+		return nil
+	}
+	if err := acceptBy(ctx, tx, deadline); err != nil {
+		return err
+	}
+	if s.AfterFence != nil {
+		s.AfterFence(ctx, handle)
+	}
+	return nil
+}
+
+func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
+	var open bool
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp() < $1", deadline).Scan(&open); err != nil {
+		return err
+	}
+	if !open {
+		return session.ErrExpired
+	}
+	return nil
 }
 
 // validRecord checks the record evidence of an admission. An external upload
@@ -133,9 +192,10 @@ type admittedUpload struct {
 	chunks   []session.Chunk
 	inserted bool
 	silent   int
+	routes   []session.Route
 }
 
-func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) (admittedUpload, error) {
+func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
 	if err := s.lockAdmission(ctx, tx, uid); err != nil {
 		return out, err
@@ -146,7 +206,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		return out, err
 	}
 	if sealed {
-		return out, queue.ErrState
+		return out, ErrEpochSealed
 	}
 	if details.ContentID != "" {
 		var err error
@@ -155,6 +215,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
@@ -163,9 +224,16 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		}
 		out.chunks = append(out.chunks, row)
 		out.inserted = out.inserted || fresh
+		if fresh && row.State == session.Pending {
+			pending = append(pending, string(row.Key))
+			out.routes = append(out.routes, row.Route)
+		}
 		if fresh && row.State == session.Silent {
 			out.silent++
 		}
+	}
+	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+		return out, err
 	}
 	if details.Kind == session.ExternalUpload {
 		return out, nil
@@ -308,11 +376,8 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 		}
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
-		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,allowance_deadline,kind)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),
- CASE WHEN $6='pending' AND $7='gpu' AND NOT COALESCE($10::jsonb->>'funding'='byok',false)
- AND (SELECT entitlement_check_at IS NOT NULL FROM queue_tenants WHERE uid=$1)
- THEN statement_timestamp()+interval '7 days' END,$14)
+		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
 		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind).Scan(chunkFields(&out)...)
 	return out, err == nil, err

@@ -1,5 +1,7 @@
 // The Activity log's On this phone section (SCA-5226): recordings kept only on this phone are
 // listed here, not on Home; Transcribe all sends what can be sent.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,6 +13,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/ui/ui.dart';
 
 class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   _Recordings(this._recordings);
@@ -21,6 +24,9 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
 
   @override
   List<LocalRecording> get recordings => _recordings;
+
+  @override
+  bool get hasOwnerUnknownAudio => false;
 
   set recordings(List<LocalRecording> value) {
     _recordings = value;
@@ -50,10 +56,17 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
 
   final savedAll = <List<String>>[];
 
+  /// While set, Save All reports progress through [progress] and waits for this to complete.
+  Completer<void>? saveAllGate;
+  void Function(int done, int total)? progress;
+
   @override
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
-      {void Function(int skipped)? onPartial}) async {
+      {required Future<bool> Function(int count) confirmUnmatched,
+      void Function(int done, int total)? onProgress}) async {
     savedAll.add([for (final r in recordings) r.id]);
+    progress = onProgress;
+    await saveAllGate?.future;
     return (status: ShareResultStatus.success, saved: recordings.length, skipped: 0);
   }
 
@@ -70,7 +83,8 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-LocalRecording _rec(String id, LocalRecordingState state, {int minutesAgo = 10, bool retryCanHelp = true}) =>
+LocalRecording _rec(String id, LocalRecordingState state,
+        {int minutesAgo = 10, bool retryCanHelp = true, bool onDeviceOnly = false}) =>
     LocalRecording(
       fileName: id,
       filePath: '/tmp/$id.bin',
@@ -81,6 +95,7 @@ LocalRecording _rec(String id, LocalRecordingState state, {int minutesAgo = 10, 
       seconds: 60,
       state: state,
       retryCanHelp: retryCanHelp,
+      onDeviceOnly: onDeviceOnly,
     );
 
 Widget _app(_Recordings recordings, Widget child) => ChangeNotifierProvider<LocalRecordingsProvider>.value(
@@ -114,6 +129,8 @@ void main() {
     bool sendable(LocalRecording r, {bool onDevice = false}) =>
         sendableFromPhone(r, onDeviceActive: onDevice, now: now);
     expect(sendable(_rec('w', LocalRecordingState.pending)), isTrue);
+    expect(sendable(_rec('private', LocalRecordingState.pending, onDeviceOnly: true)), isFalse,
+        reason: 'a switch to cloud cannot turn Transcribe all into consent for private audio');
     expect(sendable(_rec('w', LocalRecordingState.pending), onDevice: true), isFalse,
         reason: 'on-device transcription owns the waiting ones');
     expect(sendable(_rec('f', LocalRecordingState.failed)), isTrue);
@@ -200,6 +217,34 @@ void main() {
     recordings.recordings = [_rec('waiting', LocalRecordingState.pending), ...recordings.recordings];
     await _frames(tester);
     expect(find.byKey(const Key('activity_save_all')), findsNothing, reason: 'Transcribe all comes first');
+  });
+
+  testWidgets('Download all counts the files it prepares in the button, then reads Download all again', (tester) async {
+    final recordings = _Recordings([_rec('ancient', LocalRecordingState.failed, minutesAgo: 70 * 24 * 60)])
+      ..saveAllGate = Completer<void>();
+    await tester.pumpWidget(_app(recordings, const OnThisPhoneSection()));
+    await _frames(tester);
+    await tester.tap(find.byKey(const Key('activity_save_all')));
+    await tester.pump();
+    expect(find.byType(OmiSpinner), findsOneWidget, reason: 'a spinner while the files are found');
+
+    recordings.progress!(0, 8716);
+    await tester.pump();
+    expect(find.text('Preparing 0 of 8,716'), findsOneWidget);
+    expect(find.byType(OmiSpinner), findsNothing, reason: 'the count shows, not a spinner over it');
+    recordings.progress!(1234, 8716);
+    await tester.pump();
+    expect(find.text('Preparing 1,234 of 8,716'), findsOneWidget);
+    expect(find.byType(OmiSpinner), findsNothing);
+    await tester.tap(find.byKey(const Key('activity_save_all')));
+    await tester.pump();
+    expect(recordings.savedAll, hasLength(1), reason: 'one export at a time');
+
+    recordings.saveAllGate!.complete();
+    await _frames(tester);
+    expect(find.text('Download all'), findsOneWidget);
+    expect(find.textContaining('Preparing'), findsNothing);
+    expect(find.byType(OmiSpinner), findsNothing);
   });
 
   testWidgets('Transcribe all stops at the allowance and says so', (tester) async {

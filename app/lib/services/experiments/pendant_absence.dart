@@ -55,6 +55,13 @@ class PendantAbsence {
     }
   }
 
+  /// When the app last set up a link to this account's pendant, or null if it never recorded one.
+  DateTime? lastConnectedAt(String uid) {
+    if (uid.isEmpty) return null;
+    final ms = _prefs.getInt(_lastConnectionKey(uid));
+    return ms == 0 ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
   /// When the app saw the remembered pendant's link drop (or first found it absent on a foreground),
   /// or null while connected or unknown. A connection clears it.
   DateTime? absenceStartedAt(String uid) {

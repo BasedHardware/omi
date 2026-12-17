@@ -14,13 +14,15 @@ import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
+import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
-import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -107,10 +109,19 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
         // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
         // have no recording here), but its cards must show even when nothing else is on its way.
-        final heldAudio = cloudHeldDescribed || phoneKeptSeconds(p.allWals) > 0;
+        // Backup copies of saved conversations are not on their way (ruling David 2026-12-14).
+        final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
+        // A server pause is not an upload: Offline Sync's cooldown title. It is a fact about the
+        // cloud queue, not a promise, so phone-only recordings never hide it.
+        final pausedTitle = online &&
+                pipeline.state == AudioPipelineState.uploading &&
+                p.isRateLimited &&
+                p.rateLimitReason != RateLimitReason.edgeThrottle
+            ? syncCooldownTitle(p.rateLimitReason, l)
+            : null;
 
         final Widget body;
-        if (work.isEmpty && !quiet && stalled.isEmpty && !heldAudio) {
+        if (work.isEmpty && !quiet && stalled.isEmpty && !cloudHeldDescribed && !phonePending) {
           body = OmiEmptyState(icon: Icons.check_circle_outline, title: l.allRecordingsSynced);
         } else {
           final dates = dateFormat(context, widget.clock);
@@ -120,20 +131,26 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
           body = ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
-              // Nothing uploads by itself while automatic upload is off: the page does not claim it,
-              // and the day's status says why. The Sync action lives on Offline Sync, not here.
-              if (pipeline.transferring || uploadOff == null || !work.waitsForManualSync)
+              // A general promise to upload would also read as applying to phone-only recordings.
+              if (pipeline.transferring ||
+                  pausedTitle != null ||
+                  (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                   child: Text(
                     pipeline.transferring
                         ? l.onTheWayMovingFromOmi
-                        : online
-                            ? l.onTheWayUploadsByItself
-                            : l.onTheWayUploadsWhenOnline,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                        : pausedTitle ?? (online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline),
+                    style: OmiType.subhead.copyWith(
+                      color: pausedTitle != null &&
+                              !pipeline.transferring &&
+                              Theme.of(context).brightness == Brightness.light
+                          ? OmiColors.textTertiary
+                          : OmiColors.textSecondary,
+                    ),
                   ),
                 ),
+              PhoneRecordings(p),
               if (work.status != null) ...[
                 const SizedBox(height: OmiSpacing.xs),
                 Padding(
@@ -236,7 +253,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 ),
               ],
               // It says failed recordings keep retrying in the background: not while automatic upload is off.
-              if (uploadOff == null)
+              if (uploadOff == null && !phonePending)
                 Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
                   child: Text(
@@ -356,7 +373,7 @@ class _PendingWork {
                 step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
         // Backup copies of a conversation the server already has are not on their way to anything
-        // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
+        // (ruling David 2026-12-14): only Sync details' support export counts them. They still upload.
         continue;
       } else {
         item = _PendingItem.block(block,

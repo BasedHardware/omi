@@ -27,6 +27,7 @@ from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
+from utils.stt import long_finish_metrics
 from utils.stt.vendor_guard import (
     ENDPOINT_LID,
     breaker_allows,
@@ -178,6 +179,7 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
                 LID_URL, headers={'X-API-Key': key}, files={'upload_file': ('language.wav', body, 'audio/wav')}
             )
         response.raise_for_status()
+        long_finish_metrics.observe('modulate', seconds, 'billable')
         record_breaker_success(ENDPOINT_LID)
         outcome = 'accepted'
         data = response.json()
@@ -198,6 +200,8 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         return decision, outcome
     except Exception as e:
         outcome = _probe_failure_outcome(e)
+        if sent and (outcome in {'timeout', 'transport', 'http_5xx'} or isinstance(e, httpx.RequestError)):
+            long_finish_metrics.observe('modulate', seconds, 'unknown')
         if outcome == 'quota':
             record_breaker_quota_error(ENDPOINT_LID)
         elif sent:

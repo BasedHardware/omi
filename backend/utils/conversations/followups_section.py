@@ -5,6 +5,10 @@ prompt bytes. The follow-ups section is note text only: it writes no task rows, 
 never attributes a follow-up to anyone. ``enforce`` drops the section from any card the rule was not sent for
 (media, background, below the Home word minimum, or the guard off), keeps at most ``MAX_FOLLOWUPS`` bullets and
 drops a bullet written in the second person. Pure: no IO.
+
+Dictation to an agent or software (``voice_work``) gets no follow-ups section
+(``CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION``, default on): what the owner already told an agent needs no follow-up
+(David, 2026-12-14). The section keeps only commitments said between people; the voice-work task rule (H12) stays.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from config.conversations_v3 import followups_skip_dictation_enabled
 from utils.conversations.v3.policy import field
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS, text_word_count
 
@@ -121,7 +126,7 @@ def rules(conversation: Any) -> str:
 
     voice_work = field(conversation, 'kind') == 'voice_work'
     parts = [VOICE_WORK_ACTION_ITEM_RULE] if voice_work else []
-    if eligible(conversation):
+    if eligible(conversation) and not (voice_work and followups_skip_dictation_enabled()):
         parts.append(FOLLOWUPS_RULE + (VOICE_WORK_FOLLOWUPS_RULE if voice_work else ''))
     return ' '.join(parts)
 

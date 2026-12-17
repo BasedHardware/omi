@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Гэта аб'яднае {count} размоў у адну. Усё змесціва будзе аб'яднана і перагенеравана.",
+    "mergeConversationsMessage": "Гэта аб'яднае {count} размоў у адну. Арыгінальныя размовы будуць выдалены, і іх нельга будзе аднавіць.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Адзнагадзенне / Памылка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Прапанаваць функцыю",
     "helpCenter": "Центр дапамогі",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1098,34 +1095,12 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} з {limit} слоў выкарыстана гэты месяц",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} з {limit} ўсвідомленняў атрыманы гэты месяц",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Рыштатнасць",
     "visibilitySubtitle": "Кантраляйце, якія размовы з'яўляюцца ў вашым спісе",
     "showShortConversations": "Паказаць коротка размовы",
     "showShortConversationsDesc": "Паказаць размовы, карацейшыя за парог",
-    "showDiscardedConversations": "Паказаць адхіленыя размовы",
-    "showDiscardedConversationsDesc": "Ўключыць размовы, адзначаныя як адхіленыя",
+    "showDiscardedConversations": "Паказаць адфільтраваныя размовы",
+    "showDiscardedConversationsDesc": "Уключыць адфільтраваныя размовы і размовы з фонавым шумам на галоўным экране",
     "shortConversationThreshold": "Парог коротка размоў",
     "shortConversationThresholdSubtitle": "Размовы, карацейшыя за гэта, будуць схованы, хіба што ўключаны вышэй",
     "durationThreshold": "Парог тычаса",
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 прэміум мін + неабмежавана на прыладзе",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "хвіліны",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Прагляд выкарыстання",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Дранаж батарэі значна павеліцца.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Аудыё апрацоўваецца лакальна. Працуе аўтаномна, больш прыватна, але выкарыстоўвае больш батарэі.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Гэтаму падключэнню патрэбны новы ўваход.",
     "mcpConnectionFailed": "Не ўдалося падключыцца да MCP-сервера",
     "authorizingMcpServer": "Аўтарызацыя…",
     "whereDidYouHearAboutOmi": "Як вы пра нас даведаліся?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "Пакуль няма людзей",
     "deleteTasksTitle": "{count, plural, =1{Выдаліць 1 задачу?} other{Выдаліць задачы: {count}?}}",
     "tasksCountLabel": "{count, plural, =1{1 задача} other{Задач: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{У вас 1 нявыкананае заданне} other{Нявыкананыя заданні: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Дададзена 1 задача ў ваш спіс} other{Дададзена задач у ваш спіс: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Дадаць 1 задачу} other{Дадаць задачы: {count}}}",
     "sharedTasksTitle": "{name} падзяліўся(-лася) {count, plural, =1{1 задачай} other{задачамі: {count}}}",
@@ -11259,7 +11224,7 @@
     "dreamReportIdle": "Пакуль няма нічога новага.",
     "dreamReportLoadFailed": "Не ўдалося загрузіць справаздачу Dream.",
     "dreamReportEmptyTitle": "Запускаў пакуль няма",
-    "dreamReportEmptyBody": "Dream правярае змены ў вашым акаўнце прыблізна раз на гадзіну.",
+    "dreamReportEmptyBody": "Dream запускае праход у фонавым рэжыме, калі назбіраецца новая актыўнасць, або ўсякі раз, калі націснеце \"Запусціць зараз\".",
     "dreamReportScheduled": "Па раскладзе",
     "dreamReportManual": "Уручную",
     "dreamReportFailed": "Памылка ({error})",
@@ -12111,6 +12076,9 @@
     "referralClaimShort": "Атрымаць",
     "paymentDeclinedTitle": "Вашу картку адхілілі",
     "paymentDeclinedMonthlyMessage": "Абнавіце картку або вярніце {plan} за {price} у месяц",
+    "paymentDeclinedAutoMonthlyMessage": "Ваш гадавы плацеж {yearly} не прайшоў. {date} ці пазней мы пераведзём вас на месячны тарыф за {monthly} у месяц. Абнавіце картку, каб застацца на гадавым, або скасуйце ў {settings}.",
+    "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
+    "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
@@ -12131,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Выкарыстана {used} з {limit, plural, one{{limit} бясплатнай хвіліны} other{{limit} бясплатных хвілін}}",
     "freeMinutesResets": "Скід: {date}",
-    "freeCapTitle": "Вы выкарысталі {minutes} хвілін гэтага месяца",
-    "freeCapBody": "Omi працягвае запіс. Выберыце, як працягнуць транскрыпцыю.",
+    "freeCapBody": "Omi працягвае запіс.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Неабмежаваная воблачная транскрыпцыя",
     "freeCapProAccuracy": "Найлепшая дакладнасць",
     "freeCapProWaiting": "Транскрыбуе вашы запісы, якія чакаюць",
+    "planChoiceRowTitle": "Omi працягвае запіс",
+    "planChoiceRowSubtitle": "Выберыце, як працягнуць транскрыпцыю",
     "freeCapPhoneSubtitle": "Бясплатна. Застаецца ўключаным, пакуль не пераключыце назад.",
     "transcribingOnThisPhone": "Транскрыпцыя на гэтым тэлефоне",
     "getPro": "Атрымаць Pro",
@@ -12161,6 +12130,7 @@
     "finishBackToHome": "На галоўную",
     "conversationSummaryWhenItEnds": "Рэзюмэ, калі гэтая размова скончыцца",
     "deviceUploadsWaitingOnServer": "Загрузкі, якія чакаюць на серверы",
+    "syncSectionUploaded": "Запампавана",
     "deviceUploadsWaitingOnServerSubtitle": "Ваш аўдыё ў бяспецы на вашай прыладзе або тэлефоне",
     "conversationSummaryThrough": "Рэзюмэ да {time}",
     "conversationRecentTranscript": "Апошняя транскрыпцыя",
@@ -12329,7 +12299,7 @@
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
     "consentPromiseEncrypted": "Шыфруюцца пры перадачы і захоўванні.",
     "deviceUploadingQueue": "Загружаецца {duration}",
-    "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.",
+    "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Адкрыйце яе ўверсе на старонцы «Галоўная» і націсніце «Завяршыць размову», а потым вярніцеся, каб навучыць Omi вашаму голасу.",
     "speakerClipStop": "Спыніць фрагмент",
     "localAudioKeepAlwaysSubtitle": "Усе запісы застаюцца на гэтым тэлефоне.",
     "firstMemoryTranscriptPlaceholder": "Вашы словы будуць з'яўляцца тут, пакуль вы гаворыце.",
@@ -12407,7 +12377,7 @@
     "pairingRemoveDevice": "Выдаліць з Omi",
     "pairingRemoveDeviceFailed": "Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.",
     "pairingPairNewDevice": "Спалучыць новую прыладу",
-    "pairingNewDeviceHint": "Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу.",
+    "pairingNewDeviceHint": "Прылады, ужо наладжаныя на гэтым тэлефоне, пералічаны вышэй і не з'явяцца пры спалучэнні новай прылады. Няма ў спісе? Уключыце яе, трымайце побач з тэлефонам, а потым спалучыце.",
     "voiceSetupTitle": "Навучыце Omi распазнаваць галасы",
     "voiceSetupProgress": "Выканана: {done}/{total}",
     "voiceSetupReadyTitle": "Распазнаванне голасу ўключана",
@@ -12438,6 +12408,8 @@
     "peopleDeletePartial": "Не ўдалося выдаліць усіх: выдалена {deleted}/{total}. Паспрабуйце яшчэ раз выдаліць астатніх.",
     "voiceProfileEndToTeach": "Omi зараз запісвае размову. Завяршыце яе: Omi захавае запіс як звычайна, а потым пачне слухаць ваш голас.",
     "voiceProfileEndAndTeach": "Завяршыць размову і навучыць",
+    "voiceProfileOmiPaused": "Ваш Omi прыпынены. Аднавіце запіс, каб навучыць Omi вашаму голасу.",
+    "voiceProfileCouldNotResume": "Не ўдалося аднавіць запіс. Паспрабуйце яшчэ раз.",
     "voiceProfileCouldNotEnd": "Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.",
     "voiceSetupReadyEmpty": "Назавіце кагосьці ў размове, і Omi вывучыць голас",
     "storageOnThisPhone": "На гэтым тэлефоне",
@@ -12649,6 +12621,11 @@
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "phoneOnlySavePreparing": "Падрыхтоўка {done} з {total}",
+    "phoneOnlySavePartial": "Захавана: {saved} з {total} файлаў. Не ўдалося прачытаць: {failed}.",
+    "phoneOnlySaveNoSpace": "Недастаткова вольнага месца. Каб захаваць гэта аўдыя, патрэбна каля {gigabytes} ГБ.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 запіс немагчыма звязаць з вашым акаўнтам} other{Запісы, якія немагчыма звязаць з вашым акаўнтам: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Ён можа быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.} other{Яны могуць быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.}}",
     "phoneOnlyDownloadAll": "Загрузіць усё",
     "captureCheckSttKey": "Праверка API-ключа",
     "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",
@@ -12656,5 +12633,87 @@
     "heldAudioWaitingTitle": "Чакае апрацоўкі",
     "heldAudioWaitingStatus": "Чакае апрацоўкі",
     "heldAudioKeptNotice": "Захавана на вашым тэлефоне. Нашы серверы трымаюць яго 60 дзён.",
-    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз"
+    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз",
+    "cancelOfferMoreDaysBody": "Атрымайце яшчэ {days} дзён бясплатна. Цяпер ваш пробны перыяд доўжыцца да {date}.",
+    "cancelOfferMoreDaysAccept": "Атрымаць яшчэ {days} дзён бясплатна",
+    "cancelOfferMoreDaysApplied": "Гатова. Цяпер ваш бясплатны пробны перыяд доўжыцца да {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/мес. у першы год",
+    "cancelOfferPerMonthNextYear": "{price}/мес. у наступны год",
+    "cancelOfferBilledYearly": "Аплата раз на год: {amount} {date}, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferSwitchToYearly": "Ваш план пераходзіць на гадавую аплату. Аплата раз на год: {amount} {date}, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferStayPerMonth": "Застацца за {price}/мес.",
+    "cancelOfferBilledApplied": "Гатова. Сума {amount} будзе спісана {date}.",
+    "cancelOfferConfirmTitle": "{amount} будзе спісана {date}",
+    "cancelOfferConfirmBody": "Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferConfirmSwitchBody": "Ваш план пераходзіць на гадавую аплату. Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferConfirmKeep": "Захаваць мой план",
+    "deviceCalendarTitle": "Каляндар прылады",
+    "deviceCalendarConnectBody": "Сінхранізуйце календары з гэтай прылады для нататак паседжанняў і чату.",
+    "deviceCalendarAccessOff": "Доступ да календара выключаны. Уключыце яго ў Параметрах.",
+    "deviceCalendarNoCalendars": "На гэтай прыладзе няма календароў.",
+    "deviceCalendarOnThisDevice": "На гэтай прыладзе",
+    "deviceCalendarSynced": "Каляндар сінхранізаваны",
+    "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
+    "paywallTrialChargedToday": "{price}, спісваецца сёння",
+    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro.",
+    "syncWaitingAutoRetry": "Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.",
+    "syncBackupChecking": "Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.",
+    "syncDeleteWholeRecording": "Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ({count}).",
+    "syncPhonePending": "{duration} на гэтым тэлефоне без пацверджанай транскрыпцыі",
+    "syncReviewRecordings": "Прагледзець запісы",
+    "syncPhoneReviewBody": "Даслаць {duration} запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.",
+    "syncSendToCloud": "Даслаць у воблака",
+    "syncKeepOnPhone": "Пакінуць на тэлефоне",
+    "syncPhoneReviewFailed": "Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.",
+    "checkingRecording": "Праверка запісу…",
+    "noFailedRecordings": "Няма няўдалых запісаў",
+    "reprocessShort": "Перапрацаваць",
+    "chatSourcesCount": "{count, plural, =1{1 крыніца} other{Крыніцы: {count}}}",
+    "taskProjects": "Праекты",
+    "taskProjectUnknown": "Праект недаступны",
+    "taskProjectNew": "Новы праект",
+    "taskProjectRename": "Перайменаваць праект",
+    "taskProjectArchive": "Архіваваць праект",
+    "taskProjectRestore": "Аднавіць праект",
+    "taskProjectAnchor": "Выберыце задачу без прызначэння, каб пачаць гэты праект.",
+    "taskProjectName": "Назва праекта",
+    "taskProjectMove": "Перамясціць у праект",
+    "taskProjectError": "Не атрымалася абнавіць праект. Паспрабуйце яшчэ раз.",
+    "taskProjectLoadError": "Не атрымалася загрузіць праекты.",
+    "taskProjectPartial": "Некаторыя задачы не ўдалося перамясціць. Праверце, ці адносяцца праект і задачы да адной мэты.",
+    "taskProjectArchived": "Архівавана",
+    "taskProjectMismatch": "Выберыце адкрыты праект з той самай мэтай.",
+    "taskProjectAuto": "Дададзена ў {name}",
+    "taskProjectCreateFailed": "Не атрымалася стварыць новы праект. Магчыма, гэтая задача ўжо мае праект.",
+    "projectCreateAction": "Стварыць праект",
+    "projectFirstTask": "Першая задача",
+    "projectChooseTask": "Выбраць наяўную задачу",
+    "projectNoProjects": "Пакуль няма праектаў",
+    "projectEmptyHint": "Групуйце звязаныя задачы ў праекце, каб трымаць іх разам.",
+    "projectAlreadyExists": "Праект з такой назвай ужо існуе.",
+    "projectArchivedHint": "Аднавіце гэты праект, перш чым дадаваць задачы.",
+    "projectSavedTaskRetry": "Задачу захавана. Паспрабуйце яшчэ раз, каб завяршыць стварэнне праекта.",
+    "projectUseTask": "Выкарыстаць гэту задачу",
+    "projectChooseTitle": "Выберыце задачу",
+    "projectCreatedFeedback": "Праект створаны",
+    "taskProjectPickerTitle": "Праект",
+    "syncDetailsWaitingToUpload": "Чакае загрузкі",
+    "syncDetailsOnDeviceOnly": "Толькі на прыладзе",
+    "dreamReportExplainer": "Dream наводзіць парадак у вашым акаўнце ў фонавым рэжыме. Ён выпраўляе памылкі друку і памылкова пачутыя імёны ў размовах, аб'ядноўвае дублікаты і ператварае тое, пра што вы размаўляеце, ва ўспаміны і прапанаваныя задачы.",
+    "dreamReportPassExplainer": "Кожны запуск — гэта адзін праход: адна праверка таго, што змянілася ў акаўнце з апошняга разу. Любое змяненне, якое робіць Dream, можна скасаваць у Апошніх змяненнях.",
+    "googleTasksDueDateOnly": "Вашы задачы сінхранізуюцца з вашым акаўнтам Google Tasks. Google Tasks захоўвае дату выканання, але не час, таму ўласныя напаміны Omi ўсё роўна нагадаюць вам у зададзены час.",
+    "phoneRecordingsPickerTitle": "Запісы на прыладзе",
+    "phoneRecordingsPickerHint": "Выберыце запісы для расшыфроўкі ў воблаку. Нічога не будзе адпраўлена, пакуль вы не пацвердзіце.",
+    "phoneRecordingsSearch": "Пошук па дні або часу",
+    "phoneRecordingFromOmi": "З Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Выбраны 1 запіс} other{Выбрана {count} запісаў}}",
+    "phoneRecordingsSendDuration": "Адправіць {duration} у воблака",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Адправіць 1 запіс у воблака?} other{Адправіць {count} запісаў у воблака?}}",
+    "storageSavedBackupsTitle": "Захаваныя рэзервовыя копіі размоў",
+    "storageSavedBackupsSubtitle": "Вашы размовы ўжо захаваны. Выдаленне гэтых копій з тэлефона вызваліць месца, але кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо не атрымаецца аднавіць.",
+    "storageDeleteBackups": "Выдаліць рэзервовыя копіі з гэтага тэлефона",
+    "storageDeleteBackupsTitle": "Выдаліць {duration} рэзервовых копій размоў?",
+    "storageDeleteBackupsMessage": "Вашы захаваныя размовы застануцца. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, пасля ўжо нельга будзе аднавіць з гэтых копій. Падчас выдалення сінхранізацыя прыпыняецца.",
+    "storageDeleteAllBackupsNote": "Таксама выдаляе {duration} рэзервовых копій захаваных размоў. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо нельга будзе аднавіць.",
+    "diagnosticsHistoryUnavailable": "Гісторыя падключэння недаступная"
 }

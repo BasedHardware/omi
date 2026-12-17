@@ -4,6 +4,9 @@
 {{- if or (not (regexMatch "^https://[^/]+/?$" .Values.worker.apiUrl)) (ne .Values.worker.audience .Values.worker.apiUrl) }}
 {{- fail "production worker requires an HTTPS service base and matching OIDC audience" }}
 {{- end }}
+{{- if and .Values.admissionApiUrl (not (regexMatch "^https://[^/]+/?$" .Values.admissionApiUrl)) }}
+{{- fail "production worker admissionApiUrl must be an HTTPS service base" }}
+{{- end }}
 {{- end }}
 {{- if lt (int .Values.replicaCount) 1 }}
 {{- fail "queue sampling runs in workers: replicaCount must be >=1" }}
@@ -28,7 +31,8 @@
 {{- $_ := set $resources.requests "cpu" .instance.cpu }}
 {{- $_ := set $resources.limits "cpu" .instance.cpu }}
 {{- end }}
-{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- $imageDigest := .instance.imageDigest | default .Values.image.digest }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $imageDigest) }}
 {{- fail "image.digest must pin a qualified joint GPU image" }}
 {{- end }}
 {{- if or (lt (int .Values.worker.unitSeconds) 1) (gt (int .Values.worker.unitSeconds) 7200) }}
@@ -53,23 +57,25 @@
 {{- end }}
 {{- $privateBinding := has "BATCH_PIPELINE_UID_ALLOWLIST" $preserveLiveEnv }}
 {{- $liveAllowlist := list }}
-{{- if .instance.liveEnvFrom }}
 {{- if $privateBinding }}
 {{- range $liveSource.spec.template.spec.containers }}
 {{- if eq .name "worker" }}
 {{- range .env }}
 {{- if eq .name "BATCH_PIPELINE_UID_ALLOWLIST" }}
-{{- if and .value (not .valueFrom) }}
-{{- fail "cpuCanary refuses to copy a literal live allowlist; the primary must bind a Secret reference" }}
+{{- if .value }}
+{{- fail (printf "Deployment %s has a literal live allowlist; bind a Secret reference first" $liveSource.metadata.name) }}
+{{- end }}
+{{- if and .valueFrom (not (and (hasKey .valueFrom "secretKeyRef") (eq (len .valueFrom) 1))) }}
+{{- fail (printf "Deployment %s must use a Secret reference for its live allowlist" $liveSource.metadata.name) }}
+{{- end }}
+{{- if $liveAllowlist }}
+{{- fail (printf "Deployment %s has duplicate live allowlist entries" $liveSource.metadata.name) }}
 {{- end }}
 {{- $liveAllowlist = append $liveAllowlist . }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- end }}
-{{- else if and $privateBinding .Release.IsUpgrade }}
-{{- fail "use the primary-only patch for an existing worker with live allowlist preservation" }}
 {{- end }}
 {{- $configuredAllowlist := .Values.worker.uidAllowlist | default dict }}
 {{- if $configuredAllowlist.value }}
@@ -96,7 +102,7 @@ metadata:
   {{- end }}
 spec:
   # L4 scale-from-zero, image pull and joint model startup exceeded 600s in dev.
-  # A replaced pod may drain for up to terminationGracePeriodSeconds (1500) before
+  # A replaced pod may drain for up to terminationGracePeriodSeconds (480) before
   # its successor starts on the freed GPU, and the startupProbe allows 1200 s more,
   # so the deadline covers a worst-case drain plus startup with margin.
   progressDeadlineSeconds: 3000
@@ -108,6 +114,13 @@ spec:
   {{- /* A pinned instance (the CPU canary) always renders its own count. */}}
   {{- if and $current (or .Values.autoscaling.enabled (hasKey .instance "fixedReplicas")) (not .instance.pinnedReplicas) }}
   {{- $replicas = dig "spec" "replicas" $replicas $current }}
+  {{- end }}
+  {{- /* The fallback uses the primary's database and project below. Check the effective
+         replica count, including a live operator scale-up preserved across upgrades. */}}
+  {{- if and (eq .Values.stage "prod") (eq .instance.name (printf "%s-t4" .Release.Name)) (gt (int $replicas) 0) }}
+  {{- if has (trim (.Values.firestoreDatabaseId | default "")) (list "" "(default)") }}
+  {{- fail "active production T4 requires a named firestoreDatabaseId" }}
+  {{- end }}
   {{- end }}
   # Keep the live count in Helm's manifest while HPA controls the scale subresource.
   # Omitting replicas defaults the Deployment to one before HPA reconciliation;
@@ -152,6 +165,7 @@ spec:
         {{- with .instance.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        omi_image_revision: {{ $imageDigest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ required "dedicated Workload Identity serviceAccountName required" .Values.serviceAccountName }}
       {{- if .instance.borrowedPools }}
@@ -168,7 +182,9 @@ spec:
                     operator: In
                     values: {{ .instance.borrowedPools | toJson }}
       {{- else }}
-      terminationGracePeriodSeconds: 1500
+      # SIGTERM stops pulls at once; a chain still running at the runtime's
+      # 360 s DRAIN_DEADLINE_SECONDS is refunded and the process exits.
+      terminationGracePeriodSeconds: 480
       {{- end }}
       {{- with .instance.nodeSelector }}
       nodeSelector:
@@ -180,7 +196,7 @@ spec:
       {{- end }}
       containers:
         - name: worker
-          image: "{{ required "image.repository required" .Values.image.repository }}@{{ .Values.image.digest }}"
+          image: "{{ required "image.repository required" .Values.image.repository }}@{{ $imageDigest }}"
           command: [python, -m, diarizer.batch_pipeline_runtime]
           ports:
             - {name: http, containerPort: 8080}
@@ -207,7 +223,7 @@ spec:
             {{- if hasKey .Values.worker "RECORD_FRESH_MERGE_ENABLED" }}
             - {name: RECORD_FRESH_MERGE_ENABLED, value: {{ .Values.worker.RECORD_FRESH_MERGE_ENABLED | quote }}}
             {{- end }}
-            {{- if hasKey .Values.worker "mergeStaleHeadUidAllowlist" }}
+            {{- if and (hasKey .Values.worker "mergeStaleHeadUidAllowlist") (not (has "BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST" $preserveLiveEnv)) }}
             - {name: BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST, value: {{ .Values.worker.mergeStaleHeadUidAllowlist | quote }}}
             {{- end }}
             - {name: BATCH_SHARD_SPREAD_ENABLED, value: {{ .Values.worker.shardSpreadEnabled | quote }}}
@@ -220,6 +236,7 @@ spec:
             {{- if ne .Values.worker.stageProfilingEnabled nil }}
             - {name: BATCH_PIPELINE_STAGE_PROFILING_ENABLED, value: {{ .Values.worker.stageProfilingEnabled | quote }}}
             {{- end }}
+            - {name: CLOUD_ADMISSION_GATE_ENABLED, value: {{ .Values.worker.cloudAdmissionGateEnabled | quote }}}
             - {name: STT_CAP_DISPATCH_ENFORCEMENT, value: {{ .Values.worker.capDispatchEnforcement | quote }}}
             - {name: STT_CAP_DISPATCH_COHORT, value: {{ .Values.worker.capDispatchCohort | quote }}}
             - {name: STT_CAP_DISPATCH_LANES, value: {{ .Values.worker.capDispatchLanes | quote }}}
@@ -235,6 +252,18 @@ spec:
                 fieldRef: {fieldPath: metadata.namespace}
             - {name: BATCH_PIPELINE_API_URL, value: {{ .Values.worker.apiUrl | quote }}}
             - {name: BATCH_PIPELINE_WORKER_AUDIENCE, value: {{ .Values.worker.audience | quote }}}
+            # authorize-compute only, audience = this URL; empty keeps it on BATCH_PIPELINE_API_URL.
+            - {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}
+            # SCA-5987 PR C: lease-grant window for the submit recheck; anything but "15"/"60" rechecks every submit.
+            # Preserved from the live Deployment where listed: only worker-env-primary moves it.
+            {{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}
+            - {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}
+            {{- end }}
+            # SCA-9157: per-owner phrase boosting; the flag store rule batch_parakeet_phrase_boost picks the owners.
+            # Preserved from the live Deployment where listed: only worker-env-primary moves it.
+            {{- if not (has "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" $preserveLiveEnv) }}
+            - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}
+            {{- end }}
             {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}
             {{- if or (eq $goComputeRaw "1") (eq $goComputeRaw "true") }}
             - {name: BATCH_PIPELINE_GO_COMPUTE_ENABLED, value: "1"}
@@ -283,7 +312,9 @@ spec:
             {{- end }}
             - {name: BATCH_PIPELINE_ENABLED, value: "false"}
             - {name: BATCH_PIPELINE_PERCENT, value: "0"}
+            {{- if not (has "BATCH_PIPELINE_SHADOW_PERCENT" $preserveLiveEnv) }}
             - {name: BATCH_PIPELINE_SHADOW_PERCENT, value: {{ .Values.worker.shadowPercent | quote }}}
+            {{- end }}
             - {name: BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR, value: {{ .Values.worker.shadowPaidRecoveryPerHour | quote }}}
             - {name: BATCH_PIPELINE_SHADOW_RECOVERY_API_URL, value: {{ .Values.worker.shadowRecoveryApiUrl | quote }}}
             {{- if .Values.worker.flagStoreProject }}
@@ -307,7 +338,7 @@ spec:
               value: ""
               {{- end }}
             {{- else if $liveAllowlist }}
-            # The primary's live binding, copied as is (a Secret reference, an empty value).
+            # Preserve the live Secret reference or empty entry exactly as stored.
             {{- toYaml $liveAllowlist | nindent 12 }}
             {{- end }}
             - {name: BATCH_PIPELINE_POOL_KIND, value: dedicated_batch}
@@ -393,7 +424,7 @@ spec:
           emptyDir: {sizeLimit: 30Gi}
 {{- end }}
 {{- end }}
-{{- if .Values.enabled }}
+{{- if and .Values.enabled (not (.Values.rollout | default dict).primaryOnlyPreview) }}
 {{- $root := . }}
 {{- range $instance := (include "batch-pipeline-worker.instances" . | fromYamlArray) }}
 {{ include "batch-pipeline-worker.deployment" (dict "Values" $root.Values "Release" $root.Release "instance" $instance) }}

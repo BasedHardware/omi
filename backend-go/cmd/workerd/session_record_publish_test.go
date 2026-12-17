@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -183,6 +184,9 @@ func (f *recordFixture) summaryDue() bool {
 
 func TestNativeRecordPublishesWithoutDebounceAndPromotesOnce(t *testing.T) {
 	f := openRecordFixture(t, nil)
+	f.store.ReceiptCandidates = func(context.Context, string, []string) {
+		t.Error("native recording woke phone upload waiters")
+	}
 	ctx := t.Context()
 	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
 		t.Fatalf("native admission = %d", code)

@@ -156,10 +156,12 @@ CaptureProvider _provider({
   InProgressConversationRequestSender? processRequestSender,
   List<Completer<void>> laterFinalizeGates = const [],
   _GatedPhoneSync? phone,
+  Future<bool> Function(String, int)? speakerHaptic,
 }) {
   final resolvedPhone = phone ?? _GatedPhoneSync(finalizeGate, laterFinalizeGates: laterFinalizeGates);
   return CaptureProvider(
     externalActions: actions,
+    speakerHaptic: speakerHaptic,
     walService: _GatedWal(resolvedPhone),
     processInProgressConversation: process,
     processRequestSender: processRequestSender,
@@ -597,12 +599,22 @@ void main() {
   test('pendant double tap publishes manual finish before the drain and reports an unanswered request', () async {
     final finalize = Completer<void>();
     final actions = _RecordingActions();
-    final provider = _provider(actions: actions, finalizeGate: finalize, process: () async => null);
+    final pulses = <int>[];
+    final provider = _provider(
+      actions: actions,
+      finalizeGate: finalize,
+      process: () async => null,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
     addTearDown(provider.dispose);
     SharedPreferencesUtil().omiButtonActionsEnabled = true;
     SharedPreferencesUtil().doubleTapAction = 0;
 
     provider.handleButtonEventForTesting('synthetic-pendant', 2);
+    expect(pulses, [1]);
     expect(actions.manualFinishRow, same(actions.processing.single));
     expect(actions.manualFinishFailed, isNull);
 

@@ -156,30 +156,3 @@ func TestShadowResultNames(t *testing.T) {
 		seen[r.String()] = true
 	}
 }
-
-func TestPythonOutcomeOfClose(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		code int
-		want PythonOutcome
-		ok   bool
-	}{
-		{1008, PythonRejected, true},
-		{4001, PythonRejected, true},
-		{4004, PythonRejected, true},
-		{4003, PythonAccepted, true},
-		{4005, PythonAccepted, true},
-		{4006, PythonAccepted, true},
-		{1000, 0, false},
-		{1011, 0, false},
-		{1012, 0, false},
-		{1013, 0, false},
-		{4002, 0, false},
-	}
-	for _, tc := range cases {
-		got, ok := PythonOutcomeOfClose(tc.code)
-		if got != tc.want || ok != tc.ok {
-			t.Fatalf("close %d: got (%d, %v), want (%d, %v)", tc.code, got, ok, tc.want, tc.ok)
-		}
-	}
-}

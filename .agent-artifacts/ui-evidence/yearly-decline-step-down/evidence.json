@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-row-notice.png",
+      "platform": "mobile-ios",
+      "description": "auto_monthly arm, after the advance notice: the Home payment row says the yearly payment of US$269.91 failed, that on or after Dec 14 the plan moves to monthly at US$29.99, and the two ways out (update the card, or cancel in Update > Manage Payment Method, the Stripe page the row opens). Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-row-trial-decline-monthly-offer.png",
+      "platform": "mobile-ios",
+      "description": "auto_monthly arm, declined first charge after a trial, before any notice: the Home payment row offers Omi Pro for US$29.99 a month from the first decline. Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-trial-decline-update-or-monthly.png",
+      "platform": "mobile-ios",
+      "description": "auto_monthly arm, declined first charge after a trial: tapping the row asks Update or Switch to Monthly. Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-monthly-sheet-trial-decline.png",
+      "platform": "mobile-ios",
+      "description": "auto_monthly arm, declined first charge after a trial: the Switch to Monthly sheet (plan, due today US$29.99, replaces the unpaid US$269.91 yearly charge). Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-home-row-control.png",
+      "platform": "mobile-ios",
+      "description": "control arm, declined first charge after a trial: today's row, unchanged (Update only, no price). Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-home-row-confirmation.png",
+      "platform": "mobile-ios",
+      "description": "After an automatic move: Home confirms once that the plan is monthly now, US$29.99 was charged on Dec 13, where to cancel and where to ask for a refund; it stays until closed. Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-push-advance-notice.png",
+      "platform": "mobile-ios",
+      "description": "The advance notice push, sent at least 48 hours before the automatic monthly charge; it names Update in the app and the support address. Drawing of a notification banner around the exact title and body the server sends (backend/utils/auto_monthly_push.py); not a device capture.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-push-after-the-move.png",
+      "platform": "mobile-ios",
+      "description": "The push after the automatic move to monthly was paid. Drawing of a notification banner around the exact title and body the server sends (backend/utils/auto_monthly_push.py); not a device capture.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

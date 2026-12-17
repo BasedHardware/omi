@@ -1,0 +1,11 @@
+{
+  "path": "/v1/mcp/action-items?updated_since=2026-01-01T00:00:00Z&offset=1",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 400,
+  "body": {
+    "detail": "offset is not supported with updated_since; use cursor."
+  }
+}

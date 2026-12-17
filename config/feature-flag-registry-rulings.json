@@ -3,5 +3,10 @@
     "keys": ["DAY3_REENGAGEMENT_EMAIL_ENABLED"],
     "decision_ref": "David 2026-12-10 (T3): kill EXP-001 now without a confirmatory readout; prod kill switch set, code-path retirement follows (backend/docs/experiments/EXP-001-day3-reengagement.md)",
     "done_by": "2026-12-24"
+  },
+  {
+    "keys": ["OMI_INDEXED_LIST_READS_ENABLED"],
+    "decision_ref": "David 2026-12-12, reconfirmed 2026-12-16 (SCA-7207 comment 01a28115-12f4-75ce-8ec1-a17568f339a1). Ramp Home slim reads to 100% of eligible accounts with automatic rollback. Pipeline aligns completion with OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT under SCA-4128. Release verifies the switch alone before expanding the owner cohort.",
+    "done_by": "2026-12-30"
   }
 ]

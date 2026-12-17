@@ -27,9 +27,11 @@ VOICE_LEARNING_RETRY_MAX_IN_FLIGHT = 16
 _in_flight_retries: set = set()
 
 
-async def _finish(uid: str, conversation_id: str, job: Mapping[str, Any], outcome: str) -> None:
+async def _finish(
+    uid: str, conversation_id: str, job: Mapping[str, Any], outcome: str, *, task_delivery: bool = False
+) -> None:
     try:
-        await run_blocking(
+        applied = await run_blocking(
             db_executor,
             learning_jobs_db.finish_job,
             uid,
@@ -37,8 +39,13 @@ async def _finish(uid: str, conversation_id: str, job: Mapping[str, Any], outcom
             job['job_id'],
             job['lease_token'],
             outcome,
+            accept_terminal=task_delivery,
         )
+        if task_delivery and not applied:
+            raise RuntimeError('speaker learning claim changed before settlement')
     except Exception as error:
+        if task_delivery:
+            raise
         logger.warning('speaker_voice_learning finish failed exception_type=%s', type(error).__name__)
 
 
@@ -92,34 +99,67 @@ async def _execute_job(uid: str, conversation_id: str, job: Mapping[str, Any]) -
         return 'error'
 
 
-async def run_speaker_learning_jobs(uid: str, conversation_id: str) -> None:
+async def run_speaker_learning_jobs(uid: str, conversation_id: str, *, task_delivery: bool = False) -> Optional[str]:
     """Claim and execute this conversation's durable learning jobs, oldest first."""
     try:
         async with asyncio.timeout(VOICE_LEARNING_RETRY_DEADLINE_SECONDS):
+            attempted = set()
             for _ in range(VOICE_LEARNING_JOB_MAX_PER_PASS):
-                job = await run_blocking(db_executor, learning_jobs_db.claim_next_job, uid, conversation_id)
-                if not job:
-                    break
+                if task_delivery:
+                    job, disposition = await run_blocking(
+                        db_executor,
+                        learning_jobs_db.claim_delivery_job,
+                        uid,
+                        conversation_id,
+                        skip_job_ids=frozenset(attempted),
+                    )
+                    if not job:
+                        return disposition
+                    attempted.add(job['job_id'])
+                else:
+                    job = await run_blocking(db_executor, learning_jobs_db.claim_next_job, uid, conversation_id)
+                    if not job:
+                        break
                 outcome = await _execute_job(uid, conversation_id, job)
-                await _finish(uid, conversation_id, job, outcome)
+                await _finish(uid, conversation_id, job, outcome, task_delivery=task_delivery)
+                if task_delivery and outcome == 'timeout':
+                    return outcome
+            if task_delivery:
+                _, disposition = await run_blocking(
+                    db_executor,
+                    learning_jobs_db.claim_delivery_job,
+                    uid,
+                    conversation_id,
+                    skip_job_ids=frozenset(attempted),
+                    check_only=True,
+                )
+                return disposition
     except TimeoutError:
         logger.info('speaker_voice_learning job deadline')
+        if task_delivery:
+            return 'timeout'
     except asyncio.CancelledError:
         raise
     except Exception as error:
+        if task_delivery:
+            raise
         logger.warning('speaker_voice_learning job run failed exception_type=%s', type(error).__name__)
 
 
-async def _run_authorized_learning(uid: str, conversation_id: str, request: dict) -> str:
+async def _run_authorized_learning(
+    uid: str, conversation_id: str, request: dict, *, task_delivery: bool = False
+) -> str:
     """Persist the request's job, then claim and run exactly that job."""
     try:
         async with asyncio.timeout(VOICE_LEARNING_RETRY_DEADLINE_SECONDS):
-            return await _claim_authorized_learning(uid, conversation_id, request)
+            return await _claim_authorized_learning(uid, conversation_id, request, task_delivery=task_delivery)
     except TimeoutError:
         return 'timeout'
 
 
-async def _claim_authorized_learning(uid: str, conversation_id: str, request: dict) -> str:
+async def _claim_authorized_learning(
+    uid: str, conversation_id: str, request: dict, *, task_delivery: bool = False
+) -> str:
     try:
         await run_blocking(
             db_executor,
@@ -131,25 +171,42 @@ async def _claim_authorized_learning(uid: str, conversation_id: str, request: di
             card_generation=request.get('card_generation'),
             sample_rate=request.get('sample_rate'),
         )
-        job = await run_blocking(db_executor, learning_jobs_db.claim_next_job, uid, conversation_id, assignment=request)
+        if task_delivery:
+            job, disposition = await run_blocking(
+                db_executor, learning_jobs_db.claim_delivery_job, uid, conversation_id, assignment=request
+            )
+        else:
+            job = await run_blocking(
+                db_executor, learning_jobs_db.claim_next_job, uid, conversation_id, assignment=request
+            )
+            disposition = 'pending'
     except Exception:
+        if task_delivery:
+            raise
         record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')
         return await _execute_job(uid, conversation_id, request)
     if job is None:
-        return 'pending'
+        return disposition
     execution = dict(job, segment_ids=list(request['segment_ids']))
     outcome = await _execute_job(uid, conversation_id, execution)
-    await _finish(uid, conversation_id, job, outcome)
+    await _finish(uid, conversation_id, job, outcome, task_delivery=task_delivery)
     return outcome
 
 
 async def run_authorized_person_learning(
-    uid: str, person_id: str, conversation_id: str, segment_ids: list, *, sample_rate: Optional[int] = None
+    uid: str,
+    person_id: str,
+    conversation_id: str,
+    segment_ids: list,
+    *,
+    sample_rate: Optional[int] = None,
+    task_delivery: bool = False,
 ) -> str:
     return await _run_authorized_learning(
         uid,
         conversation_id,
         dict(target='person', person_id=person_id, segment_ids=list(segment_ids or []), sample_rate=sample_rate),
+        task_delivery=task_delivery,
     )
 
 
@@ -213,12 +270,3 @@ def schedule_person_voice_learning_retry(uid: str, conversation_id: str) -> None
         task.add_done_callback(lambda _task: _in_flight_retries.discard(key))
     except (AttributeError, TypeError):
         _in_flight_retries.discard(key)
-
-
-def schedule_person_voice_learning_retries(uid: str, response: Mapping[str, Any], fenced_key: str) -> None:
-    """Schedule bounded retries for each conversation a sync response produced."""
-    eligible = (set(response.get('new_memories') or set()) | set(response.get('updated_memories') or set())) - set(
-        response.get(fenced_key) or set()
-    )
-    for conversation_id in sorted(str(cid) for cid in eligible):
-        schedule_person_voice_learning_retry(uid, conversation_id)

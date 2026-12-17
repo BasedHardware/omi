@@ -26,7 +26,10 @@ from backend.testing.plugin_transport_test_keys import K1, K2, config_for
 from backend.utils.plugin_transport import PluginTransport, opaque_connection_token
 from plugin_transport_wire import nonce_key, nonce_ttl
 
-# Exercise the real Redis accessors with an offline client.
+# Exercise the real Redis accessors with an offline client. Pin the legacy
+# credential path so no test can reach a real Firestore through ambient ADC;
+# plugins/test_db_credential_store.py covers the dual and firestore modes.
+os.environ['PLUGIN_CREDENTIAL_STORE'] = 'redis'
 with patch('redis.Redis'):
     import db as plugin_db
     from zapier import conversation_created, security

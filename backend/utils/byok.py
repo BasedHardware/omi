@@ -205,7 +205,7 @@ class BYOKMiddleware(BaseHTTPMiddleware):
                     try:
                         from utils.other.endpoints import verify_token
 
-                        uid = await run_blocking(critical_executor, verify_token, parts[1])
+                        uid = await run_blocking(critical_executor, verify_token, parts[1], request=request)
                         validated_keys, error = await run_blocking(critical_executor, _validated_byok_keys, uid, keys)
                         if error:
                             if request.url.path not in _BYOK_RECOVERY_PATHS:

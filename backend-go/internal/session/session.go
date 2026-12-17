@@ -143,15 +143,19 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
-	Payload       json.RawMessage
-	SpeechSeconds float64
-	Paid          bool
-	Failed        bool
+	SpeechDetectedNoText bool
+	Payload              json.RawMessage
+	SpeechSeconds        float64
+	Paid                 bool
+	Failed               bool
 }
 
 var (
 	// ErrInvalid indicates invalid session input.
 	ErrInvalid = errors.New("session: invalid input")
+	// ErrExpired reports an admission refused because it could not commit by
+	// UploadDetails.AcceptBy. Nothing was written.
+	ErrExpired = errors.New("session: admission deadline passed")
 	// ErrAbsent indicates that the requested session or chunk is missing.
 	ErrAbsent = errors.New("session: row absent")
 	// ErrLease indicates a missing or superseded compute reservation.

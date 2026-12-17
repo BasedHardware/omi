@@ -14,7 +14,8 @@ from openai import APIStatusError
 from database import conversations_v3 as store
 from database import conversations_v3_backfill_runs as runs
 from routers import conversations as conversation_routes
-from utils.conversations.v3 import service
+from routers import conversations_v3_tasks as task_routes
+from utils.conversations.v3 import service, triggers
 from utils.conversations import process_conversation as process_pipeline
 from utils.conversations import merge_conversations as merger
 from utils import entity_pages
@@ -93,10 +94,13 @@ async def test_on_open_scopes_load_and_queues_processing(builder, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('open_suffix', ['', '/summary/stream'], ids=['detail', 'summary-stream'])
-async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off(builder, monkeypatch, open_suffix):
+@pytest.mark.parametrize('busy', [False, True], ids=['free', 'busy'])
+async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off(
+    builder, monkeypatch, open_suffix, busy
+):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
     commits, standard_prompts = builder
     end = datetime.now(timezone.utc) - timedelta(minutes=20)
     recording = source(
@@ -111,6 +115,9 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
 
     monkeypatch.setattr(store, 'load', load)
     monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    monkeypatch.setattr(service.context, 'lines_key', lambda *a: 'fingerprint')  # the stored key by default
+    first_open = Mock()
+    monkeypatch.setattr(conversation_routes.v3_first_open, 'note', first_open)
     monkeypatch.setattr(leases, 'require_current', Mock())
     monkeypatch.setattr(leases, 'mark_llm_preemptible', Mock())
     save_outline = Mock()
@@ -135,6 +142,8 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
     assert not initial[5]
     save_outline.assert_not_called()
     cid = fallback['id']
+    unrelated = {'fingerprint': 'unrelated', 'entries': [{'first_line': 1, 'title': 'Cached outline'}]}
+    initial[5].append(unrelated)
 
     monkeypatch.setattr(
         conversation_routes, '_get_valid_conversation_by_id', lambda *a, **kw: deepcopy(commits[-1][4][0])
@@ -145,31 +154,58 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
     monkeypatch.setattr(conversations_db, 'get_mcp_conversations_by_id', lambda *a, **kw: [deepcopy(fallback)])
     prepare = AsyncMock(return_value=None)
     monkeypatch.setattr(conversation_routes.v3_summary, 'prepare', prepare)
+    create_task = Mock(return_value=True)
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', create_task)
     app = FastAPI()
     app.include_router(conversation_routes.router)
+    app.include_router(task_routes.router)
     app.dependency_overrides[conversation_routes.auth.get_current_user_uid] = lambda: 'u'
+    app.dependency_overrides[task_routes.verify_cloud_tasks_oidc] = lambda: 0
     detail = f'/v1/conversations/{cid}'
     foreground = detail + open_suffix
     opened = {'X-Omi-Recording-Detail': '1'}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         assert (await client.get(detail)).status_code == 200
         assert (await client.get(detail + '?status_poll=1', headers=opened)).status_code == 200
+        first_open.assert_not_called()  # neither a read without the header nor a status poll is an open
         assert mcp_handlers.fetch_conversation_for_detail('u', cid)['id'] == cid
         assert len(commits) == 1
         assert not standard_prompts
+        create_task.assert_not_called()
 
-        with monkeypatch.context() as patch:
-            patch.setattr(leases, 'acquire', Mock(return_value=None))
-            assert (await client.get(foreground, headers=opened)).status_code == 200
-        prepare.assert_not_awaited()
-        assert len(commits) == 1
-
-        response = await client.get(foreground, headers=opened)
+        if busy:
+            with monkeypatch.context() as patch:
+                acquire = Mock(return_value=None)
+                patch.setattr(leases, 'acquire', acquire)
+                response = await client.get(foreground, headers=opened)
+                acquire.assert_called_once_with('u', 'builder', promote_llm=True)
+                create_task.assert_called_once()
+                _, _, _, payload = create_task.call_args.args
+                assert payload == {'uid': 'u', 'stage': 'outline_open', 'cid': cid}
+                acquire.reset_mock()
+                locked = await client.post(triggers.RECONCILE_PATH, json=payload)
+                assert locked.status_code == 409
+                assert locked.json() == {'status': 'retry', 'reason': 'locked'}
+                acquire.assert_called_once_with('u', 'builder')
+                acquire.reset_mock()
+                patch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
+                assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'stored'}
+                acquire.assert_not_called()
+            prepare.assert_not_awaited()
+            assert len(commits) == 1
+            # Cloud Tasks redelivers the original conversation after the unrelated lease is released.
+            assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'committed'}
+            assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'stored'}
+        else:
+            response = await client.get(foreground, headers=opened)
+            create_task.assert_not_called()
         assert response.status_code == 200
         if not open_suffix:
             assert response.json()['id'] == cid
             assert response.json()['tile_state'] == 'failed'
         assert len(standard_prompts) == 1
+        assert first_open.call_args.args[0] == 'u' and first_open.call_args.args[1]['id'] == cid
         _, recovery = commits
         (recovered,) = recovery[4]
         assert recovered['id'] == cid
@@ -178,7 +214,8 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
         assert recovered['tile_state'] == 'writing'
         assert recovered['v3_process_pending'] is True
         assert recovered.get('v3_process_failure_reason') is None
-        (cached,) = recovery[5]
+        kept, cached = recovery[5]
+        assert kept == unrelated
         assert cached['fingerprint'] == 'fingerprint'
         assert cached['entries'][0]['title'] == 'A plan'
         assert not cached['entries'][0].get('_outline_failed')
@@ -263,8 +300,7 @@ async def test_preceding_outline_context_is_title_and_line(builder, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_malformed_outline_uses_cached_deterministic_fallback(builder, monkeypatch):
-    monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
-    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     committed, _ = builder
     recording = source()
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
@@ -289,7 +325,6 @@ async def test_malformed_outline_uses_cached_deterministic_fallback(builder, mon
 
 @pytest.mark.asyncio
 async def test_malformed_outline_is_published_but_not_cached_and_open_retries(builder, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
 
     committed, _ = builder
     recording = source()
@@ -302,7 +337,7 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
     (row,) = committed[0][4]
     assert not committed[0][5]
     assert row['v3_process_failure_reason'] == 'outline'
-    assert service.policy.needs_open_reconcile(row)
+    assert service.policy.needs_open_reconcile(row, promote_llm=True)
     old_cache = [{'fingerprint': 'fingerprint', 'entries': [{'first_line': 1, '_outline_failed': True}]}]
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {row['id']: row}, old_cache))
     await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=row['id'])
@@ -312,12 +347,35 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
     assert committed[1][4][0]['v3_process_pending'] is True
 
 
+@pytest.mark.asyncio
+async def test_failed_scoped_open_outline_leaves_other_cached_outlines(builder, monkeypatch):
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
+    committed, _ = builder
+    recording = source()
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
+    monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    malformed = AsyncMock(return_value='malformed JSON')
+    monkeypatch.setattr(service, 'leased_work', malformed)
+    await service.reconcile('u')
+    (fallback,) = committed[0][4]
+    cid = fallback['id']
+    cached = [{'fingerprint': 'unrelated', 'entries': [{'first_line': 1, 'title': 'Cached outline'}]}]
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {cid: fallback}, cached))
+
+    await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=cid)
+
+    assert malformed.await_count == 2
+    assert committed[1][5] == cached
+    assert committed[1][4][0]['v3_process_failure_reason'] == 'outline'
+
+
 @pytest.mark.parametrize(
     'error, status',
     [('v3_lease_lifetime_exhausted', 200), ('v3_lease_lifetime_exhausted unexpectedly', 500)],
 )
 def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, monkeypatch, error, status):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import conversations_v3_tasks as routes
@@ -326,6 +384,8 @@ def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, mon
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     paid_work = AsyncMock(side_effect=RuntimeError(error))
     monkeypatch.setattr(service, 'leased_work', paid_work)
+    # Outline Flex is on by default: a refused Flex claim falls through to the Standard leased call.
+    monkeypatch.setattr(service.models, 'background_outline', AsyncMock(return_value=None))
     fallback = service.metrics.RECONCILES.labels('outline_fallback')
     before = fallback._value.get()
     app = FastAPI()

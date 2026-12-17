@@ -21,21 +21,11 @@ type PublicationTarget struct {
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
 
+const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
+
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uid,session_id FROM sessions s
-        WHERE deleted_at IS NULL AND empty_at IS NULL AND (
-          (revision=0 AND `+noActiveChunks+`) OR
-          (conversation_id IS NULL AND (revision>0 OR EXISTS(
-            SELECT 1 FROM session_chunks c JOIN queue_tenants q USING(uid)
-            WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state IN ('pending','reserved')
-            AND (c.route<>'gpu' OR q.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))))) OR
-          (dirty_since IS NOT NULL AND
-            (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds')) OR
-          (dirty_since IS NOT NULL AND finish IS NOT NULL AND `+noActiveChunks+`))
-		ORDER BY CASE WHEN conversation_id IS NULL THEN last_chunk_at
-		  ELSE LEAST(last_result_at+interval '10 seconds',dirty_since+interval '60 seconds') END,
-		  uid,session_id LIMIT $2`, now, limit)
+	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -193,17 +183,26 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c
+	// The session interval also includes admitted chunks without a transcript result.
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
+		EXISTS (SELECT 1 FROM session_chunks
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		FROM session_chunks c
 		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
 	if err != nil {
 		return err
 	}
 	var chunks []rules.Captured[session.Chunk]
+	var handles []string
 	for results.Next() {
 		var c session.Chunk
-		if queryErr := results.Scan(chunkFields(&c)...); queryErr != nil {
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
+		}
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
@@ -228,7 +227,10 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err == nil && len(handles) > 0 && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, a.Tenant(), handles)
+	}
+	return err
 }
 
 type emptyDiscarder interface {

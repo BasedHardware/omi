@@ -1,0 +1,214 @@
+{
+  "cases": [
+    {
+      "id": "payments-gate-deleting",
+      "sha256": "9cc504a8f2584d776321eee94b53ca8caad4c5b701fa2c68f3a79b80f31da288"
+    },
+    {
+      "id": "payments-gate-erased-retention",
+      "sha256": "16758b8bd8fb78f174dc6d2ad0d729f374f62681e14be7199a0de6557fc6f0b8"
+    },
+    {
+      "id": "payments-new-owner-available",
+      "sha256": "36a1215f2d637fc6e26cc7dddecceb962ca3e873d1190846ce3755b62fc1f58a"
+    },
+    {
+      "id": "payments-new-owner-byok-match",
+      "sha256": "71090258945d62905fe634eff7fc56dbde1bd330d9509b70e22ea6e55e385033"
+    },
+    {
+      "id": "payments-new-owner-expired",
+      "sha256": "da4301bf8e5113b08c8a29d86a0b9de290685668ac4e2f5d1ef41c83ec24b737"
+    },
+    {
+      "id": "payments-new-owner-invalid-window",
+      "sha256": "bce10c4026e16cf93fa183f622eb17832322fd1f38aff4580ea1aaaad3b16867"
+    },
+    {
+      "id": "payments-new-owner-local-currency-refused",
+      "sha256": "c7db0cfa14292082c6c2e58d9ffdc678d3c1cdf9dc1415f605a3b753a7f0de29"
+    },
+    {
+      "id": "payments-new-owner-open",
+      "sha256": "1a8245c407b1723ace59c0f614a55be5ac03bcef56e0631fa0c0c7c870dba7f1"
+    },
+    {
+      "id": "payments-new-owner-play-history",
+      "sha256": "834f393e27a92031281f410e6d88d84e504b323788d3946cce1098560d5b7e7f"
+    },
+    {
+      "id": "payments-overage-cost-allowance",
+      "sha256": "af121dd12dc2d847bb5868557bccc5b914e0ce4211b9ad76097acd1d7471b6dd"
+    },
+    {
+      "id": "payments-overage-first-week-false",
+      "sha256": "327b690b3a316d31ce13d2eb3640b5da4041533e5fd91f137268531036fd6469"
+    },
+    {
+      "id": "payments-overage-first-week-true",
+      "sha256": "59fbfacd64944693ff7670ae711fd25a69291fce3a5108b3982e75c98d100204"
+    },
+    {
+      "id": "payments-overage-free-hard-cap",
+      "sha256": "48157607297c2f34c8285e79c3920736d80d1eb948b6db00eded03fb81d7d290"
+    },
+    {
+      "id": "payments-overage-month-end-exclusive",
+      "sha256": "e5718c1b844510d2193100494ad3a493a667b88ebd53c729850bdd0b050198ae"
+    },
+    {
+      "id": "payments-overage-question-allowance",
+      "sha256": "f919295c1a505a4ebfeec733a5efba30d63baeb213a8af467281cad94ed18b29"
+    },
+    {
+      "id": "payments-plans-active-scheduled",
+      "sha256": "c73ea7197876e0ec19505dc421dcf2964ac1264c2aab16479d0aa8bd3bfc2e38"
+    },
+    {
+      "id": "payments-plans-currency-refused",
+      "sha256": "8409fbfac65577e76c953bb4561cb38fb4c7fcc67aa8b89231132ba01b8a3244"
+    },
+    {
+      "id": "payments-plans-currency-unavailable",
+      "sha256": "059f0fd6e5f8d63c6c4b617445faad61b996173fbc279ddc81d669f273cd287e"
+    },
+    {
+      "id": "payments-plans-default-miss",
+      "sha256": "a3c59b77cbc5f413c2c93beed457a79a8ff4023357ef33a1ca753880de0fce8a"
+    },
+    {
+      "id": "payments-plans-existing-jpy-management",
+      "sha256": "d911d2834056d83d01ce32d8027286296566b23311fa4c5c72ff8c0934d06288"
+    },
+    {
+      "id": "payments-plans-existing-jpy-price-option",
+      "sha256": "fd9a9eb6b0d16226a9e90265e8afd3b07313da50b032249d1d5825abafa2d95a"
+    },
+    {
+      "id": "payments-plans-existing-usd-customer",
+      "sha256": "bc4d926d23d04358c498bcf212c65df8709e808017951d16401c8be1f66518ee"
+    },
+    {
+      "id": "payments-plans-lapsed-operator",
+      "sha256": "bcf5d0811740bb50906ab80ff407f240cc2c9c21fd9cd413ce7a3df79745bdfb"
+    },
+    {
+      "id": "payments-plans-legacy-free",
+      "sha256": "10b072f5a85d47c69e5b53ffb5f35afd3d5da845cc52f09420caf364f8bfa348"
+    },
+    {
+      "id": "payments-plans-local-jpy",
+      "sha256": "ee2ec8e9a531ae74bfc80f33a1e107cc4f5438ed7655e6381e535a1c843e7c96"
+    },
+    {
+      "id": "payments-plans-local-mismatch",
+      "sha256": "4a58ecff68e386a4defb3e9d8ef54037054a7d60165dd02e9889c6a8b7ab1538"
+    },
+    {
+      "id": "payments-plans-no-configured-price-readable",
+      "sha256": "cc30ff0fd350a8128989c52e610254e1dcb6786c2ebc6bae3f4fbc2d3848bfe5"
+    },
+    {
+      "id": "payments-plans-pending-cancellation",
+      "sha256": "080779e02e9b80eaa9bd07a99d9514d8754f0c4f69e8e9fb25fc8eaac6d06548"
+    },
+    {
+      "id": "payments-plans-unauthenticated",
+      "sha256": "d843e38c3c8e968257eb79bc631e4b173e727b7ea3730c4488ce97946f842808"
+    },
+    {
+      "id": "payments-referral-byok-match",
+      "sha256": "b10baa043cc65a6ab5d65c05355cd2ff2e2dda713ebb8681f836ffef28c3876b"
+    },
+    {
+      "id": "payments-referral-byok-mismatch",
+      "sha256": "405b2ff039add78a548231f44d55517bb153aa18b9d4e06064d45631fc025cd2"
+    },
+    {
+      "id": "payments-referral-capture",
+      "sha256": "a8a31ccdd2d84277bb485dcd5e71871bc8380e50aee417d174136057e4916e45"
+    },
+    {
+      "id": "payments-referral-dormant-campaign",
+      "sha256": "faa8376973c16638d07924aee43b26d4b49b089f93d62897be6271119b511e25"
+    },
+    {
+      "id": "payments-referral-invalid-signature",
+      "sha256": "d2d56ff4c1f066b0b0b0810cba976039e400d47127a2ccb318c4bcf4318a793a"
+    },
+    {
+      "id": "payments-referral-link",
+      "sha256": "7379be2a86da984383e30199c2967e0a59360a9020c26db0ee1c8fcc59976f03"
+    },
+    {
+      "id": "payments-retention-byok-mismatch",
+      "sha256": "5d50eb6e4ca2ef3f26fea028a9df216b407c070f9c938824f8d629bb7aa552fe"
+    },
+    {
+      "id": "payments-retention-claimed",
+      "sha256": "cccd4b9adcd614e9d9d1f1646927dff7c2f5dd029b21c562c7db557a9d6aa8b8"
+    },
+    {
+      "id": "payments-retention-eligible",
+      "sha256": "f5644f1c54f8fb507cb55d2d50bc33390fbae16d475a9a4dd5d28f73ba05cd50"
+    },
+    {
+      "id": "payments-retention-prepaid",
+      "sha256": "562d8538d265d4c09e1d537243b126f8c704602ceeb564b739f18f19beb5de9b"
+    },
+    {
+      "id": "payments-retention-provider-error",
+      "sha256": "70b923927e96311366995f620a798a7650cad7dee0aa25821df66b3a4ba035d9"
+    },
+    {
+      "id": "payments-yearly-active",
+      "sha256": "25e811727684f367d6e4af41d578214754ed1df354c87c63f99ed3017ebd5566"
+    },
+    {
+      "id": "payments-yearly-android-play",
+      "sha256": "bb3c6cdcc6221deb90aef5c01eb1f26aec1fa370605497434ff2b7f3756c11b3"
+    },
+    {
+      "id": "payments-yearly-first-year-arm",
+      "sha256": "2179a0ff976b305d595744c34cabc99a75fbcc2c3cce4cb61dd7bbaf3bc4a83a"
+    },
+    {
+      "id": "payments-yearly-multiseat-refused",
+      "sha256": "4fc83eb694c1518e6b475df1e53241ee6d54d40d149d8499899846db8c203a66"
+    },
+    {
+      "id": "payments-yearly-no-subscription",
+      "sha256": "b33227a42c9b47027a69c7e8a5becf2cd2fe95bc9f3edfca3b9988dd02b05ac3"
+    },
+    {
+      "id": "payments-yearly-pending-cancellation",
+      "sha256": "ad5a3cd909fb94940d684776c98feb4aa41ea72afa20676a35cbc11171fe1a8f"
+    },
+    {
+      "id": "payments-yearly-preview-discount-refused",
+      "sha256": "56c9bb8e80a32d46478afaba4677d678796cfff1d34fd06445a16a7224c67650"
+    },
+    {
+      "id": "payments-yearly-preview",
+      "sha256": "e85dbac23db09dd16eef3c4e6abc12b66bcfd223e90505563cc1c3fcea4eb76a"
+    },
+    {
+      "id": "payments-yearly-query-validation",
+      "sha256": "2d79e445601ae65443485fa220f9b3529f364baab52c5760f91b482544e69b3a"
+    }
+  ],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/users.py": "c6d8928548e028fb00e202045c75da478b267a6c69ae244571aabb2288e605c2",
+    "backend/routers/new_owner_offer.py": "f82e6f27ed2506b73984e9a9639821ecf93beefd71762f67cfe3a413c7077ff2",
+    "backend/routers/payment.py": "c96231266622eb4052d65dbb1b26f1f5accf178be0ac8b31501fd33720eb1fa0",
+    "backend/routers/referrals.py": "10de06907ce27a86fca514f09ce3cb2ca628054a5815d9e3419b4b1a2b2648c6",
+    "backend/routers/retention_offer.py": "966bcdcfeeb421d8590c206843c6dfbab30ecafda8ed5e6233e69ae33c420afc",
+    "backend/routers/yearly_switch.py": "a0f1332cacc6666f165ebebf6e2542d5186ce1c35299b17d497f6e4ba49f4bd1"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "payments"
+}

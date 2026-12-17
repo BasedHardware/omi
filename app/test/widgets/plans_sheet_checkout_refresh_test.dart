@@ -42,9 +42,7 @@ UserSubscriptionResponse _subscription(PlanType plan, TranscriptionAllowanceSnap
     transcriptionSecondsUsed: 0,
     transcriptionSecondsLimit: 0,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
     transcriptionAllowance: allowance,
   );
 }
@@ -62,6 +60,7 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     checkoutRequests++;
     await checkoutGate?.future;

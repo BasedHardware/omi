@@ -13,7 +13,7 @@ spec:
   endpoints:
     - port: http
       path: /metrics
-      interval: 15s
+      interval: {{ .Values.podMonitoring.interval | default "15s" }}
       authorization:
         type: Bearer
         credentials:

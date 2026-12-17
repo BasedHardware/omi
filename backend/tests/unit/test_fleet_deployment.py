@@ -136,12 +136,19 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
         assert '"backend-integration"' in exporter
 
 
-def test_integration_gmp_profile_only_adds_revision_attribution():
+def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_counter():
     deploy = ROOT / 'backend' / 'deploy'
     shared = yaml.safe_load((deploy / 'cloud_run_gmp_sync.yaml').read_text())
     integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
     assert shared['spec']['targetLabels']['metadata'] == ['service']
     shared['spec']['targetLabels']['metadata'].append('revision')
+    keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
+    keep['regex'] = keep['regex'].replace(
+        '|batch_pipeline_.*|',
+        # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
+        '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
+        1,
+    )
     assert integration == shared
 
 
@@ -160,7 +167,7 @@ def test_unnamed_backfill_ingress_validates_then_gets_named_by_patcher():
 
 
 def test_upload_metrics_include_byok_admission_rejection(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'local-only')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'local-only')
     monkeypatch.setattr(byok, '_validated_byok_keys', lambda uid, keys: ({}, 'mismatch'))
     app = FastAPI()
     app.add_middleware(BYOKMiddleware)

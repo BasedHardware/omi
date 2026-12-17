@@ -120,7 +120,6 @@ LIVE_MANAGED_ENV_ALLOWLIST: dict[str, frozenset[str]] = {
             'OMI_BACKEND_RELEASE_SHA',
             'OMI_BACKEND_SYNC_WORKERS',  # Set by the separate release-owned worker qualification.
             'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
-            'FAIR_USE_EXEMPT_UIDS',
             'DREAM_AGENT_FULL_CONTEXT_UIDS',
         }
     ),
@@ -128,7 +127,6 @@ LIVE_MANAGED_ENV_ALLOWLIST: dict[str, frozenset[str]] = {
         {
             'OMI_BACKEND_RELEASE_SHA',
             'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
-            'FAIR_USE_EXEMPT_UIDS',
             'DREAM_AGENT_FULL_CONTEXT_UIDS',
         }
     ),
@@ -139,8 +137,6 @@ LIVE_MANAGED_ENV_ALLOWLIST: dict[str, frozenset[str]] = {
             'BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS',
         }
     ),
-    # SCA-3120: derived from backend-integration, deployed only by its explicit selection.
-    'backend-projection-pump': frozenset({'OMI_BACKEND_RELEASE_SHA', 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST'}),
 }
 
 

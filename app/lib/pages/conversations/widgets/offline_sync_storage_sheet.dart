@@ -31,6 +31,7 @@ class OfflineSyncStorageSheet extends StatelessWidget {
   final VoidCallback onFreeUpSpace;
   final VoidCallback onDeletePendingOnPhone;
   final VoidCallback onDeletePendingOnOmi;
+  final VoidCallback onDeleteSavedBackups;
   final VoidCallback onDeleteAll;
 
   /// An extra row for the uploaded-audio group (Auto-Remove), drawn under its
@@ -43,6 +44,7 @@ class OfflineSyncStorageSheet extends StatelessWidget {
     required this.onFreeUpSpace,
     required this.onDeletePendingOnPhone,
     required this.onDeletePendingOnOmi,
+    required this.onDeleteSavedBackups,
     required this.onDeleteAll,
     this.footer,
   });
@@ -99,6 +101,27 @@ class OfflineSyncStorageSheet extends StatelessWidget {
                 isDestructive: true,
               ),
           ]),
+          // Phone copies of saved conversations: not "not uploaded", and never "Free up space".
+          if (amounts.savedBackupCount > 0) ...[
+            const SizedBox(height: OmiSpacing.md),
+            OmiSettingsGroup(children: [
+              OmiSettingsRow(
+                leading: FaIcon(FontAwesomeIcons.boxArchive, color: OmiColors.textSecondary),
+                title: l.storageSavedBackupsTitle,
+                subtitle: l.storageSavedBackupsSubtitle,
+                trailing: _Hours(OmiDuration.compact(amounts.savedBackupSeconds, l)),
+              ),
+              OmiSettingsRow(
+                key: const Key('storage_delete_saved_backups'),
+                leading: const Icon(Icons.phone_iphone),
+                title: l.storageDeleteBackups,
+                trailing: _Hours(OmiDuration.compact(amounts.savedBackupSeconds, l)),
+                onTap: onDeleteSavedBackups,
+                showChevron: false,
+                isDestructive: true,
+              ),
+            ]),
+          ],
           if (amounts.allCount > 0) ...[
             const SizedBox(height: OmiSpacing.lg),
             OmiSettingsGroup(children: [

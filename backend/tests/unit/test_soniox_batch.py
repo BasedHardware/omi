@@ -315,3 +315,53 @@ def test_refused_transcription_delete_is_retried_by_the_next_call(key, caplog):
     module.transcribe(b'synthetic', 5, client_factory=client(handler), sleep=lambda _: None)
     assert calls.count(('DELETE', f'/v1/transcriptions/{TRANSCRIPTION}')) == 2
     assert not module._DEFERRED_CLEANUP
+
+
+@pytest.mark.parametrize(
+    'result,duration,reported_ms,expected',
+    [
+        ('completed', 5, 4250, ('billable', 4.25)),
+        ('completed', 300, 299500, ('billable', 299.5)),
+        ('completed', 300, 10**400, ('billable', 300)),
+        ('transcript_unavailable', 5, 4250, ('billable', 4.25)),
+        ('poll_unavailable', 5, None, ('unknown', 5)),
+        ('failed', 5, None, None),
+        ('rejected', 5, None, None),
+    ],
+)
+def test_long_finish_billing_at_soniox_attempt_boundary(key, monkeypatch, result, duration, reported_ms, expected):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+
+    def handler(request):
+        path = request.url.path
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        if request.method == 'POST':
+            if result == 'rejected':
+                return httpx.Response(429)
+            return httpx.Response(201, json={'id': TRANSCRIPTION, 'status': 'queued'})
+        if path.endswith('/transcript'):
+            if result == 'transcript_unavailable':
+                return httpx.Response(429)
+            return httpx.Response(200, json=TRANSCRIPT)
+        if result == 'poll_unavailable':
+            return httpx.Response(429)
+        status = 'error' if result == 'failed' else 'completed'
+        return httpx.Response(200, json={'status': status, 'audio_duration_ms': reported_ms})
+
+    billable = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'billable')
+    unknown = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'unknown')
+    before = billable._value.get(), unknown._value.get()
+    with long_finish_metrics.attempt_scope('initial'):
+        options = {'client_factory': client(handler), 'retry_rate_limits': False, 'failover': True}
+        if result == 'completed':
+            module.transcribe(b'fixture', duration, **options)
+        else:
+            with pytest.raises(module.SonioxBatchError):
+                module.transcribe(b'fixture', duration, **options)
+    for label, counter, starting in zip(('billable', 'unknown'), (billable, unknown), before):
+        assert counter._value.get() - starting == (expected[1] if expected and expected[0] == label else 0)

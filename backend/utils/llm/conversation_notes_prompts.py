@@ -42,6 +42,10 @@ NOTE_BODY_OPENING = "- Write section bodies as '- ' bullets in plain, readable s
 SELECT_THREADS = '- Select the main meaningful threads, including social experiences, problems, reasons, proposals,\n  decisions, and unresolved questions. Keep concrete details that help recall them. Omit repetition,\n  incidental tangents, and unclear fragments; do not retain something just because it contains a name\n  or number. Understandable multilingual content is not noise.'
 
 
+NOTE_OUTPUT_LANGUAGE_RULES = '''Use the supplied response_language for the title, overview, headings, note text, action items and events.
+Follow that language even when the transcript or examples use another language. Preserve names and exact quotes.'''
+
+
 def conversation_notes_static_instructions(
     format_instructions: str,
     *,
@@ -59,6 +63,7 @@ def conversation_notes_static_instructions(
     return f'''{SHARED_CONVERSATION_PREAMBLE}
 
 Create the canonical conversation note and return JSON matching the schema below.
+{NOTE_OUTPUT_LANGUAGE_RULES}
 
 {NOTE_QUALITY_RULES}
 
