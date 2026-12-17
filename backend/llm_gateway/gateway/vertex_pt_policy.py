@@ -29,7 +29,6 @@ from utils.llm import vertex_pt_routing as ptr
 from config.vertex_reservations import RESERVATIONS, State
 from utils.llm.vertex_reservation_state import effective_states
 from utils.llm.vertex_policy_metrics import (
-    initialize_forbidden_flash_children,
     observe_decision,
     observe_dispatch,
     observe_reported_traffic,
@@ -41,8 +40,6 @@ T = TypeVar('T')
 
 DEFAULT_GCP_LOCATION = 'us-central1'
 VERTEX_API_VERSION = 'v1'
-
-initialize_forbidden_flash_children()
 
 
 class VertexPTPolicyMixin:

@@ -124,8 +124,9 @@ assert len(COST_SETTLEMENTS._metrics) == (len(DEFAULT_TARGETS) * len(LIVE_STT_RE
 detail = [s.labels for f in FAILURE_DETAIL.collect() for s in f.samples if s.name.endswith('_total')]
 assert detail == ([dict(demand_cohort='admitted', reason='gate_unavailable', capacity_subtype='none',
                         outcome='degraded')] if listen else [])
+from llm_gateway.gateway.providers import VertexAccessTokenSupplier
 assert not NON_DREAM_FLASH_AFTER_CUTOVER._metrics
-from llm_gateway.gateway import vertex_pt_policy
+from llm_gateway import main
 assert len(NON_DREAM_FLASH_AFTER_CUTOVER._metrics) == len(INACTIVE_DESTINATIONS) * 6
 """
     for enabled in ('0', '1'):
