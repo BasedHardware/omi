@@ -475,20 +475,20 @@ async def _request_audience(
     channel = app_channel(request.headers.get(APP_CHANNEL_HEADER))
     uid_sha256 = None
     if _needs_uid(releases, release_prefix, device_id):
-        uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"))
+        uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"), request)
         if uid:
             uid_sha256 = hashlib.sha256(uid.encode("utf-8")).hexdigest()
     return ReleaseAudience(uid_sha256=uid_sha256, channel=channel)
 
 
-def _verified_uid(authorization: Optional[str]) -> Optional[str]:
+def _verified_uid(authorization: Optional[str], request: Optional[Request] = None) -> Optional[str]:
     parts = (authorization or "").split(" ")
     if len(parts) != 2 or not parts[1]:
         return None
     from utils.other.endpoints import verify_token
 
     try:
-        return verify_token(parts[1])
+        return verify_token(parts[1], request=request)
     except Exception:  # an unverifiable token only drops the uid allowlist match
         logger.info("firmware audience: token not verified")
         return None

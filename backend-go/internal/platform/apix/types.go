@@ -122,6 +122,15 @@ type Input struct {
 	// Upload is borrowed for the call only. Length is -1 for chunked transfers.
 	Upload io.Reader
 	Length int64
+	// Method, URLPath, RemoteAddr and ClientIP describe the request for authenticators and
+	// fences only, so an authenticator can attribute what it accepts. URLPath never carries
+	// the query string. RemoteAddr is the socket peer; ClientIP is the address the rate
+	// limiter keys by, which trusts X-Forwarded-For only up to the configured proxy hops.
+	// All four are empty for handlers.
+	Method     string
+	URLPath    string
+	RemoteAddr string
+	ClientIP   string
 }
 
 // Output is a handler's response.
