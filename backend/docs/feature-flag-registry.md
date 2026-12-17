@@ -1080,6 +1080,7 @@ and an explicit empty literal renders as `''`.
 | `OMI_AUTO_FOLDER_ENABLED` | Default off; set true to restore the automatic LLM folder pick after conversation processing (Features.CONVERSATION_FOLDER). Off leaves new conversations unfiled; system-folder seeding, manual folder CRUD and moves are unchanged. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `OMI_BACKGROUND_FLEX_CAPABLE` | Allow background gateway Flex work | backend | env | closed | true | true | true | — | keep | keep | — | unowned |
 | `OMI_CHAT_PROMPT_CACHE_TTL` | Shaped GPT-5.6 explicit cache TTL; default and currently only supported value 30m. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
+| `OMI_GOALS_LLM_ENABLED` | Default off; set true to restore background goal-progress LLM extraction after conversation processing and after each chat message. Goal CRUD, /v1/goals/{id}/advice, /v1/goals/advice, /v1/goals/suggest and /v1/goals/extract-progress are unchanged. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `OMI_IMESSAGE_CONTACT_CARD` | Default-off sharing of a preconfigured Linq contact card. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_IMESSAGE_ENABLED` | Default-off registration of the iMessage provider adapter. | backend | env | closed | — | — | on | — | keep | keep | — | auditfix |
 | `OMI_IMESSAGE_MAX_SEND_RECEIVE_RATIO` | Durable iMessage send/receive ratio ceiling; default 3, bounded 1 through 5. | backend | env | closed | — | — | 3 | — | keep | keep | — | auditfix |
@@ -1799,6 +1800,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_EXTERNAL_LIST_METRICS_ENABLED` — Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors (fail: open)
 - `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` — Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization (fail: open)
 - `OMI_GEMINI_OVERFLOW_ENABLED` — Enable overflow routing to Gemini (fail: open)
+- `OMI_GOALS_LLM_ENABLED` — Default off; set true to restore background goal-progress LLM extraction after conversation processing and after each chat message. Goal CRUD, /v1/goals/{id}/advice, /v1/goals/advice, /v1/goals/suggest and /v1/goals/extract-progress are unchanged. (fail: closed)
 - `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` — Default empty. Admit only explicitly certified owner digests to the v1 Home transcript projection. (fail: closed)
 - `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` — Default 0. Stable percentage of owners admitted to the negotiated v1 Home transcript projection in addition to explicitly certified digests. (fail: closed)
 - `OMI_HOME_VISIBILITY_INDEX_ENABLED` — Default on; kill switch for the hybrid indexed default v3 Home read and its bit audit. false/off/0/no serves every owner from the legacy scan. (fail: open)

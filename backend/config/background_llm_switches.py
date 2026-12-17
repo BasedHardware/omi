@@ -8,6 +8,8 @@ import os
 
 # Automatic folder assignment after conversation processing (Features.CONVERSATION_FOLDER).
 AUTO_FOLDER = 'OMI_AUTO_FOLDER_ENABLED'
+# Background goal-progress extraction after conversation processing and after each chat message.
+GOALS_LLM = 'OMI_GOALS_LLM_ENABLED'
 
 
 def _on(name: str) -> bool:
@@ -16,3 +18,7 @@ def _on(name: str) -> bool:
 
 def auto_folder_enabled() -> bool:
     return _on(AUTO_FOLDER)
+
+
+def goals_background_llm_enabled() -> bool:
+    return _on(GOALS_LLM)

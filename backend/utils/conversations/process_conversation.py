@@ -94,7 +94,7 @@ from models.conversation_enums import (
 )
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
-from config.background_llm_switches import auto_folder_enabled
+from config.background_llm_switches import auto_folder_enabled, goals_background_llm_enabled
 from utils.conversations.empty_structure_minimum import (
     apply_empty_structure_minimum,
     recovery_minimum_would_drop_metadata,
@@ -1202,7 +1202,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if skip_goal_call(conversation):
+    if skip_goal_call(conversation) or not goals_background_llm_enabled():
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
