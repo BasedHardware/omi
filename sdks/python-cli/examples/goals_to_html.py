@@ -207,27 +207,52 @@ def normalize_bool_flag(value: Any) -> Optional[bool]:
     return None
 
 
+_COMPLETED_STATUSES = {"achieved", "completed", "done"}
+_INACTIVE_STATUSES = {"paused", "abandoned", "inactive", "archived"}
+_OPEN_STATUSES = {"background", "focused"}
+
+
+def is_qualitative(goal: Dict[str, Any]) -> bool:
+    """True when a real export sets metric to null (qualitative goal)."""
+    return "metric" in goal and goal.get("metric") is None
+
+
 def derive_status(goal: Dict[str, Any]) -> str:
-    """Derive status strictly: inactive first, then completed/achieved, then active."""
-    active_flag = normalize_bool_flag(goal.get("is_active"))
-    if active_flag is False:
+    """Classify a goal from its lifecycle status, then from the metric.
+
+    Real exports carry status (background/focused/paused/achieved/abandoned)
+    and never is_achieved/is_completed. achieved is completed even when
+    is_active is false. paused and abandoned are inactive. A qualitative goal
+    (metric null) stays active at 0% until its status is achieved.
+    """
+    raw_status = str(goal.get("status") or "").strip().lower()
+    if raw_status in _COMPLETED_STATUSES:
+        return "completed"
+    if raw_status in _INACTIVE_STATUSES:
         return "inactive"
 
-    achieved_flag = normalize_bool_flag(goal.get("is_achieved"))
-    completed_flag = normalize_bool_flag(goal.get("is_completed"))
-    if achieved_flag is True or completed_flag is True:
-        return "completed"
-    if achieved_flag is False or completed_flag is False:
+    active_flag = normalize_bool_flag(goal.get("is_active"))
+    if raw_status not in _OPEN_STATUSES and active_flag is False:
+        return "inactive"
+    if is_qualitative(goal):
         return "active"
+
+    if not raw_status:
+        achieved_flag = normalize_bool_flag(goal.get("is_achieved"))
+        completed_flag = normalize_bool_flag(goal.get("is_completed"))
+        if achieved_flag is True or completed_flag is True:
+            return "completed"
+        if achieved_flag is False or completed_flag is False:
+            return "active"
 
     goal_type = str(goal.get("goal_type") or "").strip().lower()
     if goal_type == "boolean":
-        c = parse_float(goal.get("current_value"))
-        if c is not None and c >= 1.0:
+        current = parse_float(goal.get("current_value"))
+        if current is not None and current >= 1.0:
             return "completed"
         return "active"
 
-    curr = parse_float(goal.get("current_value"))
+    current = parse_float(goal.get("current_value"))
     target = parse_float(goal.get("target_value"))
     min_v = parse_float(goal.get("min_value"))
     max_v = parse_float(goal.get("max_value"))
@@ -238,11 +263,11 @@ def derive_status(goal: Dict[str, Any]) -> str:
     elif max_v is not None and max_v != base:
         denominator = max_v - base
 
-    if curr is not None and denominator is not None and denominator > 0:
-        if (curr - base) >= denominator:
+    if current is not None and denominator is not None and denominator > 0:
+        if (current - base) >= denominator:
             return "completed"
 
-    if target == 0.0 and curr == 0.0:
+    if target == 0.0 and current == 0.0 and not is_qualitative(goal):
         return "completed"
 
     return "active"
@@ -252,6 +277,11 @@ def calc_progress(goal: Dict[str, Any]) -> Tuple[float, str, bool]:
     """Compute (bar_fraction [0.0..1.0], display_percentage_string, is_completed_flag)."""
     status = derive_status(goal)
     is_done = (status == "completed")
+
+    if is_qualitative(goal):
+        if is_done:
+            return 1.0, "100.0%", True
+        return 0.0, "0.0%", False
 
     goal_type = str(goal.get("goal_type") or "").strip().lower()
     if goal_type == "boolean":
