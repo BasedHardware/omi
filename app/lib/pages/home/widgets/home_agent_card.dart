@@ -27,7 +27,7 @@ class HomeAgentCard extends StatefulWidget {
 
   /// What the slot shows when the card does not.
   final Widget fallback;
-  final Widget Function(Widget? agent)? choose;
+  final Widget Function(Widget? agent, {required bool checking})? choose;
 
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
@@ -80,19 +80,21 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
     final hasConversation = widget.hasConversation ??
         context.select<ConversationProvider?, bool>((c) => c?.conversations.isNotEmpty ?? false);
     _eligibilityTimer?.cancel();
-    if (!hasConversation || gate.isDone) return widget.choose?.call(null) ?? widget.fallback;
+    if (!hasConversation || gate.isDone) return widget.choose?.call(null, checking: false) ?? widget.fallback;
     final wait = gate.timeUntilEligible;
     if (wait > Duration.zero) {
       _eligibilityTimer = Timer(wait, () => setState(() {}));
-      return widget.choose?.call(null) ?? widget.fallback;
+      return widget.choose?.call(null, checking: false) ?? widget.fallback;
     }
     return FutureBuilder<bool>(
       future: gate.nothingConnected(),
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
+        if (snapshot.connectionState != ConnectionState.done) {
+          return widget.choose?.call(null, checking: true) ?? widget.fallback;
+        }
         final agent =
             snapshot.data == true && !gate.isDone ? _AgentCard(onOpen: _open, onDismiss: _dismiss, gate: gate) : null;
-        return widget.choose?.call(agent) ?? agent ?? widget.fallback;
+        return widget.choose?.call(agent, checking: false) ?? agent ?? widget.fallback;
       },
     );
   }

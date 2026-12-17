@@ -4,10 +4,11 @@ WITH exposure AS (
   SELECT
     person_id AS participant,
     toString(properties.$feature_flag) AS experiment_key,
+    argMin(if(properties.experiment_cohort = 'eligible_first_v2', 'eligible_first_v2', 'fixed_days_v1'), timestamp) AS cohort,
     min(timestamp) AS exposed_at,
     argMin(toString(properties.$feature_flag_response), timestamp) AS arm
   FROM events
-  WHERE event = '$experiment_exposure'
+  WHERE event = '$feature_flag_called'
     AND timestamp >= toDateTime('2026-12-12 23:10:50')
     AND toString(properties.$feature_flag) IN ('mobile-home-ai-card', 'mobile-home-mac-card', 'mobile-home-tasks-card')
     AND toString(properties.$feature_flag_response) IN ('control', 'test')
@@ -28,15 +29,17 @@ WITH exposure AS (
   SELECT
     e.participant AS participant,
     e.experiment_key AS experiment_key,
+    e.cohort AS cohort,
     e.arm AS arm,
     coalesce(sumIf(d.hours, d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14), 0) AS observed_hours,
     countIf(d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14) AS reporting_days
   FROM exposure e
   LEFT JOIN device_days d ON d.participant = e.participant
-  GROUP BY e.participant, e.experiment_key, e.arm
+  GROUP BY e.participant, e.experiment_key, e.cohort, e.arm
 )
 SELECT
   experiment_key,
+  cohort,
   arm,
   count() AS exposed_accounts,
   avg(observed_hours) AS mean_observed_hours_per_exposed_account,
@@ -44,5 +47,5 @@ SELECT
   countIf(reporting_days = 0) AS accounts_without_a_daily_report,
   avg(reporting_days) AS mean_days_reported
 FROM account_outcomes
-GROUP BY experiment_key, arm
-ORDER BY experiment_key, arm
+GROUP BY experiment_key, cohort, arm
+ORDER BY experiment_key, cohort, arm

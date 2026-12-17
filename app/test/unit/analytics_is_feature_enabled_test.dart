@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -69,8 +70,12 @@ class _FlagAdapter
     return completer.future;
   }
 
+  final exposures = <Map<String, Object>>[];
+
   @override
-  void track({required String eventName, Map<String, Object>? properties}) {}
+  void track({required String eventName, Map<String, Object>? properties}) {
+    if (eventName == r'$feature_flag_called') exposures.add(properties!);
+  }
 
   @override
   void alias({required String newUserId}) {}
@@ -252,6 +257,40 @@ void main() {
     await settleIdentity(adapter, 'user-b');
     expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isTrue,
         reason: 'a different account is exposed in its own right');
+  });
+
+  test('Home waits for the matching identity and ignores a reload across account changes', () async {
+    final adapter = _FlagAdapter()..cachedBoolean = true;
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    expect(await HomeDiscoveryPromptGate.read('owner'), isNull);
+    await settleIdentity(adapter, 'owner');
+    expect(await HomeDiscoveryPromptGate.read('other'), isNull);
+    expect(adapter.reloads, isEmpty);
+    final pending = HomeDiscoveryPromptGate.read('owner');
+    await settleIdentity(adapter, 'other');
+    adapter.reloads.single.complete(true);
+    expect(await pending, isNull);
+    final current = HomeDiscoveryPromptGate.read('other');
+    adapter.reloads.last.complete(true);
+    expect(await current, (agent: true, mac: true, tasks: true));
+  });
+
+  test('Home retains all three flag keys and marks only its own exposure cohort', () async {
+    final adapter = _FlagAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    await settleIdentity(adapter, 'home-owner');
+    HomeDiscoveryPromptGate.recordAgent('control');
+    HomeDiscoveryPromptGate.recordMac('test');
+    HomeDiscoveryPromptGate.recordTasks('control');
+    HomeDiscoveryPromptGate.recordTasks('control');
+    AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control');
+    await pumpEventQueue();
+    expect(adapter.exposures.map((e) => e[r'$feature_flag']),
+        ['mobile-home-ai-card', 'mobile-home-mac-card', 'mobile-home-tasks-card', 'paywall-variant']);
+    expect(adapter.exposures.take(3).map((e) => e['experiment_cohort']), everyElement('eligible_first_v2'));
+    expect(adapter.exposures.last.containsKey('experiment_cohort'), isFalse);
   });
 
   test('a failed flag reload is reported as false even when a stale flag reads enabled', () async {

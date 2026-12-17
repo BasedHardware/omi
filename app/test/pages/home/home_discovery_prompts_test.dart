@@ -29,12 +29,11 @@ const _uid = 'owner';
 const _dismiss = ValueKey('home-setup-dismiss');
 final _today = DateTime(2026, 12, 12, 10);
 
-// Home picks its card from the local day, and the widget rebuilds after mount (late flags,
-// refresh timers), so the whole test runs on [_today]; the real clock would pick the card.
+// Keep asynchronous flag reads, timers and later provider rebuilds on the same local day.
 void _testHome(String description, WidgetTesterCallback body) =>
     testWidgets(description, (tester) => withClock(Clock.fixed(_today), () => body(tester)));
 
-ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(getActionItems: ({
+ActionItemsProvider _tasks({bool partial = false, Future<void>? ready}) => ActionItemsProvider(getActionItems: ({
       int limit = 100,
       int offset = 0,
       bool? completed,
@@ -44,6 +43,7 @@ ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(getAct
       DateTime? dueStartDate,
       DateTime? dueEndDate,
     }) async {
+      await ready;
       return ActionItemsResponse(
         actionItems: List.generate(
           7,
@@ -56,18 +56,35 @@ ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(getAct
 void main() {
   setUpAll(loadFonts);
 
-  test('fixed day slots have no first-day prompt and repeat every three local days', () {
-    final start = DateTime(2026, 12, 10);
-    final first = homeDiscoveryLocalDay(start);
-    expect(List.generate(7, (index) => homeDiscoveryPrompt(DateTime(2026, 12, 10 + index, 23), first)), [
-      null,
-      HomeDiscoveryPrompt.agent,
-      HomeDiscoveryPrompt.mac,
-      HomeDiscoveryPrompt.tasks,
-      HomeDiscoveryPrompt.agent,
-      HomeDiscoveryPrompt.mac,
-      HomeDiscoveryPrompt.tasks,
-    ]);
+  test('rotate through eligible cards on actual visits, including control days', () {
+    final history = <HomeDiscoveryPrompt, int>{};
+    final eligible = HomeDiscoveryPrompt.values.toSet();
+    HomeDiscoveryPrompt? pick(int day) =>
+        homeDiscoveryPrompt(uid: _uid, today: day, lastOffered: history, eligible: eligible);
+    final first = pick(10)!;
+    history[first] = 10;
+    expect(pick(10), first);
+    eligible.remove(first);
+    expect(pick(10), isNull);
+    eligible.add(first);
+    history[pick(13)!] = 13;
+    history[pick(19)!] = 19;
+    expect(history.keys, unorderedEquals(HomeDiscoveryPrompt.values));
+    expect(pick(20), first);
+  });
+
+  test('the tie break allows both arms for each first card and preserves the original split', () {
+    final counts = <(HomeDiscoveryPrompt, String), int>{};
+    for (var i = 0; i < 6000; i++) {
+      final uid = 'owner-$i';
+      final card =
+          homeDiscoveryPrompt(uid: uid, today: 1, lastOffered: {}, eligible: HomeDiscoveryPrompt.values.toSet())!;
+      final name = card == HomeDiscoveryPrompt.agent ? 'ai' : card.name;
+      final arm = HomeDiscoveryPromptGate.arm('mobile-home-$name-card', uid);
+      counts.update((card, arm), (n) => n + 1, ifAbsent: () => 1);
+    }
+    expect(counts, hasLength(6));
+    expect(counts.values, everyElement(inInclusiveRange(850, 1150)));
   });
 
   test('tasks need five open items and reappear after exactly 14 days', () {
@@ -78,10 +95,10 @@ void main() {
     expect(homeTasksPromptDue(5, _today, threshold), isTrue);
   });
 
-  Future<void> seed({int elapsed = 0, bool agentEligible = false}) async {
+  Future<void> seed({bool agentEligible = false, bool macRetired = false}) async {
     SharedPreferences.setMockInitialValues({
       'uid': _uid,
-      'homeDiscovery/firstDay/$_uid': homeDiscoveryLocalDay(_today) - elapsed,
+      'homeDiscovery/macRetired/$_uid': macRetired,
       'agentCard/v1/dismissed/$_uid': !agentEligible,
     });
     await SharedPreferencesUtil.init();
@@ -100,37 +117,35 @@ void main() {
   }) async {
     final slot = HomeDiscoveryPrompts(
       fallback: fallback,
-      readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: true),
+      readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: tasks != null),
       assignArm: (prompt, uid) {
         onAssign?.call();
         return arm;
       },
       recordExposure: recordExposure,
     );
-    await withClock(
-        Clock.fixed(_today),
-        () => pumpRenderApp(
-              tester,
-              Scaffold(
-                backgroundColor: OmiColors.surface0,
-                body: SafeArea(child: wrap?.call(slot) ?? slot),
-              ),
-              brightness: Brightness.light,
-              providers: [
-                ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
-                ChangeNotifierProvider<DeviceProvider>(
-                  create: (_) => AuditDeviceProvider(connected: true, battery: 82, device: sampleRenderPendant),
-                ),
-                if (tasks != null) ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks),
-                if (home != null) ChangeNotifierProvider<HomeProvider>.value(value: home),
-              ],
-            ));
+    await pumpRenderApp(
+      tester,
+      Scaffold(
+        backgroundColor: OmiColors.surface0,
+        body: SafeArea(child: wrap?.call(slot) ?? slot),
+      ),
+      brightness: Brightness.light,
+      providers: [
+        ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
+        ChangeNotifierProvider<DeviceProvider>(
+          create: (_) => AuditDeviceProvider(connected: true, battery: 82, device: sampleRenderPendant),
+        ),
+        if (tasks != null) ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks),
+        if (home != null) ChangeNotifierProvider<HomeProvider>.value(value: home),
+      ],
+    );
   }
 
   for (final arm in ['control', 'test']) {
     for (final replaced in [false, true]) {
       _testHome('Mac $arm waits for the same visible slot, replaced before return: $replaced', (tester) async {
-        await seed(elapsed: 2);
+        await seed();
         final flags = Completer<HomeDiscoveryFlags?>();
         final scroll = ScrollController();
         final priority = ValueNotifier(false);
@@ -158,12 +173,15 @@ void main() {
         expect(exposures, isEmpty);
         expect(decisions, isEmpty);
         expect(scroll.offset, 510);
+        expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/offeredDay/$_uid'), 0);
         if (replaced) {
           priority.value = true;
           await tester.pumpAndSettle();
         }
         scroll.jumpTo(0);
         await tester.pumpAndSettle();
+        expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/offeredDay/$_uid'),
+            replaced ? 0 : homeDiscoveryLocalDay(_today));
         expect(exposures, replaced ? isEmpty : equals([arm]));
         expect(decisions, replaced ? isEmpty : equals([arm]));
         expect(find.text('Get Omi for Mac'), !replaced && arm == 'test' ? findsOneWidget : findsNothing);
@@ -178,7 +196,7 @@ void main() {
 
   for (final arm in ['control', 'test']) {
     _testHome('Mac $arm uses the same lower edge even with an empty fallback', (tester) async {
-      await seed(elapsed: 2);
+      await seed();
       final scroll = ScrollController();
       addTearDown(scroll.dispose);
       final exposures = <String>[];
@@ -210,36 +228,24 @@ void main() {
     });
   }
 
-  _testHome('Mac off leaves its days quiet without shifting Tasks or Agent', (tester) async {
+  _testHome('a disabled Mac does not consume an eligible Tasks opportunity', (tester) async {
+    await seed();
     final tasks = _tasks();
     addTearDown(tasks.dispose);
     await tasks.ensureLoaded();
-    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
-    addTearDown(AgentCardGate.resetInstance);
-    for (final elapsed in [2, 3, 4, 5]) {
-      await seed(elapsed: elapsed, agentEligible: true);
-      final exposures = <HomeDiscoveryPrompt>{};
-      await mount(tester,
-          tasks: tasks,
-          readFlags: () async => (agent: true, mac: false, tasks: true),
-          recordExposure: (prompt, arm) => exposures.add(prompt));
-      expect(
-          exposures,
-          switch (elapsed) {
-            3 => {HomeDiscoveryPrompt.tasks},
-            4 => {HomeDiscoveryPrompt.agent},
-            _ => <HomeDiscoveryPrompt>{},
-          });
-      expect(find.text('Get Omi for Mac'), findsNothing);
-      expect(find.text('You have 6 unresolved tasks'), elapsed == 3 ? findsOneWidget : findsNothing);
-      expect(find.byKey(const ValueKey('home_agent_card')), elapsed == 4 ? findsOneWidget : findsNothing);
-      expect(SharedPreferencesUtil().getInt('homeDiscovery/firstDay/$_uid'), homeDiscoveryLocalDay(_today) - elapsed);
-      await tester.pumpWidget(const SizedBox.shrink());
-    }
+    final exposures = <HomeDiscoveryPrompt>[];
+    await mount(tester,
+        tasks: tasks,
+        readFlags: () async => (agent: true, mac: false, tasks: true),
+        recordExposure: (prompt, arm) => exposures.add(prompt));
+    expect(exposures, [HomeDiscoveryPrompt.tasks]);
+    expect(find.text('You have 6 unresolved tasks'), findsOneWidget);
+    expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/offeredDay/$_uid'), 0);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   _testHome('Mac treatment opens the share sheet and then retires the row', (tester) async {
-    await seed(elapsed: 2);
+    await seed();
     MethodCall? share;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_shareChannel, (call) async {
@@ -256,7 +262,7 @@ void main() {
   });
 
   _testHome('dismissal retires Mac and the control arm never shows it', (tester) async {
-    await seed(elapsed: 2);
+    await seed();
     await mount(tester, arm: 'control');
     expect(find.text('Get Omi for Mac'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -269,7 +275,7 @@ void main() {
   });
 
   _testHome('Tasks shows the complete count and opens the existing tab', (tester) async {
-    await seed(elapsed: 3);
+    await seed(macRetired: true);
     final tasks = _tasks();
     final home = HomeProvider();
     addTearDown(tasks.dispose);
@@ -284,7 +290,7 @@ void main() {
   });
 
   _testHome('Tasks stays hidden for a partial page', (tester) async {
-    await seed(elapsed: 3);
+    await seed(macRetired: true);
     final tasks = _tasks(partial: true);
     addTearDown(tasks.dispose);
     await tasks.ensureLoaded();
@@ -295,7 +301,7 @@ void main() {
 
   for (final arm in ['control', 'test']) {
     _testHome('AI $arm survives disconnect, reconnect and a detached Home restart', (tester) async {
-      await seed(elapsed: 1, agentEligible: true);
+      await seed(agentEligible: true);
       AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
       addTearDown(AgentCardGate.resetInstance);
       final pendant = AuditDeviceProvider(connected: true, device: sampleRenderPendant);
@@ -342,11 +348,14 @@ void main() {
 
   _testHome('AI control waits for a confirmed off rule when unpaired, without affecting another account',
       (tester) async {
-    await seed(elapsed: 1, agentEligible: true);
+    await seed(agentEligible: true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
     final card = find.byKey(const ValueKey('home_agent_card'));
-    await mount(tester, arm: 'control', recordExposure: (_, __) {});
+    await mount(tester,
+        arm: 'control',
+        readFlags: () async => (agent: true, mac: false, tasks: false),
+        recordExposure: (prompt, _) => expect(prompt, HomeDiscoveryPrompt.agent));
     await tester.pumpWidget(const SizedBox.shrink());
     final read = Completer<HomeDiscoveryFlags?>();
     var reads = 0;
@@ -371,7 +380,8 @@ void main() {
   });
 
   _testHome('a prior discovery day without an AI assignment keeps the ordinary unpaired card', (tester) async {
-    await seed(elapsed: 1, agentEligible: true);
+    await seed(agentEligible: true);
+    await SharedPreferencesUtil().saveInt('homeDiscovery/mac/offeredDay/$_uid', homeDiscoveryLocalDay(_today) - 1);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
     await mount(tester,
@@ -384,8 +394,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  _testHome('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
-    await seed(elapsed: 1, agentEligible: true);
+  _testHome('late flags and a rule change cannot replace an AI control with another card', (tester) async {
+    await seed(agentEligible: true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
     final firstRead = Completer<HomeDiscoveryFlags?>();
@@ -405,13 +415,14 @@ void main() {
         recordExposure: (prompt, arm) => arms.add(arm));
     final agent = find.byKey(const ValueKey('home_agent_card'));
     expect(agent, findsNothing);
-    firstRead.complete((agent: true, mac: true, tasks: true));
+    firstRead.complete((agent: true, mac: false, tasks: false));
     await tester.pumpAndSettle();
     expect(agent, findsNothing);
     expect(arms, contains('control'));
     await tester.pump(const Duration(minutes: 2));
     await tester.pumpAndSettle();
-    expect(agent, findsOneWidget);
+    expect(agent, findsNothing);
+    expect(find.text('Get Omi for Mac'), findsNothing);
     await tester.pump(const Duration(minutes: 2));
     await tester.pumpAndSettle();
     expect(agent, findsNothing);
@@ -422,7 +433,7 @@ void main() {
   });
 
   _testHome('an eligible tasks control has no exposure until Home is selected', (tester) async {
-    await seed(elapsed: 3);
+    await seed(macRetired: true);
     final tasks = _tasks();
     final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
     addTearDown(tasks.dispose);
@@ -441,17 +452,155 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  _testHome('the ordinary AI card remains available when all experiments are off', (tester) async {
+    await seed(agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    await mount(tester,
+        readFlags: () async => (agent: false, mac: false, tasks: false),
+        recordExposure: (_, __) => fail('no experiment'));
+    expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('a slow task preload can join the first draw, then dismissal locks the day', (tester) async {
+    await seed();
+    final ready = Completer<void>();
+    final tasks = _tasks(ready: ready.future);
+    addTearDown(tasks.dispose);
+    final exposures = <HomeDiscoveryPrompt>[];
+    await mount(tester, tasks: tasks, recordExposure: (card, _) => exposures.add(card));
+    expect(exposures, isEmpty);
+    ready.complete();
+    await tasks.ensureLoaded();
+    await tester.pumpAndSettle();
+    expect(exposures, [HomeDiscoveryPrompt.tasks]);
+    await tester.tap(find.byKey(_dismiss));
+    await tester.pumpAndSettle();
+    expect(find.text('fallback'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await mount(tester, tasks: tasks, recordExposure: (_, __) => fail('already answered'));
+    expect(find.text('fallback'), findsOneWidget);
+    await withClock(Clock.fixed(_today.add(const Duration(days: 1))), () async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await mount(tester, tasks: tasks);
+      expect(find.text('Get Omi for Mac'), findsOneWidget);
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('stalled preload cannot block Mac or replace a Mac control when Tasks arrives', (tester) async {
+    await seed(agentEligible: true);
+    final agent = Completer<bool>();
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () => agent.future));
+    addTearDown(AgentCardGate.resetInstance);
+    final ready = Completer<void>();
+    final tasks = _tasks(ready: ready.future);
+    addTearDown(tasks.dispose);
+    final exposures = <HomeDiscoveryPrompt>[];
+    await mount(tester, arm: 'control', tasks: tasks, recordExposure: (card, _) => exposures.add(card));
+    expect(exposures, isEmpty);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(exposures, [HomeDiscoveryPrompt.mac]);
+    agent.complete(false);
+    ready.complete();
+    await tasks.ensureLoaded();
+    await tester.pumpAndSettle();
+    expect(exposures.toSet(), {HomeDiscoveryPrompt.mac});
+    expect(find.text('fallback'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('late eligibility after the grace period can still claim an empty day', (tester) async {
+    await seed(macRetired: true);
+    final ready = Completer<void>();
+    final tasks = _tasks(ready: ready.future);
+    addTearDown(tasks.dispose);
+    final exposures = <HomeDiscoveryPrompt>[];
+    await mount(tester, tasks: tasks, recordExposure: (card, _) => exposures.add(card));
+    await tester.pump(const Duration(seconds: 5));
+    expect(exposures, isEmpty);
+    ready.complete();
+    await tasks.ensureLoaded();
+    await tester.pumpAndSettle();
+    expect(exposures, [HomeDiscoveryPrompt.tasks]);
+    expect(find.text('You have 6 unresolved tasks'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('a Mac control suppresses the ordinary agent fallback even after a remount', (tester) async {
+    await seed(agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    await mount(tester, arm: 'control', readFlags: () async => (agent: false, mac: true, tasks: false));
+    expect(find.text('fallback'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await mount(tester,
+        readFlags: () async => (agent: true, mac: false, tasks: false),
+        recordExposure: (_, __) => fail('Mac already owns the day'));
+    expect(find.text('fallback'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('a new owner gets the full onboarding pause even when AI is dismissed', (tester) async {
+    await seed();
+    var now = _today;
+    AgentCardGate.resetInstance(AgentCardGate(now: () => now));
+    addTearDown(AgentCardGate.resetInstance);
+    AgentCardGate.instance.deferAfterOnboarding();
+    await mount(tester);
+    expect(find.text('Get Omi for Mac'), findsNothing);
+    now = now.add(const Duration(days: 1));
+    await tester.pump(const Duration(days: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Get Omi for Mac'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('background mount and late reads never consume the opportunity, resume rechecks', (tester) async {
+    await seed();
+    final pending = Completer<HomeDiscoveryFlags?>();
+    final exposures = <HomeDiscoveryPrompt>[];
+    var reads = 0;
+    void lifecycle(AppLifecycleState state) => tester.binding.handleAppLifecycleStateChanged(state);
+    addTearDown(() => lifecycle(AppLifecycleState.resumed));
+    lifecycle(AppLifecycleState.paused);
+    await mount(tester,
+        readFlags: () async {
+          if (++reads == 1) return pending.future;
+          return (agent: false, mac: true, tasks: false);
+        },
+        recordExposure: (card, _) => exposures.add(card));
+    expect(reads, 0);
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(reads, 1);
+    lifecycle(AppLifecycleState.paused);
+    pending.complete((agent: false, mac: true, tasks: false));
+    await tester.pump();
+    expect(exposures, isEmpty);
+    expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/offeredDay/$_uid'), 0);
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(exposures, [HomeDiscoveryPrompt.mac]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   if (const String.fromEnvironment('OMI_RENDER_OUTPUT').isNotEmpty) {
     _testHome('render Mac prompt in Home', (tester) async {
-      await seed(elapsed: 2);
-      await withClock(Clock.fixed(_today), () => pumpHomeShell(tester, brightness: Brightness.light));
+      await seed();
+      await pumpHomeShell(tester, brightness: Brightness.light);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
       expect(find.text('Get Omi for Mac'), findsOneWidget);
       await captureRenderFrame(tester, '001-mobile-ios-home-mac-prompt');
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
     _testHome('render tasks prompt in Home', (tester) async {
-      await seed(elapsed: 3);
+      await seed(macRetired: true);
       final tasks = _tasks();
       addTearDown(tasks.dispose);
       await tasks.ensureLoaded();

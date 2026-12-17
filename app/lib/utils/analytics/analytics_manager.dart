@@ -702,12 +702,19 @@ class AnalyticsManager {
   final Set<String> _recordedFlagExposures = {};
 
   /// PostHog Experiments exposure (`$feature_flag_called`), once per identity/flag/arm; also sets `$feature/<key>`.
-  bool recordFeatureFlagExposure(String key, String variant, {DateTime? occurredAt}) {
+  bool recordFeatureFlagExposure(String key, String variant, {DateTime? occurredAt, String? cohort}) {
     final identity = _settledDistinctId;
     if (identity == null || !_trackingEnabled) return false;
     if (!_recordedFlagExposures.add('$identity:$key:$variant')) return false;
     _adapter?.registerSuperProperties({'\$feature/$key': variant});
-    _track(r'$feature_flag_called', {r'$feature_flag': key, r'$feature_flag_response': variant}, occurredAt);
+    _track(
+        r'$feature_flag_called',
+        {
+          r'$feature_flag': key,
+          r'$feature_flag_response': variant,
+          if (cohort != null) 'experiment_cohort': cohort,
+        },
+        occurredAt);
     return true;
   }
 

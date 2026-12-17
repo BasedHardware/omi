@@ -4,21 +4,29 @@ Three experiments share the existing Home prompt slot. Each independently splits
 50/50 using the first byte of SHA-256 over `<key>.arm.v1.<uid>` after the Omi store admits
 the account. PostHog records results under the same key with its assignment flag at 0%.
 
-| Key | Local days | Eligible opportunity | Test action |
-|---|---|---|---|
-| `mobile-home-ai-card` | 2, 5, 8, then every 3 days | Existing Connect an Agent eligibility | Open Connect an Agent |
-| `mobile-home-mac-card` | 3, 6, 9, then every 3 days | At least one loaded conversation, no desktop conversation in that history, no prior tap or dismissal | Share the Mac download link |
-| `mobile-home-tasks-card` | 4, 7, 10, then every 3 days | At least 5 open tasks in a complete unfiltered task list and no tap or dismissal in 14 days | Open Tasks |
+## Eligibility-first scheduling, 2026-12-15
 
-Day 1 is the first local day this install reaches the slot while signed in with a remembered
-Omi pendant and the experiment program enabled. Day 1 is quiet when all three experiments are on. The same schedule applies to
-free and paid users. Earlier Home prompts and the yearly switch have priority. Ineligible
-and control slots use the existing quiet-payer fallback. With all three rules off the
-agent row uses its previous schedule. If only Mac or Tasks is running, the agent row remains
-the fallback. Settings has the Mac row in both Mac arms.
+| Key | Eligible opportunity | Test action |
+|---|---|---|
+| `mobile-home-ai-card` | Existing Connect an Agent eligibility, including the connection check and dismissal | Open Connect an Agent |
+| `mobile-home-mac-card` | At least one loaded conversation, no desktop conversation in that history, no prior successful share or dismissal | Share the Mac download link |
+| `mobile-home-tasks-card` | At least 5 open tasks in a complete unfiltered task list and no tap or dismissal in 14 days | Open Tasks |
 
-Both variants emit `$feature_flag_called` at the same eligible opportunity on the selected
-Home tab in the foreground. The separate Shown events count impressions.
+Free and paid owners with a remembered Omi pendant qualify on their first eligible Home
+visit. Keep the 24-hour pause set by onboarding. Installing an update starts no new pause.
+Earlier Home prompts and the yearly switch retain priority. The Home tab must be selected,
+the route current and the app in the foreground. Recheck on resume and when identity settles.
+
+Consider only enabled cards with confirmed eligibility. Allow up to two seconds for the AI
+connection check and initial task load to join the selection. If none qualify, leave the
+day available for late results. Pick the least recently offered card, with unseen cards
+first. Break ties in AI, Mac, Tasks order using the first byte of SHA-256 over
+`home.discovery.slot.v2.<uid>` modulo the number tied. Only then read the selected arm.
+
+Reserve that card per account and installation for the local calendar day, including control.
+A dismissal, eligibility change, flag refresh or relaunch cannot substitute another card.
+Control gets the quiet-payer fallback. Outside a reserved day the ordinary agent row stays
+available when its experiment is off. Settings keeps the Mac row in both arms.
 
 On builds with the AI disconnect fix, Home remembers an AI control assignment for
 that account on that installation. Forgetting the pendant keeps the fallback while
@@ -27,15 +35,21 @@ agent card. Unpaired users without a recorded control assignment keep the existi
 card behavior and receive no new assignment. Earlier builds did not persist AI
 control, so an upgrade alone cannot recover an earlier assignment.
 
-On builds with the Mac visibility fix, the insertion point must enter the viewport
-before either Mac arm is chosen. This also applies when the control fallback has
-zero height. A higher-priority prompt that takes the slot before it becomes visible
-prevents both assignments. Turning Mac off leaves its days in the rotation without
-moving the other cards. AI and Tasks retain the original slot evaluation.
+Both arms emit `$feature_flag_called` with the existing key, response and
+`experiment_cohort=eligible_first_v2`. Use the first such event per account and key across
+all builds to assign the analysis cohort. A first exposure without this property belongs to
+`fixed_days_v1` (quiet first day, then AI, Mac and Tasks in a three-day cycle). Report that
+group separately even after an update. The primary analysis uses only `eligible_first_v2`.
+AI and Tasks can be assigned when their slot is built off screen. For Mac, wait until the
+same insertion point enters the viewport in either arm, even with a zero-height control.
+Only then reserve the day and assign the arm. If another prompt replaces Mac before the
+slot becomes visible, neither arm records an opportunity. Shown events still measure
+impressions separately.
 
-Earlier builds could record a Mac assignment outside the viewport. Report those
-builds separately for delivery checks. Keep original assignments in the wear analysis,
-including people without a Shown event.
+For delivery checks, separate older builds that could assign Mac off screen from builds
+with the visibility fix. Keep all assignments in the wear analysis, including people without
+a Shown event. In the fixed-day schedule, disabling Mac leaves its days quiet. In the
+eligibility-first schedule, disabled cards never join the draw.
 
 **Primary metric:** mean pendant-connected hours per exposed account over 14 days,
 including accounts with zero hours. Connected time is our wear proxy. Use
@@ -48,6 +62,5 @@ for telemetry after the window. Check coverage, arm counts, sample ratio and pro
 Report separate effect sizes and confidence intervals and account for three comparisons
 when declaring a winner.
 
-**Release:** verify on a device with QA-only Omi rules. Start the PostHog readouts and
-enable the Omi rules at 100% enrollment on a qualifying public build. Disable an Omi rule
-to stop enrollment.
+**Release:** the existing rules, assignment salts and splits stay unchanged. Record the first
+qualifying public build or patch with the readout. Disabling a rule stops new enrollment.

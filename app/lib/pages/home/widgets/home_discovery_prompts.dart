@@ -1,5 +1,4 @@
-// Schedules one eligible discovery prompt in Home's existing slot without reassigning control days.
-// Higher-priority Home prompts choose first, and every card keeps its own eligibility and cadence.
+// Reserve a single eligible Home opportunity per account and local day, before reading its arm.
 import 'dart:async';
 
 import 'package:clock/clock.dart';
@@ -16,9 +15,10 @@ import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
-import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/share_omi_for_mac.dart';
 
@@ -27,9 +27,20 @@ enum HomeDiscoveryPrompt { agent, mac, tasks }
 int homeDiscoveryLocalDay(DateTime date) =>
     DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
 
-HomeDiscoveryPrompt? homeDiscoveryPrompt(DateTime now, int firstDay) {
-  final elapsed = homeDiscoveryLocalDay(now) - firstDay;
-  return elapsed < 1 ? null : HomeDiscoveryPrompt.values[(elapsed - 1) % HomeDiscoveryPrompt.values.length];
+// Rotate by actual opportunities, including controls. Missing a day never skips a card.
+HomeDiscoveryPrompt? homeDiscoveryPrompt({
+  required String uid,
+  required int today,
+  required Map<HomeDiscoveryPrompt, int> lastOffered,
+  required Set<HomeDiscoveryPrompt> eligible,
+}) {
+  for (final entry in lastOffered.entries) {
+    if (entry.value == today) return eligible.contains(entry.key) ? entry.key : null;
+  }
+  if (eligible.isEmpty) return null;
+  final oldest = eligible.map((card) => lastOffered[card] ?? 0).reduce((a, b) => a < b ? a : b);
+  final tied = eligible.where((card) => (lastOffered[card] ?? 0) == oldest).toList();
+  return tied[HomeDiscoveryPromptGate.slot(uid, tied.length)];
 }
 
 bool homeTasksPromptDue(int count, DateTime now, int answeredAt) =>
@@ -55,8 +66,9 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
   String? _flagUid;
   Future<HomeDiscoveryFlags?>? _flags;
   Timer? _flagRefresh;
-  Timer? _midnight;
-  bool _foreground = true;
+  Timer? _reevaluate;
+  Timer? _loadingGrace;
+  late bool _foreground;
   bool _onHome = false;
   final _macAnchor = GlobalKey();
   bool _sharingMac = false;
@@ -64,14 +76,27 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
   @override
   void initState() {
     super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
+    AnalyticsManager.settledIdentity.addListener(_identityChanged);
   }
+
+  void _reset() {
+    _flags = null;
+    _flagRefresh?.cancel();
+    _reevaluate?.cancel();
+    _loadingGrace?.cancel();
+    _loadingGrace = null;
+  }
+
+  void _identityChanged() => setState(_reset);
 
   @override
   void dispose() {
+    AnalyticsManager.settledIdentity.removeListener(_identityChanged);
     WidgetsBinding.instance.removeObserver(this);
-    _flagRefresh?.cancel();
-    _midnight?.cancel();
+    _reset();
     super.dispose();
   }
 
@@ -80,21 +105,17 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     final foreground = state == AppLifecycleState.resumed;
     if (_foreground == foreground) return;
     _foreground = foreground;
-    if (foreground) {
-      setState(() => _flags = null);
-    } else {
-      _flagRefresh?.cancel();
-    }
+    setState(_reset);
   }
 
-  void _refreshFlags() {
-    final read = (widget.readFlags ?? HomeDiscoveryPromptGate.read)();
+  void _refreshFlags(String uid) {
+    final read = widget.readFlags?.call() ?? HomeDiscoveryPromptGate.read(uid);
     _flags = read;
     unawaited(read.then((flags) {
       if (!mounted || !_foreground || !_onHome || !identical(_flags, read)) return;
       _flagRefresh?.cancel();
       _flagRefresh = Timer(flags == null ? const Duration(seconds: 10) : const Duration(minutes: 2), () {
-        setState(_refreshFlags);
+        setState(() => _flags = null);
       });
     }));
   }
@@ -108,177 +129,182 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       final device = provider?.pairedDevice ?? SharedPreferencesUtil().btDevice;
       return device.id.isNotEmpty && device.type == DeviceType.omi;
     });
-    if (_flagUid != uid || (!_onHome && onHome)) {
-      _flagUid = uid;
-      _flags = null;
-    }
     _onHome = onHome;
-    if (!_onHome || !_foreground) {
-      _flagRefresh?.cancel();
-      _midnight?.cancel();
-      return widget.fallback;
-    }
     final checkFlags = uid.isNotEmpty && (ownsPendant || SharedPreferencesUtil().getBool(_agentControlKey(uid)));
-    if (checkFlags && _flags == null) {
-      _refreshFlags();
+    if (_flagUid != uid || !_onHome || !_foreground || !checkFlags) {
+      _reset();
+      _flagUid = uid;
     }
+    if (!_onHome || !_foreground) return widget.fallback;
+    if (!checkFlags) return HomeAgentCard(fallback: widget.fallback);
+    if (_flags == null) _refreshFlags(uid);
     return HomeAgentCard(
       fallback: widget.fallback,
-      choose: (agent) => FutureBuilder(
+      choose: (agent, {required checking}) => FutureBuilder(
         key: ValueKey(uid),
         future: _flags,
         builder: (context, snapshot) {
-          if (!checkFlags) return agent ?? widget.fallback;
+          if (!_foreground || !_onHome || SharedPreferencesUtil().uid != uid) return widget.fallback;
           if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
           final flags = snapshot.data;
           if (flags == null) return widget.fallback;
           // Disconnect never assigns a slot. Only an explicit off result restores the ordinary card for control.
           if (!ownsPendant) return flags.agent ? widget.fallback : agent ?? widget.fallback;
-          if (!flags.agent && !flags.mac && !flags.tasks) return agent ?? widget.fallback;
-          return _choose(context, uid, flags, agent);
+          return _choose(context, uid, flags, agent, checking);
         },
       ),
     );
   }
 
-  Widget _choose(BuildContext context, String uid, HomeDiscoveryFlags flags, Widget? agent) {
+  Widget _choose(BuildContext context, String uid, HomeDiscoveryFlags flags, Widget? agent, bool checkingAgent) {
     final prefs = SharedPreferencesUtil();
     final now = clock.now();
     final nextDay = DateTime(now.year, now.month, now.day + 1);
-    _midnight?.cancel();
-    _midnight = Timer(nextDay.difference(now), () => setState(() {}));
+    final wait = AgentCardGate.instance.timeUntilEligible;
+    _reevaluate?.cancel();
+    _reevaluate = Timer(wait > Duration.zero ? wait : nextDay.difference(now), () => setState(() {}));
+    if (wait > Duration.zero) return widget.fallback;
 
-    final firstDayKey = 'homeDiscovery/firstDay/$uid';
     final today = homeDiscoveryLocalDay(now);
-    final firstDay = prefs.getInt(firstDayKey, defaultValue: today);
-    if (prefs.getInt(firstDayKey) == 0) prefs.saveInt(firstDayKey, today);
-    final prompt = homeDiscoveryPrompt(now, firstDay);
-    final fallback = (flags.agent ? null : agent) ?? widget.fallback;
+    String offeredKey(HomeDiscoveryPrompt card) => 'homeDiscovery/${card.name}/offeredDay/$uid';
+    final lastOffered = {for (final card in HomeDiscoveryPrompt.values) card: prefs.getInt(offeredKey(card))};
+    final locked = lastOffered.containsValue(today);
+    final fallback = !locked && !flags.agent && agent != null ? agent : widget.fallback;
     final macKey = 'homeDiscovery/macRetired/$uid';
     final tasksKey = 'homeDiscovery/tasksAnsweredAt/$uid';
-    final canShowMac = prompt == HomeDiscoveryPrompt.mac &&
-        flags.mac &&
+    final canShowMac = flags.mac &&
+        !prefs.getBool(macKey) &&
         context.select<ConversationProvider?, bool>((provider) {
           final rows = provider?.conversations;
           return rows != null && rows.isNotEmpty && !rows.any((row) => row.source == ConversationSource.desktop);
-        }) &&
-        !prefs.getBool(macKey);
-    final taskCount = prompt == HomeDiscoveryPrompt.tasks && flags.tasks
-        ? context.select<ActionItemsProvider?, int?>((provider) => provider?.unresolvedTaskCount)
+        });
+    final tasks = flags.tasks
+        ? context.select<ActionItemsProvider?, ({int? count, bool loading})>(
+            (provider) => (count: provider?.unresolvedTaskCount, loading: provider != null && !provider.hasLoaded))
         : null;
+    final taskCount = tasks?.count;
     final canShowTasks = taskCount != null && homeTasksPromptDue(taskCount, now, prefs.getInt(tasksKey));
-    switch (prompt) {
-      case HomeDiscoveryPrompt.mac:
-        if (!canShowMac) return fallback;
-        return _MacOpportunity(
-          key: ValueKey((uid, today)),
-          choose: () {
-            if (!mounted ||
-                !_foreground ||
-                !_onHome ||
-                prefs.uid != uid ||
-                homeDiscoveryLocalDay(clock.now()) != today) {
-              return null;
-            }
-            const mac = HomeDiscoveryPrompt.mac;
-            final arm = widget.assignArm?.call(mac, uid) ?? HomeDiscoveryPromptGate.macArm(uid);
-            _record(mac, arm, HomeDiscoveryPromptGate.recordMac);
-            return arm == 'test';
-          },
-          control: fallback,
-          treatment: _observed(
-              uid,
-              HomeDiscoveryPrompt.mac,
-              now,
-              const HomeMacCardShown(),
-              HomePromptCardRow(
-                key: _macAnchor,
-                icon: Icons.laptop_mac,
-                label: context.l10n.getOmiForMac,
-                onTap: () async {
-                  if (_sharingMac) return;
-                  _sharingMac = true;
-                  const TypedEvents().emit(const HomeMacCardTapped());
-                  final opened = await shareOmiForMac(context, anchorKey: _macAnchor);
-                  _sharingMac = false;
-                  if (opened) prefs.saveBool(macKey, true);
-                  if (mounted) setState(() {});
-                },
-                onDismiss: () {
-                  const TypedEvents().emit(const HomeMacCardDismissed());
-                  unawaited(prefs.saveBool(macKey, true));
-                  setState(() {});
-                },
-              )),
-        );
-      case HomeDiscoveryPrompt.tasks:
-        if (!canShowTasks ||
-            !_showTest(HomeDiscoveryPrompt.tasks, uid, HomeDiscoveryPromptGate.tasksArm,
-                HomeDiscoveryPromptGate.recordTasks)) {
-          return fallback;
-        }
-        final count = taskCount;
-        return _observed(
+
+    // Home preloads Tasks after the first frame. Give it and the AI check a bounded
+    // chance to join the draw, even when the conversation list is already cached.
+    if (!locked && ((flags.agent && checkingAgent) || (tasks?.loading == true && taskCount == null))) {
+      _loadingGrace ??= Timer(const Duration(seconds: 2), () => setState(() {}));
+      if (_loadingGrace!.isActive) return widget.fallback;
+    }
+    final prompt = homeDiscoveryPrompt(
+      uid: uid,
+      today: today,
+      lastOffered: lastOffered,
+      eligible: {
+        if (flags.agent && agent != null) HomeDiscoveryPrompt.agent,
+        if (canShowMac) HomeDiscoveryPrompt.mac,
+        if (canShowTasks) HomeDiscoveryPrompt.tasks,
+      },
+    );
+    if (prompt == null) return fallback;
+    final read = _flags;
+    bool current() =>
+        context.mounted &&
+        _foreground &&
+        _onHome &&
+        prefs.uid == uid &&
+        identical(read, _flags) &&
+        homeDiscoveryLocalDay(clock.now()) == today;
+
+    String assign() {
+      if (lastOffered[prompt] != today) unawaited(prefs.saveInt(offeredKey(prompt), today));
+      return widget.assignArm?.call(prompt, uid) ??
+          switch (prompt) {
+            HomeDiscoveryPrompt.agent => HomeDiscoveryPromptGate.agentArm(uid),
+            HomeDiscoveryPrompt.mac => HomeDiscoveryPromptGate.macArm(uid),
+            HomeDiscoveryPrompt.tasks => HomeDiscoveryPromptGate.tasksArm(uid),
+          };
+    }
+
+    void recordArm(String arm) {
+      final record = widget.recordExposure;
+      if (record != null) return record(prompt, arm);
+      switch (prompt) {
+        case HomeDiscoveryPrompt.agent:
+          HomeDiscoveryPromptGate.recordAgent(arm);
+        case HomeDiscoveryPrompt.mac:
+          HomeDiscoveryPromptGate.recordMac(arm);
+        case HomeDiscoveryPrompt.tasks:
+          HomeDiscoveryPromptGate.recordTasks(arm);
+      }
+    }
+
+    if (prompt == HomeDiscoveryPrompt.mac) {
+      return _MacOpportunity(
+        key: ValueKey((uid, today)),
+        choose: () {
+          if (!current()) return null;
+          final arm = assign();
+          recordArm(arm);
+          return arm == 'test';
+        },
+        control: widget.fallback,
+        treatment: _observed(
             uid,
-            HomeDiscoveryPrompt.tasks,
+            HomeDiscoveryPrompt.mac,
             now,
-            HomeTasksCardShown(count: count),
+            const HomeMacCardShown(),
             HomePromptCardRow(
-              key: const ValueKey('home_tasks_card'),
-              icon: Icons.task_alt,
-              label: context.l10n.homeUnresolvedTasks(count),
-              onTap: () {
-                const TypedEvents().emit(HomeTasksCardTapped(count: count));
-                unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
-                setState(() {});
-                context.read<HomeProvider>().setIndex(HomeProvider.tasksTab);
-                unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
+              key: _macAnchor,
+              icon: Icons.laptop_mac,
+              label: context.l10n.getOmiForMac,
+              onTap: () async {
+                if (_sharingMac) return;
+                _sharingMac = true;
+                const TypedEvents().emit(const HomeMacCardTapped());
+                final opened = await shareOmiForMac(context, anchorKey: _macAnchor);
+                _sharingMac = false;
+                if (opened) prefs.saveBool(macKey, true);
+                if (mounted) setState(() {});
               },
               onDismiss: () {
-                const TypedEvents().emit(const HomeTasksCardDismissed());
-                unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
+                const TypedEvents().emit(const HomeMacCardDismissed());
+                unawaited(prefs.saveBool(macKey, true));
                 setState(() {});
               },
-            ));
-      case HomeDiscoveryPrompt.agent:
-        if (agent == null) return widget.fallback;
-        if (!flags.agent ||
-            _showTest(HomeDiscoveryPrompt.agent, uid, HomeDiscoveryPromptGate.agentArm,
-                HomeDiscoveryPromptGate.recordAgent)) {
-          return agent;
-        }
-        return widget.fallback;
-      case null:
-        return fallback;
+            )),
+      );
     }
-  }
 
-  bool _showTest(
-    HomeDiscoveryPrompt prompt,
-    String uid,
-    String Function(String) assign,
-    void Function(String) record,
-  ) {
-    final arm = widget.assignArm?.call(prompt, uid) ?? assign(uid);
+    final arm = assign();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_foreground || !_onHome || SharedPreferencesUtil().uid != uid) return;
+      if (!current()) return;
       if (prompt == HomeDiscoveryPrompt.agent && arm == 'control') {
-        final prefs = SharedPreferencesUtil();
         final key = _agentControlKey(uid);
         if (!prefs.getBool(key)) unawaited(prefs.saveBool(key, true));
       }
-      _record(prompt, arm, record);
+      recordArm(arm);
     });
-    return arm == 'test';
-  }
-
-  void _record(HomeDiscoveryPrompt prompt, String arm, void Function(String) record) {
-    final override = widget.recordExposure;
-    if (override == null) {
-      record(arm);
-    } else {
-      override(prompt, arm);
-    }
+    if (arm != 'test') return widget.fallback;
+    if (prompt == HomeDiscoveryPrompt.agent) return agent!;
+    final count = taskCount!;
+    return _observed(
+        uid,
+        HomeDiscoveryPrompt.tasks,
+        now,
+        HomeTasksCardShown(count: count),
+        HomePromptCardRow(
+          key: const ValueKey('home_tasks_card'),
+          icon: Icons.task_alt,
+          label: context.l10n.homeUnresolvedTasks(count),
+          onTap: () {
+            const TypedEvents().emit(HomeTasksCardTapped(count: count));
+            unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
+            setState(() {});
+            context.read<HomeProvider>().setIndex(HomeProvider.tasksTab);
+            unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
+          },
+          onDismiss: () {
+            const TypedEvents().emit(const HomeTasksCardDismissed());
+            unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
+            setState(() {});
+          },
+        ));
   }
 
   Widget _observed(String uid, HomeDiscoveryPrompt prompt, DateTime now, RegisteredEvent shown, Widget child) {
@@ -286,7 +312,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     final key = 'homeDiscovery/${prompt.name}/shownDay/$uid';
     final day = homeDiscoveryLocalDay(now);
     return HomeRowRenderObserver(
-      shouldObserve: () => prefs.uid == uid && prefs.getInt(key) != day,
+      shouldObserve: () => _foreground && _onHome && prefs.uid == uid && prefs.getInt(key) != day,
       onComposited: () {
         prefs.saveInt(key, day);
         const TypedEvents().emit(shown);
