@@ -1499,6 +1499,9 @@ class Projector:
                 )
         if not survivors:
             return
+        if not owner_cloud_sync.owner_cloud_sync(self.store.client, binding):
+            # The owner turned sync off after the receipt asked for audio (SCA-9622): close unstored.
+            return logger.info('event=batch_projection_playback outcome=skipped_sync_off')
         try:
             audio = self.fetch_audio(item)
         except NotFound:  # Transcript is projected; close like a no-survivor input.
