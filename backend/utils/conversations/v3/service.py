@@ -8,6 +8,7 @@ from config.llm_spend import (
     background_outline_flex_enabled,
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
+    v3_unopened_delay_enabled,
 )
 from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
@@ -29,6 +30,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.conversations.v3 import unopened
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
 from config import reliability_experiments
 from config.conversations_v3 import (
@@ -1591,6 +1593,8 @@ async def _plan_projection(
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 row['v3_process_pending'] = True
+                if row.get('v3_unopened'):
+                    row['v3_unopened'] = False
                 if tail_rewrite:
                     row['end_tail_rewrite'] = True
                     row['v3_process_retry_after'] = now + timedelta(seconds=10)
@@ -1669,6 +1673,8 @@ async def _plan_projection(
         effects = []
         chose.clear()
         rows = await build(windows, merge, reserved, effects)
+        if not (derive or on_open) and v3_unopened_delay_enabled():
+            await run_blocking(db_executor, unopened.mark, uid, rows, existing, now)
         check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
         over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
         if hard & chose and not last:
@@ -2187,6 +2193,9 @@ async def reconcile(
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
         pass_timing.mark('commit')
+        delayed = [row for row in rows if row.get('v3_unopened') and not existing.get(row['id'], {}).get('v3_unopened')]
+        if delayed:
+            await run_blocking(db_executor, unopened.schedule, uid, delayed)
         if not derive and continuity:
             applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
             if applied_cuts:

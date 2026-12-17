@@ -153,10 +153,27 @@ Release is contingent on the paired gate, SCA-3677 transcript access, SCA-3655
 open promotion, and SCA-3657 chat/search freshness. The local deterministic
 transport and concurrency checks do not measure model quality or served spend.
 
-`OMI_V3_SUMMARY_FIRST_OPEN_GATING` defaults off. With it off, summary
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` defaults off. With both first-open switches off, summary
 reads keep the existing generation path, background enrichment proceeds
 without waiting for a detail open, and the existing background processing
 marker retains its queue semantics. Enable only after SCA-3677 preserves
 full MCP and API agent read access to deferred conversations. Set the
 switch back to `off` to restore the default behavior. The switch is
 independent of the background Flex recovery and outline switches.
+
+## Bounded first-open delay (SCA-3655)
+
+Deploy the detail and streaming readers before setting `OMI_V3_UNOPENED_DELAY=on` on a canary builder.
+The switch defaults off. Admission excludes MCP keys, OAuth grants and developer keys, including revoked
+credentials still present. A failed lookup keeps eager processing. Automatic, visible V3 transcripts retain
+their title and outline. The first summary and downstream extraction stay pending until a GUI detail open
+or close + 110 minutes, leaving ten minutes before the two-hour target. Manual Finish and rewrites stay eager.
+Turning the switch off stops new admissions. Existing deadlines and explicit opens still drain.
+
+Compare a full day of like-for-like traffic after the last deadline drains. Split the existing
+`omi_conversations_v3_wakes_total` by source (`unopened_deadline`, `summary_open`) and result.
+Check fresh transcript list, search and detail counts against control and ensure agent reads cause zero
+promotions. Compare matched client open-to-first-text and open-to-summary p50, p95 and p99 by platform
+and recording length. Stop admission on a regression or a missed deadline. Compare gateway estimated
+USD/day for outline, summary, foreground summary and memory L1 by tier, including retries, adjusted for
+volume and overlapping Flex changes. A shifted call alone earns no savings.

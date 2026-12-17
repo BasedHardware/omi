@@ -1,0 +1,120 @@
+"""Delay a first automatic summary and its downstream memory work, keeping the transcript readable."""
+
+import logging
+from datetime import datetime, timedelta
+
+from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
+
+from database import conversations_v3 as store, redis_db
+from models.finalization_owner import python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.v3 import triggers
+from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
+# Leave ten minutes for delivery, generation and retry before close + 2h.
+DELAY = timedelta(minutes=110)
+CREDENTIALS = (('mcp_api_keys', 'user_id'), ('mcp_oauth_grants', 'uid'), ('dev_api_keys', 'user_id'))
+
+
+def eligible(row):
+    return (
+        row.get('v3_derived')
+        and row.get('v3_process_pending')
+        and python_owns_finalization(row)
+        and not is_pre_pairing_quarantined(row)
+        and not any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'is_locked',
+                'manual_end',
+                'backfilled',
+                'home_hidden',
+                'v3_process_failed',
+                'v3_notes_written',
+                'v3_process_attempts',
+            )
+        )
+    )
+
+
+def has_agent_credentials(uid):
+    # Exclude even revoked credentials. Never fetch secrets or infer absence from an error.
+    client = store.get_firestore_client()
+    for collection, field in CREDENTIALS:
+        query = client.collection(collection).where(filter=FieldFilter(field, '==', uid)).select([]).limit(1)
+        if list(query.stream()):
+            return True
+    return False
+
+
+def mark(uid, rows, existing, now):
+    candidates = [
+        row
+        for row in rows
+        if eligible(row)
+        and row.get('status') == 'processing'
+        and row.get('transcript_segments')
+        and not row.get('v3_process_retry_after')
+        and not row.get('v3_rewrites')
+        and not existing.get(row['id'], {}).get('v3_process_pending')
+        and isinstance(row.get('finished_at'), datetime)
+        and now - DELAY < row['finished_at'] <= now
+    ]
+    if not candidates:
+        return
+    try:
+        if has_agent_credentials(uid):
+            return
+        redis = redis_db.request_deadline_redis_client()
+        seen = redis.mget([f"v3:first_open:{uid}:{row['id']}" for row in candidates])
+        waiting = [row for row, value in zip(candidates, seen, strict=True) if value is None]
+    except Exception as error:
+        logger.warning('event=v3_unopened outcome=eager exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='conversations_v3', from_mode='unopened', to_mode='eager', reason='other', outcome='recovered'
+        )
+        return
+    for row in waiting:
+        # This is a complete transcript. Never use processing_deferred (a consent hold).
+        row.update(
+            status='completed', tile_state='done', v3_unopened=True, v3_process_retry_after=row['finished_at'] + DELAY
+        )
+
+
+def schedule(uid, rows):
+    for row in rows:
+        try:
+            triggers.enqueue_summary(uid, row, source='unopened_deadline')
+        except Exception as error:
+            # The pending marker also feeds the independent sweep.
+            logger.warning('event=v3_unopened outcome=sweep exception_type=%s', type(error).__name__)
+
+
+def promote(uid, row):
+    """Only an explicit GUI open may release this delay. Keep unrelated retry fences intact."""
+    if not row.get('v3_unopened'):
+        return
+    try:
+        client = store.get_firestore_client()
+        ref = store.user_conversations(client, uid).document(row['id'])
+
+        @firestore.transactional
+        def release(tx):
+            current = ref.get(transaction=tx).to_dict() or {}
+            if not current.get('v3_unopened') or not eligible(current):
+                return None
+            if current.get('sync_content_revision') != row.get('sync_content_revision'):
+                return None
+            patch = {'v3_unopened': False, 'v3_process_retry_after': None}
+            tx.update(ref, patch)
+            return {**current, **patch}
+
+        ready = release(client.transaction())
+        if ready:
+            triggers.enqueue_summary(uid, ready, source='summary_open', user_ended=True)
+    except Exception as error:
+        logger.warning('event=v3_unopened outcome=promotion_error exception_type=%s', type(error).__name__)

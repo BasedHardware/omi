@@ -51,3 +51,8 @@ def background_flex_retry_enabled() -> bool:
 def v3_summary_first_open_gating_enabled() -> bool:
     """Opt in to V3 summary generation controls for explicit detail opens."""
     return os.getenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', '').strip().lower() in _TRUE_WORDS
+
+
+def v3_unopened_delay_enabled() -> bool:
+    """Admit new automatic conversations to the bounded first-open delay."""
+    return os.getenv('OMI_V3_UNOPENED_DELAY', '').strip().lower() in _TRUE_WORDS
