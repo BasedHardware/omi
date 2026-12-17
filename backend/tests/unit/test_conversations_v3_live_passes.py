@@ -1765,6 +1765,8 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
         return await reconcile_at(strict, monkeypatch, now, outline_entries=outline, loader=loader, **kwargs)
 
     monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
+    # The grown continuation must buy (and fail) a fresh outline; growth reuse would hand it the paid one.
+    monkeypatch.setenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'off')
     assert await reconcile(10) == 'committed'
     (card,) = derived(strict)
     assert card['manual_end'] and card[service.planner.CUT_FIELD] == end

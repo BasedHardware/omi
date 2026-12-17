@@ -517,7 +517,7 @@ def read_serving_artifact(artifact_id, filename):
         raise Refused("serving_receipt_unavailable") from error
 
 
-def latest_serving_receipt(current_run_id):
+def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
     """Resolve the newest recorded image move, independent of the proposed digest."""
     artifacts = []
     for name in (RECEIPT_ARTIFACT, HELM_RECEIPT_ARTIFACT):
@@ -527,6 +527,7 @@ def latest_serving_receipt(current_run_id):
         ))
         require(all(item["name"] == name for item in payload["artifacts"]), "serving_receipt_inventory_mismatch")
         artifacts.extend(payload["artifacts"])
+    held = None
     for artifact in sorted(artifacts, key=lambda item: (item["created_at"], item["id"]), reverse=True):
         producer = artifact.get("workflow_run") or {}
         run_id = producer.get("id")
@@ -535,17 +536,83 @@ def latest_serving_receipt(current_run_id):
         artifact_id = artifact["id"]
         require(type(artifact_id) is int and artifact["expired"] is False, "serving_receipt_unavailable")
         if artifact["name"] == HELM_RECEIPT_ARTIFACT:
+            require(held is None, "serving_receipt_unresolved_write")
             return helm_serving_receipt(run_id, artifact_id) | {"artifact_created_at": artifact["created_at"]}
         receipt, marker = read_serving_artifact(artifact_id, "receipt.json")
         status = receipt["status"]
         if not marker and not receipt.get("live_write_attempted"):
             require(status in {"PASS", "REFUSED"}, "serving_receipt_unresolved_write")
             continue
+        if status == "HOLD":
+            require(
+                recovery_live is not None and held is None and marker
+                and receipt.get("live_write_attempted") is True
+                and receipt.get("mode") == "auto-promote"
+                and receipt.get("stage") == "hold"
+                and receipt.get("reason") in (
+                    UNCERTAIN_AFTER_WRITE, "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP",
+                )
+                and receipt.get("hold_stage") == "reverse_serving_unverified"
+                and receipt.get("reverse_patch") == "succeeded",
+                "serving_receipt_unresolved_write",
+            )
+            verify_held_reverse(receipt, run_id)
+            held = receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
+            continue
         require(status in {"PASS", "REVERSED"}, "serving_receipt_unresolved_write")
 
         verify_image_only_receipt(receipt, run_id)
-        return receipt | {"artifact_id": artifact["id"], "artifact_created_at": artifact["created_at"]}
+        if held is not None:
+            # Only the immediately preceding write may attest the missing template.
+            require(
+                held["incumbent_receipt"] == {"run_id": run_id, "artifact_id": artifact_id}
+                and receipt["serving_image"] == held["prior_image"]
+                and receipt["serving_deployment_uid"] == held["deployment_uid_before"]
+                and receipt["namespace_uid"] == held["namespace_uid"],
+                "serving_receipt_mismatch",
+            )
+            return read_back_reverse(recovery_live, held, receipt, result)
+        return receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
     raise Refused("serving_receipt_missing")
+
+
+def verify_held_reverse(receipt, run_id):
+    metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW, require_success=False, event="workflow_run")
+    uid = receipt["deployment_uid_before"]
+    require(
+        receipt["schema"] == 2 and receipt["run_id"] == run_id
+        and receipt["workflow_sha"] == metadata["head_sha"]
+        and metadata["status"] == "completed" and metadata["conclusion"] == "failure"
+        and IMAGE.fullmatch(receipt["prior_image"]) and IMAGE.fullmatch(receipt["candidate_image"])
+        and receipt["prior_image"] != receipt["candidate_image"]
+        and receipt["binding_sha256"] == evidence_binding(receipt)["binding_sha256"]
+        and uid == receipt["patched_deployment_uid"] == receipt["reverse_patched_deployment_uid"]
+        and uid == receipt["deployment_uid_observed"]
+        and receipt["serving_image_observed"] == receipt["prior_image"],
+        "serving_receipt_mismatch",
+    )
+    workflow_run_metadata(receipt["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=receipt["source_sha"])
+
+
+def read_back_reverse(live, held, baseline, result):
+    """Repeat the missing serving checks without a writer. Keep the failed source and window boundary."""
+    before = state(live)
+    verify_incumbent(live, before, baseline, require_drained=True)
+    identity = verify_serving(live, before, live.deployment(), held["prior_image"], {})
+    require_unchanged(live, before, held["prior_image"])
+    result["hold_recovery"] = {
+        "status": "REVERSED",
+        "run_id": held["run_id"],
+        "artifact_id": held["artifact_id"],
+        "incumbent_receipt": held["incumbent_receipt"],
+        "serving_image": held["prior_image"],
+        "serving_deployment_uid": identity["deployment_uid"],
+        "serving_template_sha256": before["template_sha256"],
+        "serving_generation": identity["generation"],
+        "ready_replicas": identity["ready_replicas"],
+        "deploy_status_report": "PASS",
+    }
+    return held | result["hold_recovery"]
 
 
 def verify_image_only_receipt(receipt, run_id):
@@ -1174,7 +1241,7 @@ def execute(mode, packet, live, result, *, writer=None):
     automatic = mode == "auto-promote"
     require((writer is not None) == (mode in {"promote", "auto-promote", "rollback"}), "invalid_execution_binding")
     result["stage"] = "verify_incumbent_baseline"
-    receipt = latest_serving_receipt(result["run_id"])
+    receipt = latest_serving_receipt(result["run_id"], recovery_live=live if automatic else None, result=result)
     before = state(live)
     candidate, prior = packet["candidate_image"], packet["prior_image"]
     require(before["image"] == (candidate if mode == "rollback" else prior), "observed_image_changed")

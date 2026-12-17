@@ -1045,7 +1045,9 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
     """Backfill/refresh only the 4 nullable trial columns on existing plan_revenue_daily rows.
 
     Used by --spend-only backfills so historical MRR/plan rows stay byte-for-byte untouched
-    while Option A trial-conversion columns populate from 2026-11-08 onward.
+    while Option A trial-conversion columns populate from 2026-11-08 onward. Only days whose
+    trial credit is still NULL are filled: a settled day keeps the credit written beside its own
+    `mrr_usd`, never a later Stripe snapshot's view of which trials had converted.
     """
     tp = raw / "trial_conversion_daily.json"
     if not tp.exists():
@@ -1083,7 +1085,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
             "    trial_conversion_rate = s.trial_conversion_rate, "
             "    trial_credit_usd_day = s.trial_credit_usd_day "
             "FROM `{p}.{ds}.{stage}` AS s "
-            "WHERE t.date = s.date;"
+            "WHERE t.date = s.date AND t.trial_credit_usd_day IS NULL;"
         ).format(p=PROJECT, ds=DATASET, stage=stage)
         bq_fn(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))

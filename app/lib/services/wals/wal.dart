@@ -181,6 +181,9 @@ class Wal implements CustodyIndexRow {
   /// The exact file validated by the loader, including backup recovery.
   String? loadedIndexSource;
 
+  /// [walRowKey]'s last key and the identity fields it was built from (runtime only).
+  Object? rowKeyMemo;
+
   // Persisted object fields follow replacement semantics (see persistentFingerprint).
   // Subscribers track identity: device timestamps and paths can change.
   final Set<void Function(Wal)> _changeListeners = {};
@@ -414,8 +417,31 @@ class Wal implements CustodyIndexRow {
 
   String? _filePath;
   String? get filePath => _filePath;
+  String? _basenameOf;
+  String _basename = '';
+
+  /// Test-only: how many times a [fileBasename] was computed rather than reused.
+  static int basenameComputations = 0;
+
+  /// The last segment of [filePath], or [getFileName] without one. Memoized per path
+  /// string: every deletion compares it against each tracked row on the UI isolate.
+  String get fileBasename {
+    final path = _filePath;
+    if (path == null || path.isEmpty) return getFileName() as String;
+    if (!identical(path, _basenameOf)) {
+      basenameComputations++;
+      _basename = path.split('/').last;
+      _basenameOf = path;
+    }
+    return _basename;
+  }
+
+  /// Bumped on any row's [filePath] change: file-reference counts are only good until then.
+  static int filePathWrites = 0;
+
   set filePath(String? value) {
     if (_filePath == value) return;
+    filePathWrites++;
     _changing();
     _audioReclaimed = false;
     _filePath = value;

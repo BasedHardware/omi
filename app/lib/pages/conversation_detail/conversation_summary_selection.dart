@@ -79,8 +79,30 @@ class ConversationSummarySelection {
     ];
   }
 
+  static final _firstPartyMemo = Expando<(Object, ConversationSummarySelection)>('firstParty');
+
   /// Omi's own summary: the compatibility overview or the section projection, else empty.
+  /// Built once per conversation content: every chip, tab and edit check asks for it, and
+  /// the citation repair it runs is a regex pass over the whole summary.
   static ConversationSummarySelection firstParty(ServerConversation conversation) {
+    final structured = conversation.structured;
+    final segments = conversation.transcriptSegments;
+    final sections = structured.sections;
+    final key = (
+      structured.overview,
+      sections,
+      Object.hashAll(sections.map((s) => Object.hash(s.heading, s.bodyMarkdown, s.kind, s.sourceSegmentIds))),
+      segments,
+      Object.hashAll(segments.map((segment) => segment.id)),
+    );
+    final memo = _firstPartyMemo[conversation];
+    if (memo != null && memo.$1 == key) return memo.$2;
+    final selection = _firstParty(conversation);
+    _firstPartyMemo[conversation] = (key, selection);
+    return selection;
+  }
+
+  static ConversationSummarySelection _firstParty(ServerConversation conversation) {
     final knownIDs = conversation.transcriptSegments.map((segment) => segment.id).where((id) => id.isNotEmpty);
     String presentable(String text) => repairNoteCitations(text, knownIDs).text;
     final overview = conversation.structured.overview.trim();

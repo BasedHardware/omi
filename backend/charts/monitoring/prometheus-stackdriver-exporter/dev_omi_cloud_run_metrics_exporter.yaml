@@ -8,6 +8,13 @@ fullnameOverride: "dev-omi-cloud-run-metrics-exporter"
 # tests/unit/test_monitoring_telemetry_contract.py. The
 # custom.googleapis.com/omi_sync_phase_ prefix is gone here too: dev backend-sync
 # writes it the same way and nothing in-cluster reads it.
+# 2026-12-17 (SCA-3881 W2A-2): only families an in-cluster alert reads stay imported.
+# Copy-back is billed per time series returned on every 2-minute scrape (2.3M series/h,
+# ~$25/d at ro-prod 2026-12-17 05:47Z). Families read only by dashboards, by an unused
+# recording rule, by the pending vertex rule, or by nothing moved to gmp-cloud-run or
+# were dropped: vertex, subscription, client journey, journey latency/failure reason,
+# translation, sync intake/upload, relevance, summary upserts, owner recognition and
+# token-lease diagnostics. Every one stays in GMP.
 stackdriver:
   projectIds:
     - "based-hardware-dev"
@@ -29,38 +36,17 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_capture_retry_cap_total/'
       - 'prometheus.googleapis.com/omi_record_seal_nojob_'
       # Lease soak and the late-append invariant consume these bounded families.
-      - 'prometheus.googleapis.com/omi_record_token_lease_'
+      - 'prometheus.googleapis.com/omi_record_token_lease_expired_sealed_total/'
       - 'prometheus.googleapis.com/omi_record_token_late_append_total/'
       - 'prometheus.googleapis.com/omi_enrichment_obligation_'
       - 'prometheus.googleapis.com/omi_finalization_byok_'
       - 'prometheus.googleapis.com/omi_capture_finalization_failures_total/'
-      - 'prometheus.googleapis.com/omi_capture_finalization_reconciliations_total/'
-      - 'prometheus.googleapis.com/omi_client_events_total/'
       - 'prometheus.googleapis.com/omi_client_device_signal_'
-      - 'prometheus.googleapis.com/omi_client_journey_accepted_total/'
-      - 'prometheus.googleapis.com/omi_client_journey_duration_seconds/'
-      - 'prometheus.googleapis.com/omi_client_journey_terminal_total/'
-      - 'prometheus.googleapis.com/omi_client_telemetry_rejected_total/'
-      - 'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/'
       - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'
       - 'prometheus.googleapis.com/omi_journey_accepted_total/'
-      - 'prometheus.googleapis.com/omi_journey_latency_seconds/'
       - 'prometheus.googleapis.com/omi_journey_terminal_total/'
-      - 'prometheus.googleapis.com/omi_live_session_transcript_outcome_total/'
-      - 'prometheus.googleapis.com/omi_owner_recognition_conversations_total/'
       - 'prometheus.googleapis.com/omi_queue_oldest_ready_age_seconds/'
       - 'prometheus.googleapis.com/omi_queue_oldest_ready_sample_unknown/'
-      - 'prometheus.googleapis.com/omi_stt_provider_connect_total/'
-      - 'prometheus.googleapis.com/omi_subscription_events_total/'
-      - 'prometheus.googleapis.com/omi_translation_cache_ops_total/'
-      - 'prometheus.googleapis.com/omi_translation_chars_total/'
-      - 'prometheus.googleapis.com/omi_translation_errors_total/'
-      - 'prometheus.googleapis.com/omi_translation_latency_seconds/'
-      - 'prometheus.googleapis.com/omi_translation_requests_total/'
-      - 'prometheus.googleapis.com/omi_translation_skip_total/'
-      - 'prometheus.googleapis.com/omi_vertex_managed_25_attempts_total/'
-      - 'prometheus.googleapis.com/omi_vertex_managed_25_on_demand_responses_total/'
-      - 'prometheus.googleapis.com/omi_vertex_non_dream_flash_after_cutover_attempts_total/'
     filters:
       - 'prometheus.googleapis.com/omi_:resource.labels.cluster="__run__" AND resource.labels.namespace=one_of("backend","desktop-backend","notifications-job")'
     interval: '10m'

@@ -88,10 +88,6 @@ export const INFRA_STALE_DAYS = SAAS_STALE_DAYS;
 export const ESTIMATE_STALE_DAYS = SAAS_STALE_DAYS;
 export const FEES_UNAVAILABLE_REASON =
   "Stripe processing fees unavailable: the finops Stripe key needs read access to balance transactions (GET /v1/balance_transactions, 'Balance' category)";
-/** The Soniox measured day-rate needs the org-key balance snapshots the daily
- * finops job takes; dark table or unmounted key = unavailable, never a guess. */
-export const SONIOX_UNAVAILABLE_REASON =
-  "Soniox measured STT unavailable: the balance-snapshot line is dark (org key unmounted or the producer table not created yet)";
 /** Modulate has no usage or balance API; the modelled line needs the
  * Prometheus per-provider seconds series and the committed rate-card price. */
 export const MODULATE_UNAVAILABLE_REASON =

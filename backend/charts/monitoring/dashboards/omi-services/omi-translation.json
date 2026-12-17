@@ -1458,7 +1458,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1503,7 +1503,11 @@
       "targets": [
         {
           "expr": "sum(rate(omi_translation_requests_total[$__rate_interval])) by (provider)",
-          "legendFormat": "{{ provider }}"
+          "legendFormat": "{{ provider }}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },
@@ -1688,7 +1692,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1733,22 +1737,34 @@
       "targets": [
         {
           "expr": "histogram_quantile(0.50, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
-          "legendFormat": "p50"
+          "legendFormat": "p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         },
         {
           "expr": "histogram_quantile(0.90, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
-          "legendFormat": "p90"
+          "legendFormat": "p90",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         },
         {
           "expr": "histogram_quantile(0.99, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
-          "legendFormat": "p99"
+          "legendFormat": "p99",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1793,26 +1809,42 @@
       "targets": [
         {
           "expr": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"memory\"}[$__rate_interval]))",
-          "legendFormat": "memory hit"
+          "legendFormat": "memory hit",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         },
         {
           "expr": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"redis\"}[$__rate_interval]))",
-          "legendFormat": "redis hit"
+          "legendFormat": "redis hit",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         },
         {
           "expr": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"negative\"}[$__rate_interval]))",
-          "legendFormat": "negative hit"
+          "legendFormat": "negative hit",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         },
         {
           "expr": "sum(rate(omi_translation_cache_ops_total{result=\"miss\"}[$__rate_interval]))",
-          "legendFormat": "miss (API call)"
+          "legendFormat": "miss (API call)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1859,14 +1891,18 @@
       "targets": [
         {
           "expr": "sum(rate(omi_translation_cache_ops_total{result=\"hit\"}[$__rate_interval])) / (sum(rate(omi_translation_cache_ops_total[$__rate_interval])) > 0)",
-          "legendFormat": "hit ratio"
+          "legendFormat": "hit ratio",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1911,14 +1947,18 @@
       "targets": [
         {
           "expr": "sum(rate(omi_translation_errors_total[$__rate_interval])) by (provider, error_type)",
-          "legendFormat": "{{ provider }}: {{ error_type }}"
+          "legendFormat": "{{ provider }}: {{ error_type }}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1963,14 +2003,18 @@
       "targets": [
         {
           "expr": "sum(rate(omi_translation_chars_total[$__rate_interval])) by (provider)",
-          "legendFormat": "{{ provider }}"
+          "legendFormat": "{{ provider }}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -2015,7 +2059,11 @@
       "targets": [
         {
           "expr": "sum(rate(omi_translation_skip_total{target_lang=~\"$target_lang\"}[$__rate_interval])) by (target_lang)",
-          "legendFormat": "{{ target_lang }}"
+          "legendFormat": "{{ target_lang }}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ]
     },

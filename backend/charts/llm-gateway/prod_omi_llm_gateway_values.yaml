@@ -34,6 +34,9 @@ podLabels: {}
 
 podMonitoring:
   enabled: true
+  # SCA-3881 W2A-2: GMP only (no local scrape reads it for HPA, which uses CPU/memory);
+  # every GMP reader uses a >=5m window. Was 15s; rollback: 15s.
+  interval: 60s
 
 service:
   type: ClusterIP

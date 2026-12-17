@@ -10,6 +10,13 @@ from utils.conversations.v3 import context, service
 POLICY = 'OMI_V3_OUTLINE_POLICY'
 
 
+@pytest.fixture(autouse=True)
+def _lines_key_lookup_alone(monkeypatch):
+    # These pin the lines-key lookup alone; settled and growth reuse on top of it (default on) are covered in
+    # test_conversations_v3_outline_compact_reuse.py.
+    monkeypatch.setenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'off')
+
+
 @pytest.mark.parametrize(
     'value, expected',
     [

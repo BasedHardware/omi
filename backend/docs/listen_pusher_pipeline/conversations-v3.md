@@ -83,9 +83,9 @@ With `pending_audio_card` enabled, the phone's first default Home page shows one
 row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
 qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
 or an open conversation's last speech falls within 5 minutes of it.
-`GET /v1/conversations/{id}` uses the same rules. Only a successful check finding no qualifying stretch
-or an existing conversation returns 404, telling the phone to remove the card. If a read fails, detail
-returns 503 so the phone can retry, and the list still serves stored rows.
+`GET /v1/conversations/{id}` shares [4 s](changes/2026-12-17-pending-audio-detail-budget.md) across unit pages
+and overlap checks. Only confirmed absence returns 404 and removes the card. Failed reads return 503 with
+`Retry-After: 2`. The list keeps its 1.5 s timeout per read and still serves stored rows on failure.
 The app times "Taking longer than usual" from `finished_at`, the later of the audio end and queue arrival.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
@@ -214,8 +214,9 @@ those chunks to the Soniox file API first, which answers in about half the time;
 Soniox failure the rest of that pass uses the default provider.
 
 For a native explicit Finish (`v3_native_manual_stop`), the provisional writer is deliberately skipped:
-notes require the canonical whole-record ledger proof. The same fast-finish mode and Soniox owner bucket
-instead select canonical Soniox provider jobs, split into five-minute units at retained-audio admission.
+notes require the canonical whole-record ledger proof. For `config.server_batch.UNSUPPORTED` languages only
+(Parakeet and auto languages keep the GPU lane unless `BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED=false`), the
+same mode and Soniox owner bucket select canonical Soniox jobs, split into five-minute units at admission.
 The ordinary provider-STT outbox, consent/funding checks, privacy fences, ordered merge and all-sibling
 completion still own the transcript and readiness proof. This replaces GPU transcription rather than
 paying for a duplicate provisional pass. Automatic and partial captures keep their existing route.
@@ -223,7 +224,7 @@ The long-owner canary and three-hour ceiling apply; canonical paid attempts use 
 vendor caps rather than the provisional duplicate-audio daily budget. Failures follow the canonical
 provider attempt ledger and configured vendor failover/held redrive, never the provisional pass retry.
 The provisional CHUNKED switch does not affect this canonical native route.
-Setting the Soniox percent to zero restores GPU routing for new native admissions; admitted jobs keep
+Setting the Soniox percent to zero restores GPU routing for new unsupported-language native admissions; admitted jobs keep
 their immutable provider route. The provider-stt queue is served by backend-integration, so its image
 must contain this change. Measure End to the persisted notes, not the outline's one-line preview.
 

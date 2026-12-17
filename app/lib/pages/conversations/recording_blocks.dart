@@ -116,6 +116,35 @@ List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDevic
   return [for (final wals in blocks) RecordingBlock(wals)];
 }
 
+/// [groupRecordingBlocks] for a list rebuilt on every notify: regroups only when a row, or a field
+/// the grouping reads, changed. Blocks read their state live, so a reused block never shows stale status.
+class RecordingBlocksMemo {
+  /// Test-only: how many groupings ran.
+  static int groupings = 0;
+  List<(Wal, String, WalStorage, WalStorage?, int, int)>? _input;
+  List<RecordingBlock> _blocks = const [];
+
+  List<RecordingBlock> of(List<Wal> newestFirst) {
+    final previous = _input;
+    if (previous != null && previous.length == newestFirst.length) {
+      var same = true;
+      for (var i = 0; i < newestFirst.length && same; i++) {
+        final w = newestFirst[i], p = previous[i];
+        same = identical(p.$1, w) &&
+            p.$2 == w.device &&
+            p.$3 == w.storage &&
+            p.$4 == w.originalStorage &&
+            p.$5 == w.timerStart &&
+            p.$6 == w.seconds;
+      }
+      if (same) return _blocks;
+    }
+    groupings++;
+    _input = [for (final w in newestFirst) (w, w.device, w.storage, w.originalStorage, w.timerStart, w.seconds)];
+    return _blocks = groupRecordingBlocks(newestFirst);
+  }
+}
+
 /// The files the multi-file Pending list groups into rows: everything not synced, except a backup
 /// copy of a saved conversation that is only waiting its turn (internal custody, ruling David 2026-12-14).
 List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [

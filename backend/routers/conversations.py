@@ -1887,10 +1887,10 @@ def get_conversation_by_id(
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
         try:
-            pending_card = v3_pending_audio.card(uid)
+            pending_card = v3_pending_audio.card(uid, read_budget=v3_pending_audio.DETAIL_READ_BUDGET_SECONDS)
         except v3_pending_audio.CardReadError as error:
             # A 404 tells the phone to discard its cached processing row.
-            raise HTTPException(status_code=503, detail="Pending audio temporarily unavailable") from error
+            raise HTTPException(503, "Pending audio temporarily unavailable", headers={"Retry-After": "2"}) from error
         if pending_card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card

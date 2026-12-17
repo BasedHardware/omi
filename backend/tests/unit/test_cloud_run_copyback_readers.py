@@ -79,6 +79,34 @@ NO_LONGER_COPIED = (
     'omi_held_content_staging_retry_total',
     'omi_held_content_transition_tail_total',
     'omi_held_content_undated_pending_count',
+    # SCA-3881 W2A-2: families read only by dashboards, an unused recording rule, the
+    # pending vertex rule, or nothing; their readers query gmp-cloud-run.
+    'omi_capture_finalization_reconciliations_total',
+    'omi_client_events_total',
+    'omi_client_journey_accepted_total',
+    'omi_client_journey_duration_seconds',
+    'omi_client_journey_terminal_total',
+    'omi_client_telemetry_rejected_total',
+    'omi_conversation_relevance_decision_total',
+    'omi_conversation_summary_vector_upserts_total',
+    'omi_journey_latency_seconds',
+    'omi_live_session_transcript_outcome_total',
+    'omi_owner_recognition_conversations_total',
+    'omi_record_token_lease_renewal_failures_total',
+    'omi_record_token_lease_signal_gap_seconds',
+    'omi_stt_provider_connect_total',
+    'omi_subscription_events_total',
+    'omi_sync_intake_total',
+    'omi_sync_upload_total',
+    'omi_translation_cache_ops_total',
+    'omi_translation_chars_total',
+    'omi_translation_errors_total',
+    'omi_translation_latency_seconds',
+    'omi_translation_requests_total',
+    'omi_translation_skip_total',
+    'omi_vertex_managed_25_attempts_total',
+    'omi_vertex_managed_25_on_demand_responses_total',
+    'omi_vertex_non_dream_flash_after_cutover_attempts_total',
 )
 
 
@@ -156,6 +184,22 @@ def test_no_in_cluster_reader_selects_a_family_that_is_no_longer_copied(family):
         if _selects_copyback_job(match.group(1))
     ]
     assert not readers, f'{family} is read from in-cluster Prometheus; use gmp-cloud-run or keep the import: {readers}'
+
+
+@pytest.mark.parametrize(
+    'prefix',
+    (
+        'omi_journey_',
+        'omi_client_journey_',
+        'omi_sync_intake',
+        'omi_record_token_lease_',
+        'omi_capture_finalization_',
+        'omi_batch_pipeline_fresh_ambient_',
+    ),
+)
+def test_blanket_prefixes_stay_pinned_to_alerted_families(prefix):
+    # A blanket prefix re-imports every family under it on every scrape; pin alerted families instead.
+    assert prefix not in _imported_prefixes()
 
 
 def test_the_reader_scan_sees_a_known_in_cluster_reader():

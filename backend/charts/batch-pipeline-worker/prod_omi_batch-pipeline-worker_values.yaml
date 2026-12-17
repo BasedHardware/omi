@@ -18,6 +18,7 @@ admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 # takes precedence over dispatch receipts. Rollback: the same writer to unset.
 dispatchGrantMaxAgeSeconds: "60"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
+audioCanonicalRegionalRawLiveEnabled: true
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"
@@ -232,8 +233,10 @@ recordSealRepair:
   rowSeconds: 270
   # Match live: eight row processes per pod. More processes in one 4-CPU pod regressed.
   workers: 8
-  shards: 5
-  # CPU-only pool can autoscale from zero; one pod per hostname, no GPU contention.
+  # SCA-3664: one pod. Five shards with hostname anti-affinity held 5 n2-standard-4 api-pool nodes
+  # ($22.4/d vs $4.5/d). Rollback: shards: 5 (restores the per-hostname spread).
+  shards: 1
+  # CPU-only pool can autoscale from zero; no GPU contention.
   nodePool: api-pool
   tolerations: []
   cpuRequest: "3"

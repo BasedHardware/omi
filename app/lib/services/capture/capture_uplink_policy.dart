@@ -1,5 +1,7 @@
 part of 'capture_controller.dart';
 
+typedef _NativeParkRetryKey = ({String uid, String recording, String device, CaptureSessionToken? token});
+
 /// Pendant uplink effects share the existing admission and session owners.
 extension _CaptureUplinkPolicy on CaptureController {
   /// Reconcile both the staged BLE activation and its committed ownership.
@@ -267,26 +269,63 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
 
-  LockedUplinkPark _newLockedUplinkPark() => LockedUplinkPark(
-        scheduling: _scheduling,
-        now: _now,
-        inputs: _lockedUplinkParkInputs,
-        nativeDisabled: () => !(Platform.isAndroid || Platform.isIOS) || NativeLockedBgPark.disabled,
-        enterNative: _enterNativePark,
-        exitNative: _exitNativePark,
-        onPark: _parkLockedUplink,
-        onUnpark: _unparkLockedUplink,
-        sealAndFlush: () async => await _wal.getSyncs().phone.finalizeCurrentSession(),
-        wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
-        burstWake: () {
-          _markLockedUplinkPark('burst');
-          return RecordingTransferCoordinator.instance.wake(WakeTrigger.parkedUplinkBurst);
-        },
-      );
+  LockedUplinkPark _newLockedUplinkPark() {
+    PendantRingCustody.shared.addProgressListener(_ringCustodyListener);
+    return LockedUplinkPark(
+      scheduling: _scheduling,
+      now: _now,
+      inputs: _lockedUplinkParkInputs,
+      nativeDisabled: () =>
+          !(Platform.isAndroid || Platform.isIOS || CaptureController.nativeParkForTesting) ||
+          NativeLockedBgPark.disabled,
+      enterNative: _enterNativePark,
+      exitNative: _exitNativePark,
+      nativeRetryReady: _nativeParkRetryReady,
+      heldDispatches: () => RecordingTransferCoordinator.instance.heldDispatches,
+      onPark: _parkLockedUplink,
+      onUnpark: _unparkLockedUplink,
+      sealAndFlush: () async => await _wal.getSyncs().phone.finalizeCurrentSession(),
+      wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
+      burstWake: () {
+        _markLockedUplinkPark('burst');
+        return RecordingTransferCoordinator.instance.wake(WakeTrigger.parkedUplinkBurst);
+      },
+    );
+  }
+
+  /// A live mark or durable frontier moved for some pendant. Coalesced to one park check per microtask
+  /// burst; never per packet.
+  void _onRingCustodyProgress(String deviceId) {
+    if (_captureControllerDisposed || _ringCustodyCheckQueued || !_lockedPark.awaitsCustody) return;
+    if (deviceId != _recordingDevice?.id) return;
+    _ringCustodyCheckQueued = true;
+    scheduleMicrotask(() {
+      _ringCustodyCheckQueued = false;
+      if (!_captureControllerDisposed) _lockedPark.custodyChanged();
+    });
+  }
 
   static const _parkChannel = MethodChannel('com.omi/capture_policy');
 
+  /// A retry needs the refusal's owner, recording, device and capture session, and a contiguous proof
+  /// that has caught up with the pendant's write head, so it never seals a WAL just to be refused again.
+  bool _nativeParkRetryReady() {
+    final key = _nativeParkRetryKey;
+    final device = _recordingDevice;
+    if (key == null || device == null || NativeLockedBgPark.disabled) return false;
+    if (key.uid != _preferences.uid || key.recording != activeRecordingId || key.device != device.id) return false;
+    if (!_captureSessionIsCurrent(key.token)) return false;
+    return PendantRingCustody.shared.canHandLiveToNativePark(device.id);
+  }
+
+  bool _nativeParkRefused(String stage, [_NativeParkRetryKey? retry]) {
+    _nativeParkRetryKey = retry;
+    _markLockedUplinkPark('native_refused', stage);
+    return false;
+  }
+
   Future<bool> _enterNativePark() async {
+    _nativeParkRetryKey = null;
     final device = _recordingDevice;
     final recording = activeRecordingId;
     final uid = _preferences.uid;
@@ -296,13 +335,17 @@ extension _CaptureUplinkPolicy on CaptureController {
         recording == null ||
         uid.isEmpty ||
         phone is! LocalWalSyncImpl ||
-        PhoneFirst.knownOutOfMinutes(_now()) ||
-        !PendantRingCustody.shared.canHandLiveToNativePark(device.id, requireProvedToWriteHead: false)) {
-      return false;
+        PhoneFirst.knownOutOfMinutes(_now())) {
+      return _nativeParkRefused('unavailable');
     }
+    final retry = (uid: uid, recording: recording, device: device.id, token: token);
+    if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id, requireProvedToWriteHead: false)) {
+      return _nativeParkRefused('custody', retry);
+    }
+    String stage;
     try {
       final dir = await getApplicationDocumentsDirectory();
-      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return false;
+      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
       await phone.sealForRouteChange();
       await PendantRingCustody.shared.flush();
       if (!_captureSessionIsCurrent(token) ||
@@ -310,10 +353,17 @@ extension _CaptureUplinkPolicy on CaptureController {
           _lockedPark.blocker != null ||
           _preferences.uid != uid ||
           activeRecordingId != recording ||
-          NativeLockedBgPark.disabled ||
-          !PendantRingCustody.shared.canHandLiveToNativePark(device.id)) {
-        return false;
+          NativeLockedBgPark.disabled) {
+        return _nativeParkRefused('session');
       }
+      if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id)) return _nativeParkRefused('proof', retry);
+      // The park's intentional socket stop skipped the close that revokes the connection-scoped Standard
+      // batch grant. Revoke it here: the open batch file ends before native owns the audio, and no later
+      // Dart frame can extend it past the native interval. A new socket grants a new batch.
+      final batch = _mobileStandardBatch;
+      batch?.authorize(false);
+      await batch?.buffer.pending;
+      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
         deviceId: device.id,
@@ -335,12 +385,17 @@ extension _CaptureUplinkPolicy on CaptureController {
         'phoneFirst': PhoneFirst.capable,
         if (Platform.isIOS && idTokenMatchesOwner(_preferences.authToken, uid)) 'token': _preferences.authToken,
       });
-      if (accepted == true) return true;
+      if (accepted == true) {
+        _markLockedUplinkPark('native_accepted');
+        return true;
+      }
+      stage = 'native_refused';
     } catch (_) {
       Logger.debug('[Capture] native park unavailable');
+      stage = 'error';
     }
     recordFallback(const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.recovered));
-    return false;
+    return _nativeParkRefused(stage);
   }
 
   Future<void> _exitNativePark() async {
@@ -354,10 +409,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// Power Profiler / DevTools receipt for a park transition. Park, unpark and burst each happen at
   /// most once per [LockedUplinkPark.burstInterval] or lifecycle change, never per frame.
   void _markLockedUplinkPark(String transition, [String? reason]) {
-    developer.Timeline.instantSync(
-      'locked_uplink_park.$transition',
-      arguments: reason == null ? null : {'reason': reason},
-    );
+    PowerSignpost.event('locked_uplink_park.$transition', reason);
   }
 
   /// The coordinator holds background historical uploads only while this park holds the uplink and
@@ -414,11 +466,8 @@ extension _CaptureUplinkPolicy on CaptureController {
   void _parkLockedUplink() {
     _markLockedUplinkPark('parked');
     final coordinator = RecordingTransferCoordinator.instance;
+    // A request already sent finishes; the upload gate holds the pass's next one (SCA-9445).
     coordinator.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
-    if (coordinator.hasActiveBackgroundBacklogPass) {
-      final syncs = _wal.getSyncs();
-      if (syncs is WalSyncs) syncs.cancelPhoneUploadPass();
-    }
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
     _keepAliveTimer?.cancel();

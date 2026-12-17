@@ -179,13 +179,15 @@ def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
     assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
 
 
-def test_download_deleted_conversation_returns_404(monkeypatch):
-    uid, segment_id, conversation_id = 'owner-a', 'seg-deleted', 'deleted-conversation'
+@pytest.mark.parametrize('reason', ['conversation_deleted', 'recording_privacy_changed'])
+def test_download_unavailable_recording_returns_404(monkeypatch, reason):
+    uid, segment_id, conversation_id = 'owner-a', 'seg-1', 'conversation-1'
     store = _FakeBatchStore()
     store.seed_job(segment_id, _live_job(uid, capture_at=1797100000.0, conversation_id=conversation_id))
     artifacts = _FakeArtifacts({})
-    refusal = BatchPrivacyBlocked('conversation_deleted', conversation_id=conversation_id)
-    monkeypatch.setattr(artifacts, 'fetch_audio', Mock(side_effect=refusal))
+    refusal = BatchPrivacyBlocked(reason, conversation_id=conversation_id)
+    fetch_audio = Mock(side_effect=refusal)
+    monkeypatch.setattr(artifacts, 'fetch_audio', fetch_audio)
     client = _make_client(
         monkeypatch,
         uid_box=[uid],
@@ -195,15 +197,16 @@ def test_download_deleted_conversation_returns_404(monkeypatch):
         invalidated=[],
     )
 
-    with pytest.raises(replay.HeldUnitNotFound, match='^held_unit_not_found$') as caught:
-        replay.fetch_held_unit_audio(uid, segment_id, store=store, artifacts=artifacts)
-    assert caught.value.__cause__ is refusal
-
     response = client.get(f'/v2/sync-local-files/held-audio/{segment_id}/audio')
     assert response.status_code == 404
     assert response.headers['content-type'] == 'application/json'
     assert response.json() == {'detail': 'held_unit_not_found'}
     assert store.tables['jobs'][segment_id]['state'] == 'allowance_held'
+    fetch_audio.assert_called_once()
+
+    with pytest.raises(replay.HeldUnitNotFound, match='^held_unit_not_found$') as caught:
+        replay.fetch_held_unit_audio(uid, segment_id, store=store, artifacts=artifacts)
+    assert caught.value.__cause__ is refusal
 
 
 def test_download_propagates_other_privacy_refusals(monkeypatch):

@@ -1269,6 +1269,36 @@ def test_spend_only_cli_refuses_a_window_its_pulls_cannot_price(modules, monkeyp
     assert entry.SPEND_BACKFILL_CAP == runner.SPEND_ONLY_MAX_DAYS
 
 
+@pytest.mark.parametrize('spend_only', [False, True])
+def test_only_spend_only_stripe_pull_credits_trials_the_book_counts_as_paying(
+    modules, monkeypatch, tmp_path, spend_only
+):
+    """Astra FinOps audit F1/F2: a spend-only backfill never rewrites mrr_usd, so its trial rebuild
+    must not drop subscriptions that converted after the day; a full run must, or it double-counts."""
+    runner = load('run_unit_cost')
+    import sys
+
+    argv = ['run_unit_cost.py', '--date', '2026-11-26', '--run-dir', str(tmp_path), '--allow-unsettled']
+    argv += ['--skip', 'gcp,ledger,users,stt,prom,modulate,providers,mercury']
+    if spend_only:
+        argv.append('--spend-only')
+    monkeypatch.setattr(sys, 'argv', argv)
+    stripe = []
+
+    class Stop(Exception):
+        pass
+
+    def sh(cmd, log, label, required=True):
+        if label == 'stripe':
+            stripe.append(cmd)
+            raise Stop
+
+    monkeypatch.setattr(runner, 'sh', sh)
+    with pytest.raises(Stop):
+        runner.main()
+    assert ('--no-exclude-paying-book' in stripe[0]) is spend_only
+
+
 def test_settled_plan_allocation_uses_drivers_and_signed_cents():
     allocator = load('settled_plan_costs')
     components = set(allocator.DRIVERS.values()) - {'revenue'} | {'variable_total'}

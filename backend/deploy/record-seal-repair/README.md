@@ -25,7 +25,8 @@ collection-group composite index must be READY before deployment. Discovery
 reads only finish/closed metadata. Lead ruling `f79d45` authorizes a maintenance
 read/write per apply cycle; ruling `4cbd2a` extends this to two encrypted
 point writes on the same document and key at
-`batch_pipeline_prod_maintenance/record_seal_repair_cursor_v2`. The cursor's
+`batch_pipeline_prod_maintenance/record_seal_repair_cursor_v2_<shards>_<index>` (each cursor carries the
+shard-count suffix, one pod included, so a shard-count change starts fresh passes). The cursor's
 finish time and private path are authenticated/encrypted with a domain-separated
 key derived from the existing job encryption secret; no plaintext identities or
 cursor payloads are logged. Firestore nanoseconds round-trip without truncation.
