@@ -10,7 +10,7 @@ scope by owner decision.
 - Every 5xx, and every 4xx other than 429, at the load balancer and at Cloud Run.
 - Application stdout/stderr, except Cloud Run Uvicorn access lines, the internal
   load-balancer duplicates on parakeet/diarizer/vad, and the per-call lines
-  demoted to DEBUG below.
+  demoted to DEBUG below, and INFO bursts above the application cap.
 - User-defined log-based metrics (`gcloud logging metrics list`) count
   **excluded** entries too, so `cloud_armor_policy_denied_requests`,
   `backend_route_5xx` and the others keep full counts.
@@ -40,6 +40,13 @@ ERROR. NeMo does not use the root logger: `nemo_logger` has `propagate=False`
 and its own handlers. `quiet_repetitive_nemo_logs` drops only the per-batch
 "Timestamps requested" INFO line and the two repetitive Lhotse dataloader
 warnings. Other NeMo warnings and errors still emit.
+
+On Kubernetes and Cloud Run, the shared Python application handler admits
+a burst of 500 INFO records and refills at 100 per second across loggers.
+One process owns the bucket on single-worker pods. Multiple processes each
+have their own bucket. WARNING, ERROR and CRITICAL bypass it in both formats.
+Set `OMI_LOG_INFO_CAP_ENABLED=false` and restart to restore all INFO output.
+This does not change platform request logs or Cloud Logging sink exclusions.
 
 Successful webhook delivery and the per-app audio-bytes HTTP 2xx line are
 DEBUG. Failures stay at WARNING or ERROR.

@@ -26,7 +26,7 @@ type config struct {
 	receiveTimeout time.Duration
 	// drainTimeout is BG_DRAIN_TIMEOUT: how long a closed socket's queues may drain.
 	drainTimeout time.Duration
-	// shutdownGrace is how long SIGTERM waits for sockets to end before closing them 1012.
+	// shutdownGrace is the total SIGTERM budget for natural exits and staggered 1012 closes.
 	shutdownGrace time.Duration
 	// custodyDrainGrace is how long SIGTERM lets closed private-cloud sockets clear and seal
 	// before their drains are cancelled and each settled one is abandoned.

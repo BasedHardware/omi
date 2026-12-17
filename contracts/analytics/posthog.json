@@ -583,6 +583,62 @@
  "warehouse": {
   "schemas": [
    {
+    "source_id": "01a0e93a-9038-0000-3fd4-1e9fe80ccaaf",
+    "schema_id": "01a0e93a-9067-0000-6b50-705dcdf519d7",
+    "name": "metaads_ad_creatives",
+    "should_sync": true,
+    "sync_type": "full_refresh",
+    "sync_frequency": "7day",
+    "est_rows_per_run": 35605,
+    "runs_per_month": 4.3,
+    "reader": [
+     "nAWHLyEy"
+    ],
+    "note": "SCA-5516: Meta Ads creative metadata was re-copied in full every 24h (est_rows_per_run is the table row_count in the 2026-12-16T17:33Z warehouse-schemas readback; posthog-spend alerts on metaads_ad_creatives at 35,605 rows/run). Insight nAWHLyEy still reads ad_creatives, so it keeps syncing, weekly: creatives change rarely, and the ads, spend and stats schemas stay daily. Rollback: sync_frequency 24hour, runs_per_month 30."
+   },
+   {
+    "source_id": "01a0e943-692f-0000-1148-e4dc246182df",
+    "schema_id": "01a0e943-696d-0000-31a3-32dbe71a3cbb",
+    "name": "mainmetaads_ad_creatives",
+    "should_sync": true,
+    "sync_type": "full_refresh",
+    "sync_frequency": "7day",
+    "est_rows_per_run": 5366,
+    "runs_per_month": 4.3,
+    "reader": [
+     "nAWHLyEy"
+    ],
+    "note": "SCA-5516: Meta Ads creative metadata was re-copied in full every 24h (est_rows_per_run is the table row_count in the 2026-12-16T17:33Z warehouse-schemas readback; posthog-spend alerts on metaads_ad_creatives at 35,605 rows/run). Insight nAWHLyEy still reads ad_creatives, so it keeps syncing, weekly: creatives change rarely, and the ads, spend and stats schemas stay daily. Rollback: sync_frequency 24hour, runs_per_month 30."
+   },
+   {
+    "source_id": "01a0e944-b514-0000-5669-38b2cdd43292",
+    "schema_id": "01a0e944-b54b-0000-e5ae-cbea5bf96deb",
+    "name": "thirdmetaads_ad_creatives",
+    "should_sync": true,
+    "sync_type": "full_refresh",
+    "sync_frequency": "7day",
+    "est_rows_per_run": 2026,
+    "runs_per_month": 4.3,
+    "reader": [
+     "nAWHLyEy"
+    ],
+    "note": "SCA-5516: Meta Ads creative metadata was re-copied in full every 24h (est_rows_per_run is the table row_count in the 2026-12-16T17:33Z warehouse-schemas readback; posthog-spend alerts on metaads_ad_creatives at 35,605 rows/run). Insight nAWHLyEy still reads ad_creatives, so it keeps syncing, weekly: creatives change rarely, and the ads, spend and stats schemas stay daily. Rollback: sync_frequency 24hour, runs_per_month 30."
+   },
+   {
+    "source_id": "01a1d0cc-b1c0-0000-aa30-54e48f61bb81",
+    "schema_id": "01a1d0cc-b216-0000-da6e-ab029f29c563",
+    "name": "fivemetaads_ad_creatives",
+    "should_sync": true,
+    "sync_type": "full_refresh",
+    "sync_frequency": "7day",
+    "est_rows_per_run": 1613,
+    "runs_per_month": 4.3,
+    "reader": [
+     "nAWHLyEy"
+    ],
+    "note": "SCA-5516: Meta Ads creative metadata was re-copied in full every 24h (est_rows_per_run is the table row_count in the 2026-12-16T17:33Z warehouse-schemas readback; posthog-spend alerts on metaads_ad_creatives at 35,605 rows/run). Insight nAWHLyEy still reads ad_creatives, so it keeps syncing, weekly: creatives change rarely, and the ads, spend and stats schemas stay daily. Rollback: sync_frequency 24hour, runs_per_month 30."
+   },
+   {
     "source_id": "01a0e94f-760d-0000-7ad7-252a71bcb061",
     "schema_id": "01a0e94f-87bd-0000-e7d4-d011f73d90f8",
     "name": "gcp_billing_export_resource_v1_raw",
@@ -622,8 +678,8 @@
     "Shopify",
     "Stripe"
    ],
-   "est_rows_per_month": 2804596,
-   "note": "Marketing and finance sources, not managed by apply.py. 2026-12-15: 97 zero-reader schemas disabled; the 43 remaining unmanaged schemas re-copy ~2.80M rows/month (applied_20261215/warehouse_disable_plan.json, minus gcp_cost_daily, which is listed above)."
+   "est_rows_per_month": 1466296,
+   "note": "Marketing and finance sources, not managed by apply.py. 2026-12-15: 97 zero-reader schemas disabled; the 43 remaining unmanaged schemas re-copy ~2.80M rows/month (applied_20261215/warehouse_disable_plan.json, minus gcp_cost_daily, which is listed above). SCA-5516: less the four MetaAds ad_creatives schemas (1,338,300 rows/month at 24h), now managed above at 7day."
   }
  },
  "events": {

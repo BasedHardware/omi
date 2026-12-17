@@ -564,7 +564,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -598,7 +598,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
           "expr": "histogram_quantile(0.95, sum by (journey, le) (rate(omi_journey_latency_seconds_bucket[15m])))",
@@ -1062,7 +1062,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1098,7 +1098,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
           "expr": "(sum(increase(omi_sync_intake_total{outcome=\"created\"}[$__rate_interval])) / clamp_min(sum(increase(omi_sync_intake_total[$__rate_interval])), 1)) and (sum(increase(omi_sync_intake_total[$__rate_interval])) > 0)",

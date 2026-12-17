@@ -292,6 +292,14 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
+For `POST /internal/batch/session-admissions`, workerd returns a closed
+`X-Omi-Session-Rejection` tag on rejection. Only HTTP 410 tagged `privacy` or
+`deleted` maps an external sync upload to the existing `409 sync_batch_privacy_blocked`
+response. A missing or unknown tag on 410, a missing receipt, or an ambiguous
+transport failure keeps the upload retryable. Native record custody is unchanged.
+Vendor speech evidence ends at the decoded WAV duration, before the minimum
+speech check.
+
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
 `POST /internal/batch/compute/recheck` with the same lease identity. A missing
@@ -1023,17 +1031,17 @@ See the [change note](./changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share
 
-`BATCH_PIPELINE_PROTECTED_SHARE_ENABLED` defaults off. Only explicit
-true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
-dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
-queries), and the original per-call Serving factory.
+After 32 FRESH leases, one unreserved [turn](changes/2026-12-16-recent-service.md)
+goes to RECENT alone in idle-only mode or to the protected RECENT/DEEP rotation
+when active. Otherwise FRESH stays first. `BATCH_PIPELINE_PROTECTED_SHARE_ENABLED`
+defaults off. Only true/1/on/yes enables protected retry discovery and, outside
+idle-only mode, protected selection.
+
 `BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
-uses 25). After existing FRESH service, that fraction of non-FRESH lease
-opportunities can select a capture whose immutable `capture_at + duration_seconds`
+uses 25). That fraction of non-FRESH slots can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
 Residual slots alternate RECENT/DEEP preference at allocation and serve in
-bounded batches, sharing existing owner duration
-DRR credit. Eligibility is rechecked at lease; holds never grant protected
+bounded batches, sharing owner duration DRR credit. Eligibility is rechecked at lease. Holds never grant protected
 compute permission. Retry discovery uses a bounded indexed capture-clock page
 and retains an oldest-due page. Stored priority, merge freshness, admission and
 capture clocks do not change.
@@ -1050,6 +1058,15 @@ both residual classes, held/privacy exclusion and discovery/claim budgets must
 stay clean; see the change note for the complete ramp and rollback. Lease
 urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
+
+### Batch vendor VAD slicing
+
+`BATCH_VENDOR_VAD_SLICING_ENABLED` defaults on. Set it to `0` to send full PCM on new attempts.
+Only ordinary `unsupported_language` Soniox and Modulate units longer than five seconds use
+the union of strict speech spans padded by 4,000 samples per side at 16 kHz. The existing
+speech floor still runs first. The encrypted result keeps original clocks and acoustic evidence.
+`provider_intent.attempt_vad.sent` records sliced seconds for settlement, including redelivery.
+An absent field means the original duration for a vendor call. Local skips remain unbilled.
 
 ### Batch vendor overflow priorities
 

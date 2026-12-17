@@ -47,6 +47,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
+from diarizer.batch_pipeline_phrase_boost import biasing_for
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -388,6 +389,7 @@ class PipelineWorker:
         self.config = config or ProviderConfig()
         # Reject unavailable candidates, never silently select another provider.
         self.words = words_providers[self.config.words]
+        self._biasing = biasing_for(self.words)  # SCA-9157 phrase boosting; None keeps today's ASR call.
         self.diarize = diarizers[self.config.diarizer]
         self.decode, self.vad, self.persist = decode, vad, persist
         self.live_words, self.single_speaker = live_words, single_speaker
@@ -1188,7 +1190,9 @@ class PipelineWorker:
                     hypotheses = None
                     dispatch_outcomes: list[str] = []
                     while batch:
-                        launch = {'before_launch': gate} if backed else {}
+                        launch: dict[str, Any] = {'before_launch': gate} if backed else {}
+                        if self._biasing is not None:  # One vocabulary (or None) per row of this batch.
+                            launch['biasing'] = self._biasing([states[w.segment_id]['item'].owner_id for w in batch])
                         try:
                             try:
                                 with asr_spend.windows(

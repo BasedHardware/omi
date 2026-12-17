@@ -60,6 +60,9 @@ func (p Ports) receive(ctx context.Context, c apix.Call, in apix.Input, shared b
 		}
 		return reply(200, fields{"new_memories": []string{}, "updated_memories": []string{}})
 	}
+	if o = p.earlyWait(ctx, c, in, b, files, intake); o.Status != 0 {
+		return o
+	}
 	claims := make([]Claim, len(files))
 	for i, f := range files {
 		claims[i].Name = f.Name
@@ -77,7 +80,7 @@ func (p Ports) receive(ctx context.Context, c apix.Call, in apix.Input, shared b
 	}
 	b.ContentID = p.identity(c.Tenant(), claims)
 	if intake != nil {
-		return submitUpload(ctx, c, b, files, intake, len(in.Query("repair_job_id")) > 0)
+		return p.submitUpload(ctx, c, b, files, intake, len(in.Query("repair_job_id")) > 0, trusted)
 	}
 	b.JobID = "bp_" + b.ContentID
 	return p.admit(ctx, c, b, files, len(in.Query("repair_job_id")) != 0)
@@ -227,4 +230,17 @@ func (p Ports) replay(ctx context.Context, c apix.Call, r receipt) output {
 		return unavailable()
 	}
 	return start(s, false)
+}
+
+func (p Ports) earlyWait(ctx context.Context, c apix.Call, in apix.Input, b Batch, files []clip, intake UploadIntake) output {
+	if intake != nil && b.Conversation != "" && len(in.Query("repair_job_id")) == 0 && memoEligible(files, b) {
+		answer, err := intake.RecordMemo(ctx, c, b.Conversation)
+		if err != nil {
+			return workerError(err)
+		}
+		if answer.Wait != "" {
+			return p.recordReply(ctx, c, b, answer, files, false)
+		}
+	}
+	return output{}
 }

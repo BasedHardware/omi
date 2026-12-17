@@ -13,7 +13,8 @@ from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.accounting import UsageStatus
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
-from llm_gateway.gateway import executor as gateway_executor
+from llm_gateway.gateway import conversation_cap, executor as gateway_executor
+from utils.llm import margin_attribution
 from llm_gateway.gateway.executor import ProviderRegistry, provider_request_for
 from llm_gateway.gateway.providers import FakeChatCompletionProvider, ProviderFailure
 from llm_gateway.gateway.resolver import resolve_chat_completion_route
@@ -21,7 +22,7 @@ from llm_gateway.gateway.schemas import FailureClass, ProviderRef, ProviderRejec
 from llm_gateway.main import app
 from llm_gateway.routers import dependencies, openai_compatible
 from models.structured_extraction import ActionItemsExtraction, ConversationStructureExtraction
-from utils.llm.gateway_client import _chat_structured_payload
+from utils.llm.gateway_client import GatewayContextChatOpenAI, _chat_structured_payload
 from utils.llm.gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.llm.model_config import LUNA_MODEL
 
@@ -33,6 +34,106 @@ def gateway_client():
     # TestClient startup belongs to fixture setup, not the fast-unit call budget.
     with TestClient(app) as client:
         yield client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stream', [False, True])
+async def test_outline_cap_denies_before_dispatch_in_both_transports(monkeypatch, stream):
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    keys = []
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: keys.append(key) or 7)
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda *_: None)
+    provider = TerminalStreamProvider([])
+    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as transport:
+            model = GatewayContextChatOpenAI(
+                api_key='shared-secret',
+                base_url='http://gateway.invalid/v1',
+                default_headers=auth_headers(),
+                model='omi:auto:conversation-v3-outline',
+                http_async_client=transport,
+                max_retries=0,
+            )
+            messages = [('human', 'Stretch 11:15 to 12:00.\n\nTranscript:\n[L1 11:15] A: hi')]
+            if stream:
+                replies = [chunk async for chunk in model.astream(messages)]
+                assert ''.join(chunk.content for chunk in replies) == ''
+                assert any(chunk.response_metadata.get('finish_reason') == 'conversation_cap' for chunk in replies)
+            else:
+                reply = await model.ainvoke(messages)
+                assert reply.content == '' and reply.response_metadata['finish_reason'] == 'conversation_cap'
+    finally:
+        app.dependency_overrides.clear()
+    assert not provider.stream_requests
+    assert len(keys) == 1 and 'user-123' not in keys[0]
+    assert not provider.calls
+
+
+@pytest.mark.asyncio
+async def test_summary_cap_denies_with_typed_sdk_error_before_dispatch(monkeypatch):
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 25)
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda *_: None)
+    provider = TerminalStreamProvider([])
+    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as transport:
+            model = GatewayContextChatOpenAI(
+                api_key='shared-secret',
+                base_url='http://gateway.invalid/v1',
+                default_headers=auth_headers(),
+                model='omi:auto:conversation-v3-summary',
+                omi_gateway_feature='conversation_v3_summary',
+                http_async_client=transport,
+                max_retries=0,
+            )
+            with margin_attribution.conversation_scope('c'), pytest.raises(openai.BadRequestError) as exc:
+                await model.ainvoke([('human', 'Summarize')])
+            assert exc.value.param == 'conversation_cap'
+    finally:
+        app.dependency_overrides.clear()
+    assert not provider.calls and not provider.stream_requests
+
+
+def test_cap_scope_survives_outline_edits_and_notes_route_changes(monkeypatch):
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    budget = conversation_cap.budget_for
+    lane = 'omi:auto:conversation-v3-outline'
+    messages = [{'role': 'user', 'content': 'Transcript:\n[L1 11:15] A: hello'}]
+    first = budget('a', lane, None, messages)
+    assert first and first[1] == 6
+    assert budget('b', lane, None, messages) != first
+    messages[0]['content'] += '\n[L2 11:16] A: world'
+    assert budget('a', lane, None, messages) == first
+    messages[0]['content'] = 'Transcript:\n[L1 11:15] A: another recording'
+    assert budget('a', lane, None, messages) != first
+    messages[0]['content'] = 'Transcript:\n[L1 11:16] A: hello'
+    assert budget('a', lane, None, messages) != first
+    summary = 'omi:auto:conversation-v3-summary'
+    with margin_attribution.conversation_scope('conversation-a'):
+        digest = margin_attribution.conversation_for('conversation_v3_summary_open')
+        assert digest and 'conversation-a' not in digest
+        assert budget('a', summary, digest, []) == budget('a', summary + '-open', digest, [])
+        assert budget('a', summary, digest, []) != budget('a', summary, 'b' * 64, [])
+    assert margin_attribution.conversation_for('conversation_v3_summary') is None
+    assert budget('a', summary, None, []) is None
+    monkeypatch.setenv('LLM_CONVERSATION_CAP_ENABLED', 'false')
+    assert budget('a', lane, None, messages) is None
+
+
+@pytest.mark.asyncio
+async def test_cap_allows_last_slot_and_redis_outage(monkeypatch):
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 6)
+    await conversation_cap.admit(('digest', 6))
+
+    def unavailable(key):
+        raise TimeoutError
+
+    monkeypatch.setattr(conversation_cap, '_reserve', unavailable)
+    await conversation_cap.admit(('digest', 6))
 
 
 def test_chat_completions_requires_service_auth(monkeypatch):

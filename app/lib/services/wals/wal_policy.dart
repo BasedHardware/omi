@@ -36,6 +36,46 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+class _FreeDiskProbe {
+  Future<int?>? inFlight;
+  String? path;
+  int queries = 0;
+}
+
+final _freeDiskProbes = Expando<_FreeDiskProbe>();
+
+// Concurrent callers (admission, retention, playback copy) share one volume query: each result is only
+// ever used against reservations accounted at the time, never cached past the query (M6B: 0.32%).
+extension _FreeDiskBytes on LocalWalSyncImpl {
+  Future<int?> _freeDiskBytes() {
+    final probe = _freeDiskProbes[this] ??= _FreeDiskProbe();
+    return probe.inFlight ??= _queryFreeDiskBytes(probe).whenComplete(() => probe.inFlight = null);
+  }
+
+  Future<int?> _queryFreeDiskBytes(_FreeDiskProbe probe) async {
+    probe.queries++;
+    final override = _freeDiskBytesOverride;
+    if (override != null) return override();
+    try {
+      final path = probe.path ??= (await getApplicationDocumentsDirectory()).path;
+      final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
+      if (mb == null) return null;
+      return (mb * 1024 * 1024).round();
+    } catch (e) {
+      Logger.debug('LocalWalSync: free disk probe failed: $e');
+      return null;
+    }
+  }
+}
+
+extension FreeDiskProbeTesting on LocalWalSyncImpl {
+  /// Free-space volume queries issued so far.
+  @visibleForTesting
+  int get freeDiskProbesForTesting => _freeDiskProbes[this]?.queries ?? 0;
+  @visibleForTesting
+  Future<int?> freeDiskBytesForTesting() => _freeDiskBytes();
+}
+
 extension _WalStorageAdmission on LocalWalSyncImpl {
   Future<bool> _checkStorageAdmissionLocked({
     required int bytes,
@@ -202,12 +242,17 @@ class _ActiveWalSlicesCache {
   List<Wal> commitDiskWals = const [];
   List<Wal> transcriptReleasedWals = const [];
   List<Wal> autoUploadCandidates = const [];
+  List<Wal> clockRetryWals = const [];
   String? pendantDeviceId;
   int pendantMemFrames = 0;
   bool pendantValid = false;
 }
 
 final _activeWalSlices = Expando<_ActiveWalSlicesCache>();
+
+/// Times the active-WAL slices were rebuilt (one visit of every row), for tests.
+@visibleForTesting
+int walSliceBuildsForTesting = 0;
 
 extension _PendantBufferPolicy on LocalWalSyncImpl {
   bool get _hasPendantDeviceId => _deviceId != null && _deviceId!.isNotEmpty && _deviceId != 'phone';
@@ -228,6 +273,8 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
     final commitDisk = <Wal>[];
     final transcriptReleased = <Wal>[];
     final autoUpload = <Wal>[];
+    final clockRetry = <Wal>[];
+    walSliceBuildsForTesting++;
     for (final wal in active) {
       final storage = wal.storage;
       if (storage == WalStorage.mem) {
@@ -243,6 +290,12 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
           autoUpload.add(wal);
         }
       }
+      if (storage == WalStorage.disk &&
+          !wal.onDeviceOnly &&
+          !wal.holdForUser &&
+          (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected)) {
+        clockRetry.add(wal);
+      }
     }
     cache
       ..activeWals = active
@@ -252,6 +305,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
       ..commitDiskWals = commitDisk
       ..transcriptReleasedWals = transcriptReleased
       ..autoUploadCandidates = autoUpload
+      ..clockRetryWals = clockRetry
       ..pendantValid = false;
     return cache;
   }
@@ -517,13 +571,12 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
 
   Future<bool> reserveClockRecoveryBudget(List<Wal> batch, int generation, int nowSeconds) async {
     if (walCaptureTimeClass(batch.first, nowSeconds) == WalCaptureTimeClass.unknown) return _isCurrent(generation);
-    final waiting = _wals
-        .where((wal) =>
-            wal.storage == WalStorage.disk &&
-            !wal.onDeviceOnly &&
-            !wal.holdForUser &&
-            (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected) &&
-            walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.unknown)
+    // Only rows still waiting to upload can be unknown-clock candidates. The cached slice is rebuilt only when a
+    // tracked row changes, so a valid batch no longer visits the whole retained history (M5: 2.9% of locked CPU).
+    // The clock class depends on now, so it is evaluated here, over the slice.
+    final waiting = _walSlices()
+        .clockRetryWals
+        .where((wal) => walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.unknown)
         .toList();
     if (waiting.isEmpty) return _isCurrent(generation);
     final spent = waiting.fold<int>(0, (count, wal) => max(count, wal.clockRecoveryValidBatches));
@@ -626,8 +679,16 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
 final _walsByFilePath = Expando<({(WalTrackedList, int, int, int, int) key, Map<String, Wal> byPath})>();
 
 /// Lookup/proof helpers shared by native custody producers.
+extension UnacknowledgedDiskWals on LocalWalSyncImpl {
+  /// Audio on disk the server has not acknowledged: unsent rows and refused ones (a refusal may be
+  /// retried), whatever their start time, so a clock rollback or a refusal never frees budget.
+  Iterable<Wal> unacknowledgedDiskWals() => _wals.where(
+      (w) => w.storage == WalStorage.disk && (w.status == WalStatus.miss || w.status == WalStatus.uploadRejected));
+}
+
 extension NativeCustodyInventory on LocalWalSyncImpl {
-  /// The first row whose file path is [name], looking at active, then foreign, then retired rows. Native
+  /// The first row whose file path, or its basename (a row may keep an old container's absolute
+  /// path), is [name], looking at active, then foreign, then retired rows. Native
   /// intake asks once per audio file on disk, so the rows are indexed by path once and the index is reused
   /// until a row joins or leaves any of the three lists or any row's persisted field changes.
   Wal? nativeWalForFileName(String name) {
@@ -643,13 +704,23 @@ extension NativeCustodyInventory on LocalWalSyncImpl {
       final byPath = <String, Wal>{};
       for (final list in [_wals, _foreignWals, _retiredWals]) {
         for (final wal in list) {
-          final filePath = wal.filePath;
-          if (filePath != null) byPath.putIfAbsent(filePath, () => wal);
+          if (wal.filePath != null) byPath.putIfAbsent(wal.fileBasename, () => wal);
         }
       }
       _walsByFilePath[this] = cached = (key: key, byPath: byPath);
     }
     return cached.byPath[name];
+  }
+
+  /// Reads every cold row naming one of [names], any owner, into the ledger, so
+  /// [nativeWalForFileName] answers for history as it does for the working set.
+  Future<void> readNativeFilesFromHistory(Iterable<String> names) async {
+    if (_coldBefore == null) return;
+    final paths = names.toSet().toList();
+    // Bound each IN list well under SQLite's variable limit.
+    for (var i = 0; i < paths.length; i += 500) {
+      await _hydrateCold(WalColdQuery(filePaths: paths.sublist(i, min(i + 500, paths.length))));
+    }
   }
 
   Future<bool> nativeWalIsDurable(Wal wal, int generation) async =>

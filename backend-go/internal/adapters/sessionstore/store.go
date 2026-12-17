@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,9 @@ type Store struct {
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev
 	// project; nil everywhere else.
 	AfterFence func(ctx context.Context, handle string)
+	// claimTurns counts claims with backfill slots per route for aged turns.
+	turnMu     sync.Mutex
+	claimTurns map[session.Route]uint64
 }
 
 var _ session.Store = (*Store)(nil)

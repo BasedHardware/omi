@@ -61,7 +61,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
     expected_endpoint = {
         'port': port['name'],
         'path': '/metrics',
-        'interval': '15s',
+        # Prod GMP fast job is 60s (SCA-3881); local Prometheus keeps 15s for HPA and pages.
+        'interval': '60s' if stage == 'prod' else '15s',
         'authorization': {
             'type': 'Bearer',
             'credentials': {'secret': {'name': 'metrics-scrape-token', 'key': 'token'}},
@@ -69,15 +70,16 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
     }
     if stage == 'prod':
         fast = monitor['spec']['endpoints'][0]['metricRelabeling']
-        assert len(fast) == 2
+        assert len(fast) == 3
         assert fast[1]['action'] == 'drop' and fast[1]['sourceLabels'] == ['__name__']
+        assert fast[2]['action'] == 'drop' and fast[2]['sourceLabels'] == ['__name__']
         assert fast[0]['action'] == 'keep' and fast[0]['sourceLabels'] == ['__name__']
         expected_endpoint['metricRelabeling'] = fast
         bulk = next(m for m in monitors if m['metadata']['name'] == 'synthetic-serving-bulk')
         assert bulk['spec']['selector'] == monitor['spec']['selector']
         assert bulk['spec']['targetLabels'] == monitor['spec']['targetLabels']
         bulk_endpoint = dict(expected_endpoint, interval='120s')
-        bulk_endpoint['metricRelabeling'] = [dict(fast[0], action='drop'), fast[1]]
+        bulk_endpoint['metricRelabeling'] = [dict(fast[0], action='drop'), fast[1], fast[2]]
         assert bulk['spec']['endpoints'] == [bulk_endpoint]
         rollback_bulk = deepcopy(bulk)
         rollback_bulk['spec']['endpoints'][0]['interval'] = '60s'
@@ -122,6 +124,10 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                 'omi_firestore_billed_reads_by_origin_total',
             }
         )
+        # Families no GMP consumer reads stay only in local Prometheus (unreadFamilies).
+        unread = re.compile(fast[2]['regex']).fullmatch
+        excluded |= {name for name in names if unread(name)}
+        assert 'omi_stt_provider_circuit_trip_total' in excluded
         for name in names:
             copies = retained(fast, name) + retained(bulk_endpoint['metricRelabeling'], name)
             assert copies == int(name not in excluded), name
@@ -190,7 +196,7 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         ):
             # These diagnostic families get the lower-cost 120s production scrape.
             assert retained(bulk_endpoint['metricRelabeling'], name), name
-        # All application metrics referenced by a GMP page retain 15s resolution.
+        # All application metrics referenced by a GMP page keep the fast GMP resolution.
         from scripts.alert_backtest import metric_names
 
         # Long-window warnings may read the 120s scrape: each window holds at least 30 samples.
@@ -264,3 +270,50 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         canary = render('--set', 'serviceAccount.create=false', '--set-string', 'serviceAccount.name=shared')
         assert [doc for doc in canary if doc['kind'] == 'PodMonitoring'] == monitors
         assert not any(doc['kind'] in {'Role', 'RoleBinding'} for doc in canary)
+
+
+def _gmp_queries():
+    """Every query that reads GMP: gmp-cloud-run panels/rules and the GMP Rules/GlobalRules."""
+    monitoring = ROOT / 'backend/charts/monitoring'
+    found = []
+
+    def walk(node, datasource):
+        if isinstance(node, dict):
+            source = node.get('datasource')
+            if isinstance(source, dict) and source.get('uid'):
+                datasource = source['uid']
+            if node.get('datasourceUid'):
+                datasource = node['datasourceUid']
+            for key in ('expr', 'expression'):
+                if isinstance(node.get(key), str) and datasource == 'gmp-cloud-run':
+                    found.append(node[key])
+            for value in node.values():
+                walk(value, datasource)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, datasource)
+
+    for path in sorted(monitoring.rglob('*.json')):
+        if 'inventory' in path.name or 'shadow' in path.name or 'backtest' in path.name:
+            continue
+        walk(json.loads(path.read_text()), 'prometheus')
+    for rules in (monitoring / 'batch-cost/recording-rules.yaml', monitoring / 'queue-flow/recording-rules.json'):
+        document = yaml.safe_load(rules.read_text())
+        found += [rule['expr'] for group in document['spec']['groups'] for rule in group['rules']]
+    return found
+
+
+@pytest.mark.parametrize('chart,values_suffix', [('backend-listen', 'backend_listen'), ('pusher', 'pusher')])
+def test_unread_families_have_no_gmp_reader(chart, values_suffix):
+    # SCA-3881: unreadFamilies stop the GMP copy only. A GMP panel, alert or rule that reads one
+    # would go blank, so move the family out of unreadFamilies before pointing GMP at it.
+    values = yaml.safe_load((ROOT / f'backend/charts/{chart}/prod_omi_{values_suffix}_values.yaml').read_text())
+    families = values['podMonitoring']['unreadFamilies']
+    assert families == sorted(set(families))
+    unread = re.compile('(' + '|'.join(families) + ')(_total|_created|_bucket|_sum|_count)?')
+    queries = _gmp_queries()
+    assert len(queries) > 100
+    readers = sorted(
+        {name for query in queries for name in re.findall(r'[A-Za-z_:][A-Za-z0-9_:]*', query) if unread.fullmatch(name)}
+    )
+    assert not readers, readers

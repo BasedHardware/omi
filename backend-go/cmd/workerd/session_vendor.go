@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -24,25 +25,72 @@ type sessionVendor interface {
 	SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error)
 }
 
-// The database lease covers the entire pass, including settlement. Start
-// the provider budget before claiming so staging cannot consume the margin.
+func (s sessionGPU) runVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}) {
+	var group sync.WaitGroup
+	defer group.Wait()
+	for ctx.Err() == nil {
+		// A bad receipt still allows one claim before the error backoff.
+		replayErr := s.replayVendor(ctx, route)
+		claimed, err := s.startVendor(ctx, route, vendor, slots, &group)
+		if (replayErr != nil || err != nil) && ctx.Err() == nil {
+			s.logger.Warn("session log pass failed", "operation", "vendor")
+		}
+		if !claimed || replayErr != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}
+}
+
+func (s sessionGPU) replayVendor(ctx context.Context, route session.Route) error {
+	replay, cancel := context.WithTimeout(ctx, vendorTimeout)
+	defer cancel()
+	// Bound recovery work even when receipts arrive faster than we settle them.
+	for range 8 {
+		if replayed, err := s.store.ReplayVendorReceipt(replay, route); err != nil || !replayed {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s sessionGPU) claimVendor(ctx context.Context, route session.Route) ([]sessionstore.Lease, error) {
 	return s.store.Claim(ctx, route, 1, 7200, vendorLease)
 }
 
-func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor sessionVendor) error {
-	ctx, cancel := context.WithTimeout(ctx, vendorLease)
-	defer cancel()
-	call, stop := context.WithTimeout(ctx, vendorTimeout)
-	defer stop()
-	if replayed, err := s.store.ReplayVendorReceipt(call, route); err != nil || replayed {
-		return err
+func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}, group *sync.WaitGroup) (bool, error) {
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case slots <- struct{}{}:
+	}
+	// Start both budgets before claiming. Only a claimed lease transfers
+	// ownership of the contexts and slot to an in-flight worker.
+	pass, cancel := context.WithTimeout(ctx, vendorLease)
+	call, stop := context.WithTimeout(pass, vendorTimeout)
+	release := func() {
+		stop()
+		cancel()
+		<-slots
 	}
 	leases, err := s.claimVendor(call, route)
 	if err != nil || len(leases) == 0 {
-		return err
+		release()
+		return false, err
 	}
-	held := leases[0]
+	group.Go(func() {
+		defer release()
+		if err := s.executeVendor(pass, call, leases[0], vendor); err != nil && ctx.Err() == nil {
+			s.logger.Warn("session log pass failed", "operation", "vendor")
+		}
+	})
+	return true, nil
+}
+
+func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
 	c, token := held.Chunk, held.Reservation()
 	return s.queue.Tenant(ctx, c.UID, func(sc *queue.Scope) error {
 		a := sc.Admitting()

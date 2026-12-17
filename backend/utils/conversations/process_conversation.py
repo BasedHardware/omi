@@ -81,17 +81,8 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
-from models.conversation import (
-    AppResult,
-    Conversation,
-    CreateConversation,
-    ExternalIntegrationCreateConversation,
-)
-from models.conversation_enums import (
-    ConversationSource,
-    ConversationStatus,
-    ExternalIntegrationConversationSource,
-)
+from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
+from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
 from utils.conversations.empty_structure_minimum import (
@@ -245,6 +236,7 @@ from utils.conversations.notes_task_context import fetch_dedup_candidates_for_qu
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context, spelling_context_run
 from utils.conversations.processing_steps import Steps, blocking_step, inline_steps, run_inline
+from utils.llm.margin_attribution import SummaryCapReached
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
 from utils.llm.conversation_folder import assign_conversation_to_folder
 from utils.analytics import record_usage
@@ -839,6 +831,7 @@ def _get_structured_steps(
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
+        SummaryCapReached,
     ):
         raise
     except Exception as e:
@@ -3657,7 +3650,13 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
     with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
         uid, conversation
     ), idle_dispatch_scope(uid, conversation):
-        return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        try:
+            return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        except SummaryCapReached:
+            if not v3_service.models.active() or v3_service.models.foreground():
+                raise
+            # The summary lease owner settles failed results under its revision fence.
+            return conversation.model_copy(update={'status': ConversationStatus.failed})
 
 
 @v3_service.recording_short_path

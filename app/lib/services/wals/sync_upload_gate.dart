@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -52,6 +53,12 @@ class SyncRecordingWaitException extends SyncUploadHttpException {
   const SyncRecordingWaitException() : super(503, 'Recording custody is pending', reasonCode: recordCapturePending);
 }
 
+/// `locked_uplink_park` held the coordinator pass that owns this upload. Nothing was sent; the WALs stay
+/// pending for the next burst or the unpark. A rate-limit stop to its callers: no retry budget, no failure.
+class SyncParkedUplinkHeldException extends SyncRateLimitedException {
+  SyncParkedUplinkHeldException() : super(kind: SyncRateLimitKind.backendCapacity, reasonCode: 'parked_uplink');
+}
+
 /// Account-global admission gate for every `custody upload` upload.
 ///
 /// Uploads are serialized so independent WAL, live-capture, and Transcribe
@@ -69,7 +76,9 @@ class SyncUploadGate {
     UploadClock? clock,
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
+    bool Function()? dispatchHeld,
   })  : _limiter = limiter,
+        _dispatchHeld = dispatchHeld,
         _uploader = uploader,
         _abortableUploader = abortableUploader,
         _fairUseStatusLoader = fairUseStatusLoader,
@@ -86,6 +95,7 @@ class SyncUploadGate {
     fairUseStatusLoader: getFairUseStatus,
     telemetryEmitter: _emitProductionTelemetry,
     recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
+    dispatchHeld: () => RecordingTransferCoordinator.instance.holdActiveDispatch(),
   );
 
   static const int _statusRetryCooldownSeconds = 60;
@@ -99,6 +109,10 @@ class SyncUploadGate {
   final UploadClock _clock;
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
+
+  /// True when `locked_uplink_park` holds the pass this upload belongs to. Asked after the mutex, at the
+  /// last edge before the request: a pass queued here when the phone parked sends nothing.
+  final bool Function()? _dispatchHeld;
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
 
@@ -207,6 +221,7 @@ class SyncUploadGate {
   }) async {
     await _uploadMutex.acquire();
     try {
+      if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
       if (!AccountCutoverRuntime.instance.allowsOfflineQueueUpload) {
         throw const SyncOfflineQueueQuarantinedException();
       }
@@ -248,6 +263,8 @@ class SyncUploadGate {
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
+      // A park can begin during the awaits above (fair-use check, sizing): nothing is sent yet.
+      if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
       _emitTelemetry(
         RecordingUploadTelemetry.startedEvent,
         RecordingUploadTelemetry.startedPayload(

@@ -334,6 +334,19 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     );
     final buffer = MobileBatchBuffer(
         directory: directory,
+        // The budget bounds audio the server has not acknowledged; synced copies kept by retention don't count.
+        pendingPublishedUsage: phone is LocalWalSyncImpl
+            ? () {
+                if (!phone.fleetInventoryReady) return null;
+                var files = 0, bytes = 0;
+                for (final wal in phone.unacknowledgedDiskWals()) {
+                  if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
+                  files++;
+                  bytes += wal.storageTotalBytes;
+                }
+                return (files: files, bytes: bytes);
+              }
+            : null,
         onSealed: hold.sealed,
         onPublishFailed: hold.forget,
         publish: (wal) async {

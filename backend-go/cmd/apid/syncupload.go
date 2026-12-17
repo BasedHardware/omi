@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"os"
 	"strconv"
@@ -117,6 +118,14 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 		Opus:    func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
 		Usage:   b.syncSpeech,
 	}
+	if objects, ok := b.uploadObjects.(batchobjects.SessionObjects); ok {
+		private := os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC")
+		if private == "" {
+			private = "omi-private-cloud-sync"
+		}
+		intake.Artifacts = syncintake.RecordArtifacts{Objects: objects.Objects, Bucket: os.Getenv("BUCKET_BATCH_PIPELINE"), Codec: objects.Codec,
+			Private: private, Regional: os.Getenv("BUCKET_AUDIO_CANONICAL_REGIONAL"), Derived: os.Getenv("BUCKET_AUDIO_DERIVED")}
+	}
 	if err = uploadLimits(intake); err != nil {
 		return apix.Unit{}, err
 	}
@@ -124,7 +133,7 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return synchttp.UploadUnit(synchttp.Ports{Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, intake, userstail.BYOKHeaders())
+	return synchttp.UploadUnit(synchttp.Ports{RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, intake, userstail.BYOKHeaders())
 }
 
 func uploadLimits(s *syncintake.Store) error {

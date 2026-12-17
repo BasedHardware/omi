@@ -57,7 +57,7 @@ export const FIXED_GROUPS = [
   "prodSaas",
   "otherFixed",
 ] as const;
-/** Redis and PostHog. Real Prod COGS includes them even when Option A leaves them memo. */
+/** Product SaaS and PostHog. Real Prod COGS includes them even when Option A leaves them memo. */
 export const PROD_SAAS_LINES = [
   "saas_product_runtime",
   "saas_posthog",
@@ -134,7 +134,7 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // Redis and PostHog flagged into all-in stack in their own group, so the
+  // Product SaaS and PostHog flagged into all-in stack in their own group, so the
   // all-in reconcile still counts them once. Memo copies stay out of that
   // sum (null here); the cost frame draws them on top of all-in.
   if (isProdSaasLine(l.line) && cls === "fixed") return "prodSaas";
@@ -312,7 +312,7 @@ export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
   return out;
 }
 
-/** Real Prod COGS: every in-all-in line, plus Redis and PostHog even when memo.
+/** Real Prod COGS: every in-all-in line, plus Product SaaS and PostHog even when memo.
  * A line that is both is counted once. Cross-checks never count. */
 export function realProdCogsUsd(lines: LedgerLine[]): number {
   let sum = 0;
@@ -323,7 +323,7 @@ export function realProdCogsUsd(lines: LedgerLine[]): number {
   return sum;
 }
 
-/** Redis and PostHog dollars that are not already inside all-in. */
+/** Product SaaS and PostHog dollars that are not already inside all-in. */
 export function memoProdSaasUsd(lines: LedgerLine[]): number {
   let sum = 0;
   for (const l of lines) {
@@ -394,7 +394,7 @@ function profitDaily(
  * Monthly software profit and trial-adjusted gross margin per ledger day.
  * A view column that is already a number wins. A null column (the view has
  * not been altered yet) is computed from the lines already on the ledger:
- * Real Prod COGS = in_all_in lines plus Redis and PostHog; trial-adjusted
+ * Real Prod COGS = in_all_in lines plus Product SaaS and PostHog; trial-adjusted
  * revenue = revenue_day_usd + trial_credit_usd_day. The 7-day fields need all
  * seven calendar days ending that day to be settled and to carry a trial credit.
  */

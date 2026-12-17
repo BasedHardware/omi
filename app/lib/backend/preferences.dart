@@ -1885,7 +1885,11 @@ class SharedPreferencesUtil {
     return await _preferences?.remove(key) ?? false;
   }
 
-  Future<bool> clear() async {
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
+  /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
+  /// process death part-way through never loses a kept key.
+  Future<bool> clear({Set<String> keep = const {}}) async {
     _conversationCacheReadSession++;
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
@@ -1893,6 +1897,17 @@ class SharedPreferencesUtil {
     _authTokenCache = '';
     await _deleteSecureAuthToken();
     _appsListRevision++;
-    return await _preferences?.clear() ?? false;
+    final prefs = _preferences;
+    if (prefs == null) return false;
+    // "Use a Different Account" resets even device settings. The pending owner
+    // belongs to the recording index and must survive until its stamp commits.
+    if (keep.isEmpty) {
+      if (!prefs.containsKey(ownerStampPendingKey)) return prefs.clear();
+      keep = const {ownerStampPendingKey};
+    }
+    for (final key in prefs.getKeys().difference(keep)) {
+      await prefs.remove(key);
+    }
+    return true;
   }
 }

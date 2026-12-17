@@ -264,3 +264,61 @@ func TestSummaryReplayConfirmsRotatedWake(t *testing.T) {
 		t.Fatalf("replay mutated outbox or wrong call count: calls=%d err=%v", calls.Load(), err)
 	}
 }
+
+func TestSummaryReplayDeniedOnPromotedQueue(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	row := session.Session{UID: "promoted", ID: "sid", ConversationID: "cid"}
+	if _, err := db.Raw.Doc("users/promoted/conversations/cid").Set(ctx, document{"language": "en"}); err != nil {
+		t.Fatal(err)
+	}
+	const handler = "https://example.org/v2/enrichment/run"
+	const parent = "projects/test/locations/region/queues/"
+	binding := Dispatch{Queue: "enrichment-fresh", Handler: handler, Audience: handler, InvokerSA: "tasks@example.org"}
+	rowID := digest(row.UID + "\x00" + row.ConversationID)
+	ref := db.Raw.Collection(outboxCollection).Doc(rowID)
+	data := document{"go_session_summary": row.ID, "dispatch": binding.fields(), "due_at": 900,
+		"task_token": "rotated", "wake_generation": 2, "version": 7, "lease_until": 960}
+	written, err := ref.Set(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempt := calls.Add(1)
+		queue := "enrichment-fresh"
+		if attempt%2 == 0 {
+			queue = "enrichment"
+		}
+		var request cloudtasks.CreateTaskRequest
+		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Task == nil ||
+			request.Task.Name != parent+queue+"/tasks/sr-"+rowID+"-rotated-repair-2" ||
+			request.Task.ScheduleTime != "1970-01-01T00:15:00Z" {
+			t.Error("recovery changed wake identity or schedule")
+		}
+		if attempt < 4 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+	client, err := cloudtasks.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := SessionOutbox{Docs: db.Store, Tasks: &NamedTasks{Client: client, Project: "test", Location: "region"}}
+	out.Policy.Default = binding
+	out.Policy.Default.Queue = parent + "enrichment"
+	a := queuetest.Admitting(t, row.UID)
+	if got, sendErr := out.EnqueueSession(ctx, a, row, time.Unix(900, 0)); sendErr == nil || got != session.SummaryDeferred {
+		t.Fatalf("unconfirmed wake: %v %v", got, sendErr)
+	}
+	if got, sendErr := out.EnqueueSession(ctx, a, row, time.Unix(960, 0)); sendErr != nil || got != session.SummaryAlreadyAccepted {
+		t.Fatalf("confirmed wake: %v %v", got, sendErr)
+	}
+	snap, err := ref.Get(ctx)
+	if err != nil || !snap.UpdateTime.Equal(written.UpdateTime) || calls.Load() != 4 {
+		t.Fatalf("outbox changed or unexpected attempts: %d %v", calls.Load(), err)
+	}
+}

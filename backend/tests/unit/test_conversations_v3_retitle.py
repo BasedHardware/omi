@@ -203,6 +203,8 @@ async def test_rebuild_unlocks_only_a_grown_stale_title(builder, monkeypatch, ti
 
 @pytest.mark.asyncio
 async def test_retitle_leaves_outline_calls_and_cache_keys_byte_identical(builder, monkeypatch):
+    # Settled reuse (OMI_V3_OUTLINE_COMPACT_REUSE) rebuilds a settled stretch's outline from its card titles by design.
+    monkeypatch.setenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'off')
     seen = []
     for title in ('Release plan', 'Unclear speech'):
         committed, calls, recording, _cache = await _published(

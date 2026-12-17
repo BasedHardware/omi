@@ -97,7 +97,8 @@ paid provider only after an explicit background report and a lifecycle read
 showing the current recording has native batch ownership, durable content and
 published audio. The raw archive and PCM relay continue through the pause.
 Foreground demand starts a fresh live provider connection and capture epoch.
-See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md).
+See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
+[exposure and custody checks](changes/2026-12-17-listen-stt-idle-and-custody.md).
 
 ## Demand-driven live provider lane
 
@@ -758,21 +759,17 @@ Two triggers start a planned close:
   watchdog wakes once per interval; the next frame reopens through the same
   onset path below.
 
-`SONIOX_IDLE_REARM_SECONDS` defaults to `60` seconds (floor `5`): after a
-successful reopen, the socket stays connected for at least that interval even
-if VAD flaps. Non-finite or invalid rearm values use `60`.
-`SONIOX_IDLE_MAX_CLOSES_PER_HOUR` defaults to `12` planned closes per logical
-session in a rolling monotonic hour, shared by both triggers; invalid or
-non-positive values use `12`. Both legacy and managed connectors retain one
-receiver-owned budget through provider leg rotation/recovery. When a limit
-blocks a close, the transport stays open and continues normal audio/keepalive
-handling. Expired hourly slots rearm naturally without resetting the silence
-timer. Only Soniox legs participate; Modulate, Parakeet and Deepgram continue
-their existing paths.
+`SONIOX_IDLE_REARM_SECONDS` defaults to 60 seconds (floor 5).
+`SONIOX_IDLE_MAX_CLOSES_PER_HOUR` defaults to 12 ordinary closes per rolling
+hour. Both triggers share one receiver budget through provider replacement.
+Each reopen starts a new provider speaker scope.
 
-Every reopen starts a new provider speaker scope (see below), so the VAD policy
-keeps the prod values. Lower VAD thresholds wait for speaker scope to survive a
-reopen: keep the conversation scope and remap the new socket's `SPEAKER_N`.
+`SONIOX_IDLE_CLOSE_REFUSED_ENABLED` defaults on. After either limit refuses
+a close, allow one extra keepalive interval (10 seconds) of continuous idle
+before draining, or close sooner if the normal budget allows it. At the hourly
+cap, also wait out the reopen cooldown. Speech, pre-roll or hangover audio
+cancels the pending exception. Set `false`, `off`, `no`, `disabled` or `0`
+for new sessions to restore both strict limits. Other providers are unaffected.
 
 The first raw VAD silence decision starts a monotonic timer. After the threshold
 and the normal VAD hangover, a skipped-silence chunk schedules a planned close:

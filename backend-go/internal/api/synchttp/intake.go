@@ -16,6 +16,7 @@ const probeMethod = "PUT"
 // UploadIntake owns custody from the original bytes through the committed
 // session manifest. The slices are borrowed only for the duration of Submit.
 type UploadIntake interface {
+	recordSource
 	retrySource
 	PacketEnforced(uid string) bool
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
@@ -115,8 +116,11 @@ func (b Batch) OrdinaryWAL() bool {
 		len(b.Headers["X-Omi-Wal-Coverage-Recovery"]) == 0
 }
 
-func submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intake UploadIntake, repair bool) output {
-	if repair || !b.OrdinaryWAL() {
+func (p Ports) submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intake UploadIntake, repair, trusted bool) output {
+	ordinary := b.OrdinaryWAL()
+	shape := b
+	shape.Session = ""
+	if repair || !shape.OrdinaryWAL() {
 		return workerError(ErrUnavailable)
 	}
 	if !withinBounds(files) {
@@ -130,6 +134,18 @@ func submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intak
 			return workerError(ErrUnavailable)
 		}
 		raw[i] = f.data
+	}
+	if b.Conversation != "" || b.Session != "" {
+		answer, err := intake.Record(ctx, c, b, raw)
+		if err != nil {
+			return workerError(err)
+		}
+		if answer.Wait != "" || answer.Covered || answer.Status.JobID != "" {
+			return p.recordReply(ctx, c, b, answer, files, trusted)
+		}
+	}
+	if !ordinary {
+		return workerError(ErrUnavailable)
 	}
 	a, err := intake.Preflight(ctx, c, b)
 	if err != nil {

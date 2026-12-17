@@ -11,6 +11,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("plan_backend_unit_selection.sh")
 SHA = "a" * 40
 GROUP_HEAD = "b" * 40
+DIFF_BASE = "d" * 40
 
 
 class PlanTests(unittest.TestCase):
@@ -44,6 +45,9 @@ class PlanTests(unittest.TestCase):
                 "MERGE_GROUP_BASE_SHA",
                 "MERGE_GROUP_HEAD_SHA",
                 "MERGE_GROUP_BASE_REF",
+                "MERGE_GROUP_DIFF_BASE",
+                "MERGE_GROUP_CHANGED_FILES",
+                "MERGE_GROUP_FAST_LANE",
             ):
                 env.pop(key, None)
             env.update(env_overrides)
@@ -231,6 +235,96 @@ class PlanTests(unittest.TestCase):
         )
         self.assertEqual(values["mode"], "all")
         self.assertEqual(values["group_full_ci"], "true")
+
+    def fast_lane_plan(self, paths, **env):
+        with tempfile.TemporaryDirectory() as temp:
+            changed = Path(temp) / "group.nul"
+            changed.write_bytes(b"".join(path.encode() + b"\0" for path in paths))
+            env.setdefault("MERGE_GROUP_DIFF_BASE", DIFF_BASE)
+            env.setdefault("MERGE_GROUP_CHANGED_FILES", str(changed))
+            values, _ = self.plan(
+                gh_stdout=self.merge_group_queue(),
+                EVENT_NAME="merge_group",
+                MERGE_GROUP_BASE_SHA=SHA,
+                MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+                MERGE_GROUP_BASE_REF="refs/heads/main",
+                **env,
+            )
+            return values
+
+    def test_merge_group_without_python_selects_from_the_diff_against_main(self):
+        values = self.fast_lane_plan(
+            [
+                "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml",
+                "backend/deploy/cloud_run_gmp_sync.yaml",
+                "backend/docs/runbook.md",
+                "backend-go/internal/intake/intake.go",
+                "app/lib/backend/http/api/users.dart",
+            ]
+        )
+        self.assertEqual(values["mode"], "merge_group")
+        # The diff base is where the queue left main, not merge_group.base_sha,
+        # so the selection covers every entry this commit merges.
+        self.assertEqual(values["group_base"], DIFF_BASE)
+        self.assertEqual(values["group_full_ci"], "true")  # guardrails still run
+        self.assertIn("queued PR group #456", values["reason"])
+
+    def test_merge_group_with_code_lock_or_ci_edits_runs_the_full_suite(self):
+        chart = "backend/charts/pusher/values.yaml"
+        for path in (
+            "backend/utils/stt/provider_stt.py",
+            "backend/typings/stub.pyi",
+            "backend/test.sh",
+            "backend/pylock.toml",
+            "backend/requirements.txt",
+            "backend/.python-version",
+            "package-lock.json",
+            "scripts/changed-files",
+            ".github/workflows/backend-unit-tests.yml",
+            ".github/ci-budget.yaml",
+        ):
+            with self.subTest(path=path):
+                values = self.fast_lane_plan([chart, path])
+                self.assertEqual(values["mode"], "all")
+                self.assertEqual(values["group_base"], SHA)
+                self.assertIn(path, values["reason"])
+
+    def test_merge_group_fast_lane_fails_closed(self):
+        chart = ["backend/charts/pusher/values.yaml"]
+        cases = (
+            ({"MERGE_GROUP_FAST_LANE": "off"}, "kill switch"),
+            ({"MERGE_GROUP_FAST_LANE": "0"}, "kill switch"),
+            ({"MERGE_GROUP_DIFF_BASE": ""}, "diff base is unavailable"),
+            ({"MERGE_GROUP_DIFF_BASE": "not-a-sha"}, "diff base is unavailable"),
+            ({"MERGE_GROUP_CHANGED_FILES": ""}, "unavailable"),
+            ({"MERGE_GROUP_CHANGED_FILES": "/nonexistent/group.nul"}, "unreadable"),
+        )
+        for env, reason in cases:
+            with self.subTest(env=env):
+                values = self.fast_lane_plan(chart, **env)
+                self.assertEqual(values["mode"], "all")
+                self.assertIn(reason, values["reason"])
+        values = self.fast_lane_plan([])
+        self.assertEqual(values["mode"], "all")
+        self.assertIn("no changed paths", values["reason"])
+        values = self.fast_lane_plan(chart, MERGE_GROUP_FAST_LANE="on")
+        self.assertEqual(values["mode"], "merge_group")
+
+    def test_merge_group_ci_full_label_wins_over_the_fast_lane(self):
+        with tempfile.TemporaryDirectory() as temp:
+            changed = Path(temp) / "group.nul"
+            changed.write_bytes(b"backend/charts/pusher/values.yaml\0")
+            values, _ = self.plan(
+                gh_stdout=self.merge_group_queue(labels=("ci:full",)),
+                EVENT_NAME="merge_group",
+                MERGE_GROUP_BASE_SHA=SHA,
+                MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+                MERGE_GROUP_BASE_REF="refs/heads/main",
+                MERGE_GROUP_DIFF_BASE=DIFF_BASE,
+                MERGE_GROUP_CHANGED_FILES=str(changed),
+            )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["reason"], "ci:full label in queued PR group #456")
 
     def test_main_push_diffs_from_last_green_run_with_rotation(self):
         values, calls = self.plan(gh_stdout=f"1203 {SHA}", EVENT_NAME="push", REF="refs/heads/main")
