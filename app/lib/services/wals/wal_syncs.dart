@@ -536,11 +536,14 @@ class WalSyncs implements IWalSync {
     bool includeAccepted = true,
     bool phone = true,
     bool device = true,
+    bool Function(Wal wal)? phoneWhere,
   }) async {
     Object? firstError;
     StackTrace? firstStack;
     for (final leg in <Future<void> Function()>[
-      if (phone) () => _phoneSync.deleteAllPendingWals(onProgress: onProgress, includeAccepted: includeAccepted),
+      if (phone)
+        () => _phoneSync.deleteAllPendingWals(
+            onProgress: onProgress, includeAccepted: includeAccepted, where: phoneWhere),
       if (device) ...[
         _sdcardSync.deleteAllPendingWals,
         _flashPageSync.deleteAllPendingWals,

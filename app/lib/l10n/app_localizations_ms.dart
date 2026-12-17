@@ -17558,4 +17558,68 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Tugas anda disegerakkan ke akaun Google Tasks anda. Google Tasks menyimpan tarikh akhir tetapi bukan masa, jadi peringatan Omi sendiri masih memberi amaran kepada anda pada masa yang anda tetapkan.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Rakaman dalam peranti';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pilih rakaman untuk ditranskrip dalam awan. Tiada apa-apa dihantar sehingga anda sahkan.';
+
+  @override
+  String get phoneRecordingsSearch => 'Cari mengikut hari atau masa';
+
+  @override
+  String get phoneRecordingFromOmi => 'Daripada Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman dipilih',
+      one: '1 rakaman dipilih',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Hantar $duration ke awan';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hantar $count rakaman ke awan?',
+      one: 'Hantar 1 rakaman ke awan?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sandaran perbualan tersimpan';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Perbualan anda sudah disimpan. Memadam salinan telefon ini mengosongkan ruang, tetapi selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan.';
+
+  @override
+  String get storageDeleteBackups => 'Padam sandaran daripada telefon ini';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Padam $duration sandaran perbualan?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Perbualan tersimpan anda kekal. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan daripada salinan ini selepas itu. Penyegerakan dijeda semasa ia dipadam.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Turut memadam $duration sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu.';
+  }
 }

@@ -50,6 +50,15 @@ _FLEX_FEATURES = frozenset({'memory_l1'})
 _FLEX_PASS_SECONDS = 60
 
 
+def flex_scope(closed_at):
+    """Memory L1 may try Flex first (gateway lane omi:auto:memory-l1, 24s Standard reserve) only while the
+    pass can still wait out the whole 57s background budget; otherwise it stays on Standard, as before."""
+    deadline = pass_budget.deadline()
+    if deadline is not None and deadline - monotonic() < _FLEX_PASS_SECONDS:
+        closed_at = None
+    return background_flex(closed_at, features=_FLEX_FEATURES, after_deadline=True)
+
+
 def _extract(uid, cid, row):
     if is_pre_pairing_quarantined(row):
         return
@@ -58,12 +67,8 @@ def _extract(uid, cid, row):
     effect_source = ConversationEffectSource(
         cid, conversation.sync_content_revision, conversation.finalization_owner_epoch
     )
-    # The same usage scope the summary pass runs its derived effects under. Memory L1 may try Flex first
-    # (gateway lane omi:auto:memory-l1, 24s Standard reserve) only while the pass can still wait out the
-    # whole 57s background budget; otherwise it stays on Standard, as before.
-    deadline = pass_budget.deadline()
-    closed_at = conversation.finished_at if deadline is None or deadline - monotonic() >= _FLEX_PASS_SECONDS else None
-    with funded_processing.processing_usage_scope(uid), background_flex(closed_at, features=_FLEX_FEATURES):
+    # The same usage scope the summary pass runs its derived effects under.
+    with funded_processing.processing_usage_scope(uid), flex_scope(conversation.finished_at):
         # A provider failure must leave the marker owed, not finish it as extracted.
         extract_memories(uid, conversation, effect_source=effect_source, raise_when_extractor_unavailable=True)
 

@@ -233,7 +233,6 @@ def intake_scope():
 POST_INTAKE_ORIGINS = frozenset(
     {
         'http:/v2/batch-pipeline/authorize-compute',
-        'http:/v2/batch-pipeline/authorize-compute-speculative',
         'http:/v2/batch-pipeline/provider-stt/run',
         'http:/v2/enrichment/run',
     }

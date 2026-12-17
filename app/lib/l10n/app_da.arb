@@ -5269,5 +5269,18 @@
     "syncDetailsOnDeviceOnly": "Kun på enheden",
     "dreamReportExplainer": "Dream rydder op i din konto i baggrunden. Den retter stavefejl og navne, der er hørt forkert, i dine samtaler, fletter dubletter sammen og omsætter det, du taler om, til minder og foreslåede opgaver.",
     "dreamReportPassExplainer": "Hver kørsel er et gennemløb: ét tjek af, hvad der har ændret sig på din konto siden sidste gennemløb. Du kan fortryde enhver ændring, som Dream foretager, under Seneste ændringer.",
-    "googleTasksDueDateOnly": "Dine opgaver synkroniseres til din Google Tasks-konto. Google Tasks gemmer kun forfaldsdatoen, ikke tidspunktet, så varsler Omis egne påmindelser dig stadig på det tidspunkt, du har angivet."
+    "googleTasksDueDateOnly": "Dine opgaver synkroniseres til din Google Tasks-konto. Google Tasks gemmer kun forfaldsdatoen, ikke tidspunktet, så varsler Omis egne påmindelser dig stadig på det tidspunkt, du har angivet.",
+    "phoneRecordingsPickerTitle": "Optagelser på enheden",
+    "phoneRecordingsPickerHint": "Vælg hvilke optagelser, der skal transskriberes i skyen. Der sendes intet, før du bekræfter.",
+    "phoneRecordingsSearch": "Søg efter dag eller klokkeslæt",
+    "phoneRecordingFromOmi": "Fra Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 optagelse valgt} other{{count} optagelser valgt}}",
+    "phoneRecordingsSendDuration": "Send {duration} til skyen",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 optagelse til skyen?} other{Send {count} optagelser til skyen?}}",
+    "storageSavedBackupsTitle": "Gemte sikkerhedskopier af samtaler",
+    "storageSavedBackupsSubtitle": "Dine samtaler er allerede gemt. Sletning af disse kopier på telefonen frigør plads, men korte huller, som transskription på enheden missede, kan ikke gendannes.",
+    "storageDeleteBackups": "Slet sikkerhedskopier fra denne telefon",
+    "storageDeleteBackupsTitle": "Slet {duration} sikkerhedskopier af samtaler?",
+    "storageDeleteBackupsMessage": "Dine gemte samtaler forsvinder ikke. Korte huller, som transskription på enheden missede, kan ikke gendannes fra disse kopier bagefter. Synkroniseringen sættes på pause, mens de slettes.",
+    "storageDeleteAllBackupsNote": "Sletter også {duration} sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter."
 }

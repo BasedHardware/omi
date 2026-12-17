@@ -17528,4 +17528,68 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'آپ کے کام آپ کے Google Tasks اکاؤنٹ میں ہم وقت ہوتے ہیں۔ Google Tasks آخری تاریخ تو رکھتا ہے مگر وقت نہیں، اس لیے Omi کی اپنی یاد دہانیاں بھی آپ کو آپ کے مقرر کردہ وقت پر خبردار کرتی رہیں گی۔';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'ڈیوائس پر ریکارڈنگز';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'کلاؤڈ پر ٹرانسکرائب کرنے کے لیے ریکارڈنگز منتخب کریں۔ آپ کی تصدیق سے پہلے کچھ بھی نہیں بھیجا جائے گا۔';
+
+  @override
+  String get phoneRecordingsSearch => 'دن یا وقت سے تلاش کریں';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi سے';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ریکارڈنگز منتخب ہیں',
+      one: '1 ریکارڈنگ منتخب ہے',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration کلاؤڈ پر بھیجیں';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'کیا $count ریکارڈنگز کلاؤڈ پر بھیجی جائیں؟',
+      one: 'کیا 1 ریکارڈنگ کلاؤڈ پر بھیجی جائے؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'محفوظ شدہ بات چیت کے بیک اپ';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'آپ کی بات چیتیں پہلے ہی محفوظ ہیں۔ فون پر موجود یہ کاپیاں حذف کرنے سے جگہ خالی ہو جائے گی، لیکن ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے دوبارہ حاصل نہیں ہو سکتے۔';
+
+  @override
+  String get storageDeleteBackups => 'اس فون سے بیک اپ حذف کریں';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'کیا $duration بات چیت کے بیک اپ حذف کریں؟';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'آپ کی محفوظ شدہ بات چیتیں ویسے ہی رہیں گی۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد ان کاپیوں سے دوبارہ حاصل نہیں ہو سکتے۔ حذف کیے جانے کے دوران سنکنگ رک جائے گی۔';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'محفوظ شدہ بات چیت کے $duration بیک اپ بھی حذف ہو جائیں گے۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد دوبارہ حاصل نہیں ہو سکتے۔';
+  }
 }

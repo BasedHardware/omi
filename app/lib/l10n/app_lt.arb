@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Tik įrenginyje",
     "dreamReportExplainer": "Dream tvarko jūsų paskyrą fone. Jis ištaiso rašybos klaidas ir klaidingai išgirstus vardus jūsų pokalbiuose, sujungia dubliuotus įrašus ir tai, apie ką kalbate, paverčia prisiminimais ir siūlomomis užduotimis.",
     "dreamReportPassExplainer": "Kiekvienas vykdymas yra vienas etapas: viena patikra, kas paskyroje pasikeitė nuo paskutiniojo. Bet kokį Dream atliktą pakeitimą galite atšaukti skiltyje „Naujausi pakeitimai“.",
-    "googleTasksDueDateOnly": "Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku."
+    "googleTasksDueDateOnly": "Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku.",
+    "phoneRecordingsPickerTitle": "Įrenginio įrašai",
+    "phoneRecordingsPickerHint": "Pasirinkite įrašus, kuriuos transkribuoti debesyje. Nieko nesiunčiama, kol nepatvirtinsite.",
+    "phoneRecordingsSearch": "Ieškoti pagal dieną ar laiką",
+    "phoneRecordingFromOmi": "Iš Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Pasirinktas 1 įrašas} other{Pasirinkta {count} įrašų}}",
+    "phoneRecordingsSendDuration": "Siųsti {duration} į debesį",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Siųsti 1 įrašą į debesį?} other{Siųsti {count} įrašus į debesį?}}",
+    "storageSavedBackupsTitle": "Išsaugotų pokalbių atsarginės kopijos",
+    "storageSavedBackupsSubtitle": "Jūsų pokalbiai jau išsaugoti. Ištrynus šias telefono kopijas atlaisvinsite vietos, tačiau trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, atkurti nebus galima.",
+    "storageDeleteBackups": "Ištrinti šio telefono atsarginę kopiją",
+    "storageDeleteBackupsTitle": "Ištrinti {duration} pokalbių atsarginių kopijų?",
+    "storageDeleteBackupsMessage": "Išsaugoti pokalbiai išliks. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau iš šių kopijų atkurti nebus galima. Sinchronizavimas pristabdomas, kol jos ištrinamos.",
+    "storageDeleteAllBackupsNote": "Taip pat ištrins {duration} išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima."
 }

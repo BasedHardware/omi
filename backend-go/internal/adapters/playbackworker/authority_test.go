@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	pb "github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func TestLockOwnership(t *testing.T) {
@@ -81,5 +82,30 @@ func TestVersionFence(t *testing.T) {
 	bench.Mark(t, "u", doc{"wipe_status": "pending"})
 	if _, err = s.load(ctx, call, j); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatal(err)
+	}
+}
+
+func TestQuarantineAuthority(t *testing.T) {
+	bench := docstoretest.Open(t)
+	s := store{Config{Docs: bench.Store, Cutover: func(*docstore.Tx, string) (bool, error) { return false, nil }}}
+	j, err := parse(task(t, v2, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"c", "r"} {
+		for key, value := range map[string]any{"pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"} {
+			data, _ := fixture(t)
+			for name, d := range map[string]doc{"c": data.owner, "r": data.recordings["r"]} {
+				if name == id {
+					d[key] = value
+				}
+				if _, err := bench.Raw.Doc("users/u/conversations/"+name).Set(t.Context(), d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.load(t.Context(), apitest.CallForTest(t, ""), j); !errors.Is(err, pb.ErrDeleted) {
+				t.Errorf("%s %s: %v", id, key, err)
+			}
+		}
 	}
 }

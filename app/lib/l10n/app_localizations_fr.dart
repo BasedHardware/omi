@@ -17675,4 +17675,68 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Vos tâches se synchronisent avec votre compte Google Tasks. Google Tasks conserve la date d\'échéance mais pas l\'heure, c\'est pourquoi les rappels propres à Omi vous alertent toujours à l\'heure que vous avez définie.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Enregistrements sur l\'appareil';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Choisissez les enregistrements à transcrire dans le cloud. Rien n\'est envoyé avant confirmation.';
+
+  @override
+  String get phoneRecordingsSearch => 'Rechercher par jour ou heure';
+
+  @override
+  String get phoneRecordingFromOmi => 'D\'Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count enregistrements sélectionnés',
+      one: '1 enregistrement sélectionné',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Envoyer $duration vers le cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Envoyer $count enregistrements vers le cloud ?',
+      one: 'Envoyer 1 enregistrement vers le cloud ?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sauvegardes de conversations enregistrées';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vos conversations sont déjà enregistrées. Supprimer ces copies du téléphone libère de l\'espace, mais les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées.';
+
+  @override
+  String get storageDeleteBackups => 'Supprimer les sauvegardes de ce téléphone';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Supprimer $duration de sauvegardes de conversations ?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Vos conversations enregistrées sont conservées. Les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées à partir de ces copies par la suite. La synchronisation est suspendue pendant la suppression.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Supprime également $duration de sauvegardes de conversations enregistrées. Les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées par la suite.';
+  }
 }

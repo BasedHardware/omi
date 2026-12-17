@@ -741,7 +741,8 @@ rolling 24 hours, and rows this phone may still upload (`inProgress`, `miss`,
 count: the server already holds their bytes and owes only a verdict, and a server
 processing backlog must not stop adoption while orphans age out. Terminal rows
 (`corrupted`, `outsideRecoveryWindow`, `unsupportedAudio`) never upload again and
-do not count either.
+do not count either, nor do `onDeviceOnly` or `holdForUser` rows: they move only
+on an explicit user action, and thousands of phone backups starved adoption.
 Timestamped reservations fsync to a device-local budget file before row admission; a crash/failure may spend budget
 without adoption, conservatively delaying the next pass. A torn budget blocks
 adoption; logout cannot clear this budget with account preferences. Each nonempty pass
@@ -902,9 +903,9 @@ The derived state never grants retention or deletion authority.
 
 | Original audio | Automatic work | Cloud handoff |
 | --- | --- | --- |
-| Phone capture without a result | Local runner with overflow enabled | Review eligible originals, then confirm the displayed duration |
+| Phone capture without a result | Local runner with overflow enabled | Pick recordings in On-device recordings, then confirm the selected duration |
 | Live copy linked to a conversation | Wait for exact transcript coverage | Excluded from review and repeat recognition |
-| Drained device audio | Local runner with drain-time consent | Confirmed pendant Sync |
+| Drained device audio | Local runner with drain-time consent | Confirmed pendant Sync, or picked like phone capture |
 | Kept for allowance | Local runner | Use This Month's Minutes |
 | User hold, prepared transcript, local result, server receipt | Existing hold, recovery or receipt owner | Excluded from review |
 
@@ -915,7 +916,11 @@ frame with a different route splits that tail synchronously. The usual crash
 window for frames still in memory remains. An old socket cannot take new-route
 frames even if the settings notification runs late.
 
-Review takes a single-use snapshot bound to the ledger, account, generation,
+Nothing is preselected and nothing moves on a mode switch. The user picks
+recordings one by one; a sibling in the same recording session with transcription
+evidence excludes only recordings whose own time overlaps it (unknown time fails
+closed), since a job covers only the time it recorded.
+Review takes a single-use snapshot of exactly the picked rows, bound to the ledger, account, generation,
 route revision and recording identities. New arrivals are excluded. Confirmation
 rechecks the files, claims, consent and evidence before modifying any row. The
 existing index stores the authorized change to `onDeviceOnly`, preserving

@@ -12701,5 +12701,18 @@
     "syncDetailsOnDeviceOnly": "Sa device lamang",
     "dreamReportExplainer": "Inaayos ng Dream ang iyong account sa background. Tinatama nito ang mga typo at mga pangalang narinig nang mali sa iyong mga conversation, pinagsasama ang mga duplicate, at ginagawang mga alaala at mga mungkahing gawain ang iyong mga pinag-uusapan.",
     "dreamReportPassExplainer": "Ang bawat run ay isang pass: isang pag-check kung ano ang nagbago sa iyong account mula noong huli. Maaari mong i-undo sa Mga Kamakailang Pagbabago ang anumang pagbabagong ginawa ng Dream.",
-    "googleTasksDueDateOnly": "Ang iyong mga gawain ay naka-sync sa iyong Google Tasks account. Pinapanatili ng Google Tasks ang due date ngunit hindi ang oras, kaya patuloy na mag-aalerto sa iyo ang mga reminder ng mismong Omi sa oras na itinakda mo."
+    "googleTasksDueDateOnly": "Ang iyong mga gawain ay naka-sync sa iyong Google Tasks account. Pinapanatili ng Google Tasks ang due date ngunit hindi ang oras, kaya patuloy na mag-aalerto sa iyo ang mga reminder ng mismong Omi sa oras na itinakda mo.",
+    "phoneRecordingsPickerTitle": "Mga recording sa device",
+    "phoneRecordingsPickerHint": "Pumili ng mga recording na ise-transcribe sa cloud. Walang ipapadala hanggang kumpirmahin mo.",
+    "phoneRecordingsSearch": "Maghanap ayon sa araw o oras",
+    "phoneRecordingFromOmi": "Mula sa Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording ang napili} other{{count} recording ang napili}}",
+    "phoneRecordingsSendDuration": "Ipadala ang {duration} sa Cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Ipapadala ba ang 1 recording sa cloud?} other{Ipapadala ba ang {count} recording sa cloud?}}",
+    "storageSavedBackupsTitle": "Mga backup ng naka-save na pag-uusap",
+    "storageSavedBackupsSubtitle": "Naka-save na ang mga pag-uusap mo. Ang pagtanggal sa mga kopyang ito sa phone ay magpapalaya ng espasyo, pero hindi na maibabalik ang mga maikling bahaging hindi nahuli ng on-device transcription.",
+    "storageDeleteBackups": "Tanggalin ang mga backup sa phone na ito",
+    "storageDeleteBackupsTitle": "Tanggalin ang {duration} na backup ng pag-uusap?",
+    "storageDeleteBackupsMessage": "Mananatili ang mga naka-save mong pag-uusap. Hindi na maibabalik mula sa mga kopyang ito ang mga maikling bahaging hindi nahuli ng on-device transcription. Hihinto muna ang pag-sync habang tinatanggal ang mga ito.",
+    "storageDeleteAllBackupsNote": "Tatanggalin din nito ang {duration} na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription."
 }

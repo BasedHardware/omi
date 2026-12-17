@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Doar pe dispozitiv",
     "dreamReportExplainer": "Dream îți pune contul la punct în fundal. Corectează greșelile de tastare și numele auzite greșit în conversațiile tale, unește duplicatele și transformă ceea ce discuți în amintiri și sarcini sugerate.",
     "dreamReportPassExplainer": "Fiecare rulare este o verificare: o singură trecere prin schimbările din contul tău de la ultima dată. Poți anula orice modificare făcută de Dream în Modificări recente.",
-    "googleTasksDueDateOnly": "Sarcinile tale se sincronizează cu contul tău Google Tasks. Google Tasks păstrează data scadenței, dar nu și ora, așa că memento-urile proprii ale Omi te anunță în continuare la ora pe care ai setat-o."
+    "googleTasksDueDateOnly": "Sarcinile tale se sincronizează cu contul tău Google Tasks. Google Tasks păstrează data scadenței, dar nu și ora, așa că memento-urile proprii ale Omi te anunță în continuare la ora pe care ai setat-o.",
+    "phoneRecordingsPickerTitle": "Înregistrări de pe dispozitiv",
+    "phoneRecordingsPickerHint": "Alege înregistrările de transcris în cloud. Nimic nu se trimite până când nu confirmi.",
+    "phoneRecordingsSearch": "Caută după zi sau oră",
+    "phoneRecordingFromOmi": "De la Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 înregistrare selectată} other{{count} înregistrări selectate}}",
+    "phoneRecordingsSendDuration": "Trimite {duration} în cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Trimiți 1 înregistrare în cloud?} other{Trimiți {count} înregistrări în cloud?}}",
+    "storageSavedBackupsTitle": "Copii de rezervă ale conversațiilor salvate",
+    "storageSavedBackupsSubtitle": "Conversațiile tale sunt deja salvate. Ștergerea acestor copii de pe telefon eliberează spațiu, dar scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate.",
+    "storageDeleteBackups": "Șterge copiile de rezervă de pe acest telefon",
+    "storageDeleteBackupsTitle": "Ștergi copiile de rezervă ale conversațiilor ({duration})?",
+    "storageDeleteBackupsMessage": "Conversațiile salvate rămân. Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior din aceste copii. Sincronizarea se întrerupe temporar în timpul ștergerii.",
+    "storageDeleteAllBackupsNote": "Șterge și copiile de rezervă salvate ale conversațiilor ({duration}). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior."
 }

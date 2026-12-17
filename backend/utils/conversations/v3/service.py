@@ -2648,6 +2648,7 @@ NOT_BEGUN = 'not_begun'
 def _process(uid, row, token, lane=handoff.BACKGROUND):
     from utils.conversations import lifecycle
     from utils.conversations.process_conversation import process_conversation
+    from utils.conversations.v3 import memory as v3_memory
 
     if not row or not python_owns_finalization(row):
         return
@@ -2741,6 +2742,14 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                             'memory_deferred_observer': lambda: memory_owed.append(True),
                         }
                         if defer_memory
+                        else {}
+                    ),
+                    # Inline background memory extraction (an account whose stages are not split) gets the
+                    # same memory_l1 Flex scope as the memory stage. The summary's own Flex scope is nested
+                    # inside the model call and has ended by then.
+                    **(
+                        {'memory_flex': partial(v3_memory.flex_scope, row.get('finished_at'))}
+                        if not (defer_memory or manual or row.get('backfilled'))
                         else {}
                     ),
                 )

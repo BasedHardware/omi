@@ -1300,6 +1300,48 @@ async def test_summary_model_marks_only_the_background_attempt_preemptible(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('closed_hours_ago', [0, 26])
+@pytest.mark.parametrize('pass_left, expected', [(120, 110_000), (60, 55_000), (4, 0)])
+async def test_background_summary_flex_budget_spans_the_pass(monkeypatch, closed_hours_ago, pass_left, expected):
+    """A Cloud Tasks pass bounds the summary budget (less 5s transport, at most the gateway's 110s), not the 57s
+    worker window, so Flex gets what the 42s Standard reserve leaves; past close + 2h nothing else bounds it."""
+    from utils.conversations.v3 import models
+    from utils.llm import background_flex
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+
+    async def blocking(*_args):
+        return None
+
+    monkeypatch.setattr(models, 'run_blocking', blocking)
+    closed_at = datetime.now(timezone.utc) - timedelta(hours=closed_hours_ago)
+    with models.pass_budget.limit():
+        monkeypatch.setattr(models.pass_budget, 'deadline', lambda: models.monotonic() + pass_left)
+        with models.notes_mode('u', foreground=False, background_lease=('c', 'token', closed_at)):
+            async with models.summary_model_attempt():
+                budget = background_flex.budget_ms('conversation_v3_summary')
+    assert expected - 1_000 < budget <= expected or budget == expected == 0
+
+
+@pytest.mark.parametrize('foreground, backfilled, timeout', [(False, False, 115), (True, False, 90), (False, True, 8)])
+def test_only_the_background_summary_waits_out_the_gateway_flex_budget(monkeypatch, foreground, backfilled, timeout):
+    from utils.conversations.v3 import models
+
+    seen = {}
+
+    def gateway_llm(*_args, options, **_kwargs):
+        seen.update(options)
+        return SimpleNamespace(callbacks=None, model_copy=lambda update: None)
+
+    monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', gateway_llm)
+    with models.notes_mode('u', foreground=foreground, backfilled=backfilled):
+        models.notes_client()
+    assert seen['request_timeout'] == timeout
+
+
+@pytest.mark.asyncio
 async def test_stale_native_foreground_rearms_without_starting_paid_notes(strict, monkeypatch):
     end = datetime.now(timezone.utc)
     timestamp = end - timedelta(minutes=2)

@@ -17509,4 +17509,68 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Dine opgaver synkroniseres til din Google Tasks-konto. Google Tasks gemmer kun forfaldsdatoen, ikke tidspunktet, så varsler Omis egne påmindelser dig stadig på det tidspunkt, du har angivet.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Optagelser på enheden';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Vælg hvilke optagelser, der skal transskriberes i skyen. Der sendes intet, før du bekræfter.';
+
+  @override
+  String get phoneRecordingsSearch => 'Søg efter dag eller klokkeslæt';
+
+  @override
+  String get phoneRecordingFromOmi => 'Fra Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optagelser valgt',
+      one: '1 optagelse valgt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Send $duration til skyen';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count optagelser til skyen?',
+      one: 'Send 1 optagelse til skyen?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Gemte sikkerhedskopier af samtaler';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Dine samtaler er allerede gemt. Sletning af disse kopier på telefonen frigør plads, men korte huller, som transskription på enheden missede, kan ikke gendannes.';
+
+  @override
+  String get storageDeleteBackups => 'Slet sikkerhedskopier fra denne telefon';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Slet $duration sikkerhedskopier af samtaler?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Dine gemte samtaler forsvinder ikke. Korte huller, som transskription på enheden missede, kan ikke gendannes fra disse kopier bagefter. Synkroniseringen sættes på pause, mens de slettes.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Sletter også $duration sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.';
+  }
 }
