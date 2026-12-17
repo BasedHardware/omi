@@ -1024,9 +1024,9 @@ def set_auth_session(session_id: str, session_data: Dict[str, Any], ttl: int = 6
 
 
 @try_catch_decorator
-def get_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieve auth session data"""
-    data = r.get(f'auth_session:{session_id}')
+def consume_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
+    """Take an auth session once, even across concurrent callbacks."""
+    data = r.getdel(f'auth_session:{session_id}')
     if not data:
         return None
     loaded: object = json.loads(data.decode('utf-8'))
