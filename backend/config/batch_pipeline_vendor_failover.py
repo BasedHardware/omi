@@ -1,6 +1,6 @@
 """Slice D runtime switches for the multi-vendor provider stage (vendor_route_contracts.FLAGS).
 
-All four are read per call, never snapshotted at import. Malformed or out-of-range numbers keep
+These are read per call, never snapshotted at import. Malformed or out-of-range numbers keep
 the default; nothing here can make a vendor call that today's routing would not make.
 """
 
@@ -82,3 +82,8 @@ def min_speech_seconds() -> float:
         0.0,
         MIN_SPEECH_SECONDS_MAX,
     )
+
+
+def vad_slicing_enabled() -> bool:
+    """Read once before minting a provider attempt. Unknown settings keep full audio."""
+    return os.getenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '1').strip().lower() in ('1', 'true', 'on', 'yes')

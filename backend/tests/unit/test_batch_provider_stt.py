@@ -2089,7 +2089,8 @@ def test_native_finish_shadow_handoff_requires_current_provider_owner(world, mon
 
 def test_paid_vad_clips_valid_end_of_file_overrun_to_pcm_duration():
     inspection = (SPEECH[0], 5.0, [{'start': 0.0, 'end': 5.05}])
-    assert provider_stt._attempt_vad(inspection) == {'audio': 5.0, 'speech': 5.0, 'retained': 5.0}
+    measurement, _ = provider_stt.plan_vendor_audio(inspection, 'unsupported_language', 'modulate')
+    assert measurement == {'audio': 5.0, 'speech': 5.0, 'retained': 5.0}
 
 
 def _paid_vad():
@@ -2144,3 +2145,79 @@ def test_legacy_or_invalid_measurement_cannot_bias_any_paid_vad_series(measureme
     before = _paid_vad()
     vendor_route_metrics.paid_vad('modulate', {'attempt_vad': measurement}, 'ja')
     assert _paid_vad() == before
+
+
+@pytest.mark.parametrize('path', ['success', 'reconciled', 'abandoned', 'invalid'])
+def test_sliced_attempt_uses_sent_seconds_after_rollback(world, monkeypatch, path):
+    from utils.stt import allowance_watch
+
+    monkeypatch.setattr(allowance_watch, 'entitlement', lambda *a, **kw: ('paid_or_trial', None))
+    monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '1')
+    _, store = world
+    unit = replace(item('p1', 10), duration_seconds=10.0)
+    admit(monkeypatch, store, [unit], 'content-p', JA)
+    spans = [{'start': 1, 'end': 2}, {'start': 7, 'end': 9}]
+    pcm = b''.join(bytes([n, 0]) * 4000 for n in range(40))
+    inspected = (pcm, 10.0, spans)
+    calls = []
+
+    async def vendor(service, wav, seconds, language, terms):
+        calls.append((service, wav, seconds))
+        monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '0')
+        return [
+            {'text': 'a', 'timestamp': [0, 1.5], 'speaker': 'SPEAKER_00'},
+            {'text': 'b', 'timestamp': [1.5, 5 if path == 'invalid' else 4], 'speaker': 'SPEAKER_00'},
+        ], 'ja'
+
+    monkeypatch.setattr(provider_stt, '_vendor_words', vendor)
+    monkeypatch.setattr(provider_stt, 'vendor_turns_enabled', lambda: True)
+    artifacts = Artifacts()
+    artifacts.fail_persist = path in ('reconciled', 'abandoned')
+    worker = stage(store, artifacts, provider_stt.transcribe, inspect=lambda *_: inspected)
+    worker.run('p1')
+    assert calls == [('modulate', provider_stt._wav(pcm[24000:72000] + pcm[216000:296000]), 4.0)]
+    if artifacts.fail_persist:
+        intent = job(store, 'p1')['provider_intent']
+        assert intent['attempt_vad']['sent'] == 4.0
+        if path == 'reconciled':
+            artifacts.fail_persist = False
+            artifacts.persist_recovery_result(
+                unit, Vendor()(None, 'ja', inspected, service='modulate'), intent['token']
+            )
+        stage(store, artifacts, provider_stt.transcribe, now=201 + ABANDON_SECONDS).run('p1')
+    row = job(store, 'p1')
+    assert len(calls) == 1
+    assert provider_stt.attempts_of(row)[0].audio_seconds == 4.0
+    if path == 'invalid':
+        assert not artifacts.results
+    if path == 'success':
+        payload = next(iter(artifacts.results.values()))
+        assert payload['audio_seconds'] == 10 and payload['speech_spans'] == spans
+        assert [w['timestamp'] for w in payload['words']] == [[0.75, 2.25], [6.75, 9.25]]
+        assert [(t['start'], t['end']) for t in payload['diarization']['turns']] == [(0.75, 2.25), (6.75, 9.25)]
+
+
+def test_vendor_slice_scope_and_fallbacks(monkeypatch):
+    plan = provider_stt.plan_vendor_audio
+    pcm = bytes(320000)
+    inspected = (pcm, 10, [{'start': 0, 'end': 3}, {'start': 3.25, 'end': 5}])
+    reason = 'unsupported_language'
+    monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '1')
+    assert plan(inspected, reason, 'soniox')[1].ranges == ((0, 84000),)
+    assert plan(inspected, 'byok', 'soniox')[1] is None
+    assert plan(inspected, 'none', 'modulate')[1] is None
+    assert plan(inspected, reason, 'parakeet')[1] is None
+    assert plan(SPEECH, reason, 'modulate')[1] is None
+    for spans in ([], [{'start': 0, 'end': 9.5}], [{'start': 5, 'end': 3}], [{'start': 1, 'end': 1.1}]):
+        assert plan((pcm, 10, spans), reason, 'soniox')[1] is None
+    monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '0')
+    assert plan(inspected, reason, 'soniox')[1] is None
+
+
+def test_sliced_seam_point_crossing_and_eof_tolerance(monkeypatch):
+    monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '1')
+    inspected = (bytes(320000), 10, [{'start': 1, 'end': 2}, {'start': 7, 'end': 9}])
+    _, slicing = provider_stt.plan_vendor_audio(inspected, 'unsupported_language', 'soniox')
+    words = [{'timestamp': t} for t in [[0, 1.5], [1, 2], [1.5, 1.5], [1.5, 4.005]]]
+    slicing.restore(words)
+    assert [w['timestamp'] for w in words] == [[0.75, 2.25], [1.75, 7.25], [6.75, 6.75], [6.75, 9.25]]
