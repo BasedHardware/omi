@@ -1909,19 +1909,25 @@ class ServingReceiptTest(unittest.TestCase):
 
     def test_next_source_reaches_qualification_after_readback(self):
         live, _ = self.held_reverse()
-        result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
-        packet = packet_for("auto-promote") | {"source_sha": "f" * 40}
-        with (
-            patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
-            self.assertRaisesRegex(helper.Refused, "qualification_stop"),
-        ):
-            control.execute("auto-promote", packet, live, result, writer=object())
-        self.assertEqual(result["stage"], "verify_qualified_candidate")
-        self.assertEqual(result["hold_recovery"]["serving_image"], BASELINE)
+        for reason in ("UNCERTAIN_AFTER_WRITE", "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP"):
+            with self.subTest(reason=reason), patch.dict(self.receipt, reason=reason):
+                result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
+                packet = packet_for("auto-promote") | {"source_sha": "f" * 40}
+                with (
+                    patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
+                    self.assertRaisesRegex(helper.Refused, "qualification_stop"),
+                ):
+                    control.execute("auto-promote", packet, live, result, writer=object())
+                self.assertEqual(result["stage"], "verify_qualified_candidate")
+                self.assertEqual(result["hold_recovery"]["serving_image"], BASELINE)
+                self.assertEqual(result["hold_recovery"]["status"], "REVERSED")
 
     def test_auto_readback_rejects_unconfirmed_reverse_or_wrong_evidence(self):
         live, baseline = self.held_reverse()
         for obj, field, value in (
+            (self.receipt, "reason", "REFUSED_INVERSE"),
+            (self.receipt, "deployment_uid_observed", "replaced"),
+            (self.receipt, "serving_image_observed", CANDIDATE),
             (self.receipt, "reverse_patch", "unconfirmed"),
             (self.receipt, "hold_stage", "reverse_patch_failed"),
             (self.receipt, "reverse_patched_deployment_uid", "replaced"),

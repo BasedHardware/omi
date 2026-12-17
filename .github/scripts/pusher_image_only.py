@@ -549,7 +549,9 @@ def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
                 and receipt.get("live_write_attempted") is True
                 and receipt.get("mode") == "auto-promote"
                 and receipt.get("stage") == "hold"
-                and receipt.get("reason") == UNCERTAIN_AFTER_WRITE
+                and receipt.get("reason") in (
+                    UNCERTAIN_AFTER_WRITE, "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP",
+                )
                 and receipt.get("hold_stage") == "reverse_serving_unverified"
                 and receipt.get("reverse_patch") == "succeeded",
                 "serving_receipt_unresolved_write",
