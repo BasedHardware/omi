@@ -16,16 +16,17 @@ deletes audio, results, custody tokens or privacy fences.
 
 Values are trimmed and case-insensitive: `true`, `TRUE` and ` true ` are on.
 Every other set value (including `1`, `yes` and an empty string) fails closed
-to off; unset means the default below. Defaults follow lead2's rule (64b2fa): ON only where a class just
-cuts wasted work or retries, OFF where it changes custody, settle or expiry
-semantics. Each switch is read per decision without restart or migration. Class 1 and 3
+to off; unset means the default below. The 2026-12-16 owner approval supersedes the
+earlier default-off decision (64b2fa) for class 1 only. Lease expiry now
+retains exhausted work and its audio in quarantine. Class 3 still defaults
+off. Each switch is read per decision without restart or migration. Class 1 and 3
 rollback stops new enforcement or resets; durable held accounting continues
 when the telemetry switch is off.
 
 | Switch | Default | Class | Turning it off |
 | --- | --- | --- | --- |
-| `CAPTURE_RETRY_CAP_ENFORCED` | OFF | 1: the cap only observed outside the serve cohort | Switching class 1 OFF stops new cap enforcement. Existing grants persist until they finish; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer, as on main. |
-| `BATCH_HELD_REDRIVE_BUDGET_ENABLED` | OFF | 3: requeue kept `attempt` at the cap | Switching class 3 OFF stops new budget resets. Existing grants persist until their unit runs or finishes; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer, as on main. |
+| `CAPTURE_RETRY_CAP_ENFORCED` | ON | 1: lease expiry at the cap parks work in retained quarantine | Switching class 1 OFF stops new cap enforcement. Existing grants persist until they finish; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer outside the served cohort. |
+| `BATCH_HELD_REDRIVE_BUDGET_ENABLED` | OFF | 3: requeue kept `attempt` at the cap | Switching class 3 OFF stops new budget resets. Existing grants persist until their unit runs or finishes; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer outside the served cohort. |
 | `BATCH_HELD_REDRIVE_COUNTER_ENABLED` | ON | 6 (counter): held re-drives were not counted | Silences spent-budget telemetry only; durable budget accounting and class 3 custody behavior continue |
 
 ## Class 1: retry cap enforcement

@@ -3699,6 +3699,7 @@ FIELD_SITES = {
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
+        ('_scoped_processing_steps', 'status', 'ConversationStatus.failed', ('status',)),
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
@@ -4931,6 +4932,10 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/conversations/process_conversation.py', '_store_budget_waiting'): 'unclassified',
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'): 'owner',
         ('utils/conversations/process_conversation.py', '_process_conversation_steps'): 'unclassified',
+        (
+            'utils/conversations/process_conversation.py',
+            '_scoped_processing_steps',
+        ): 'known_extra_writer: summary_cap_in_memory',
         ('scripts/staging/replay.py', 'StagingFirestoreSeeder.seed_capture'): 'unclassified',
         ('utils/dream_canary.py', 'seed'): 'unclassified',
         ('utils/imports/limitless.py', 'process_limitless_import'): 'unclassified',
