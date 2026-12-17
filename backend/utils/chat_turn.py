@@ -1,5 +1,6 @@
 """Chat turn service shared by the app route and messaging workers."""
 
+from config.background_llm_switches import goals_background_llm_enabled
 from config.messaging import cohort_enabled
 from utils.messaging import app_awareness
 from utils.messaging.projection import surface_runtime
@@ -387,7 +388,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     _persist_message(uid, message.model_dump())
 
     # Check for goal progress (background) — rate-limited to one call per user per 5 min
-    if runtime is None and try_acquire_goal_extraction_lock(uid):
+    if runtime is None and goals_background_llm_enabled() and try_acquire_goal_extraction_lock(uid):
         llm_executor.submit(extract_and_update_goal_progress, uid, data.text)
 
     # Preserve the legacy optional app lookup, including its None input.
