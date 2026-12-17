@@ -45,6 +45,10 @@ import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
 
+  /// Test-only: how many times the recordings list was flattened into day rows.
+  @visibleForTesting
+  static int dayFlattenings = 0;
+
   @override
   State<AutoSyncPage> createState() => _AutoSyncPageState();
 }
@@ -549,10 +553,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       sliver: SliverList.builder(
         itemCount: items.length,
         itemBuilder: (context, i) => switch (items[i]) {
-          _DayLabel(:final label) => Padding(
+          _DayLabel(:final day) => Padding(
               padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
               child: Text(
-                label,
+                // Formatted here, so only the headers in view pay for it.
+                day == null ? context.l10n.onTheWayNoDate : OmiDateFormat.of(context).dayHeader(day),
                 style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, fontWeight: FontWeight.w600),
               ),
             ),
@@ -563,10 +568,22 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     );
   }
 
-  /// Flattens newest-first recordings into day labels and rows.
+  List<RecordingBlock>? _dayItemsBlocks;
+  DateTime? _dayItemsToday;
+  List<_DayItem> _dayItemsCache = const [];
+
+  /// Flattens newest-first recordings into day labels and rows. Sync progress
+  /// rebuilds this page many times a second; the memoized blocks list keeps its
+  /// identity while its recordings are unchanged, so the rows are reused until
+  /// the list or the calendar day changes.
   List<_DayItem> _dayItems(List<RecordingBlock> blocks) {
-    final dates = OmiDateFormat.of(context);
-    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
+    final now = clock.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (identical(blocks, _dayItemsBlocks) && today == _dayItemsToday) return _dayItemsCache;
+    AutoSyncPage.dayFlattenings++;
+    _dayItemsBlocks = blocks;
+    _dayItemsToday = today;
+    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
     final days = <DateTime?, List<(RecordingBlock, DateTime?)>>{};
     for (final block in blocks) {
       final start = recordingDisplayDate(block.startSeconds, nowSeconds: nowSeconds);
@@ -578,13 +595,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (undated != null) days[null] = undated;
     final items = <_DayItem>[];
     for (final MapEntry(key: day, value: rows) in days.entries) {
-      items.add(_DayLabel(day == null ? context.l10n.onTheWayNoDate : dates.dayHeader(day)));
+      items.add(_DayLabel(day));
       for (var i = 0; i < rows.length; i++) {
         final (block, start) = rows[i];
         items.add(_DayRow(block, start, isFirst: i == 0, isLast: i == rows.length - 1));
       }
     }
-    return items;
+    return _dayItemsCache = items;
   }
 
   /// Both single-file and grouped recording rows support swipe-to-delete; a grouped row opens
@@ -1201,8 +1218,10 @@ class _AutoRemoveRowState extends State<_AutoRemoveRow> {
 sealed class _DayItem {}
 
 class _DayLabel extends _DayItem {
-  _DayLabel(this.label);
-  final String label;
+  _DayLabel(this.day);
+
+  /// Null for recordings whose clock can't name a day.
+  final DateTime? day;
 }
 
 class _DayRow extends _DayItem {

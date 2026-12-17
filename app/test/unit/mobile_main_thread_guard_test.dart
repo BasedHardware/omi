@@ -40,13 +40,25 @@ void main() {
     final swift = File('ios/Runner/Ble/OmiBleManager.swift').readAsStringSync().replaceAll(RegExp(r'//[^\n]*'), '');
     final callback = _block(swift, RegExp(r'func\s+peripheral\s*\([^)]*didUpdateValueFor[^)]*\)'));
     final battery = _block(swift, RegExp(r'func\s+persistBatteryReading\s*\([^)]*\)'));
+    final firmware = _block(swift, 'func recordFirmwareDiagnostics(');
+    final report = _block(swift, 'func getExtendedDeviceDiagnostics(');
     final queue = RegExp(r'batteryHistoryQueue\s*\.\s*async\s*');
     expect(battery, contains(queue));
-    for (var body in [callback, battery]) {
+    final serialization = _block(report, queue);
+    expect(serialization, contains('SafeJSON.data('));
+    expect(serialization, contains('DispatchQueue.main.async'));
+    expect(serialization, contains('self.diagnosticsGeneration == generation'));
+    expect(report, isNot(contains('batteryHistoryQueue.sync')));
+    expect(firmware, contains('persistPropertyListRecords('));
+    for (var body in [callback, battery, firmware, report]) {
+      final diagnostics = body == firmware || body == report;
       while (queue.hasMatch(body)) {
         final start = body.indexOf(queue);
         final block = _block(body, queue);
         body = body.replaceRange(start, body.indexOf(block, start) + block.length, '');
+      }
+      if (diagnostics) {
+        expect(body, isNot(contains(RegExp(r'\.array\(forKey:|SafeJSON\.data\('))));
       }
       expect(
           body,

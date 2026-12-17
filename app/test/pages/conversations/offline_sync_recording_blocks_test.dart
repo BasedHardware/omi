@@ -461,16 +461,19 @@ void main() {
     final sync = await _pump(tester, _tooOldAfternoon());
     expect(find.textContaining('30m'), findsOneWidget);
     RecordingBlocksMemo.groupings = 0;
+    AutoSyncPage.dayFlattenings = 0;
     for (var i = 0; i < 5; i++) {
       sync.notifyListeners();
       await tester.pump();
     }
     expect(RecordingBlocksMemo.groupings, 0, reason: 'five progress ticks, the same files');
+    expect(AutoSyncPage.dayFlattenings, 0, reason: 'the same recordings reuse their day rows');
     expect(find.textContaining('30m'), findsOneWidget);
     sync.wals.removeLast();
     sync.notifyListeners();
     await tester.pump();
     expect(RecordingBlocksMemo.groupings, 1, reason: 'one file left: regroup once');
+    expect(AutoSyncPage.dayFlattenings, 1, reason: 'new recordings: one new flattening');
   });
 
   testWidgets("the recording's Delete removes every file it is made of", (tester) async {

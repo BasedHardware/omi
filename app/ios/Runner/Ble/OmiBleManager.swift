@@ -18,6 +18,8 @@ final class OmiBleManager: NSObject {
         batteryHistoryQueue.sync {}
         healthStore.setPolicy(enabled: enabled, epoch: epoch, retire: retire)
         if retire || changed || !enabled {
+            // A completed report may still be waiting for its main-queue reply.
+            diagnosticsGeneration &+= 1
             pendingAudioRecovery.removeAll()
             packetDays.removeAll()
             packetDayWindow = nil
@@ -400,9 +402,12 @@ final class OmiBleManager: NSObject {
     private var presenceProbe: (ids: Set<String>, seen: [String: Int])?
     private var presenceProbeWaiters: [([String: Int]) -> Void] = []
 
+    // Battery and firmware writes and extended reports share the policy retirement barrier.
+    private let batteryHistoryQueue = DispatchQueue(label: "com.omi.ble.battery-history", qos: .utility)
+    private var diagnosticsGeneration = 0
+
     /// Last battery point written during this process, used to avoid rewriting
     /// the complete UserDefaults history for every notification.
-    private let batteryHistoryQueue = DispatchQueue(label: "com.omi.ble.battery-history", qos: .utility)
     private var lastPersistedBatteryLevel: [String: Int] = [:]
     private var lastPersistedBatteryTimestampMs: [String: Int64] = [:]
     private var lastPersistedBatteryCharging: [String: Bool] = [:]
@@ -1576,57 +1581,71 @@ final class OmiBleManager: NSObject {
                 }
             }
         }
-        let key = "ble_diagnostics_firmware_\(uuid)"
-        var reads = defaults.array(forKey: key) as? [[String: Any]] ?? []
         var stamped = value
         stamped["identity_epoch"] = healthStore.epoch
         stamped["app_build"] = OmiDeviceHealthStore.build
         stamped["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
-        reads.append(stamped)
-        // 15-minute reads over the worst-case catch-up window: 4/hour * 24 * 8.
-        // maybeEmit can roll up yesterday - 6, whose start is nearly eight days old
-        // when the app runs late in the current day, so the ring must cover the
-        // seven prior days plus the current partial day.
-        persistPropertyListRecords(Array(reads.suffix(Self.maxFirmwareDiagnosticsEntries)), forKey: key, in: defaults)
+        batteryHistoryQueue.async { [self, stamped] in
+            let defaults = UserDefaults.standard
+            let key = "ble_diagnostics_firmware_\(uuid)"
+            var reads = defaults.array(forKey: key) as? [[String: Any]] ?? []
+            reads.append(stamped)
+            // 15-minute reads over the worst-case catch-up window: 4/hour * 24 * 8.
+            // maybeEmit can roll up yesterday - 6, whose start is nearly eight days old
+            // when the app runs late in the current day, so the ring must cover the
+            // seven prior days plus the current partial day.
+            persistPropertyListRecords(Array(reads.suffix(Self.maxFirmwareDiagnosticsEntries)), forKey: key, in: defaults)
+        }
         logBle(uuid: uuid, event: "firmware_diagnostics_read", detail: "v\(data[0])")
     }
 
-    func getExtendedDeviceDiagnostics(uuid: String) -> String {
-        guard healthStore.enabled else { return "{}" }
-        let defaults = UserDefaults.standard
-        var data: [String: Any] = [
+    func getExtendedDeviceDiagnostics(uuid: String, completion: @escaping (Result<String, Error>) -> Void) {
+        guard healthStore.enabled else { return completion(.success("{}")) }
+        let epoch = healthStore.epoch
+        let generation = diagnosticsGeneration
+        let days = packetDays[uuid]
+        let samples = rssiHistory[uuid] ?? []
+        var snapshot: [String: Any] = [
             "observed_at": CheckedIntegerConversion.epochMs(),
-            "audio_packet_days": packetDays[uuid] ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") ?? []),
-            "disconnect_history_v2": defaults.array(forKey: Self.historyKey(uuid)) ?? [],
-            "battery_history_v2": batteryHistoryQueue.sync { defaults.array(forKey: Self.batteryHistoryKey(uuid)) ?? [] },
-            "rssi_samples": (rssiHistory[uuid] ?? []).map { ["ts": $0.ts, "rssi": $0.rssi] },
             "audio_packets_received": audioReceived[uuid] ?? 0,
             "audio_packets_expected": audioExpected[uuid] ?? 0,
             "connected_at": connectionStartTimes[uuid] ?? 0,
-            "firmware_diagnostics": defaults.array(forKey: "ble_diagnostics_firmware_\(uuid)") ?? [],
-            "lifecycle_events": defaults.array(forKey: "ble_diagnostics_lifecycle") ?? [],
-            "ble_log": defaults.array(forKey: "ble_diagnostics_log_\(uuid)") ?? [],
             "connect_pending_since_ms": connectPendingSince[uuid] ?? 0,
             "saved_reconnect_enabled": savedReconnect.contains(uuid),
             "reconnect_suppressed": manuallyDisconnected.contains(uuid) || pairingLostBlocked.contains(uuid),
             "reconnect_scan_active": savedScanTargets.contains(uuid) || diagnosticScanTargets.contains(uuid),
             "reconnect_scan_results_seen": scanObservations[uuid] ?? 0,
             "capture_health": captureSnapshots[uuid] ?? [:],
-            "capture_health_history": defaults.array(forKey: "ble_capture_health_\(uuid)") ?? [],
-            "counters_since": defaults.object(forKey: "ble_diagnostics_counters_since_\(uuid)") ?? NSNull(),
+            "identity_epoch": epoch,
         ]
-        data["identity_epoch"] = healthStore.epoch
-        data["audio_outage_started_at"] = healthStore.openSince(uuid)
-        if let recovery = defaults.dictionary(forKey: "ble_audio_recovery_\(uuid)"),
-           recovery["identity_epoch"] as? Int64 == healthStore.epoch,
-           let resolvedStart = recovery["start"] as? Int64,
-           let resolvedAt = recovery["resolved_at"] as? Int64 {
-            data["audio_outage_resolved_start"] = resolvedStart
-            data["audio_outage_resolved_at"] = resolvedAt
+        snapshot["audio_outage_started_at"] = healthStore.openSince(uuid)
+
+        batteryHistoryQueue.async { [snapshot] in
+            let defaults = UserDefaults.standard
+            var data = snapshot
+            data["audio_packet_days"] = days ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") ?? [])
+            data["disconnect_history_v2"] = defaults.array(forKey: Self.historyKey(uuid)) ?? []
+            data["battery_history_v2"] = defaults.array(forKey: Self.batteryHistoryKey(uuid)) ?? []
+            data["rssi_samples"] = samples.map { ["ts": $0.ts, "rssi": $0.rssi] }
+            data["firmware_diagnostics"] = defaults.array(forKey: "ble_diagnostics_firmware_\(uuid)") ?? []
+            data["lifecycle_events"] = defaults.array(forKey: "ble_diagnostics_lifecycle") ?? []
+            data["ble_log"] = defaults.array(forKey: "ble_diagnostics_log_\(uuid)") ?? []
+            data["capture_health_history"] = defaults.array(forKey: "ble_capture_health_\(uuid)") ?? []
+            data["counters_since"] = defaults.object(forKey: "ble_diagnostics_counters_since_\(uuid)") ?? NSNull()
+            if let recovery = defaults.dictionary(forKey: "ble_audio_recovery_\(uuid)"),
+               recovery["identity_epoch"] as? Int64 == epoch,
+               let resolvedStart = recovery["start"] as? Int64,
+               let resolvedAt = recovery["resolved_at"] as? Int64 {
+                data["audio_outage_resolved_start"] = resolvedStart
+                data["audio_outage_resolved_at"] = resolvedAt
+            }
+            let encoded = try? SafeJSON.data(withJSONObject: data)
+            let result = encoded.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            DispatchQueue.main.async {
+                let current = self.diagnosticsGeneration == generation && self.healthStore.enabled && self.healthStore.epoch == epoch
+                completion(.success(current ? result : "{}"))
+            }
         }
-        guard let encoded = try? SafeJSON.data(withJSONObject: data),
-              let result = String(data: encoded, encoding: .utf8) else { return "{}" }
-        return result
     }
 
     /// Sample the UIApplication state from whatever thread we're on. The BLE
