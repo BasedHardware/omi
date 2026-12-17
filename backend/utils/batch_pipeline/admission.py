@@ -144,8 +144,20 @@ def _read_batch(tx, leases, current):
     return groups, blocked
 
 
-async def authorize(store, leases: list[dict], *, now: float | None = None, budget: str | float | None = None) -> dict:
+async def authorize(
+    store,
+    leases: list[dict],
+    *,
+    now: float | None = None,
+    budget: str | float | None = None,
+    vocabularies=None,
+) -> dict:
     """Return completed decisions within the call's deadline; unfinished work never gets an allow.
+
+    ``vocabularies`` (an ``admission_vocabulary.VocabularyCache``, only when the worker
+    asked for them) adds ``vocabularies: {owner_id: {hash, phrases}}`` for owners with
+    an allowed lease. Loads start beside policy and are awaited only after every
+    decision is final, briefly and never past the deadline; a miss omits the owner.
 
     Keep each owner's leases serial: fresh funding/fair-use is check-then-act,
     not an atomic reservation. Only disjoint owners may overlap.
@@ -157,6 +169,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
     deadline = time.monotonic() + deadline_seconds(budget)
     allowed, retries, held_reason = [], {lease['segment_id']: 30 for lease in leases}, {}
     observations = []
+    owner_of: dict[str, str] = {}
 
     async def stage(name, fn, *args, **kwargs):
         # Check in the executor too: a queued call must not start after expiry.
@@ -427,6 +440,11 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             return
         for segment in blocked:
             held_reason[segment] = 'privacy_blocked'
+        if vocabularies is not None:
+            for owner_id, rows in groups.items():
+                for row in rows:
+                    owner_of[row[0]['segment_id']] = owner_id
+            vocabularies.prefetch(groups)
         await asyncio.gather(*(evaluate_owner(rows) for rows in groups.values()))
 
     async def recheck_pending(entries):
@@ -485,4 +503,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
         await asyncio.gather(*(observe(*row) for row in observations[start : start + _ADMISSION_WIDTH]))
     order = {lease['segment_id']: index for index, lease in enumerate(leases)}
     allowed.sort(key=order.__getitem__)
-    return {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}
+    result = {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}
+    if vocabularies is not None and allowed:
+        owners = [owner_of[segment] for segment in allowed if segment in owner_of]
+        found = await vocabularies.lookup(owners, budget=deadline - time.monotonic())
+        if found:
+            result['vocabularies'] = found
+    return result

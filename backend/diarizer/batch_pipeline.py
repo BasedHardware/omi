@@ -47,6 +47,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
+from diarizer.batch_pipeline_phrase_boost import OwnerVocabularies
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -388,6 +389,13 @@ class PipelineWorker:
         self.config = config or ProviderConfig()
         # Reject unavailable candidates, never silently select another provider.
         self.words = words_providers[self.config.words]
+        # Per-owner phrase boosting (SCA-9157): only a words provider with an armed boost
+        # resolves vocabularies; otherwise the ASR call is exactly today's.
+        self._vocabulary_of = (
+            self.words.vocabulary_of
+            if isinstance(getattr(self.words, 'vocabularies', None), OwnerVocabularies)
+            else None
+        )
         self.diarize = diarizers[self.config.diarizer]
         self.decode, self.vad, self.persist = decode, vad, persist
         self.live_words, self.single_speaker = live_words, single_speaker
@@ -1188,7 +1196,12 @@ class PipelineWorker:
                     hypotheses = None
                     dispatch_outcomes: list[str] = []
                     while batch:
-                        launch = {'before_launch': gate} if backed else {}
+                        launch: dict[str, Any] = {'before_launch': gate} if backed else {}
+                        if self._vocabulary_of is not None:
+                            # One vocabulary (or None, unboosted) per row, aligned with this batch.
+                            launch['biasing'] = [
+                                self._vocabulary_of(states[w.segment_id]['item'].owner_id) for w in batch
+                            ]
                         try:
                             try:
                                 with asr_spend.windows(
