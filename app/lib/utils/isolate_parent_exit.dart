@@ -62,7 +62,15 @@ class WorkerPort {
   SendPort get sendPort => _port.sendPort;
 
   /// Requests in order, ending at a null request or once the parent exits.
-  Stream<Object?> get requests => _port.takeWhile((message) => message != null && message != parentExitedMessage);
+  Stream<Object?> get requests => _port.takeWhile((message) {
+        if (message == parentExitedMessage) _parentExited = true;
+        return message != null && message != parentExitedMessage;
+      });
+
+  /// Whether [requests] ended because the parent exited rather than at a null
+  /// request: nothing in the parent can free what it shared with the worker.
+  bool get parentExited => _parentExited;
+  var _parentExited = false;
 
   /// Call when the worker is done, however it ended.
   void close() {

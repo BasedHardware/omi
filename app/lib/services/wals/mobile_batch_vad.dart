@@ -321,6 +321,16 @@ void _sileroWorker((SendPort, Isolate, int, int, int, int, int) setup) {
   }, onDone: () {
     calloc.free(out);
     requests.close();
+    // A destroyed engine never runs [_SileroStep.release] or the VAD's close, so
+    // nothing else frees these. After a null request the parent frees them
+    // itself, so they are freed here only when the parent exited.
+    if (requests.parentExited) {
+      options.release();
+      for (final tensor in inputs.values) {
+        tensor.release();
+      }
+      unawaited(session.release());
+    }
   });
   replies.send(requests.sendPort);
 }

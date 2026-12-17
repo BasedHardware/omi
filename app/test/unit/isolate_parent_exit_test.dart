@@ -77,6 +77,7 @@ Future<void> _workerPortEcho((SendPort, Isolate) start) async {
     await for (final message in port.requests) {
       report.send(message);
     }
+    report.send(('ended', port.parentExited));
   } finally {
     port.close();
   }
@@ -240,6 +241,8 @@ void main() {
     expect(messages.current, 'decode', reason: 'the worker serves requests while its root isolate lives');
 
     root.kill(priority: Isolate.immediate);
+    expect(await messages.moveNext().timeout(_exitWithin), isTrue);
+    expect(messages.current, ('ended', true), reason: 'the Silero worker frees the shared ONNX handles only then');
     await exit;
 
     await Isolate.spawn(_workerPortEcho, (report.sendPort, Isolate.current));
@@ -247,6 +250,8 @@ void main() {
     final (stopped, stop) = messages.current as (Isolate, SendPort);
     final stoppedExit = _expectExits(stopped);
     stop.send(null);
+    expect(await messages.moveNext().timeout(_exitWithin), isTrue);
+    expect(messages.current, ('ended', false), reason: 'after null the parent frees the shared handles itself');
     await stoppedExit;
     await messages.cancel();
   });
