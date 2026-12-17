@@ -692,6 +692,46 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT. Rule-discard requires status=='completed'. The process_conversation call is covered by persist_processing_result_with_lifecycle.",
     ),
+    'backend/database/llm_gateway_accounting.py::_record_selfheal_pilot_cost': _writer(
+        NOT_LIVE,
+        'Writes cost totals to the selfheal_pilot_runs ledger and its cohort-row documents, never to users/{uid}/conversations.',
+    ),
+    'backend/database/llm_gateway_accounting.py::halt_selfheal_pilot_cost_meter': _writer(
+        NOT_LIVE,
+        'Halts only the selfheal_pilot_runs ledger document; no conversation row is written.',
+    ),
+    'backend/services/selfheal_pilot.py::acquire_scan': _writer(
+        NOT_LIVE,
+        'Writes scan phase and lease state only to selfheal_pilot_runs, not to conversation rows.',
+    ),
+    'backend/services/selfheal_pilot.py::confirm_admission': _writer(
+        NOT_LIVE,
+        'Writes admission status to the selfheal_pilot_runs cohort manifest, not to a conversation row.',
+    ),
+    'backend/services/selfheal_pilot.py::record_result': _writer(
+        NOT_LIVE,
+        'Writes recovery outcome and Home readback to the selfheal_pilot_runs cohort manifest and run document.',
+    ),
+    'backend/services/selfheal_pilot.py::refuse_candidate': _writer(
+        NOT_LIVE,
+        'Writes refusal status and histogram only to the selfheal_pilot_runs cohort manifest and run document.',
+    ),
+    'backend/services/selfheal_pilot.py::settle_admission_refusal': _writer(
+        NOT_LIVE,
+        'Releases pilot budget and writes refusal status only in selfheal_pilot_runs.',
+    ),
+    'backend/services/selfheal_pilot.py::try_reserve_admission': _writer(
+        NOT_LIVE,
+        'Reserves pilot budget in selfheal_pilot_runs and the cohort manifest, not on the conversation row.',
+    ),
+    'backend/services/selfheal_pilot.py::write_prepared_cohort': _writer(
+        NOT_LIVE,
+        'Creates the immutable selfheal_pilot_runs cohort manifest and ready-state record.',
+    ),
+    'backend/utils/selfheal_pilot_accounting.py::record_paid_call_cost': _writer(
+        NOT_LIVE,
+        'Writes call cost events and totals to selfheal_pilot_runs cohort documents only.',
+    ),
 }
 
 

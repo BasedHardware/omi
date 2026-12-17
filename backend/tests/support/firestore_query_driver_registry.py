@@ -15,6 +15,7 @@ import unittest.mock
 from itertools import cycle
 
 from config.rollout_cohorts import legacy_membership
+from config.selfheal_pilot import PILOT_ID
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
@@ -130,6 +131,19 @@ def _queue_conversation_scan_page(client, combo, trial):
         {'id': 'conv-1', 'created_at': T0, 'discarded': False, 'data_protection_level': 'standard'},
     )
     client.queue_results([snapshot])
+
+
+def _seed_selfheal_pilot_candidates(client, combo, trial):
+    """Seed the one-time pilot state and one synthetic manifest row."""
+    pilot_path = f'selfheal_pilot_runs/{PILOT_ID}'
+    client.documents[pilot_path] = {'status': 'prepared', 'active_generation': 1}
+    client.documents[f'{pilot_path}/rows/row-1'] = {
+        'generation': 1,
+        'path': f'users/{UID}/conversations/conv-1',
+        'uid': UID,
+        'conversation_id': 'conv-1',
+        'sort_clock': T0,
+    }
 
 
 def _redis_noop(dotted: str):
@@ -297,7 +311,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '1a708a6599b904d26d9d1070d1c44fca6d10a867b7f3e92c29997382b5e476e7',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
@@ -1357,7 +1371,8 @@ _add(
         covered_by=('database.conversation_finalization_jobs._conversation_has_finalization_content',),
         reason='orchestrator whose only collection query is the directly driven content probe; '
         'silent-backfill row/session/owner/privacy/job fences add transaction-bound direct document reads only; '
-        'reconnect expiry changes deadline arithmetic and the protocol pin adds only a job payload field',
+        'reconnect expiry changes deadline arithmetic and the protocol pin adds only a job payload field. '
+        'SCA-6701 adds optional pilot attribution to that payload without adding a read or query shape',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_finalization_jobs._create_or_get_finalization_intent_txn'],
     )
@@ -5186,6 +5201,14 @@ _add(
         'database.pipeline_ledger_census.census',
         base={'start': 0, 'end': 10**12},
         domains={'limit': [1, 5000], 'now': [None, 10**12]},
+    )
+)
+
+_add(
+    DriverEntry(
+        'services.selfheal_pilot.get_candidates',
+        setup=_seed_selfheal_pilot_candidates,
+        profiles=(CallerProfile('scheduled-pilot-job', {}, serving=False),),
     )
 )
 

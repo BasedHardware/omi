@@ -921,6 +921,39 @@ The orphan-processing sweep retains its status-only scan so legacy rows lacking
 `processing_admitted_at` are still discovered and stamped. BYOK activity age
 continues to use its existing precedence, including legacy timestamp fallbacks.
 
+### One-time capped stale-orphan pilot
+
+The optional `conversation-selfheal` job has a separate `SELFHEAL_MODE=pilot`
+path. `SELFHEAL_PILOT_ENABLED` defaults off, and both the mode and flag are
+required. `SELFHEAL_DRY_RUN=true` exits before the candidate scan. The pilot
+scans the status-only population (at most 1.5 million rows) and persists one
+oldest-first cohort of at most 5,000 eligible rows before admitting any work.
+An incomplete scan fails closed. Its immutable boundary and row manifest live
+in `selfheal_pilot_runs`, so restart and redeploy continue the same cohort.
+
+The hard all-in spend limit is $100. Each admission reserves configured
+per-row maximum liabilities from `SELFHEAL_PILOT_MAX_NOTES_USD_PER_ROW`,
+`SELFHEAL_PILOT_MAX_DIARIZATION_USD_PER_ROW`,
+`SELFHEAL_PILOT_MAX_EMBEDDING_USD_PER_ROW`, and
+`SELFHEAL_PILOT_MAX_DOWNSTREAM_USD_PER_ROW`. The rates
+`SELFHEAL_PILOT_DIARIZATION_USD_PER_AUDIO_MINUTE` and
+`SELFHEAL_PILOT_EMBEDDING_USD_PER_CALL`, enabled gateway accounting, and
+`OMI_LLM_GATEWAY_FEATURE_MODE=gateway` are also required. Missing, unreadable,
+or unpriced cost data stops admissions. Gateway estimates are attributed to
+the admitted conversation, including notes and downstream calls; hosted
+diarization and speaker-embedding calls write their configured cost directly.
+The $0.02 notes figure is a budget target, not the per-row liability or a
+per-admission stop threshold.
+
+The manifest records each admitted row's uid, conversation id, admission time,
+per-call-type costs, and Home visibility before and after recovery. The run
+record holds admitted, healed, failed and refused counts plus the refusal
+histogram. A spend halt still permits Home verification of already-admitted
+rows but starts no more work. Disabling the flag stops future admissions;
+already-dispatched finalization jobs complete under their durable worker.
+This change adds no runtime configuration or arming, and performed no
+production read. See the [pilot change note](changes/2026-12-17-one-time-orphan-pilot.md).
+
 A stale `in_progress` row with content can also be finalized by the always-on
 backend reconciliation sweep (or the opt-in self-heal sweep) as a
 `SERVER_RECOVERY` admission on the same conversation id —

@@ -73,6 +73,8 @@ def store(monkeypatch):
             recovery_cutoff=kwargs['recovery_cutoff'],
             account_deletion_ref=db.collection('account_deletions').document(uid),
             require_expired_recording_lease=kwargs.get('require_expired_recording_lease', False),
+            allow_pilot_clock_fallback=kwargs.get('allow_pilot_clock_fallback', False),
+            selfheal_pilot_id=kwargs.get('selfheal_pilot_id'),
             recording_sessions_collection=db.collection('users').document(uid).collection('recording_sessions'),
         )
 
@@ -545,6 +547,35 @@ def test_quiet_deadline_and_recovery_admission_share_speech_clock_in_serve(store
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
     assert checks.quiet_deadline(row, 120, uid='synthetic') == NOW - timedelta(minutes=3)
     assert jobs.recovery_admission_refusal('synthetic', row, NOW - timedelta(seconds=120)) is None
+
+
+def test_pilot_fallback_clock_is_flagged_and_attributed_in_durable_job(store, monkeypatch):
+    from config.selfheal_pilot import PILOT_ID
+
+    row = store.rows[ROW]
+    row.pop('finished_at')
+    row['updated_at'] = NOW - timedelta(minutes=10)
+    store.rows[SESSION]['lease_expires_at'] = NOW - timedelta(seconds=1)
+    monkeypatch.delenv('SELFHEAL_PILOT_ENABLED', raising=False)
+    assert jobs.recovery_admission_refusal('synthetic', row, NOW - timedelta(minutes=2)) == 'no_finished_at'
+
+    monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'true')
+    monkeypatch.setattr(lifecycle, '_record_ledger_end', lambda *args, **kwargs: None)
+    result = lifecycle.request_finalization(
+        'synthetic',
+        'old',
+        has_byok_keys=False,
+        trigger=quiet.ProcessingTrigger.SERVER_RECOVERY,
+        require_cloud_tasks=True,
+        recovery_cutoff=NOW - timedelta(minutes=2),
+        allow_pilot_clock_fallback=True,
+        selfheal_pilot_id=PILOT_ID,
+        firestore_client=store,
+    )
+
+    assert result['status'] == 'queued'
+    assert result['selfheal_pilot_id'] == PILOT_ID
+    assert store.rows[('conversation_finalization_jobs', result['job_id'])]['selfheal_pilot_id'] == PILOT_ID
 
 
 from google.api_core.exceptions import InvalidArgument as FirestoreInvalidArgument

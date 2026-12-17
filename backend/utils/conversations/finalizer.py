@@ -41,6 +41,7 @@ from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.selfheal_pilot_accounting import cost_row_scope
 from utils.conversations.recovery import recovery_minimum_terminal_enabled, sealed_native_capture_owes_transcript
 from utils.conversations.smart_merge import (
     _INCOMPLETE_CODES,  # pyright: ignore[reportPrivateUsage] — the closed incomplete-code set this boundary must reuse, never re-declare
@@ -201,6 +202,7 @@ async def finalize_persisted_conversation(
     dispatch_generation: int,
     lease_epoch: int,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
+    selfheal_pilot_id: str | None = None,
     final_attempt: bool = False,
     background_flex_eligible: bool = False,
 ) -> ConversationFinalizationDisposition:
@@ -225,7 +227,7 @@ async def finalize_persisted_conversation(
         and python_ordinary_sync_source(conversation_data, status='completed')
         else Workload.OTHER
     )
-    with firestore_workload(workload):
+    with cost_row_scope(selfheal_pilot_id, uid, conversation_id), firestore_workload(workload):
         return await _finalize_admitted_conversation(
             uid,
             conversation_id,

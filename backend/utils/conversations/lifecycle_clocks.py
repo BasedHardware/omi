@@ -13,6 +13,7 @@ from typing import Any, Mapping, Sequence
 
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from config.refactor_modes import serving_for, shadow_or_serve
+from config.selfheal_pilot import pilot_enabled
 from utils.conversations.lifecycle_metrics import observe
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,14 @@ def speech_clock(uid: str, row: Mapping[str, Any]) -> datetime | None:
     if shadow_or_serve(LIFECYCLE_V2_MODE_ENV):
         observe('speech_clock', speech == legacy)
     return speech if serving_for(LIFECYCLE_V2_MODE_ENV, uid) else legacy
+
+
+def recovery_clock(uid: str, row: Mapping[str, Any], *, allow_pilot_fallback: bool = False) -> datetime | None:
+    """Use speech time, then the pilot-gated durable activity fallback."""
+    speech = speech_clock(uid, row)
+    if speech is not None or not allow_pilot_fallback or not pilot_enabled():
+        return speech
+    return utc(row.get('updated_at')) or utc(row.get('created_at'))
 
 
 def activity_updates(

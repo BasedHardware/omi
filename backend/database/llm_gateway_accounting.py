@@ -45,6 +45,8 @@ from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.llm_usage import resolve_usage_plan_id
 from database.usage_units import gateway_shadow
+from config.selfheal_pilot import PILOT_ID, PILOT_MAX_SPEND_USD
+from utils.selfheal_pilot_accounting import reservation_exceeded, reservation_remaining_usd
 
 ATTEMPTS_COLLECTION = 'llm_gateway_attempts'
 USER_DAYS_COLLECTION = 'llm_gateway_user_days'
@@ -135,13 +137,131 @@ def record_llm_gateway_attempt(
     if attempts_ttl_enabled():
         data[ATTEMPTS_TTL_FIELD] = datetime.now(timezone.utc) + ATTEMPTS_TTL
     if fenced:
-        return _record_fenced_attempt(client, uid, data, shadow)
+        created = _record_fenced_attempt(client, uid, data, shadow)
+        _record_selfheal_pilot_cost(client, data)
+        return created
     try:
         client.collection(ATTEMPTS_COLLECTION).document(attempt_id).create(data)
     except AlreadyExists:
+        _record_selfheal_pilot_cost(client, data)
         return False
     _record_user_day_rollup(client, data, shadow)
+    _record_selfheal_pilot_cost(client, data)
     return True
+
+
+def _record_selfheal_pilot_cost(client: Any, data: Mapping[str, Any]) -> None:
+    pilot_id = data.get('selfheal_pilot_id')
+    conversation_id = data.get('selfheal_pilot_conversation_id')
+    uid = data.get('user_uid')
+    if pilot_id != PILOT_ID or not isinstance(uid, str) or not uid or not isinstance(conversation_id, str):
+        return
+    if not conversation_id or '/' in conversation_id or '\\' in conversation_id:
+        return
+    path = f'users/{uid}/conversations/{conversation_id}'
+    state_ref = client.collection('selfheal_pilot_runs').document(PILOT_ID)
+    row_ref = state_ref.collection('rows').document(hashlib.sha256(path.encode('utf-8')).hexdigest())
+    attempt_id = str(data.get('attempt_id') or '')
+    event_ref = row_ref.collection('cost_events').document(
+        'gateway-' + hashlib.sha256(attempt_id.encode('utf-8')).hexdigest()
+    )
+    raw_cost = data.get('estimated_cost_micro_usd')
+    cost_micro = _micro_usd(raw_cost)
+    priced = data.get('cost_status') == 'estimated' and raw_cost is not None
+    feature = str(data.get('feature') or '')
+    call_type = (
+        'notes'
+        if feature
+        in {
+            'conversation_notes_agent',
+            'conv_structure',
+            'conversation_structure',
+            'conversation_v3_summary',
+        }
+        else 'embedding' if 'embedding' in feature.lower() else 'downstream'
+    )
+    now = datetime.now(timezone.utc)
+
+    @firestore.transactional
+    def record(transaction: Any) -> None:
+        state_snapshot = state_ref.get(transaction=transaction)
+        row_snapshot = row_ref.get(transaction=transaction)
+        event_snapshot = event_ref.get(transaction=transaction)
+        state = state_snapshot.to_dict() or {} if getattr(state_snapshot, 'exists', False) else {}
+        row = row_snapshot.to_dict() or {} if getattr(row_snapshot, 'exists', False) else {}
+        if getattr(event_snapshot, 'exists', False):
+            return
+        if not priced or row.get('status') not in {'admitting', 'admitted'}:
+            transaction.set(
+                state_ref,
+                {'status': 'halted', 'halt_reason': 'gateway_cost_unpriced_or_unbound', 'updated_at': now},
+                merge=True,
+            )
+            return
+        costs = dict(row.get('cost_usd_by_type') or {})
+        costs[call_type] = round(float(costs.get(call_type) or 0) + cost_micro / 1_000_000, 6)
+        updated_row = {**row, 'cost_usd_by_type': costs}
+        remaining_after = reservation_remaining_usd(updated_row)
+        remaining_before = reservation_remaining_usd(row)
+        exceeded = reservation_exceeded(updated_row)
+        if remaining_after is None or remaining_before is None or exceeded is None:
+            transaction.set(
+                state_ref,
+                {'status': 'halted', 'halt_reason': 'pilot_reservation_unavailable', 'updated_at': now},
+                merge=True,
+            )
+            return
+        spent = float(state.get('spent_usd') or 0) + cost_micro / 1_000_000
+        reserved = float(state.get('reserved_usd') or 0)
+        next_reserved = max(0.0, reserved - (remaining_before - remaining_after))
+        over_cap = spent + next_reserved > PILOT_MAX_SPEND_USD
+        transaction.create(
+            event_ref,
+            {
+                'call_type': call_type,
+                'cost_micro_usd': cost_micro,
+                'source': 'llm_gateway_attempts',
+                'attempt_id': attempt_id,
+                'created_at': now,
+            },
+        )
+        transaction.set(
+            row_ref,
+            {
+                'cost_usd_by_type': costs,
+                'actual_cost_usd': sum(float(value or 0) for value in costs.values()),
+                'reservation_remaining_usd': remaining_after,
+            },
+            merge=True,
+        )
+        transaction.set(
+            state_ref,
+            {
+                'spent_usd': spent,
+                'reserved_usd': next_reserved,
+                **({'status': 'halted', 'halt_reason': 'per_type_cost_over_reservation'} if exceeded else {}),
+                **({'status': 'halted', 'halt_reason': 'observed_spend_over_cap'} if over_cap else {}),
+                'updated_at': now,
+            },
+            merge=True,
+        )
+
+    record(client.transaction())
+
+
+def halt_selfheal_pilot_cost_meter(event: Mapping[str, Any], reason: str, *, firestore_client: Any = None) -> None:
+    """Stop further admissions when an attributed model charge cannot be recorded."""
+    if event.get('selfheal_pilot_id') != PILOT_ID:
+        return
+    client = firestore_client or get_firestore_client()
+    client.collection('selfheal_pilot_runs').document(PILOT_ID).set(
+        {
+            'status': 'halted',
+            'halt_reason': reason[:100],
+            'updated_at': datetime.now(timezone.utc),
+        },
+        merge=True,
+    )
 
 
 @firestore.transactional

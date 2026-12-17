@@ -79,7 +79,7 @@ from utils.conversations.processing_trigger import (
     is_recovery_trigger,
     trigger_for_finalization_job,
 )
-from utils.conversations.lifecycle_clocks import speech_clock
+from utils.conversations.lifecycle_clocks import recovery_clock, speech_clock
 from utils.conversations.recovery import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     native_preview_capture_authorized,
@@ -146,6 +146,7 @@ class FinalizationIntent(TypedDict):
     fanout_key: str | None
     created: bool
     replay_dispatch_exhausted: NotRequired[bool]
+    selfheal_pilot_id: NotRequired[str | None]
 
 
 class FinalizationAdmission(TypedDict):
@@ -379,6 +380,7 @@ def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False
         'requires_byok': bool(data.get('requires_byok')),
         'fanout_key': data.get('fanout_key') if isinstance(data.get('fanout_key'), str) else None,
         'created': created,
+        **({'selfheal_pilot_id': data.get('selfheal_pilot_id')} if data.get('selfheal_pilot_id') else {}),
     }
 
 
@@ -412,6 +414,8 @@ def recovery_admission_refusal(
     uid: str,
     conversation: Mapping[str, Any],
     recovery_cutoff: datetime | None,
+    *,
+    allow_pilot_clock_fallback: bool = False,
 ) -> str | None:
     """Bounded refusal reason for one SERVER_RECOVERY admission, or ``None``.
 
@@ -453,7 +457,7 @@ def recovery_admission_refusal(
         return 'protected_content'
     if conversation.get('finalization_job_id'):
         return 'has_job'
-    finished_at = speech_clock(uid, conversation)
+    finished_at = recovery_clock(uid, conversation, allow_pilot_fallback=allow_pilot_clock_fallback)
     if not isinstance(finished_at, datetime):
         return 'no_finished_at'
     cut = recovery_cutoff if recovery_cutoff.tzinfo else recovery_cutoff.replace(tzinfo=timezone.utc)
@@ -628,6 +632,8 @@ def _create_or_get_finalization_intent_txn(
     expected_session_revision: str | None = None,
     account_deletion_ref: Any | None = None,
     require_expired_recording_lease: bool = False,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> FinalizationIntent:
     """Persist finalization ownership before any pusher or task handoff.
 
@@ -689,7 +695,12 @@ def _create_or_get_finalization_intent_txn(
             if (privacy.get('byok') or {}).get('active'):
                 return _no_finalization_intent('refused_byok')
         if is_recovery_trigger(trigger):
-            refusal = recovery_admission_refusal(uid, loaded, recovery_cutoff)
+            refusal = recovery_admission_refusal(
+                uid,
+                loaded,
+                recovery_cutoff,
+                allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            )
             if refusal is not None:
                 intent = _no_finalization_intent(f'refused_{refusal}')
                 return intent
@@ -699,7 +710,7 @@ def _create_or_get_finalization_intent_txn(
                     timeout = 120
                 timeout = max(1, min(timeout, 14400))
                 # Use the candidate-selection clock, including speech-only v2 rows.
-                finished_at = speech_clock(uid, loaded)
+                finished_at = recovery_clock(uid, loaded, allow_pilot_fallback=allow_pilot_clock_fallback)
                 assert finished_at is not None  # recovery_admission_refusal checked it above
                 if (
                     listen_reconnect.deadline(
@@ -812,6 +823,7 @@ def _create_or_get_finalization_intent_txn(
             'created_at': now,
             'updated_at': now,
             'dispatch_requested_at': now,
+            **({'selfheal_pilot_id': selfheal_pilot_id} if selfheal_pilot_id else {}),
         }
         if trigger is ProcessingTrigger.SILENT_BACKFILL:
             job['delivery_policy'] = 'silent_backfill_v1'
@@ -895,6 +907,8 @@ def create_or_get_finalization_intent(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> FinalizationIntent:
     client = _client(firestore_client)
     conversation_ref = _conversation_ref(client, uid, conversation_id)
@@ -927,6 +941,8 @@ def create_or_get_finalization_intent(
             expected_session_revision=expected_session_revision,
             account_deletion_ref=client.collection('account_deletions').document(uid),
             require_expired_recording_lease=require_expired_recording_lease,
+            allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            selfheal_pilot_id=selfheal_pilot_id,
         )
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.FINALIZATION_ADMISSION):

@@ -74,6 +74,16 @@ def test_tripwire_allows_the_single_service_and_atomic_storage_primitive():
     )
 
 
+def test_tripwire_allows_status_on_the_separate_selfheal_pilot_ledger():
+    source = (
+        "def acquire_scan():\n"
+        "    state_ref = client.collection('selfheal_pilot_runs').document('pilot')\n"
+        "    def acquire(transaction):\n"
+        "        transaction.set(state_ref, {'status': 'preparing'}, merge=True)\n"
+    )
+    assert violations(source, 'backend/services/selfheal_pilot.py') == []
+
+
 def test_tripwire_allows_assignment_tombstone_discard_with_redirect_fields():
     errors = violations(
         "transaction.update(collection.document(cid), {'deleted': True, 'discarded': True, 'sync_merged_into': canonical})\n",
