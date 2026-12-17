@@ -178,8 +178,8 @@ def build_entries(items_by_id: Dict[str, Dict[str, Any]], status_filter: str = "
 
 def build_feed(rows: List[Dict[str, Any]], feed_title: str = FEED_TITLE) -> str:
     """Format entries into a valid RFC 4287 Atom XML document."""
-    stamps = [rfc3339(row["updated"]) for row in rows if row.get("updated") is not None]
-    feed_updated = max(stamps) if stamps else EPOCH
+    moments = [row["updated"] for row in rows if isinstance(row.get("updated"), datetime)]
+    feed_updated = rfc3339(max(moments)) if moments else EPOCH
     clean_title = xml_text(feed_title).strip() or FEED_TITLE
 
     parts = [
