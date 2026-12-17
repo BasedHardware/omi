@@ -6,8 +6,8 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/pages/paywall/offer_sheet_code_entry.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
-import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -102,9 +102,9 @@ class NewOwnerOfferSheet extends StatelessWidget {
   final bool claimEnabled;
   final bool claimPending;
 
-  /// Set: a reader who can redeem a Pro code from an Omi order (SCA-9589) gets the code entry under
-  /// No thanks, and a redeemed code calls this, then closes the sheet with true. Unset (a decline-moment
-  /// arm, whose page has its own code entry): no code entry.
+  /// Set: a reader who can redeem a Pro code from an Omi order (SCA-9589) gets the code entry in the
+  /// sheet's top corner, and a redeemed code calls this, then closes the sheet with true. Unset (a
+  /// decline-moment arm, whose page has its own code entry): no code entry.
   final VoidCallback? onCodeRedeemed;
 
   /// "US$199.00" reads as "US$199" on the card when it has no cents; the terms keep the exact amount.
@@ -120,10 +120,8 @@ class NewOwnerOfferSheet extends StatelessWidget {
     final exact = formatBillingPrice(offer.offerAmountMinor!, currency);
     final regular = formatBillingPrice(offer.regularAmountMinor!, currency);
     // The date never breaks across lines ("Nov" / "23").
-    final codeEntry =
-        onCodeRedeemed != null && context.select<UsageProvider?, bool>((usage) => usage?.canRedeemPrepaidCode ?? false);
     final until = OmiDateFormat.of(context).monthDay(offer.expiresAt!.toLocal()).replaceAll(' ', '\u00A0');
-    return SingleChildScrollView(
+    final sheet = SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.md),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -206,18 +204,18 @@ class NewOwnerOfferSheet extends StatelessWidget {
             maxLines: null,
             onPressed: () => Navigator.of(context).pop(false),
           ),
-          if (codeEntry)
-            PrepaidCodeEntry(
-              center: true,
-              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              onRedeemed: () {
-                if (!context.mounted) return;
-                onCodeRedeemed!();
-                Navigator.of(context).pop(true);
-              },
-            ),
         ],
       ),
+    );
+    final redeemed = onCodeRedeemed;
+    return OfferSheetCodeEntry(
+      enabled:
+          redeemed != null && context.select<UsageProvider?, bool>((usage) => usage?.canRedeemPrepaidCode ?? false),
+      onRedeemed: () {
+        redeemed!();
+        Navigator.of(context).pop(true);
+      },
+      child: sheet,
     );
   }
 }

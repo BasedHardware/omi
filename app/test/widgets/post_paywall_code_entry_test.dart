@@ -118,6 +118,32 @@ void main() {
         return PaywallCheckoutOutcome.cancelled;
       });
 
+  /// The entry sits on the drag-handle row, right of the handle and above the title, and the sheet
+  /// lays out exactly as it does without it (No thanks in the same place).
+  Future<void> expectInCorner(
+    WidgetTester tester,
+    Future<Object?> Function(BuildContext context) open,
+    Key title,
+    Key decline, {
+    double textScale = 1,
+  }) async {
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpOffer(tester, open, redeem: false);
+    final without = tester.getRect(find.byKey(decline));
+    await tester.pumpWidget(const SizedBox());
+    await pumpOffer(tester, open, redeem: true);
+    expect(find.byKey(_entry), findsOneWidget);
+    expect(tester.getRect(find.byKey(decline)), without);
+    final entry = tester.getRect(find.byKey(_entry));
+    final sheet = tester.getRect(find.byType(BottomSheet));
+    expect(entry.height, greaterThanOrEqualTo(44));
+    expect(entry.top, greaterThanOrEqualTo(sheet.top));
+    expect(entry.bottom, lessThanOrEqualTo(tester.getRect(find.byKey(title)).top));
+    expect(entry.left, greaterThan(sheet.center.dx + 18));
+    expect(entry.right, lessThanOrEqualTo(sheet.right - OmiSpacing.md));
+  }
+
   Future<void> redeemCode(WidgetTester tester) async {
     prepaidCodeRedeemer =
         (code) async => ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 1, 17, 5), months: 1));
@@ -135,14 +161,14 @@ void main() {
   }
 
   group('30-day trial downsell', () {
-    testWidgets('code entry under No thanks when a code can be redeemed', (tester) async {
-      await pumpOffer(tester, trialUpsell, redeem: true);
-      expect(find.byKey(_entry), findsOneWidget);
+    testWidgets('code entry in the top corner when a code can be redeemed, taking no room', (tester) async {
+      await expectInCorner(tester, trialUpsell, const Key('trial_upsell_title'), const Key('trial_upsell_decline'));
       expect(find.text('Have a code?'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.byKey(_entry)).dy,
-        greaterThan(tester.getBottomLeft(find.byKey(const Key('trial_upsell_decline'))).dy - 1),
-      );
+    });
+
+    testWidgets('code entry stays in its corner at the largest text size', (tester) async {
+      await expectInCorner(tester, trialUpsell, const Key('trial_upsell_title'), const Key('trial_upsell_decline'),
+          textScale: 3);
     });
 
     testWidgets('no code entry when a code cannot be redeemed', (tester) async {
@@ -169,13 +195,13 @@ void main() {
   group('new-owner close offer', () {
     setUp(checkouts.clear);
 
-    testWidgets('code entry under No thanks when a code can be redeemed', (tester) async {
-      await pumpOffer(tester, newOwner, redeem: true);
-      expect(find.byKey(_entry), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.byKey(_entry)).dy,
-        greaterThan(tester.getBottomLeft(find.byKey(const Key('new_owner_offer_decline'))).dy - 1),
-      );
+    testWidgets('code entry in the top corner when a code can be redeemed, taking no room', (tester) async {
+      await expectInCorner(tester, newOwner, const Key('new_owner_offer_title'), const Key('new_owner_offer_decline'));
+    });
+
+    testWidgets('code entry stays in its corner at the largest text size', (tester) async {
+      await expectInCorner(tester, newOwner, const Key('new_owner_offer_title'), const Key('new_owner_offer_decline'),
+          textScale: 3);
     });
 
     testWidgets('no code entry when a code cannot be redeemed', (tester) async {
