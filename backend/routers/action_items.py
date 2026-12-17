@@ -45,7 +45,10 @@ from utils.users import get_user_display_name
 from utils.share_links import build_share_url
 from utils.other import endpoints as auth
 from utils.other.account_gate_http import account_gate_busy_http_exception
-from utils.action_item_vector_retry import enqueue_action_item_vector_retry
+from utils.action_item_vector_retry import (
+    ActionItemVectorRetryBindingUnavailable,
+    enqueue_action_item_vector_retry,
+)
 from utils.product_metrics import record_product_event
 from utils.other.list_budget import (
     OMI_LIST_TRUNCATED_HEADER,
@@ -418,10 +421,11 @@ def _upsert_created_action_item_vector(
 
 
 def _upsert_unkeyed_action_item_vector_before_create(uid: str, action_item_id: str, description: str) -> bool:
-    """Do not commit an unkeyed item until its vector or repair task is durable.
+    """Preflight an unkeyed item's vector or persist a repair task before commit.
 
     Returns True when the vector is already written, or False when a task was
-    persisted before the Firestore create.
+    persisted before the Firestore create. If no retry binding is configured,
+    preserve task creation and record the degraded vector outcome.
     """
     deadline: float | None = None
     last_gate_error: DestructiveOperationInProgress | None = None
@@ -464,6 +468,17 @@ def _upsert_unkeyed_action_item_vector_before_create(uid: str, action_item_id: s
         # Provider/index failures also need a durable task before the item write.
         try:
             enqueue_action_item_vector_retry(uid, action_item_id)
+        except ActionItemVectorRetryBindingUnavailable:
+            logger.warning('event=action_item_vector outcome=repair_binding_unavailable')
+            record_fallback(
+                component='other',
+                from_mode='action_item_vector_retry',
+                to_mode='best_effort',
+                reason='binding_unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            return False
         except Exception as enqueue_error:  # noqa: BLE001 - fail closed before commit
             logger.error(
                 'event=action_item_vector outcome=durable_retry_schedule_failed exception_type=%s',

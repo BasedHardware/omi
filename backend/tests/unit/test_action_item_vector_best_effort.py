@@ -7,9 +7,9 @@ embeddings call returned ``openai.NotFoundError: 404 Invalid URL (POST
 — the user saw "failed" on a task edit that had actually landed (and retries
 re-applied it). The create / batch / accept-share paths had the same shape.
 
-Post-commit index maintenance is best-effort only when a durable repair task is
-available. Unkeyed creates do not commit until their vector or repair task is
-durable, so enqueue failures cannot leave a committed task unindexed.
+Post-commit index maintenance is best-effort when a durable repair task is
+available. Unkeyed creates wait for that task when the retry queue is configured;
+an absent queue binding degrades vector maintenance without blocking task creation.
 """
 
 from contextlib import nullcontext
@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from database import action_items as action_items_db
 from database import vector_db
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database.legal_holds import DestructiveOperationInProgress
 from routers import action_items as action_items_router
 from routers import conversation_finalization as finalization_router
@@ -245,6 +246,36 @@ def test_unkeyed_create_fails_before_commit_if_provider_and_queue_are_unavailabl
 
     assert response.status_code == 503
     create.assert_not_called()
+
+
+def test_unkeyed_create_degrades_if_retry_binding_is_not_configured(monkeypatch):
+    _prepare_action_item_create(monkeypatch)
+    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', MagicMock(return_value=None))
+    monkeypatch.setattr(
+        action_item_vector_retry,
+        'listen_finalization_binding',
+        lambda: {'queue': '', 'handler': '', 'audience': '', 'invoker_sa': ''},
+    )
+    fallback = MagicMock()
+    monkeypatch.setattr(action_items_router, 'record_fallback', fallback)
+
+    app = FastAPI()
+    app.include_router(action_items_router.router)
+    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'uid-1'
+    response = TestClient(app).post('/v1/action-items', json={'description': 'Ship the fix'})
+
+    assert response.status_code == 200
+    assert (
+        response.json()['id'] == action_items_router.action_items_db.create_action_item.call_args.kwargs['document_id']
+    )
+    fallback.assert_called_once_with(
+        component='other',
+        from_mode='action_item_vector_retry',
+        to_mode='best_effort',
+        reason='binding_unavailable',
+        outcome='degraded',
+        log=action_items_router.logger,
+    )
 
 
 def test_unkeyed_create_cleans_preflight_vector_after_atomic_contention_failure(monkeypatch):

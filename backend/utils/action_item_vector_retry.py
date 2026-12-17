@@ -30,6 +30,10 @@ _UID_TOKEN_KEY = hmac.digest(ENCRYPTION_SECRET, _UID_TOKEN_AAD, 'sha256')
 logger = logging.getLogger(__name__)
 
 
+class ActionItemVectorRetryBindingUnavailable(RuntimeError):
+    """The backend has no Cloud Tasks binding for action-item vector repairs."""
+
+
 def _retry_delay_seconds(attempt: int) -> int:
     if attempt == 0:
         return ACTION_ITEM_VECTOR_RETRY_INITIAL_DELAY_SECONDS
@@ -69,7 +73,7 @@ def enqueue_action_item_vector_retry(
         raise ValueError('Unsupported action-item vector repair operation')
     binding = listen_finalization_binding()
     if not all(binding.values()):
-        raise RuntimeError('Action-item vector retry task binding is incomplete')
+        raise ActionItemVectorRetryBindingUnavailable('Action-item vector retry task binding is incomplete')
 
     uid_hash = hashlib.sha256(uid.encode('utf-8')).hexdigest()
     uid_token = _protect_uid(uid)
