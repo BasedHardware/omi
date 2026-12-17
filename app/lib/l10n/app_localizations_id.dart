@@ -12578,7 +12578,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Belum ada putaran';
 
   @override
-  String get dreamReportEmptyBody => 'Dream meninjau perubahan di akunmu kira-kira setiap jam.';
+  String get dreamReportEmptyBody =>
+      'Dream menjalankan satu putaran di latar belakang begitu aktivitas baru terkumpul, atau setiap kali Anda mengetuk Jalankan Sekarang.';
 
   @override
   String get dreamReportScheduled => 'Terjadwal';
@@ -15444,6 +15445,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Unggahan menunggu di server';
 
   @override
+  String get syncSectionUploaded => 'Terunggah';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audio Anda aman di perangkat atau ponsel Anda';
 
   @override
@@ -17519,4 +17523,80 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Hanya di perangkat';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream merapikan akun Anda di latar belakang. Ia memperbaiki salah ketik dan nama yang salah dengar dalam percakapan Anda, menggabungkan duplikat, dan mengubah apa yang Anda bicarakan menjadi kenangan serta tugas yang disarankan.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Setiap eksekusi adalah satu putaran: satu pemeriksaan atas apa yang berubah di akun Anda sejak putaran sebelumnya. Anda dapat mengurungkan perubahan apa pun yang dilakukan Dream di Perubahan Terbaru.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Tugas Anda disinkronkan ke akun Google Tasks Anda. Google Tasks menyimpan tanggal jatuh tempo tetapi tidak waktunya, jadi pengingat bawaan Omi tetap mengingatkan Anda pada waktu yang Anda tetapkan.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Rekaman di perangkat';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pilih rekaman untuk ditranskripsi di cloud. Tidak ada yang dikirim sebelum kamu mengonfirmasi.';
+
+  @override
+  String get phoneRecordingsSearch => 'Cari berdasarkan hari atau waktu';
+
+  @override
+  String get phoneRecordingFromOmi => 'Dari Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rekaman dipilih',
+      one: '1 rekaman dipilih',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Kirim $duration ke cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kirim $count rekaman ke cloud?',
+      one: 'Kirim 1 rekaman ke cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Cadangan percakapan yang disimpan';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Percakapan kamu sudah tersimpan. Menghapus salinan di ponsel ini membebaskan ruang penyimpanan, tetapi celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan.';
+
+  @override
+  String get storageDeleteBackups => 'Hapus cadangan dari ponsel ini';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Hapus $duration cadangan percakapan?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Percakapan yang tersimpan tetap ada. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan dari salinan ini setelahnya. Sinkronisasi dijeda selama penghapusan berlangsung.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Juga menghapus $duration cadangan percakapan yang disimpan. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan setelahnya.';
+  }
 }

@@ -24,6 +24,7 @@ class MobileStandardBatch {
     required this.ownerUid,
     required this.now,
     this.onSpeech,
+    this.onSilenceChanged,
     this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
@@ -44,6 +45,10 @@ class MobileStandardBatch {
   /// recording. Feeds the end-of-recording clock, which the chunk seal below
   /// never clears.
   void Function(String? recordingSessionId, DateTime at, int? windowRevision)? onSpeech;
+
+  /// Only on VAD edges. Null cancels the quiet deadline on resumed speech.
+  final void Function(String recordingSessionId, DateTime? lastSpeech)? onSilenceChanged;
+  String? _speechRecording;
   MobileBatchVad? _vad;
   bool _serverAllowed = false;
   String? _authorizedUid;
@@ -244,16 +249,20 @@ class MobileStandardBatch {
           final probability = await vad.probability(payload);
           vadAudioSamples += samples;
           if (probability >= 0.35) {
+            if (recordingSessionId != null && (_lastSpeech == null || _speechRecording != recordingSessionId)) {
+              onSilenceChanged?.call(recordingSessionId, null);
+            }
+            _speechRecording = recordingSessionId;
             _lastSpeech = clock;
             onSpeech?.call(recordingSessionId, clock, windowRevision);
           }
-          if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
-            buffer.seal();
-            _lastSpeech = null;
-          }
+          _closeSilenceEdge(clock, recordingSessionId);
         } catch (_) {
           _ready = false;
           buffer.seal();
+          // An unscored packet is not speech, and two seconds since the last
+          // speech still close the edge, as the next scored packet would have.
+          _closeSilenceEdge(clock, recordingSessionId);
         } finally {
           inferenceTime.stop();
           _queued--;
@@ -265,6 +274,16 @@ class MobileStandardBatch {
       buffer.seal();
     }
     return true;
+  }
+
+  void _closeSilenceEdge(DateTime clock, String? recordingSessionId) {
+    if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
+      buffer.seal();
+      if (recordingSessionId != null && _speechRecording == recordingSessionId) {
+        onSilenceChanged?.call(recordingSessionId, _lastSpeech);
+      }
+      _lastSpeech = null;
+    }
   }
 
   Future<void> _checkSpace() async {

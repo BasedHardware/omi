@@ -13,14 +13,18 @@ import pytest
 from tests.support.batch_coalescing_scan import scanner
 
 from config import batch_pipeline_coalescing as config
+from config.policy import BatchUnitPolicy
 from database import batch_pipeline_coalescing as rows
 from database.batch_pipeline_coalescing_identity import digest
 from database.batch_pipeline_staging import reap_one
+from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 
 # Load the supervisor once during collection, outside per-test call CPU accounting.
 from utils.batch_pipeline import serving, upload_coalescing
+from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.upload_coalescing import _pack, _unpack, member_status, queued
+from utils.sync.upload_response_attribution import attribute
 
 
 def store():
@@ -138,6 +142,37 @@ def test_reordered_duplicate_uploads_seal_one_fixed_deadline():
     assert [m['content_id'] for m in sealed['members']] == ['earlier', 'later']
     assert rows.claim(s, sealed['id'], 71, producer_enabled=True) is None
     assert rows.enqueue(s, member('next', 140), 'record-key', 71) == 'wait'
+
+
+@pytest.mark.asyncio
+async def test_coalescing_wait_keeps_one_second_retry(monkeypatch, tmp_path):
+    monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
+    monkeypatch.setattr(rows, 'enqueue', Mock(return_value='wait'))
+    response = await upload_coalescing.offer(
+        store(),
+        SimpleNamespace(stage_audio=Mock(return_value='gs://synthetic/audio#1')),
+        item('seed', owner='owner'),
+        arguments={
+            'uid': 'owner',
+            'job_id': 'job',
+            'content_id': 'content',
+            'paths': [pcm(tmp_path, 1750000100, 16000)],
+            'lane': 'fresh',
+            'source': 'omi',
+            'should_lock': False,
+            'conversation_id': 'recording',
+            'client_device_id': 'pendant',
+            'client_platform': 'ios',
+            'intake_context': {'recording_session_id': 'session'},
+        },
+        context=ProtectionContext('standard', 0),
+        language='en',
+        policy=BatchUnitPolicy(batch_enabled=True),
+    )
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
+    assert response.headers['Retry-After'] == '1'
+    assert attribute(response) == ('503', 'sync_batch_unavailable', 'coalescing_wait', '-')
 
 
 def test_overlap_is_not_timestamp_dedup_and_releases_predecessor():

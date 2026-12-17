@@ -49,6 +49,9 @@ class HomeDiscoveryPrompts extends StatefulWidget {
 }
 
 class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with WidgetsBindingObserver {
+  // A missing pendant is not evidence that this account never entered AI control.
+  static String _agentControlKey(String uid) => 'homeDiscovery/agentControl/v1/$uid';
+
   String? _flagUid;
   Future<HomeDiscoveryFlags?>? _flags;
   Timer? _flagRefresh;
@@ -115,7 +118,8 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       _midnight?.cancel();
       return widget.fallback;
     }
-    if (uid.isNotEmpty && ownsPendant && _flags == null) {
+    final checkFlags = uid.isNotEmpty && (ownsPendant || SharedPreferencesUtil().getBool(_agentControlKey(uid)));
+    if (checkFlags && _flags == null) {
       _refreshFlags();
     }
     return HomeAgentCard(
@@ -124,10 +128,12 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         key: ValueKey(uid),
         future: _flags,
         builder: (context, snapshot) {
-          if (!ownsPendant || uid.isEmpty) return agent ?? widget.fallback;
+          if (!checkFlags) return agent ?? widget.fallback;
           if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
           final flags = snapshot.data;
           if (flags == null) return widget.fallback;
+          // Disconnect never assigns a slot. Only an explicit off result restores the ordinary card for control.
+          if (!ownsPendant) return flags.agent ? widget.fallback : agent ?? widget.fallback;
           if (!flags.agent && !flags.mac && !flags.tasks) return agent ?? widget.fallback;
           return _choose(context, uid, flags, agent);
         },
@@ -163,35 +169,48 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     final canShowTasks = taskCount != null && homeTasksPromptDue(taskCount, now, prefs.getInt(tasksKey));
     switch (prompt) {
       case HomeDiscoveryPrompt.mac:
-        if (!canShowMac ||
-            !_showTest(
-                HomeDiscoveryPrompt.mac, uid, HomeDiscoveryPromptGate.macArm, HomeDiscoveryPromptGate.recordMac)) {
-          return fallback;
-        }
-        return _observed(
-            uid,
-            HomeDiscoveryPrompt.mac,
-            now,
-            const HomeMacCardShown(),
-            HomePromptCardRow(
-              key: _macAnchor,
-              icon: Icons.laptop_mac,
-              label: context.l10n.getOmiForMac,
-              onTap: () async {
-                if (_sharingMac) return;
-                _sharingMac = true;
-                const TypedEvents().emit(const HomeMacCardTapped());
-                final opened = await shareOmiForMac(context, anchorKey: _macAnchor);
-                _sharingMac = false;
-                if (opened) prefs.saveBool(macKey, true);
-                if (mounted) setState(() {});
-              },
-              onDismiss: () {
-                const TypedEvents().emit(const HomeMacCardDismissed());
-                unawaited(prefs.saveBool(macKey, true));
-                setState(() {});
-              },
-            ));
+        if (!canShowMac) return fallback;
+        return _MacOpportunity(
+          key: ValueKey((uid, today)),
+          choose: () {
+            if (!mounted ||
+                !_foreground ||
+                !_onHome ||
+                prefs.uid != uid ||
+                homeDiscoveryLocalDay(clock.now()) != today) {
+              return null;
+            }
+            const mac = HomeDiscoveryPrompt.mac;
+            final arm = widget.assignArm?.call(mac, uid) ?? HomeDiscoveryPromptGate.macArm(uid);
+            _record(mac, arm, HomeDiscoveryPromptGate.recordMac);
+            return arm == 'test';
+          },
+          control: fallback,
+          treatment: _observed(
+              uid,
+              HomeDiscoveryPrompt.mac,
+              now,
+              const HomeMacCardShown(),
+              HomePromptCardRow(
+                key: _macAnchor,
+                icon: Icons.laptop_mac,
+                label: context.l10n.getOmiForMac,
+                onTap: () async {
+                  if (_sharingMac) return;
+                  _sharingMac = true;
+                  const TypedEvents().emit(const HomeMacCardTapped());
+                  final opened = await shareOmiForMac(context, anchorKey: _macAnchor);
+                  _sharingMac = false;
+                  if (opened) prefs.saveBool(macKey, true);
+                  if (mounted) setState(() {});
+                },
+                onDismiss: () {
+                  const TypedEvents().emit(const HomeMacCardDismissed());
+                  unawaited(prefs.saveBool(macKey, true));
+                  setState(() {});
+                },
+              )),
+        );
       case HomeDiscoveryPrompt.tasks:
         if (!canShowTasks ||
             !_showTest(HomeDiscoveryPrompt.tasks, uid, HomeDiscoveryPromptGate.tasksArm,
@@ -243,14 +262,23 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     final arm = widget.assignArm?.call(prompt, uid) ?? assign(uid);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_foreground || !_onHome || SharedPreferencesUtil().uid != uid) return;
-      final override = widget.recordExposure;
-      if (override == null) {
-        record(arm);
-      } else {
-        override(prompt, arm);
+      if (prompt == HomeDiscoveryPrompt.agent && arm == 'control') {
+        final prefs = SharedPreferencesUtil();
+        final key = _agentControlKey(uid);
+        if (!prefs.getBool(key)) unawaited(prefs.saveBool(key, true));
       }
+      _record(prompt, arm, record);
     });
     return arm == 'test';
+  }
+
+  void _record(HomeDiscoveryPrompt prompt, String arm, void Function(String) record) {
+    final override = widget.recordExposure;
+    if (override == null) {
+      record(arm);
+    } else {
+      override(prompt, arm);
+    }
   }
 
   Widget _observed(String uid, HomeDiscoveryPrompt prompt, DateTime now, RegisteredEvent shown, Widget child) {
@@ -264,6 +292,40 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         const TypedEvents().emit(shown);
       },
       child: child,
+    );
+  }
+}
+
+/// Measure the same insertion point before choosing either arm. The control
+/// fallback can have zero height, so observing its pixels would bias enrollment.
+class _MacOpportunity extends StatefulWidget {
+  const _MacOpportunity({super.key, required this.choose, required this.control, required this.treatment});
+
+  final bool? Function() choose;
+  final Widget control;
+  final Widget treatment;
+
+  @override
+  State<_MacOpportunity> createState() => _MacOpportunityState();
+}
+
+class _MacOpportunityState extends State<_MacOpportunity> {
+  bool? _test;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_test != null) return _test! ? widget.treatment : widget.control;
+    return HomeRowRenderObserver(
+      shouldObserve: () => _test == null,
+      onComposited: () {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _test != null) return;
+          final test = widget.choose();
+          if (test != null) setState(() => _test = test);
+        });
+      },
+      // Only until the slot enters the viewport. Neither arm keeps a spacer.
+      child: const SizedBox.square(dimension: 1),
     );
   }
 }

@@ -27,8 +27,17 @@ if [[ "$flags" == "$note" || ! "$flags" =~ $pattern || "${BASH_REMATCH[3]}" != "
   exit 2
 fi
 base="${BASH_REMATCH[1]}"
-if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-  git fetch --no-tags origin "$base"
+# Codemagic clones tags at depth one. Fetching just the base object leaves
+# HEAD disconnected. A release/ota-* candidate needs exactly one parent.
+if ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null &&
+    [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+  tip="$(git rev-parse HEAD)"
+  git fetch --no-tags --deepen=1 origin "$tip"
+  # A patch on main can span several merges.
+  if ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null &&
+      [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+    git fetch --no-tags --unshallow origin "$tip"
+  fi
 fi
 # The patch must descend from the store build, or the diff below proves nothing.
 if ! git merge-base --is-ancestor "$base" HEAD; then

@@ -714,6 +714,18 @@ jobs:
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
 
+      - name: Fetch Gradle wrapper distribution
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # The wrapper fetches gradle-8.14.2-all.zip from the
+        # gradle-distributions GitHub release exactly once, with no retry, and
+        # services.gradle.org and downloads.gradle.org both redirect there.
+        # Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) died on
+        # HTTP 504 from that release before any test ran and passed on attempt
+        # 2 of the same commit. This fetch is retried and verified ahead of the
+        # build so the build itself is never retried
+        # (FC-gradle-wrapper-distribution-fetch-terminal).
+        run: python3 .github/scripts/install_gradle_wrapper_distribution.py
+
       - name: Build Flutter Android dev debug APK
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
@@ -893,6 +905,18 @@ jobs:
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
 
+      - name: Fetch Gradle wrapper distribution
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # The wrapper fetches gradle-8.14.2-all.zip from the
+        # gradle-distributions GitHub release exactly once, with no retry, and
+        # services.gradle.org and downloads.gradle.org both redirect there.
+        # Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) died on
+        # HTTP 504 from that release before any test ran and passed on attempt
+        # 2 of the same commit. This fetch is retried and verified ahead of the
+        # build so the build itself is never retried
+        # (FC-gradle-wrapper-distribution-fetch-terminal).
+        run: python3 .github/scripts/install_gradle_wrapper_distribution.py
+
       - name: Run Android JVM unit tests
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app/android
@@ -987,6 +1011,17 @@ jobs:
         # two fixed 240 s budgets killed attempt 1 of job 151207876125 twice
         # while the extract was still advancing (run 49152664502).
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
+      - name: Fetch Gradle wrapper distribution
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # The wrapper fetches gradle-8.14.2-all.zip from the
+        # gradle-distributions GitHub release exactly once, with no retry, and
+        # services.gradle.org and downloads.gradle.org both redirect there.
+        # Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) died on
+        # HTTP 504 from that release before any test ran and passed on attempt
+        # 2 of the same commit. This fetch is retried and verified ahead of the
+        # build so the build itself is never retried
+        # (FC-gradle-wrapper-distribution-fetch-terminal).
+        run: python3 .github/scripts/install_gradle_wrapper_distribution.py
       - name: Prepare secret-free local app inputs
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app

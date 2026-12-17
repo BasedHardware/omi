@@ -16,6 +16,7 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
+from contextlib import AbstractContextManager, nullcontext
 import re
 import sys
 import uuid
@@ -70,6 +71,7 @@ from database.vector_db import (
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
 from database.vector_db import upsert_vector2, update_vector_metadata
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
 from models.memories import MemoryCaptureContext, MemoryDB, Memory, MemoryCategory, SubjectAttribution
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
@@ -79,17 +81,8 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
-from models.conversation import (
-    AppResult,
-    Conversation,
-    CreateConversation,
-    ExternalIntegrationCreateConversation,
-)
-from models.conversation_enums import (
-    ConversationSource,
-    ConversationStatus,
-    ExternalIntegrationConversationSource,
-)
+from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
+from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
 from utils.conversations.empty_structure_minimum import (
@@ -243,6 +236,7 @@ from utils.conversations.notes_task_context import fetch_dedup_candidates_for_qu
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context, spelling_context_run
 from utils.conversations.processing_steps import Steps, blocking_step, inline_steps, run_inline
+from utils.llm.margin_attribution import SummaryCapReached
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
 from utils.llm.conversation_folder import assign_conversation_to_folder
 from utils.analytics import record_usage
@@ -837,6 +831,7 @@ def _get_structured_steps(
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
+        SummaryCapReached,
     ):
         raise
     except Exception as e:
@@ -2503,6 +2498,8 @@ def _save_action_items(
 
 
 def save_structured_vector(uid: str, conversation: Conversation, update_only: bool = False) -> bool:
+    if is_pre_pairing_quarantined(conversation):
+        return False
     if v3_policy.flag(conversation, 'recording'):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_recording').inc()
         return True
@@ -2947,6 +2944,7 @@ def _process_conversation_steps(
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
+    memory_flex: Callable[[], AbstractContextManager[Any]] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3558,7 +3556,9 @@ def _process_conversation_steps(
                 # unobserved future while reporting finalization as successful.
                 yield
                 try:
-                    _extract_memories(uid, conversation, **effect_kwargs)
+                    # A durable background caller may let inline memory extraction try Flex first.
+                    with memory_flex() if memory_flex is not None else nullcontext():
+                        _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
@@ -3650,7 +3650,13 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
     with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
         uid, conversation
     ), idle_dispatch_scope(uid, conversation):
-        return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        try:
+            return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        except SummaryCapReached:
+            if not v3_service.models.active() or v3_service.models.foreground():
+                raise
+            # The summary lease owner settles failed results under its revision fence.
+            return conversation.model_copy(update={'status': ConversationStatus.failed})
 
 
 @v3_service.recording_short_path

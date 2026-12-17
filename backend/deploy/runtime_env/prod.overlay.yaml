@@ -13,6 +13,9 @@ overlay:
     env:
       # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
       LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+      # SCA-6906: background V3 summaries on scoped Flex; a Flex timeout spends the 42s Standard reserve
+      # (David 2026-12-16, wave 1b). Keep in sync with the chart. Use 'off' to roll back.
+      LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX: {value: 'on', category: rollout}
       # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); only memory-l1 is a Flex-first lane.
       # Rollback: 'off' (no Flex-first lane) here and in the chart.
       LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
@@ -181,9 +184,10 @@ overlay:
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+        PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -421,9 +425,10 @@ overlay:
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+        PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -671,6 +676,11 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
+          # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
+          SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
+            secret: SUPERWALL_CUSTOM_STORE_API_KEY
+            version: '1'
           GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
             secret: go-batch-session-edge-key
             version: '1'
@@ -743,6 +753,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
+          # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
+          SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
+          SUPERWALL_FIRST_REPORT_HANDLER_URL: &superwall_first_report_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report', category: reliability}
           # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
           # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
           # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
@@ -755,6 +769,8 @@ overlay:
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: &go_queue_erase_recovery_schema {value: public, category: service_discovery}
           GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: &go_queue_erase_recovery_queue_id {value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda, category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          # Wave 1b (David 2026-12-16): the preceding conversation stays in the outline prompt but out of its key. Rollback: key.
+          OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -934,9 +950,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1304,6 +1321,8 @@ overlay:
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
           GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          # Wave 1b (David 2026-12-16): the preceding conversation stays in the outline prompt but out of its key. Rollback: key.
+          OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -1491,9 +1510,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2027,9 +2047,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2286,6 +2307,7 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -2331,6 +2353,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
+          SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
@@ -2345,6 +2369,8 @@ overlay:
           GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
           GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          # Wave 1b (David 2026-12-16): the preceding conversation stays in the outline prompt but out of its key. Rollback: key.
+          OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -2453,8 +2479,10 @@ overlay:
           # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
           # 25000 step 2026-12-15 (SCA-8765; David Zhang anx event:ev-215d4e39d6b1d27f145d): guard
           # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
+          # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
+          # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '25000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
@@ -2599,9 +2627,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2747,6 +2776,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          # #28715 + #28809 (#28410) Stage 2 24h soak after clean 10/10 Stage 1b proof (#28891): bounded all-owners scan at 50/hr on backend-integration only (300-min monthly cap untouched); rollback: set ENABLED='false', OWNERS='', UNITS='', MAX_PER_HOUR='0'.
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
           # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
@@ -2767,8 +2801,8 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
-          # Rollback: set explicitly to '7200' because job deploys merge env vars.
-          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
+          # SCA-9328 stop bound 2026-12-16: 64800 stalled the 03:00Z cohort and starved later cohorts; 7200 until the recap throughput fix lands.
+          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '7200', category: config}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}

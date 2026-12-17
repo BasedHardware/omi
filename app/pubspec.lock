@@ -2108,10 +2108,10 @@ packages:
     dependency: "direct main"
     description:
       name: superwallkit_flutter
-      sha256: "2dfdf1764ceb5f75b68ea6202a6ece1e14f9a1506632ad97b995c21d5ef6215e"
+      sha256: f939f30f82b14c8832ea64958d877e496721216b0534c19e57dbc4341b6d9e9d
       url: "https://pub.dev"
     source: hosted
-    version: "2.9.0"
+    version: "2.10.0"
   sync_http:
     dependency: transitive
     description:

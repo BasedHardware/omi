@@ -24,7 +24,8 @@ GO. Do not manufacture receipts to bypass an unfinished check.
 3. Qualify all seven vector families, with the real user-facing path repeated
    three times, update/delete, collision isolation and account cleanup. Run a
    production pilot only for the explicitly authorized test accounts. General
-   rollout requires a successful production pilot on the same implementation.
+   rollout requires a successful production pilot on the same implementation,
+   or on the earlier `pilot_proof_commit` the reviewed fleet names.
 4. Have a reviewer check the complete writer inventory and evidence within 24
    hours of each production apply. Changing the fleet invalidates the review.
 
@@ -100,7 +101,8 @@ and hashes below describe the required schema; these are not ready-made GO files
 |---|---|
 | `schema_version` | Integer `1` |
 | `index_name` | Exact target index |
-| `implementation_commit` | Full 40-character source commit |
+| `implementation_commit` | Full 40-character source commit; production apply refuses unless the operator runs from a clean checkout (`git status --porcelain` empty) whose `git rev-parse HEAD` equals it |
+| `pilot_proof_commit` | Optional. Full 40-character lowercase commit the GO proof ran on; the reviewer confirms every commit since then preserves the migration contract. Omitted means the proof must match `implementation_commit` |
 | `reviewed_by`, `reviewed_at` | Reviewer identity and UTC/offset timestamp within 24 hours |
 | `writer_inventory_complete` | Boolean `true`, asserted only after the inventory review |
 | `writer_inventory_artifact` | Hashed JSON containing the complete `writer_names` list |
@@ -116,12 +118,13 @@ exhaustive fleet inventory. Record independently executed writers too, using
 the immutable image in which they run; do not omit an uncontainerized writer to
 make the gate pass. Bring it under a verified immutable runtime first.
 
-A test-user GO proof requires `schema_version: 1`, `status: "GO"`, matching
-`implementation_commit`, all seven names in `families_verified`,
+A test-user GO proof requires `schema_version: 1`, `status: "GO"`, an
+`implementation_commit` matching the fleet's `pilot_proof_commit` (or its
+`implementation_commit` when that field is omitted), all seven names in `families_verified`,
 `real_user_path_verified: true`, `cleanup_verified: true`, integer `repeats >= 3`,
-and nonempty hashed `artifacts`. For `--pilot`, include
-`allowed_production_test_uids`. For general rollout, require
-`stage: "production_pilot"` and the exact production `index_name`.
+nonempty hashed `artifacts` and the exact target `index_name`. For `--pilot`,
+include `allowed_production_test_uids`. For general rollout, require
+`stage: "production_pilot"`.
 
 The CLI validates structure and artifact hashes; it cannot independently infer
 that a screenshot, runtime inspection or a reviewer's assertion is truthful.

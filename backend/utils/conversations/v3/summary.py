@@ -20,6 +20,7 @@ from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled
 from database import conversations_v3 as store
 from models.conversation import Conversation
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations import quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
@@ -36,6 +37,8 @@ def fresh(row):
 
 
 def summary_eligible(row):
+    if is_pre_pairing_quarantined(row):
+        return False
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
         return False

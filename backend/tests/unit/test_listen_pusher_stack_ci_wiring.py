@@ -165,7 +165,8 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert (
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
     )
-    assert "  merge_group:\n    types: [checks_requested]\n" in trigger
+    # Not a required check, so it holds no merge-queue runners (2026-12-16).
+    assert "\n  merge_group:" not in trigger
     assert 'paths:' not in trigger
 
     assert '  scope:\n' in workflow
@@ -355,6 +356,43 @@ def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     assert workflow.count(_REDIS_APT_INSTALL) == 2
     assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
+    # A mirror caught mid-rsync rejects its own index with "File has unexpected
+    # size ... Mirror sync in progress?" and apt exits 100 (run 49860701902).
+    # Acquire::Retries refetches the same pre-sync file, so the refresh itself has
+    # to be re-run; keep that loop wired in both gauntlet jobs.
+    assert workflow.count(f'until {_REDIS_APT_UPDATE}') == 2
+
+
+def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
+    """A workspace mirror serves its previous index while it rsyncs.
+
+    apt reconciles that index against the size and hash the release file
+    published, so it exits 100 with "File has unexpected size ... Mirror sync in
+    progress?" (run 49860701902) before the install runs. Acquire::Retries cannot
+    recover it - the retry refetches the same pre-sync file - so every workflow
+    that generates its own signed Ubuntu source list has to re-run the refresh.
+    Derive the set from that source list instead of naming files, so a workflow
+    that adopts the pattern cannot re-introduce a bare single call.
+    """
+
+    offenders = []
+    self_sourced = []
+    for path in sorted((_REPO_ROOT / '.github' / 'workflows').glob('*.yml')):
+        text = path.read_text(encoding='utf-8')
+        if 'ubuntu-archive-keyring.gpg' not in text:
+            continue
+        self_sourced.append(path.name)
+        for number, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if 'apt-get' not in stripped or ' update' not in stripped:
+                continue
+            # Either the refresh sits directly in an enclosing `until`, or the
+            # step hands it to its own bounded retry helper (`recycle_download`).
+            if not stripped.startswith('until ') and not stripped.startswith('recycle_download '):
+                offenders.append(f'{path.name}:{number}: {stripped}')
+
+    assert self_sourced == ['backend-emulator-proofs.yml', 'backend-hermetic-e2e.yml', 'backend-unit-tests.yml']
+    assert not offenders, 'apt index refresh must retry a mirror sync:\n' + '\n'.join(offenders)
 
 
 def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> None:

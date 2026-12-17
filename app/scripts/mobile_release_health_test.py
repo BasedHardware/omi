@@ -364,6 +364,59 @@ class AndroidNativeTests(unittest.TestCase):
             bq_query=lambda *_: [firebase_row(build)] if rows is None else rows,
         )
 
+    def sherpa_verdict(self, *, build="1795", stage="hop", client=None, sample=None, proof=None):
+        incident = dict(installs="1", accounts="1", prior_accounts="1", prior_matches="173",
+                        anchors="2", events="2", other_fatals="0")
+        row = firebase_row(build, installs=4, fatal_installs=1, native_fatals=2)
+        row.update(sample or {})
+
+        def read(project, sql):
+            if "native_fatals" in sql:
+                return [row]
+            if isinstance(proof, Exception):
+                raise proof
+            return [{**incident, **(proof or {})}]
+
+        return health.evaluate_build(
+            "android", build, stage=stage, env={"TRAIN_HEALTH_OVERRIDE": "no bypass"},
+            vitals_client=client or FakePlayVitalsClient(), posthog_runner=FakePostHog([], []), bq_query=read,
+        )
+
+    def test_1795_known_install_still_counts_towards_rates(self):
+        verdict = self.sherpa_verdict()
+        self.assertEqual(verdict.action, "hold")
+        self.assertTrue(train.hop_held(verdict, 48))
+        self.assertIn("fatal_installs=1/4", verdict.summary)
+        self.assertIn("Sherpa", verdict.summary)
+        self.assertFalse(verdict.overridden)
+        self.assertTrue(self.sherpa_verdict(sample={"installs": 20}).should_halt)
+        self.assertTrue(self.sherpa_verdict(sample={"installs": 100, "anr_installs": 10}).should_halt)
+        self.assertEqual(self.sherpa_verdict(sample={"installs": 100}).action, "hold")
+        clear = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1795", "userPerceivedCrashRate", 0, 20)])
+        self.assertEqual(self.sherpa_verdict(client=clear, sample={"installs": 100}).action, "proceed")
+
+    def test_1795_exception_needs_original_incident_and_no_spread(self):
+        for case in (
+            dict(build="1796"), dict(stage="admit"), dict(sample={"fatal_installs": 2}),
+            dict(proof={"installs": "2"}), dict(proof={"accounts": "2"}), dict(proof={"accounts": "0"}),
+            dict(proof={"other_fatals": "1"}), dict(proof={"anchors": "1"}), dict(proof={"prior_matches": "0"}),
+            dict(proof={"prior_accounts": "0"}), dict(proof={"events": "1"}), dict(proof={"anchors": None}),
+            dict(proof=RuntimeError("query failed")),
+        ):
+            with self.subTest(case=case):
+                self.assertTrue(self.sherpa_verdict(**case).should_halt)
+
+    def test_1795_any_play_issue_or_nonzero_rate_restores_native_halt(self):
+        for client in (
+            FakePlayVitalsClient(issues=[health.VitalsErrorIssue("CRASH", 1, 1, "", "SIGABRT")]),
+            FakePlayVitalsClient(issues=[health.VitalsErrorIssue("CRASH", 1, 1, "", "Java")]),
+            FakePlayVitalsClient(hourly_anr_rows=[_vitals_row("1795", "userPerceivedAnrRate", .001, 3)]),
+            FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1795", "userPerceivedCrashRate", .001, 30)]),
+            FakePlayVitalsClient(error=RuntimeError("API unavailable")),
+        ):
+            with self.subTest(client=client):
+                self.assertTrue(self.sherpa_verdict(client=client).should_halt)
+
     def test_native_issues_beat_calm_and_missing_vitals_at_every_stage(self):
         for stage in ("admit", "hop"):
             for issue_id, cause, location in [
@@ -518,7 +571,7 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                     self.assertIn(f"TRAIN SUMMARY: {platform} 1700 CAPTURE HEALTH UNREADABLE", output.getvalue())
                     self.assertIn("after 12h", output.getvalue())
 
-    def test_expired_capture_outage_never_expires_store_read_errors_or_breaches(self):
+    def test_expired_capture_outage_never_expires_store_holds(self):
         for client in (FakePlayVitalsClient(error=RuntimeError("503")), FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.35, 10)]
         )):
@@ -528,8 +581,8 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
         both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient())
         with redirect_stdout(io.StringIO()) as output:
-            self.assertFalse(train.hop_held(both, 12))
-            self.assertIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
+            self.assertTrue(train.hop_held(both, 12))
+            self.assertEqual(output.getvalue(), "")
 
     def test_capture_breach_halts_both_platforms_even_after_deadline_and_thin_data_passes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])
@@ -668,7 +721,7 @@ class PostHogCanarySyncTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("POSTHOG_PERSONAL_API_KEY", reason)
 
-    def test_missing_schema_holds_even_when_the_other_functions_write(self):
+    def test_missing_schema_holds_without_writing(self):
         self.missing_schema = health.POSTHOG_CANARY_HOG_FUNCTIONS[-1]
         ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
         self.assertFalse(ok)
@@ -708,40 +761,47 @@ class PostHogCanarySyncTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.patches, [])
 
-    def test_prune_warning_counts_each_platform_separately_after_sync(self):
+    def test_only_the_keep_list_function_gets_canary_builds(self):
+        self.assertEqual(health.POSTHOG_CANARY_HOG_FUNCTIONS, ("01a147fe-0748-0000-6dd2-c23e39cf9a3a",))
+
+    def test_preserve_existing_still_keeps_only_the_two_highest_builds_per_platform(self):
         ios = {f"ios:{build}" for build in range(1690, 1696)}
         android = {f"android:{build}" for build in range(1690, 1696)}
         for inputs in self.inputs.values():
-            inputs["canaryBuilds"]["value"] = ",".join(sorted(ios | android))
-
+            inputs["canaryBuilds"]["value"] = ",".join(sorted(ios | android | {"1301", "web:5", "ios:abc"}))
         kwargs = {"platform": "ios", "http_request": self.request}
-        with self.assertNoLogs(health.LOGGER, level="WARNING"):
-            ok, _ = health.sync_posthog_canary_builds(["1695"], preserve_existing=True, **kwargs)
+        ok, _ = health.sync_posthog_canary_builds(["1696"], preserve_existing=True, **kwargs)
         self.assertTrue(ok)
-
-        with self.assertLogs(health.LOGGER, level="WARNING") as logs:
-            ok, _ = health.sync_posthog_canary_builds(["1696"], preserve_existing=True, **kwargs)
-        self.assertTrue(ok)
-        self.assertEqual(len(logs.output), 1)
-        self.assertIn("CANARY_PRUNE_DRIFT ios canaryBuilds retains 7 entries", logs.output[0])
-
-        with self.assertNoLogs(health.LOGGER, level="WARNING"):
-            ok, _ = health.sync_posthog_canary_builds(["1696"], **kwargs)
-        self.assertTrue(ok)
-
-    def test_dry_run_warns_when_retaining_too_many_builds_including_unprefixed_entries(self):
         for inputs in self.inputs.values():
-            # The unprefixed entry exempts both platforms. It is the same build as ios:1690.
-            inputs["canaryBuilds"]["value"] = "1690," + ",".join(f"ios:{build}" for build in range(1690, 1696))
-        with self.assertLogs(health.LOGGER, level="WARNING") as logs:
-            ok, _ = health.sync_posthog_canary_builds(
-                ["1696"], platform="ios", preserve_existing=True, read_only=True, http_request=self.request
-            )
+            self.assertEqual(inputs["canaryBuilds"]["value"], "android:1694,android:1695,ios:1695,ios:1696")
+        ok, _ = health.sync_posthog_canary_builds(["1696"], **kwargs)
         self.assertTrue(ok)
-        self.assertEqual(len(logs.output), 1)
-        self.assertIn("CANARY_PRUNE_DRIFT ios canaryBuilds would retain 7 entries", logs.output[0])
+        for inputs in self.inputs.values():
+            self.assertEqual(inputs["canaryBuilds"]["value"], "android:1694,android:1695,ios:1696")
+
+    def test_more_active_builds_than_the_cap_keeps_the_highest(self):
+        ok, _ = health.sync_posthog_canary_builds(
+            ["1690", "1700", "1695"], platform="ios", http_request=self.request
+        )
+        self.assertTrue(ok)
+        for inputs in self.inputs.values():
+            self.assertEqual(inputs["canaryBuilds"]["value"], "android:1696,ios:1695,ios:1700")
+
+    def test_dry_run_plans_the_capped_list_without_writing(self):
+        for inputs in self.inputs.values():
+            inputs["canaryBuilds"]["value"] = ",".join(f"ios:{build}" for build in range(1690, 1696))
+        ok, msg = health.sync_posthog_canary_builds(
+            ["1696"], platform="ios", preserve_existing=True, read_only=True, http_request=self.request
+        )
+        self.assertTrue(ok)
+        self.assertIn("dry run would add ios:1696", msg)
         self.assertEqual(self.patches, [])
 
+    def test_unknown_platform_holds_without_reading(self):
+        ok, msg = health.sync_posthog_canary_builds(["1696"], http_request=self.request)
+        self.assertFalse(ok)
+        self.assertIn("platform must be one of", msg)
+        self.assertEqual(self.patches, [])
 
 if __name__ == "__main__":
     unittest.main()

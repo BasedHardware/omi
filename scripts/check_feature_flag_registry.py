@@ -25,6 +25,7 @@ from feature_flag_registry import (
     _ramp_applies_to,
     duplicate_declaration_sources,
     due_dates,
+    effective_due,
     extract_action_declarations,
     extract_code_reads,
     extract_deploy_declarations,
@@ -41,7 +42,7 @@ from feature_flag_registry import (
 AS_OF = re.compile(r"<!-- feature-flag-registry as-of: (\d{4}-\d{2}-\d{2}) -->")
 
 # Only new rollout rows are gated; existing rows still contribute to the count.
-MAX_UNRAMPED_PER_OWNER = 5
+MAX_UNRAMPED_PER_OWNER = 2
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
@@ -264,6 +265,15 @@ def check_owner_backlog(
 ) -> None:
     base_keys = {entry["key"] for entry in base["flags"]}
     counts = owner_backlog(base, current_date)
+    # One expired ramp already blocks another rollout for its owner. Legacy
+    # rows without a ramp use their review deadline, including extensions.
+    overdue = {
+        owner
+        for row in base["flags"]
+        if row["lifecycle"] == "rollout" and row["decision"] in {"pending", "undecided"}
+        and (ramp_due(row) if "ramp" in row else effective_due(row)) + GRACE <= current_date
+        for owner in owner_tokens(row["owner"])
+    }
     added_debt = owner_backlog(
         {"flags": [entry for entry in registry["flags"] if entry["key"] not in base_keys]}, current_date
     )
@@ -271,13 +281,16 @@ def check_owner_backlog(
         if entry["key"] in base_keys or entry["lifecycle"] != "rollout":
             continue
         for owner in owner_tokens(entry["owner"]):
-            if counts[owner] < MAX_UNRAMPED_PER_OWNER and counts[owner] + added_debt[owner] <= MAX_UNRAMPED_PER_OWNER:
+            if (owner not in overdue and counts[owner] < MAX_UNRAMPED_PER_OWNER
+                    and counts[owner] + added_debt[owner] <= MAX_UNRAMPED_PER_OWNER):
                 continue
             message = (
                 f"{entry['key']}: owner={owner} had {counts[owner]} unramped flags at merge-base "
                 f"(cap {MAX_UNRAMPED_PER_OWNER}); ramp or retire before adding"
             )
-            if counts[owner] < MAX_UNRAMPED_PER_OWNER:
+            if owner in overdue and counts[owner] < MAX_UNRAMPED_PER_OWNER:
+                message = f"{entry['key']}: owner={owner} has an overdue rollout; ramp or retire before adding"
+            elif counts[owner] < MAX_UNRAMPED_PER_OWNER:
                 message = (
                     f"{entry['key']}: owner={owner} would have {counts[owner] + added_debt[owner]} unramped flags "
                     f"after this diff (cap {MAX_UNRAMPED_PER_OWNER}); ramp or retire before adding"

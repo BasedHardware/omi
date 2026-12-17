@@ -37,6 +37,18 @@ logger = logging.getLogger(__name__)
 DEFAULT_RPC_TIMEOUT_SECONDS = 60.0
 MAX_RPC_TIMEOUT_SECONDS = 300.0
 MAX_WORKERS = 4
+COUNT_AGGREGATION = 'count_aggregation'
+OLDEST_CLOCK_PROJECTION = 'oldest_clock_projection'
+
+
+class CensusOperationError(RuntimeError):
+    """A failed Firestore read annotated with its fixed operation name."""
+
+    def __init__(self, operation: str):
+        if operation not in {COUNT_AGGREGATION, OLDEST_CLOCK_PROJECTION}:
+            raise ValueError('unknown census operation')
+        self.operation = operation
+        super().__init__()
 
 
 @dataclass(frozen=True)
@@ -114,11 +126,17 @@ def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float)
     oldest: float | None = None
     for name in collection_names(entry):
         query = _filtered(_scope(client, entry, name), entry, now)
-        units += int(query.count().get(timeout=timeout)[0][0].value)
+        try:
+            units += int(query.count().get(timeout=timeout)[0][0].value)
+        except Exception as error:
+            raise CensusOperationError(COUNT_AGGREGATION) from error
         if not entry.clock:
             continue
         # Projection read: the clock field only, never document content.
-        rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
+        try:
+            rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
+        except Exception as error:
+            raise CensusOperationError(OLDEST_CLOCK_PROJECTION) from error
         if not rows:
             continue
         # A Firestore field mask retains the nested map, e.g. provider_intent.settled_at.
@@ -162,6 +180,9 @@ def sample_waiting_ages(client: Any, entry: CensusEntry, *, now: float, timeout:
 
 __all__ = [
     'StockSample',
+    'CensusOperationError',
+    'COUNT_AGGREGATION',
+    'OLDEST_CLOCK_PROJECTION',
     'collection_names',
     'enabled',
     'rpc_timeout_seconds',

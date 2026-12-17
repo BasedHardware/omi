@@ -76,6 +76,13 @@ NDK_CACHE_WRITER = "android-emulator-checks"
 NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
+# Every job that reaches the Gradle wrapper must fetch its distribution first:
+# the wrapper has no retry, and the 2026-12-16 504 (Mobile PR Checks run
+# 49860479088 attempt 1, job 153651667084) ended a check before any test ran.
+GRADLE_WRAPPER_INSTALL_RUN = "python3 .github/scripts/install_gradle_wrapper_distribution.py"
+# Steps that make the wrapper install its distribution: a direct `./gradlew`
+# call, or Flutter's build, which shells out to `./gradlew` itself.
+GRADLE_WRAPPER_INVOCATION_RE = re.compile(r"\./gradlew|flutter build apk")
 IOS_COLD_PATH_TIMEOUT_MINUTES = 50
 ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 
@@ -378,6 +385,75 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     len(install_steps),
                     f"{job_id}: must preinstall the NDK via `python3 {NDK_INSTALL_RUN}` so a "
                     "corrupt download is purged and retried instead of failing Gradle configure",
+                )
+
+    def test_gradle_wrapper_distribution_is_fetched_before_gradle_runs(self) -> None:
+        def invokes_wrapper(step: dict) -> bool:
+            for line in str(step.get("run", "")).splitlines():
+                # `flutter build apk --config-only` only writes gradlew,
+                # gradle-wrapper.jar and local.properties; the wrapper's own
+                # distribution fetch first happens in a step that builds. The
+                # 2026-12-16 incident log shows the download inside
+                # `./gradlew :app:testDevDebugUnitTest`, none before it.
+                if "--config-only" in line:
+                    continue
+                if GRADLE_WRAPPER_INVOCATION_RE.search(line):
+                    return True
+            return False
+
+        invoking = [
+            job_id
+            for job_id, job in self.jobs.items()
+            if any(invokes_wrapper(step) for step in job.get("steps") or [])
+        ]
+        self.assertTrue(invoking, "no job invokes the Gradle wrapper; this guard would cover nothing")
+        self.assertTrue(
+            set(NDK_JOBS) <= set(invoking),
+            f"Android Gradle jobs stopped invoking the wrapper: {sorted(set(NDK_JOBS) - set(invoking))}",
+        )
+        for job_id in invoking:
+            with self.subTest(job=job_id):
+                steps = self.jobs[job_id]["steps"]
+                installs = [
+                    index
+                    for index, step in enumerate(steps)
+                    if str(step.get("run", "")).strip() == GRADLE_WRAPPER_INSTALL_RUN
+                ]
+                self.assertEqual(
+                    1,
+                    len(installs),
+                    f"{job_id}: must fetch the wrapper distribution via `{GRADLE_WRAPPER_INSTALL_RUN}` "
+                    "exactly once; the wrapper's own download has no retry and a single transient "
+                    "5xx from the gradle-distributions release ends the check before it runs",
+                )
+                first_gradle = next(
+                    index for index, step in enumerate(steps) if invokes_wrapper(step)
+                )
+                self.assertLess(
+                    installs[0],
+                    first_gradle,
+                    f"{job_id}: the distribution must be in place before the first Gradle invocation",
+                )
+                # A tolerated failure here would restore the unretried download
+                # inside the check, and retrying the check is not the contract.
+                self.assertIsNot(
+                    True,
+                    steps[installs[0]].get("continue-on-error"),
+                    f"{job_id}: the distribution fetch is never optional",
+                )
+        # The merge-group variants share the same anchored step list, so a PR-lane
+        # regression cannot leave an unguarded merge-queue lane behind.
+        for pr_job, variant in (
+            ("android-compile-smoke", "android-compile-smoke-merge-group"),
+            ("android-unit-tests", "android-unit-tests-merge-group"),
+            ("android-emulator-checks", "android-emulator-checks-merge-group"),
+        ):
+            with self.subTest(anchor=variant):
+                self.assertIs(
+                    self.jobs[pr_job]["steps"],
+                    self.jobs[variant]["steps"],
+                    f"{variant}: its steps must stay the anchored {pr_job} list, or it loses the "
+                    "wrapper-distribution fetch",
                 )
 
     def test_exactly_one_ndk_cache_writer_and_it_covers_every_reader_event(self) -> None:

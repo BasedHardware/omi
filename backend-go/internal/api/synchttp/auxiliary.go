@@ -34,16 +34,18 @@ func (p Ports) play(ctx context.Context, c apix.Call, in apix.Input, path string
 		}
 	}
 	var row struct {
-		Deleted bool             `firestore:"deleted"`
-		Locked  bool             `firestore:"is_locked"`
-		Files   []map[string]any `firestore:"audio_files"`
-		Epoch   any              `firestore:"playback_eager_epoch"`
+		Quarantined  any              `firestore:"pre_pairing_quarantined"`
+		HiddenReason any              `firestore:"home_hidden_reason"`
+		Deleted      bool             `firestore:"deleted"`
+		Locked       bool             `firestore:"is_locked"`
+		Files        []map[string]any `firestore:"audio_files"`
+		Epoch        any              `firestore:"playback_eager_epoch"`
 	}
 	ok, err := p.Store.Load(ctx, c, "conversations", r.Conversation, &row)
 	if err != nil {
 		return unavailable()
 	}
-	if !ok || row.Deleted {
+	if !ok || row.Deleted || row.Quarantined == true || row.HiddenReason == "pre_account_untrusted_capture" {
 		return detail(404, "Conversation not found")
 	}
 	if row.Locked {

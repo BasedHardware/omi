@@ -72,3 +72,13 @@ def test_both_manifest_builders_and_the_users_snapshot_carry_the_database():
     run_source = (FINOPS / 'run_unit_cost.py').read_text()
     assert run_source.count('"firestore_database": firestore_database(),') == 2
     assert '"firestore_database": fs.DATABASE,' in (FINOPS / 'pull_users.py').read_text()
+
+
+def test_pull_ledger_refuses_dates_the_ledger_ttl_may_have_expired(monkeypatch):
+    import datetime as dt
+
+    pull_ledger = _load('pull_ledger', monkeypatch)
+    today = dt.date(2027, 2, 1)
+    dates = ['2026-12-01', '2026-12-15', '2026-12-16', '2027-01-02', '2027-01-03', '2027-01-30']
+    # Unstamped history stays readable; stamped days older than 29 days are refused.
+    assert pull_ledger.expired_dates(dates, today) == ['2026-12-16', '2027-01-02']

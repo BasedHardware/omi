@@ -9,7 +9,7 @@ enabled canary admits `canary.allowlist` (below). The tag is only for zero-repli
 
 The API and ops listeners bind to loopback ports 8080 and 9090. Kubelet runs
 the binary's own `--probe` command inside the container. With
-`podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (read-only mode only; it serves
+`podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (it serves
 `/healthz`, `/readyz` and `/metrics`, and the Service never publishes it), and a Managed Prometheus
 `PodMonitoring` scrapes `/metrics` every 15 s, labelled `service_name` and `revision` like
 workerd and pushd: six production pods, one target each. The 45-second grace
@@ -35,7 +35,7 @@ notice in the parity cohort. It also requires a real Redis: the chart refuses th
 unless `redisHostConfigMap` (or another `redisHost`) is set. It then:
 
 - serves `--mode=read-only --allowlist=<canary.allowlist>` on `0.0.0.0:8080`
-  (default `desktop,updates`; only read-only mode may leave loopback, for the API or ops listener);
+  (default `desktop,updates`; with `user-migration` the chart selects [route-scoped mode](#user-migration));
 - gives the Service a selector and a standalone NEG annotation;
 - renders `<release>-canary-route`, the declared stage and revision.
 
@@ -389,7 +389,7 @@ an `error`. `done.json` keeps the final operation for evidence.
 
 ### Waves
 
-Each wave lists its whole cumulative `canary.allowlist`, and each is one path rule.
+Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map rule.
 
 | Wave | Units added to the allowlist | Routes | URL-map paths |
 | --- | --- | ---: | --- |
@@ -400,7 +400,8 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 100 (the default; `ruling: R-20261215-01`) |
 | P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
-| status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on complete Go Batch handles](#status-poll) |
+| status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
+| user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -474,17 +475,35 @@ or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read
 `POST /v3/memories/{memory_id}/use` stays out: its only path rule, `/v3/memories/*`, would
 also take Python's other memories routes. It needs route rules.
 
-No wave 2E on path rules. The burn-down's "wave-ready" routes (KB
-`projects/backend-target-architecture/flip-readiness-2026-12-15/apid.md`) all fail `audit` as
-path rules (2026-12-15, the read-only dump of #28610's build against the FastAPI routes of
-`main`). Python serves a write on the same path, or a template under the only `/*` prefix,
-for `users` (`transcription-preferences`, `private-cloud-sync`, `training-data-opt-in`,
-`language`, `assistant-settings`, `location-context-consent`, `store-recording-permission`),
-`staged-tasks` (`/v1/candidates`, `/v1/candidates/{candidate_id}`, `/v1/staged-tasks`), `goals`
-(5), `insights` (3), `folders` (2), `chat-sessions` (3), `appscatalog` (`/v1/apps`, `/v1/apps/{app_id}`
-and its reviews), `telemetry` (2), `updates` (2), `entitlements`, `memories`, `review`,
-`screen-frames` and `synchttp-status-poll`. They need route rules (#28604). The other 12
-`appscatalog` GETs pass on paths but stay held on `ErrPluginTransportSet`.
+Wave 2E moves 25 of the burn-down's 31 "wave-ready" GETs (KB
+`projects/backend-target-architecture/flip-readiness-2026-12-15/apid.md`) on route rules only:
+Python serves a write on most of their paths, so each is one `:method` GET matchRule and Python
+keeps the rest. 72,272 requests a day, 0.38% of `backend`: users `transcription-preferences`,
+`private-cloud-sync`, `training-data-opt-in`, `assistant-settings`, `language`,
+`location-context-consent`, `store-recording-permission`; entitlements `/v1/users/me/llm-usage`;
+staged-tasks `/v1/candidates`, `/v1/candidates/{candidate_id}`, `/v1/staged-tasks`; goals
+`/v1/goals`, `/v1/goals/{goal_id}` and its `detail`, `history` and `progress-events`; insights
+`/v1/advice`, `/v1/wrapped/{year}`; folders `/v1/folders/{folder_id}`; chat-sessions
+`/v2/chat-sessions` and `/{session_id}`; memories `/v3/memories/review-queue/{review_id}`;
+telemetry `/v1/announcements/{announcement_id}`; updates `/v2/desktop/previews/{slug}` and
+`/{slug}/{source_sha}`. It adds two units, `folders` and `memories`, and no secret, env or permission.
+
+A template route is a `pathTemplateMatch`, one segment, so it also takes a Python GET literal in
+that segment. 2B's rule already takes `/v1/goals/all`, `/v1/candidates/control` and the
+announcement lists. 2E's guards keep `GET /v1/goals/suggest`, `/v1/goals/advice`,
+`/v1/announcements/pending` (63k a day) and `/v1/candidates/migrate-staged` (2D's POST path)
+on Python. `audit` now reports such a literal unless an earlier wave or a guard takes it.
+
+The six held out:
+- `GET /v2/desktop/messages` signs thumbnails like reconcile (`msg-reconcile`) and has no signer.
+- `GET /v1/knowledge-graph` reads through `loadAtlas`, whose 5,000-row stop took canonical out of 2B.
+- `GET /v1/folders/{folder_id}/conversations` projects conversations without the
+  `conversation-reads` backend-env precondition.
+- `GET /v1/spaces/{sid}/changes`: apid builds the review unit without a spaces store.
+- `GET /v1/conversations/{conversation_id}/shared/screenshots`: screen-frames has no object signer.
+- `GET /email/unsubscribe` has no signing key outside full mode, so it would refuse every link.
+
+The 12 `appscatalog` GETs stay held on `ErrPluginTransportSet`.
 
 receipts-wait moves exactly `/v2/sync-local-files/receipts/wait`. The live matcher sends the
 exact `/v2/sync-local-files` (with `/v1/sync-local-files`, `/v1/users/migration/batch-requests`
@@ -628,11 +647,12 @@ marker, a get.
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=read-only > apid.json`. Dump the FastAPI routes of
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/user-migration.txt --allowlist="$(python3 -c 'import yaml; print(",".join(yaml.safe_load(open("deploy/apid/values-prod.yaml"))["canary"]["allowlist"]))')" > apid.json`.
+   Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
    It must say `clean`; on path rules `path_rule_unsafe` must also be empty.
-2. `values-prod.yaml` loads waves 2A to 2D (`python3 wave_plan.py values --wave 2D`),
+2. `values-prod.yaml` loads through `2E` (`python3 wave_plan.py values --wave 2E`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
    2026-12-14 the production build booted dark with the 14 units of 2C, exactly that env and
    placeholder secrets, against the Firestore emulator and Redis. `/readyz` answered 200. The
@@ -938,12 +958,26 @@ and validate the candidate with `gcloud compute url-maps validate --global
 The [URL map guide](https://cloud.google.com/load-balancing/docs/url-map-concepts) includes
 global external load balancers, while the [REST reference](https://cloud.google.com/compute/docs/reference/rest/v1/urlMaps)
 lists a narrower scope for path regexes. If validation fails, keep the weight at zero.
-A prefix would also move malformed handles. Only GET on a full lowercase 64-hex
-`bp_go_` handle, with or without a query, should reach apid. HEAD, DELETE, release-hold,
-malformed handles, Python jobs and receipt waits must retain their existing targets.
+The URL map rejected the bounded repeat `{64}`. Match GET on `bp_go_` followed by one or
+more lowercase hex digits, with or without a query. The handler checks the exact 64-digit
+length. HEAD, DELETE, release-hold, empty or non-hex suffixes, Python jobs and receipt waits
+retain their existing targets.
 
 The measured pre-admission baseline for Go handles was zero. The historical Python volume
 does not size this wave. Record the low-traffic acceptance when planning forward and use
 the standard 0 → 10 → 100 stages with a 15-minute window and at least 10 logged requests
 (ruling: R-20261215-01). Check the deletion gate hit share and errors. On regression,
 plan directly to zero. Python retains its session handler.
+
+### user-migration
+
+At weight zero the production chart mounts [one writable route](routes/user-migration.txt)
+using `--mode=routes`. Other units keep their read-only selections. Confirm the installed
+digest, allowlist, existing encryption secret reference and separately approved Firestore
+write permissions before routing. No traffic volume has been measured for this wave, so
+forward plans require named low-traffic acceptance.
+
+Only POST on `/v1/users/migration/batch-requests` splits between backend-sync and apid.
+The original backend-sync rule remains below it for other methods and rollback. Observe
+against backend-sync at 10%, advance to 100% only after the gate passes, and plan to zero
+to remove just the POST rule.

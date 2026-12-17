@@ -12653,7 +12653,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Δεν υπάρχουν περάσματα ακόμα';
 
   @override
-  String get dreamReportEmptyBody => 'Το Dream ελέγχει τι άλλαξε στον λογαριασμό σου περίπου μία φορά την ώρα.';
+  String get dreamReportEmptyBody =>
+      'Το Dream εκτελεί έναν κύκλο στο παρασκήνιο όταν συσσωρευτεί νέα δραστηριότητα ή όποτε πατήσετε Εκτέλεση τώρα.';
 
   @override
   String get dreamReportScheduled => 'Προγραμματισμένη';
@@ -15531,6 +15532,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Μεταφορτώσεις που περιμένουν στον διακομιστή';
 
   @override
+  String get syncSectionUploaded => 'Μεταφορτώθηκαν';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ο ήχος σας είναι ασφαλής στη συσκευή ή στο τηλέφωνό σας';
 
   @override
@@ -17629,4 +17633,80 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Μόνο στη συσκευή';
+
+  @override
+  String get dreamReportExplainer =>
+      'Το Dream τακτοποιεί τον λογαριασμό σας στο παρασκήνιο. Διορθώνει τυπογραφικά λάθη και ονόματα που ακούστηκαν λανθασμένα στις συνομιλίες σας, συγχωνεύει τα διπλότυπα και μετατρέπει όσα συζητάτε σε αναμνήσεις και προτεινόμενες εργασίες.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Κάθε εκτέλεση είναι ένας κύκλος: ένας έλεγχος των αλλαγών στον λογαριασμό σας από τον προηγούμενο κύκλο. Μπορείτε να αναιρέσετε οποιαδήποτε αλλαγή του Dream στις Πρόσφατες αλλαγές.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Οι εργασίες σας συγχρονίζονται με τον λογαριασμό σας στο Google Tasks. Το Google Tasks διατηρεί την ημερομηνία λήξης αλλά όχι την ώρα, οπότε οι υπενθυμίσεις του ίδιου του Omi εξακολουθούν να σας ειδοποιούν στην ώρα που έχετε ορίσει.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Εγγραφές στη συσκευή';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Επιλέξτε τις εγγραφές προς μεταγραφή στο cloud. Δεν αποστέλλεται τίποτα μέχρι να επιβεβαιώσετε.';
+
+  @override
+  String get phoneRecordingsSearch => 'Αναζήτηση ανά ημέρα ή ώρα';
+
+  @override
+  String get phoneRecordingFromOmi => 'Από το Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Επιλέχθηκαν $count εγγραφές',
+      one: 'Επιλέχθηκε 1 εγγραφή',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Αποστολή $duration στο cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Αποστολή $count εγγραφών στο cloud;',
+      one: 'Αποστολή 1 εγγραφής στο cloud;',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Οι συνομιλίες σας είναι ήδη αποθηκευμένες. Η διαγραφή αυτών των αντιγράφων από το τηλέφωνο ελευθερώνει χώρο, αλλά τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν.';
+
+  @override
+  String get storageDeleteBackups => 'Διαγραφή αντιγράφων ασφαλείας από αυτό το τηλέφωνο';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Διαγραφή $duration από τα αντίγραφα ασφαλείας συνομιλιών;';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Οι αποθηκευμένες συνομιλίες σας παραμένουν. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν από αυτά τα αντίγραφα στη συνέχεια. Ο συγχρονισμός τίθεται σε παύση όσο διαγράφονται.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Διαγράφει επίσης $duration από τα αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν στη συνέχεια.';
+  }
 }

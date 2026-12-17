@@ -1,6 +1,7 @@
 """Count claimed drain attempts once, even when the transaction body repeats."""
 
 import asyncio
+import inspect
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
@@ -11,6 +12,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
 from tests.unit.test_record_drain_pacing import _store
 from utils.batch_pipeline import live
 from utils.batch_pipeline.metrics import QueueMetrics
+from utils.other import private_sync_get_metrics as usage
 
 
 def counts(metrics):
@@ -176,9 +178,17 @@ async def test_real_admission_attributes_barrier_and_discovery_separately(monkey
     monkeypatch.setattr(live.go_native_record, 'resume', AsyncMock(return_value=None))
     monkeypatch.setattr(live, 'create_storage_client', Mock())
     monkeypatch.setattr(live, 'create_artifact_store', Mock())
-    listing = Mock(side_effect=TimeoutError('raw capture manifest index budget exhausted'))
+    callers = []
+    monkeypatch.setattr(usage, '_callers', set())
+
+    def refused_inventory(*args, **kwargs):
+        callers.append(usage._first_party_caller(inspect.currentframe().f_back))
+        raise TimeoutError('raw capture manifest index budget exhausted')
+
+    listing = Mock(side_effect=refused_inventory)
     monkeypatch.setattr(live, 'list_audio_chunks', listing)
     await live.drain_recordings(store, metrics=metrics)
     assert listing.call_count == int(closed)
+    assert callers == (['utils.batch_pipeline.live:list_admission_chunks'] if closed else [])
     stage, reason = ('discovery', 'inventory_limit') if closed else ('barrier', 'barrier_open')
     assert counts(metrics) == [({'stage': stage, 'outcome': 'retry', 'reason': reason}, 1)]

@@ -5,6 +5,8 @@
 #   mode=all      run the full suite (nightly, ci:full label, kill switch, or
 #                 any lookup failure; also workflow_dispatch and non-main pushes)
 #   mode=pr       pull request: changed files against the live base
+#   mode=merge_group  merge group that edits no Python, shell, lock or CI
+#                 file: changed files from where the queue left main
 #   mode=main     push to main: changed files since the last main push run of
 #                 this workflow that succeeded, plus a rotating 1/8 slice of the
 #                 full suite, so the whole suite still runs every ~8 pushes and
@@ -16,6 +18,8 @@
 # Kill switches (repository variables, on unless set to 0/false/off):
 #   BACKEND_UNIT_MAIN_SELECTION  -- off: main pushes run the full suite again
 #   BACKEND_UNIT_GRAPH_SELECTION -- read by the selector itself
+#   BACKEND_UNIT_MERGE_GROUP_FAST_LANE -- off: every in-scope merge group runs
+#                                         the full suite again
 set -euo pipefail
 
 : "${GITHUB_OUTPUT:?}"
@@ -134,7 +138,22 @@ print(f"{str(ci_full).lower()}\t{str(full_ci).lower()}\t{group_pr_numbers}")
     if [ "$group_ci_full" = true ]; then
       emit all "" "" "ci:full label in queued PR group #$pr_number" "$base" true
     fi
-    emit all "" "" "queued PR group #$pr_number is in backend unit scope" "$base" "$group_full_ci"
+    # Fast lane: a group that edits no Python, shell, dependency lock or CI
+    # definition (charts, deploy and flag YAML, docs, Go, Dart) gets the
+    # changed-path selection a pull request gets, diffed from where the queue
+    # left the base branch, so every entry the commit merges is covered. The
+    # selector keeps its own full-suite fallback for unmapped backend paths.
+    # Guardrails are unchanged. Kill switch: repository variable
+    # BACKEND_UNIT_MERGE_GROUP_FAST_LANE=off.
+    diff_base="${MERGE_GROUP_DIFF_BASE:-}"
+    if is_off "${MERGE_GROUP_FAST_LANE:-}"; then
+      lane="BACKEND_UNIT_MERGE_GROUP_FAST_LANE kill switch is off"
+    elif ! [[ "$diff_base" =~ ^[0-9a-f]{40}$ ]]; then
+      lane="merge-group diff base is unavailable"
+    elif lane="$(python3 "$(dirname "${BASH_SOURCE[0]}")/merge_group_fast_lane.py" "${MERGE_GROUP_CHANGED_FILES:-}")"; then
+      emit merge_group "" "" "queued PR group #$pr_number: $lane" "$diff_base" "$group_full_ci"
+    fi
+    emit all "" "" "queued PR group #$pr_number is in backend unit scope (${lane:-fast lane check failed})" "$base" "$group_full_ci"
     ;;
   pull_request)
     # A re-run keeps the original event payload, so read the current labels:

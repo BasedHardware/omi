@@ -153,6 +153,23 @@ def test_batch_closed_to_summary_observes_after_durable_receipt(engine, clocks, 
         batch_rollout.SUMMARY_SOURCE.reset(token)
 
 
+def test_batch_session_success_does_not_resettle_a_lifetime_failure(monkeypatch):
+    from utils.observability import batch_rollout
+
+    row = {**debt(), batch_rollout.SESSION_ERROR_RECEIPT: True}
+    write = {'status': 'completed', 'summary_output_present': True}
+    session = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', session)
+    token = batch_rollout.SUMMARY_SOURCE.set(('python', 1850))
+    try:
+        receipt = delivery.merge_result(row, write, 'u', now=2000)
+        delivery.emit(receipt)
+        assert write['summary_completed_at'] == 2000
+        session.assert_not_called()
+    finally:
+        batch_rollout.SUMMARY_SOURCE.reset(token)
+
+
 @pytest.mark.parametrize(
     'trigger,changes,population',
     [

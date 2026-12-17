@@ -81,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("affiliate reads", () => {
@@ -240,6 +241,61 @@ describe("affiliate identity and missing data", () => {
   it("does not confuse a malformed listing with an empty one", async () => {
     upstream.mockResolvedValueOnce(Response.json({ error: "unavailable" }));
     expect((await read("affiliates?action=list")).status).toBe(502);
+  });
+});
+
+describe("GoAffPro permission errors", () => {
+  const denied = "You do not have permission to view pending payments";
+  const permission = /lacks permission/;
+
+  it("logs the provider error and explains a scope failure without a refresh loop", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    upstream.mockImplementation(async () =>
+      Response.json({ error: `${denied}\u0000\n`, pending: [] })
+    );
+
+    const list = await read("affiliate-payouts?action=pending");
+    expect(list.status).toBe(502);
+    const body = await list.json();
+    expect(body).toMatchObject({ payout_holds: [] });
+    expect(body.error).toMatch(permission);
+    expect(body.error).not.toMatch(/refresh/i);
+    expect(logged).toHaveBeenCalledWith(
+      `[affiliate-payouts] GET pending failed: GoAffPro reported an unsuccessful operation: ${denied}`
+    );
+
+    const transfer = await submit(confirmed);
+    expect(transfer.status).toBe(502);
+    expect(await transfer.json()).toMatchObject({
+      error: expect.stringMatching(permission),
+      transfer_started: false,
+    });
+    expect(create).not.toHaveBeenCalled();
+
+    const detail = await read("affiliates?action=list");
+    const rosterError = (await detail.json()).error;
+    expect(rosterError).toMatch(permission);
+    expect(rosterError).toMatch(/affiliate roster/);
+    expect(rosterError).not.toMatch(/payouts/);
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining(`[affiliates] GET list failed:`)
+    );
+    logged.mockRestore();
+  });
+
+  it("treats an HTTP 403 as a scope failure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    upstream.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const list = await read("affiliate-payouts?action=pending");
+    expect(list.status).toBe(502);
+    expect((await list.json()).error).toMatch(permission);
+  });
+
+  it("keeps the generic message for other provider failures", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    upstream.mockResolvedValueOnce(Response.json({ error: "unavailable" }));
+    const list = await read("affiliate-payouts?action=pending");
+    expect((await list.json()).error).toMatch(/Try refreshing/);
   });
 });
 
@@ -465,6 +521,98 @@ describe("affiliate transfers", () => {
       }
     }
   );
+});
+
+describe("sub-cent GoAffPro balances (round down)", () => {
+  // Shapes measured from live GoAffPro: pending floats with up to 4 decimals,
+  // tx amounts as floats or ints, summing exactly to the pending balance.
+  function payable(pending: number | string, amounts: (number | string)[]) {
+    const rows = { ...payout, pending };
+    upstream
+      .mockResolvedValueOnce(Response.json({ pending: [rows] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          transactions: amounts.map((amount, index) => ({
+            ...transaction,
+            tx_id: 100 + index,
+            amount,
+          })),
+        })
+      )
+      .mockResolvedValueOnce(Response.json({ success: true }));
+  }
+
+  it.each([
+    { pending: 136.1345, amounts: [100.1, 36.0345], cents: 13613 },
+    { pending: 17.415, amounts: [17.415], cents: 1741 },
+    { pending: 11.882, amounts: [5.5, 6.382], cents: 1188 },
+    { pending: 10.9, amounts: [10, 0.9], cents: 1090 },
+    { pending: "69.258", amounts: ["60", "9.258"], cents: 6925 },
+  ])(
+    "transfers floor($pending) = $cents cents and records GoAffPro's exact amount",
+    async ({ pending, amounts, cents }) => {
+      payable(pending, amounts);
+      const response = await submit({
+        ...confirmed,
+        expected_amount: cents / 100,
+      });
+      expect(response.status).toBe(200);
+      expect(create).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ amount: cents }),
+        expect.anything()
+      );
+      const [url, request] = upstream.mock.calls[2];
+      expect(new URL(url).pathname).toMatch(/\/transactions\/pay$/);
+      expect(JSON.parse(request.body)).toMatchObject({
+        items: [
+          {
+            affiliate_id: 42,
+            amount: Number(pending),
+            tx_ids: amounts.map((_, index) => 100 + index),
+          },
+        ],
+      });
+    }
+  );
+
+  it("lists the rounded-down amount the operator confirms", async () => {
+    upstream.mockResolvedValueOnce(
+      Response.json({
+        pending: [
+          { ...payout, pending: 17.415 },
+          { ...payout, affiliate_id: 43, pending: 10.0099 },
+          { ...payout, affiliate_id: 44, pending: 9.9999 },
+        ],
+      })
+    );
+    const response = await read("affiliate-payouts?action=pending");
+    expect((await response.json()).affiliates).toMatchObject([
+      { affiliate_id: 42, pending_amount: 17.41 },
+      { affiliate_id: 43, pending_amount: 10 },
+    ]);
+  });
+
+  it.each([
+    { reason: "0.0001 mismatch", pending: 17.415, amounts: [17.4149] },
+    { reason: "7 decimals", pending: 17.415, amounts: ["17.4150001"] },
+    { reason: "exponent string", pending: 17.415, amounts: ["1.7415e1"] },
+    { reason: "exponent number", pending: 17.415, amounts: [17.415, 1e-7] },
+    { reason: "NaN", pending: 17.415, amounts: ["NaN"] },
+  ])("returns 409 without Stripe for $reason", async ({ pending, amounts }) => {
+    payable(pending, amounts);
+    const response = await submit({ ...confirmed, expected_amount: 17.41 });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ transfer_started: false });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a balance that floors below $10 without a transfer", async () => {
+    payable(9.9999, [9.9999]);
+    const response = await submit({ ...confirmed, expected_amount: 9.99 });
+    expect(response.status).toBe(400);
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
 });
 
 it("returns scope denials before contacting either provider", async () => {

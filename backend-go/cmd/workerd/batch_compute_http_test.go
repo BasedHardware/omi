@@ -24,8 +24,9 @@ import (
 
 type countedGPU struct {
 	sessionGPU
-	pulls     int
-	lastStart time.Time
+	pulls         int
+	lastStart     time.Time
+	captureOrigin float64
 }
 
 func (g *countedGPU) Pull(ctx context.Context, r batch.PullRequest) ([]batchLeaseWire, error) {
@@ -48,7 +49,7 @@ func computeRequest(t *testing.T, h http.Handler, action, body, token string) *h
 func packedCompute(t *testing.T) (*countedGPU, http.Handler) {
 	t.Helper()
 	store, _, _, q := openSessionHTTPTestStores(t)
-	gpu := &countedGPU{}
+	gpu := &countedGPU{captureOrigin: float64(time.Now().Unix() - 300)}
 	gpu.sessionGPU = sessionGPU{queue: q, store: store, lease: time.Minute}
 	e := batchComputeEndpoint{compute: gpu, caller: func(context.Context, string) int { return http.StatusOK }}
 	return gpu, e.routes()
@@ -57,6 +58,7 @@ func packedCompute(t *testing.T) (*countedGPU, http.Handler) {
 func seedGPU(t *testing.T, g *countedGPU, capture, duration float64, fresh bool) string {
 	t.Helper()
 	const uid = "synthetic-owner"
+	capture += g.captureOrigin
 	key := session.Key(uid, capture, sha256.Sum256([]byte("clip")))
 	metadata := computeJSON(t, session.Metadata{Fresh: fresh, EngineEpoch: 9})
 	err := g.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
@@ -73,7 +75,7 @@ func seedGPU(t *testing.T, g *countedGPU, capture, duration float64, fresh bool)
 func TestBatchComputeClaimsFreshThenBackfillAndReservesSlots(t *testing.T) {
 	t.Parallel()
 	g, h := packedCompute(t)
-	const capture = 1734000000.0000002
+	const capture = 150.0000002
 	first := seedGPU(t, g, capture-140, 60, false)
 	second := seedGPU(t, g, capture-70, 60, false)
 	fresh := seedGPU(t, g, capture, 60+0.4/16000, true)
@@ -94,7 +96,7 @@ func TestBatchComputeClaimsFreshThenBackfillAndReservesSlots(t *testing.T) {
 			t.Fatalf("want %q on first attempt, got %+v", want, reply.Leases)
 		}
 		item := reply.Leases[0].Item
-		if item.Audio.Generation != 9007199254740993 || want == fresh && item.CaptureAt != capture {
+		if item.Audio.Generation != 9007199254740993 || want == fresh && item.CaptureAt != g.captureOrigin+capture {
 			t.Fatalf("lease lost precision: %+v", item)
 		}
 	}

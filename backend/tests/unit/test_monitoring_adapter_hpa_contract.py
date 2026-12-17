@@ -23,6 +23,8 @@ from scripts.diff_prod_adapter import (
     ENGINE_TO_API_POD_RATIO_RULE,
     HELD_BACK_RULE_NAMES,
     LISTEN_REQUESTS_ALL_CODES,
+    LISTEN_REQUESTS_BOTH_BACKENDS,
+    LISTEN_REQUESTS_SERIES,
     LISTEN_REQUESTS_UPGRADES_ONLY,
     LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
@@ -226,12 +228,35 @@ def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     assert 'or vector(0)' not in capacity_query
 
 
-def test_diff_targets_the_all_codes_listen_query():
+def test_diff_targets_the_both_backends_listen_query():
     expected = expected_config(_live_config())
     requests = next(
         rule for rule in expected['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod'
     )
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_ALL_CODES
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_BOTH_BACKENDS
+    assert requests['seriesQuery'] == LISTEN_REQUESTS_SERIES
+
+
+def test_prod_render_moves_the_serving_all_codes_listen_query_to_both_backends():
+    # The SCA-8045 all-codes form serves since 2026-12-15T15:53Z; the SCA-8856 render
+    # must pass the gate against that live state.
+    live = _live_config()
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    requests['metricsQuery'] = LISTEN_REQUESTS_ALL_CODES
+    assert normalized_config(_values_config()) == expected_config(live)
+
+
+def test_listen_requests_rule_never_drops_out_of_discovery():
+    # The adapter lists a rule only while its series query matches a series, so a sparse
+    # LB series made the HPA metric NotFound; the replica count is always present.
+    rule = next(
+        rule
+        for rule in yaml.safe_load(ADAPTER.read_text())['rules']['external']
+        if rule['name']['as'] == 'backend_listen_requests_per_pod'
+    )
+    assert rule['seriesQuery'] == LISTEN_REQUESTS_SERIES
+    assert rule['metricsQuery'] == LISTEN_REQUESTS_BOTH_BACKENDS
+    assert rule['metricsQuery'].endswith(' or vector(0)')
 
 
 def test_diff_rejects_unexpected_live_transition_query():

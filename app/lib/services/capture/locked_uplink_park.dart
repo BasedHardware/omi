@@ -2,14 +2,16 @@
 // close the live transcription socket and upload the safety WAL in bursts, so the Wi-Fi / cellular
 // radio can sleep between them instead of holding a socket open for every 20 ms packet.
 //
-// INV-CAP-1: parking never touches the pendant's BLE stream or the safety WAL. Every frame the
-// pendant sends keeps landing in the WAL (or the server-granted batch journal) exactly as during a
-// network outage; only the uplink is deferred. The controller-side effects live in
+// INV-CAP-1: the BLE subscription stays live. The native writer may take custody after a durable
+// Dart cut. Rejection leaves the existing WAL and burst timer in charge. Controller effects live in
 // capture_uplink_policy.dart; this file is the pure decision and its timers.
 import 'dart:async';
 import 'dart:collection';
 
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/power_signpost.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/logger.dart';
 
 /// What the controller reports for one park decision. Every field is read fresh.
@@ -123,8 +125,15 @@ class LockedUplinkPark {
     required void Function(String reason) onUnpark,
     required Future<void> Function() sealAndFlush,
     required this.wake,
+    void Function(LockedUplinkParkInterval)? emitInterval,
     this.burstWake,
-  })  : _scheduling = scheduling,
+    this.enterNative,
+    this.exitNative,
+    this.nativeDisabled,
+    this.nativeRetryReady,
+    this.heldDispatches,
+  })  : _emitInterval = emitInterval ?? const TypedEvents().emit,
+        _scheduling = scheduling,
         _now = now,
         _inputs = inputs,
         _onPark = onPark,
@@ -137,6 +146,17 @@ class LockedUplinkPark {
 
   /// The longest an End waits for the parked tail to be sealed, flushed and offered for upload.
   static const endTailTimeout = Duration(seconds: 10);
+
+  /// Native handoff attempts after a retryable refusal, per park interval. Each one seals the live WAL.
+  static const maxNativeRetries = 3;
+
+  /// Blockers a ring custody event can clear (a BLE stream blip or a frame the WAL briefly refused).
+  /// Once the debounce has passed, custody progress re-evaluates these at once instead of after another 30 s.
+  static const custodyBlockers = {
+    LockedUplinkParkBlocker.notPendantLive,
+    LockedUplinkParkBlocker.noDurableCustody,
+    LockedUplinkParkBlocker.walRefused,
+  };
 
   /// Memory ceiling for WAL-refused frames held across an unpark-to-reconnect gap
   /// (~1 hour of 16-32 kbps Opus audio, while preventing jetsam on multi-hour offline outages).
@@ -156,6 +176,32 @@ class LockedUplinkPark {
   /// also drains historical backlog held back while parked). Null bursts through [wake].
   Future<void> Function()? burstWake;
 
+  final Future<bool> Function()? enterNative;
+  final Future<void> Function()? exitNative;
+  final bool Function()? nativeDisabled;
+
+  /// True when the last native refusal was transient (custody or proof not yet caught up), its owner,
+  /// recording, device and session are unchanged, and the contiguous proof now reaches the write head.
+  final bool Function()? nativeRetryReady;
+
+  /// Monotonic count of transfer passes the park held (diagnostic; interval telemetry reports the delta).
+  final int Function()? heldDispatches;
+  Future<bool>? _entry;
+
+  /// The last native handback. A new entry waits for it, so a fast re-park never overlaps a prior exit.
+  Future<void>? _handback;
+  bool _entryPending = false;
+  bool _nativeRetryArmed = false;
+  int _nativeAttempts = 0;
+  bool _native = false;
+  bool get nativeActive => _native;
+
+  final void Function(LockedUplinkParkInterval) _emitInterval;
+  late DateTime _parkedAt;
+  int _bursts = 0;
+  int _heldAtPark = 0;
+  int _entryWaitS = 0;
+  LockedUplinkParkBlocker? _lastBlocker;
   DateTime? _pausedSince;
   bool _parked = false;
   bool _closed = false;
@@ -220,6 +266,7 @@ class LockedUplinkPark {
   /// AppLifecycleState.resumed: the reader is back; the live socket returns at once.
   void appResumed() {
     _pausedSince = null;
+    _lastBlocker = null;
     _recheck?.cancel();
     _recheck = null;
     unpark('app_resumed');
@@ -233,22 +280,119 @@ class LockedUplinkPark {
       if (!_parked) _park();
     } else if (_parked) {
       unpark(reason.name);
+    } else {
+      _noteBlocker(reason);
     }
     return reason;
+  }
+
+  /// Whether [custodyChanged] could act now: a retryable native refusal while parked, or a custody blip
+  /// blocking the park while in the background. False otherwise (always with the experiment off), so the
+  /// controller does no work per live mark.
+  bool get awaitsCustody {
+    if (_closed) return false;
+    if (_parked) return _nativeRetryArmed && !_entryPending && !_native;
+    return _pausedSince != null && custodyBlockers.contains(_lastBlocker);
+  }
+
+  /// Ring custody accepted a live mark or raised its durable frontier. Never called per packet.
+  /// Not parked: once the debounce has passed, a custody blip that has cleared parks now rather than
+  /// at the next 30 s recheck. Parked on the Dart route: retries a transiently refused native handoff.
+  void custodyChanged() {
+    if (_closed) return;
+    if (_parked) {
+      if (_native || _entryPending || !_nativeRetryArmed) return;
+      if (_nativeAttempts > maxNativeRetries || nativeRetryReady?.call() != true) return;
+      _startNative();
+      return;
+    }
+    final pausedSince = _pausedSince;
+    if (pausedSince == null || !custodyBlockers.contains(_lastBlocker)) return;
+    if (_now().difference(pausedSince) < debounce) return;
+    evaluate();
+  }
+
+  void _noteBlocker(LockedUplinkParkBlocker? reason) {
+    if (reason == _lastBlocker || reason == LockedUplinkParkBlocker.experimentOff) return;
+    _lastBlocker = reason;
+    if (reason == null) return;
+    PowerSignpost.event('locked_uplink_park.blocked', reason.name);
   }
 
   /// For a caller about to open the live socket: true only while parked and still allowed to be.
   bool holdsUplink() => _parked && evaluate() == null;
 
   void _park() {
+    _parkedAt = _now();
+    _bursts = 0;
+    _heldAtPark = heldDispatches?.call() ?? 0;
+    final pausedSince = _pausedSince;
+    _entryWaitS = pausedSince == null ? 0 : _parkedAt.difference(pausedSince).inSeconds;
+    if (_lastBlocker != null) {
+      PowerSignpost.event('locked_uplink_park.cleared', _lastBlocker!.name);
+    }
+    _lastBlocker = null;
+    _nativeAttempts = 0;
+    _nativeRetryArmed = false;
     _parked = true;
     _recheck?.cancel();
     _recheck = null;
     _burst = _scheduling.periodic(burstInterval, (_) {
-      if (evaluate() == null) unawaited(_safeWake(burst: true));
+      if (evaluate() != null) return;
+      _bursts++; // Dart burst wakes only, excluding the tail and native uploads.
+      unawaited(_safeWake(burst: true));
     });
     Logger.debug('[Capture] locked_uplink_park: parked');
     _onPark();
+    if (enterNative != null && exitNative != null && nativeDisabled?.call() != true) _startNative();
+  }
+
+  /// One native handoff attempt at a time. A refusal leaves the WAL and burst timer in charge; a retryable
+  /// one is retried from [custodyChanged] once its proof has caught up, within this park only.
+  void _startNative() {
+    _nativeAttempts++;
+    _nativeRetryArmed = false;
+    _entryPending = true;
+    final entry = _entry = _tryNative();
+    unawaited(entry.then((accepted) {
+      if (!identical(entry, _entry)) return;
+      _entryPending = false;
+      if (!accepted) {
+        _nativeRetryArmed = _parked && nativeRetryReady != null;
+        return;
+      }
+      _native = true;
+      _burst?.cancel();
+      _burst = null;
+    }));
+  }
+
+  Future<bool> _tryNative() async {
+    try {
+      final prior = _handback;
+      if (prior != null) await prior;
+      return await enterNative!();
+    } catch (_) {
+      Logger.debug('[Capture] native park rejected, keeping WAL bursts');
+      return false;
+    }
+  }
+
+  Future<void> _handBack(Future<bool> entry) async {
+    try {
+      if (await entry) await exitNative!();
+    } catch (_) {
+      Logger.debug('[Capture] native park handback failed, retaining native files');
+    }
+  }
+
+  Future<void>? _leaveNative() {
+    final entry = _entry;
+    _entry = null;
+    _entryPending = false;
+    _nativeRetryArmed = false;
+    _native = false;
+    return entry == null ? null : _handBack(entry);
   }
 
   /// Leaves the park: stops the bursts, seals and offers the parked tail for upload, and hands the
@@ -260,9 +404,42 @@ class LockedUplinkPark {
     _burst?.cancel();
     _burst = null;
     Logger.debug('[Capture] locked_uplink_park: unparked ($reason)');
-    _tail = _flushTail();
+    // Snapshot before handback clears native ownership. A pending entry never owned this interval.
+    final native = _native;
+    final elapsed = _now().difference(_parkedAt);
+    final bursts = _bursts;
+    final attempts = _nativeAttempts;
+    final held = (heldDispatches?.call() ?? 0) - _heldAtPark;
+    final handback = _leaveNative();
+    if (handback != null) _handback = handback;
+    // A fast re-park can unpark again before the prior tail finished: End awaits every outstanding tail.
+    _tail = _flushTail(handback, _tail);
     _onUnpark(reason);
+    try {
+      final key = reason.startsWith('system_surface_') ? 'system_surface' : reason;
+      _emitInterval(LockedUplinkParkInterval(
+        durationS: elapsed.isNegative ? 0 : elapsed.inSeconds,
+        unparkReason: LockedUplinkParkIntervalUnparkReason.values.firstWhere(
+          (value) => value.name == key || value.wireName == key,
+          orElse: () => LockedUplinkParkIntervalUnparkReason.other,
+        ),
+        parkKind: native ? LockedUplinkParkIntervalParkKind.native : LockedUplinkParkIntervalParkKind.dart,
+        bursts: bursts,
+        entryWaitS: _entryWaitS,
+        nativeAttempts: attempts,
+        heldDispatches: held < 0 ? 0 : held,
+      ));
+    } catch (_) {
+      Logger.debug('[Capture] park interval telemetry unavailable');
+    }
     // Still in the background: a passing blocker (a voice question, an End) may park again later.
+    // A custody blip parks again on custody progress; anything else waits for the 30 s recheck.
+    _lastBlocker = switch (reason) {
+      'no_durable_custody' || 'noDurableCustody' => LockedUplinkParkBlocker.noDurableCustody,
+      'wal_refused' || 'walRefused' => LockedUplinkParkBlocker.walRefused,
+      'notPendantLive' => LockedUplinkParkBlocker.notPendantLive,
+      _ => null,
+    };
     if (_pausedSince != null && !_closed) _armRecheck();
   }
 
@@ -278,7 +455,9 @@ class LockedUplinkPark {
     });
   }
 
-  Future<void> _flushTail() async {
+  Future<void> _flushTail(Future<void>? handback, Future<void>? prior) async {
+    if (prior != null) await prior;
+    if (handback != null) await handback;
     try {
       await _sealAndFlush();
     } catch (error) {
@@ -309,6 +488,8 @@ class LockedUplinkPark {
   void close() {
     _closed = true;
     _parked = false;
+    _lastBlocker = null;
+    unawaited(_leaveNative());
     _awaitingReconnect = false;
     _refusedFrames.clear();
     _refusedBytes = 0;

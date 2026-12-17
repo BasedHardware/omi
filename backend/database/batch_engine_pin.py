@@ -67,12 +67,16 @@ def read_pin(owner: Mapping) -> EnginePin:
     return EnginePin(engine, epoch)
 
 
-def require_python_admission(owner: Mapping, *, reserved_recording: bool = False) -> None:
+def require_python_admission(
+    owner: Mapping, *, reserved_recording: bool = False, handles_external_handback: bool = False
+) -> None:
     pin = read_pin(owner)
     if reserved_recording and pin.permits_reserved_recording(owner):
         return
     if pin.engine != 'python':
-        batch_rollout.go_admission_required.inc()
+        # Ordinary sync can race external enrollment or rollback and retry after the transaction aborts.
+        if not (handles_external_handback and owner.get(EXTERNAL_PIN) is True):
+            batch_rollout.go_admission_required.inc()
         raise GoAdmissionRequired(pin)
 
 

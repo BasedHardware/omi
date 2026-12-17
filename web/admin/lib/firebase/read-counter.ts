@@ -41,6 +41,7 @@ const collections = new Set([
   "adminAuditLog",
   "adminProposals",
   "adminProposalLocks",
+  "affiliate_payout_claims",
   "csat_ratings",
   "desktop_prompts",
   "plugins_data",

@@ -85,10 +85,10 @@
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },
-    "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": {
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": {
       "owner": "Goal: Margin",
       "review_by": "2027-01-15",
-      "reason": "SCA-5987 PR B kill switch: speculative write-free dispatch receipts at the ASR handoff (2.0 s bound); unset restores the serial recheck without an image roll."
+      "reason": "SCA-5987 PR C kill switch: lease-grant validity window (0, 15 or 60 s) for the GPU submit recheck; 0 or unset rechecks every submit, without an image roll."
     },
     "BATCH_ADMISSION_BATCHED_RECHECK_ENABLED": {
       "owner": "Goal: Margin",
@@ -138,6 +138,14 @@
       "owner": "margin / SCA-5987 Track 1A",
       "review_by": "2027-01-15"
     },
+    "BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
+    },
+    "BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
+    },
     "BATCH_PIPELINE_API_URL": {
       "seeded": "2026-10-25"
     },
@@ -163,6 +171,10 @@
     "BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS": {
       "owner": "quality-12h/Q12-BB",
       "review_by": "2026-12-16"
+    },
+    "BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
     },
     "BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR": {
       "owner": "quality-12h/Q12-BB",
@@ -665,6 +677,11 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
+    },
+    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-14",
+      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
     },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",

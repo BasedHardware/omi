@@ -40,6 +40,7 @@ from database.batch_pipeline_projection_followup_clock import DUE_FIELD as FOLLO
 from database.batch_pipeline_projection_followup_backfill import backfill_complete as followup_backfill_complete
 from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
 from database import batch_privacy_cert
@@ -846,7 +847,7 @@ def recent_pending(
         .select(RECENT_PENDING_FIELDS)
         .limit(max(1, min(limit, 160)))
     )
-    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=None)]
+    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)]
 
 
 def first_ready_pending(client: Any, namespace: str, owner_key: str, *, transaction: Any = None) -> dict | None:

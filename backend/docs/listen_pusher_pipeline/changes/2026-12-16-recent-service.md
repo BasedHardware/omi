@@ -1,22 +1,28 @@
 # RECENT service under continuous FRESH load
 
-A deferred phone upload loses its first-wait promotion. A refusal without a decision
-also excludes it from protected discovery, so it needs ordinary service to reach
-admission again. Previously a full FRESH ring could take every slot before either
-kind of service ran.
+A full FRESH ring could consume every slot before an eligible RECENT upload
+or a due retry reached compute admission. A refusal without a decision makes
+the retry ineligible for protected discovery. It still needs ordinary service.
 
-With [protected share](../batch-pipeline.md#protected-capture-share) enabled,
-the scheduler offers a turn after one maximum batch of FRESH leases. This costs at
-most one slot per 33 leases under sustained load on a single lane. The turn uses the
-same protected percentage, residual rotation, owner credit, discovery budget and
-privacy checks. It cannot spend reserved FRESH slots or draw from idle BACKLOG.
-Empty turns return to normal selection immediately. Concurrent pulls share the
-counter, so in-flight claims may overlap. A restart resets the counter. The
-bound applies to opportunities and gives no per-job deadline.
-Lease admission, retry delays and duplicate checks are unchanged.
+After 32 consecutive FRESH leases, the Python scheduler offers one unreserved
+slot when the pool permits backfill. The turn follows the active policy.
 
-The worker rollout changes scheduling only where protection is already on. Reverting
-the scheduler change restores strict FRESH preference without changing the share
-setting or rewriting queues. Compare FRESH wait and RECENT/DEEP lease rates during
-rollout. The pump regression in `tests/unit/test_batch_pipeline_protected_share.py`
-covers both later eligible work and admission of a due retry under sustained load.
+- With [idle-only DEEP](./2026-12-16-fresh-ambient.md), only RECENT may take
+  the turn, even when protected sharing is configured. A promoted fresh
+  capture keeps FRESH on retry. Ambient work admitted more than 15 minutes
+  late remains idle-only.
+- Outside idle-only mode, [protected share](../batch-pipeline.md#protected-capture-share)
+  uses its existing percentage, discovery budget and residual RECENT/DEEP
+  rotation. With both policies off, strict FRESH preference remains.
+
+A miss returns capacity to normal selection in the same pull. Skipping the
+FRESH check cannot establish idleness for DEEP or BACKLOG. Owner credit,
+privacy checks, duplicate rejection and per-lease admission still apply.
+Serving retains the scheduler across small pulls in either active mode.
+Concurrent lanes share the count but may have overlapping claims. A restart
+resets it. The bound covers opportunities and gives no per-job deadline.
+
+The synthetic pump tests in `tests/unit/test_batch_pipeline_protected_share.py`
+exercise later arrivals and re-admission after deferral. Watch FRESH wait and
+RECENT/DEEP lease rates on rollout. Revert this scheduling change to restore
+strict FRESH preference without changing ambient policy or rewriting queues.

@@ -92,17 +92,6 @@ return {1, global_used + amount}
 """
 
 
-def backfill_speech_reserved(job_id: str) -> bool:
-    """Write-free: whether reserve_backfill_speech would allow this key without a new charge (SCA-5987 PR B).
-
-    With the limits off the guard is a no-op. With them on, only a key that still
-    exists is already charged; a missing or expired key needs the writing path.
-    """
-    if not _admission_limits_enabled():
-        return True
-    return bool(redis_client.exists(_key(f'sync_backfill:reservation:{job_id}')))
-
-
 def reserve_backfill_speech(uid: str, job_id: str, speech_ms: int) -> BackfillReservation:
     # Daily/global speech caps disabled by default — the Cloud Tasks queue
     # bounds concurrent STT load; a per-day upload refusal is the wrong tool

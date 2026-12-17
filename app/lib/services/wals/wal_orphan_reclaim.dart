@@ -3,7 +3,7 @@
 part of 'local_wal_sync.dart';
 
 const orphanReclaimPassCap = inventoryReclaimPassCap;
-const orphanReclaimBatchSize = 5;
+const orphanReclaimBatchSize = 25;
 
 extension LocalOrphanReclaim on LocalWalSyncImpl {
   Future<void> reclaimOrphanAudio({RecordingOrphanCensus? reuseCensus}) =>
@@ -23,9 +23,11 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
   }
 
   Future<void> _reclaimOrphanAudioOnce(RecordingOrphanCensus? reuseCensus) async {
+    _orphanReclaimDue = null;
     final passStopwatch = Stopwatch()..start();
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     var result = 'completed', deleted = 0, bytes = 0;
+    var cappedPass = false;
     RecordingOrphanCensus? census;
     RandomAccessFile? lease;
     final cancellation = _beginOrphanCensus();
@@ -35,7 +37,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       if (!_isCurrent(generation) || uid.isEmpty || uid != SharedPreferencesUtil().uid) return 'generation_changed';
       if (_headlessIndexLoad) return 'headless';
       if (_initialIndexAdmissionPending || !_walReady.isCompleted) return 'admission_pending';
-      if (!_orphanForeground) return 'background';
+      if (_appBackground || cancellation.isCancelled || !_orphanForeground) return 'background';
       if (_audioExportHolds > 0) return 'export_active';
       return null;
     }
@@ -51,7 +53,6 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
         result = blocked;
         return false;
       }
-      // A successful later batch cannot erase an earlier source fence.
       return true;
     }
 
@@ -127,6 +128,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
         census = reuseCensus;
         return;
       }
+      final revision = _retentionRevision;
       census = await (_orphanCensusOverride?.call() ??
           captureRecordingCensus(
               documents: documents.path,
@@ -147,7 +149,10 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       final snapshot = census;
       // Ownership proof is intentionally NOT required. Foreign/held references
       // reserve their own files; all accounts share the same reclaim age rule.
-      if (!snapshot.complete || snapshot.summary['memory_snapshot_available'] != true || !preferences.complete) {
+      if (!snapshot.complete ||
+          snapshot.owner != uid ||
+          snapshot.summary['memory_snapshot_available'] != true ||
+          !preferences.complete) {
         result = 'incomplete_census';
         return;
       }
@@ -157,18 +162,33 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       final receiptless = classes?['receiptless_managed'] as Map?;
       final receiptlessCount = receiptless?['count'] as int? ?? 0;
       if (receiptlessCount > 0) skips['managed_receipt_missing'] = receiptlessCount;
-      final candidates = <OrphanAudioFile>[];
-      for (final file in snapshot.orphans) {
-        final reason = !snapshot.isDocumentsFile(file) ? 'outside_documents' : file.reclaimSkipReason(_now());
+      // Keep just the oldest pass. Sorting an entire long-lived install here
+      // would put its whole history back on the UI isolate.
+      final candidates = HeapPriorityQueue<OrphanAudioFile>((a, b) => b.modifiedUs.compareTo(a.modifiedUs));
+      var overCap = 0;
+      final at = _now();
+      for (final (i, file) in snapshot.orphans.indexed) {
+        if (i > 0 && i % 512 == 0) {
+          await Future<void>.delayed(Duration.zero);
+          if (fence() case final reason?) {
+            result = reason;
+            return;
+          }
+        }
+        final reason = !snapshot.isDocumentsFile(file) ? 'outside_documents' : file.reclaimSkipReason(at);
         if (reason != null) {
           skip(reason);
         } else {
           candidates.add(file);
+          if (candidates.length > orphanReclaimPassCap) {
+            candidates.removeFirst();
+            overCap++;
+          }
         }
       }
-      candidates.sort((a, b) => a.modifiedUs.compareTo(b.modifiedUs));
-      skips['pass_cap'] = max(0, candidates.length - orphanReclaimPassCap);
-      final bounded = candidates.take(orphanReclaimPassCap).toList();
+      skips['pass_cap'] = overCap;
+      cappedPass = overCap > 0;
+      final bounded = candidates.toList().reversed.toList();
 
       // Flushed intent is prepared off the capture queue. It grants no authority:
       // after this I/O each file still needs the complete synchronous commit fence.
@@ -202,9 +222,9 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           intents[file] = entry;
         }
         await checkpoint();
+        // Journal writes and pacing never occupy the capture queue. Refresh
+        // the resolved flag after any queue wait, immediately before commit.
         await _enqueueBuffer(() async {
-          // A capture operation may have held the queue after the outer read.
-          // Refresh the resolved flag after that wait and the durable intent I/O.
           if (!await permitted()) return;
           for (final file in batch) {
             String? changed() {
@@ -218,11 +238,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
               if (legacyReferenceNames.contains(path.basename(file.filePath).toLowerCase())) {
                 return 'referenced';
               }
-              if (recordingInventorySnapshot.values.expand((rows) => rows).any((row) =>
-                  row.filePath != null &&
-                  path.basename(row.filePath!).toLowerCase() == path.basename(file.filePath).toLowerCase())) {
-                return 'referenced';
-              }
+              if (_retentionRevision != revision) return 'sources_changed';
               if (!file.unchanged()) return 'file_changed';
               return file.reclaimSkipReason(_now());
             }
@@ -240,11 +256,12 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
             final reason = changed();
             if (reason != null) {
               skip(reason);
-              if (reason == 'sources_changed') result = reason;
-              continue;
+              if (reason == 'referenced') continue;
+              result = reason;
+              return;
             }
             // Sidecar first: a crash after the audio unlink cannot strand it.
-            // omi-perf-allow: sync-file-io -- At most five small destructive transactions per capture-queue turn, all fenced and journaled.
+            // omi-perf-allow: sync-file-io -- At most 25 small destructive transactions per capture-queue turn, all fenced and journaled.
             if (sidecarType == FileSystemEntityType.file) sidecar.deleteSync();
             // omi-perf-allow: sync-file-io -- One fenced audio unlink after durable intent, with no async reference race.
             File(file.filePath).deleteSync();
@@ -261,8 +278,13 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           result = reason;
           return;
         }
-        // Give waiting capture/intake work a turn between bounded batches.
-        await Future<void>.delayed(Duration.zero);
+        if (result != 'completed') return;
+        if (start + orphanReclaimBatchSize < bounded.length) {
+          await Future<void>.delayed(const Duration(milliseconds: 16));
+        }
+      }
+      if (cappedPass && deleted > 0 && _isCurrent(generation)) {
+        _orphanReclaimDue = _now().add(const Duration(minutes: 1));
       }
     } on RecordingCensusCancelled {
       // The app left the foreground mid-walk; no file was examined for deletion.
@@ -271,6 +293,9 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       // A concurrent lifecycle fence must not hide an actual I/O/transaction failure.
       result = 'failed';
     } finally {
+      if (cappedPass && deleted > 0 && _isCurrent(generation)) {
+        _orphanReclaimDue ??= _now().add(const Duration(minutes: 1));
+      }
       _endOrphanCensus(cancellation);
       await lease?.close();
       final fields = <String, Object?>{

@@ -19,6 +19,7 @@ T4_TARGET = TARGET + "-t4"
 REPOSITORY = "gcr.io/based-hardware/batch-pipeline-worker"
 RESOURCES = "deployments,statefulsets,daemonsets,jobs,cronjobs,horizontalpodautoscalers"
 IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[a-f0-9]{64}\Z")
+REVISION_LABEL = "omi_image_revision"
 
 
 # Set only by the workflow's dry-run step. While set to any value, every non-read API call that is
@@ -283,12 +284,49 @@ def patch_for(obj, image, allow_same=False, *, target=TARGET):
     require(IMAGE.fullmatch(image), "candidate must be an immutable worker digest")
     require(allow_same or image != state["image"], "candidate already serving; refuse an unneeded roll")
     path = f"/spec/template/spec/containers/{index}/image"
-    return [
+    patch = [
         {"op": "test", "path": "/metadata/uid", "value": state["uid"]},
         {"op": "test", "path": "/metadata/resourceVersion", "value": obj["metadata"]["resourceVersion"]},
         {"op": "test", "path": path, "value": state["image"]},
         {"op": "replace", "path": path, "value": image},
     ]
+    labels = obj["spec"]["template"].get("metadata", {}).get("labels", {})
+    if REVISION_LABEL in labels and image != state["image"]:
+        patch.append({
+            "op": "replace",
+            "path": f"/spec/template/metadata/labels/{REVISION_LABEL}",
+            "value": image.rsplit(":", 1)[1][:40],
+        })
+    return patch
+
+
+def expected_spec(obj, patch):
+    spec = copy.deepcopy(obj["spec"])
+    for operation in patch:
+        if operation["op"] != "replace":
+            continue
+        parts = operation["path"].split("/")[2:]
+        parent = spec
+        for key in parts[:-1]:
+            parent = parent[int(key)] if isinstance(parent, list) else parent[key]
+        parent[parts[-1]] = operation["value"]
+    return {**obj, "spec": spec}
+
+
+def release_receipt(actual, after, expected):
+    before = actual["target"]
+    inverse = patch_for(expected, before["image"], allow_same=True)
+    restored, _ = target_state(expected_spec(expected, inverse))
+    receipt = {"before": before, "after": after, "consumers": actual["consumers"]}
+    if restored != before:
+        # A pre-fix deployment can have a stale label. The inverse restores
+        # its image and runtime spec with the label corrected for that image.
+        receipt["rollback_target"] = restored
+    return receipt
+
+
+def rollback_target(receipt):
+    return receipt.get("rollback_target", receipt["before"])
 
 
 def require_t4_serves(workloads, image):
@@ -336,23 +374,21 @@ def preflight(baseline, image, run, rollback_receipt=None, allow_same=False):
         require(image == rollback_receipt["before"]["image"], "rollback must restore the recorded prior image")
     obj, actual = snapshot(run)
     require(actual == baseline, "target or shared-consumer drift from admitted baseline")
-    patch_for(obj, image, allow_same=allow_same)
+    patch = patch_for(obj, image, allow_same=allow_same)
     require_companion_serves(obj, actual, image)
     require_t4_serves(run("get", RESOURCES, "-o", "json")["items"], image)
-    expected = copy.deepcopy(obj)
-    _, index = target_state(obj)
-    expected["spec"]["template"]["spec"]["containers"][index]["image"] = image
+    expected = expected_spec(obj, patch)
     after, _ = target_state(expected)
     if rollback_receipt is not None:
-        require(after == rollback_receipt["before"], "rollback must restore the exact recorded prior runtime spec")
-    return obj, actual, index, after, expected
+        require(after == rollback_target(rollback_receipt), "rollback must restore the exact recorded prior runtime spec")
+    return obj, actual, after, expected
 
 
 def deploy(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
     require(not dry_run_mode(), "deploy refused in dry-run mode")
     run = guarded(run)
-    obj, actual, index, after, expected = preflight(baseline, image, run, rollback_receipt)
-    receipt = {"before": actual["target"], "after": after, "consumers": actual["consumers"]}
+    _, actual, after, expected = preflight(baseline, image, run, rollback_receipt)
+    receipt = release_receipt(actual, after, expected)
     private_json(receipt_path, receipt)
     # An HPA rescale since the first read bumps resourceVersion; rebuild the CAS patch from a fresh
     # read whose identity (UID, image, spec without replicas) must still equal the admitted one.
@@ -360,8 +396,7 @@ def deploy(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
     fresh = run("get", "deployment", TARGET, "-o", "json")
     require(target_state(fresh)[0] == actual["target"], "target drift immediately before write")
     patch = patch_for(fresh, image)
-    expected = copy.deepcopy(fresh)
-    expected["spec"]["template"]["spec"]["containers"][index]["image"] = image
+    expected = expected_spec(fresh, patch)
     # The CAS patch applies to the exact object just read, so admission must leave the whole spec,
     # replicas included, as expected; only cross-read identity checks tolerate autoscaling.
     exact = digest(expected["spec"])
@@ -386,10 +421,8 @@ def deploy(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
 
 def server_preview(run, obj, image, allow_same=False, *, target=TARGET):
     """Server dry-run of the image patch against obj; returns (expected identity, patch, admitted object)."""
-    _, index = target_state(obj, target=target)
     patch = patch_for(obj, image, allow_same=allow_same, target=target)
-    expected = copy.deepcopy(obj)
-    expected["spec"]["template"]["spec"]["containers"][index]["image"] = image
+    expected = expected_spec(obj, patch)
     after, _ = target_state(expected, target=target)
     preview = run("patch", "deployment", target, "--type=json", "-p", json.dumps(patch), "--dry-run=server", "-o", "json")
     require(
@@ -417,14 +450,14 @@ def dry_run(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
     _, live = snapshot(run)
     live_image = live["target"]["image"]
     same = image == live_image and rollback_receipt is None
-    obj, actual, index, after, expected = preflight(baseline, image, run, rollback_receipt, allow_same=same)
+    obj, actual, after, expected = preflight(baseline, image, run, rollback_receipt, allow_same=same)
     fresh = run("get", "deployment", TARGET, "-o", "json")
     require(target_state(fresh)[0] == actual["target"], "target drift immediately before dry-run")
     result = {"mode": "dry-run", "baseline": actual, "forward": None, "prior_image_admission": None, "inverse": None,
               "inverse_admission": "not verified before the forward roll; rehearse with worker_rollback_receipt"}
     if rollback_receipt is not None:
         identity, patch, _ = server_preview(run, fresh, image)
-        require(identity == rollback_receipt["before"], "inverse dry-run does not restore the recorded prior identity")
+        require(identity == rollback_target(rollback_receipt), "inverse dry-run does not restore the recorded prior identity")
         result["inverse"] = {"admitted": True, "image": image, "patch": patch, "restores": identity,
                              "cas": "real rollback patch against the post-forward live state"}
         result["inverse_admission"] = "verified: server dry-run of the real rollback CAS patch"
@@ -433,16 +466,14 @@ def dry_run(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
             identity, patch, admitted = server_preview(run, fresh, image)
             require(identity == after, "forward preview identity differs from the writer's expected identity")
             # The same receipt deploy() would write: both identities from preflight's single read.
-            receipt = {"before": actual["target"], "after": after, "consumers": actual["consumers"]}
+            receipt = release_receipt(actual, after, expected)
             # The inverse the rollback writer would send is built from the server's admitted post-roll
             # object (not a local copy), and applying it to that object must restore `before` exactly.
-            post_roll = copy.deepcopy(admitted)
-            reverse = patch_for(post_roll, live_image)
+            reverse = patch_for(admitted, live_image)
             require(reverse[0]["value"] == actual["target"]["uid"] and reverse[2]["value"] == image
                     and reverse[3]["value"] == live_image, "inverse patch shape")
-            post_roll["spec"]["template"]["spec"]["containers"][target_state(post_roll)[1]]["image"] = live_image
-            restored = target_state(post_roll)[0]
-            inverse_restores_before = restored == receipt["before"]
+            restored = target_state(expected_spec(admitted, reverse))[0]
+            inverse_restores_before = restored == rollback_target(receipt)
             require(inverse_restores_before, "inverse of the forward patch does not restore the live identity")
             # The rollback writer's sibling gates run against the prior image; siblings never move, so
             # a gate that the forward passes only on the candidate (active T4, companion) blocks the inverse.
