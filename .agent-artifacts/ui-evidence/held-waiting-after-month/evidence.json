@@ -60,28 +60,28 @@
     {
       "file": "009-mobile-ios-sync-details-after.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync (multi-file) row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (this change), iOS simulator",
+      "description": "Offline Sync (multi-file) card and row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (this change), iOS simulator",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "010-mobile-ios-sync-details-classic-after.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync (classic) row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (this change), iOS simulator",
+      "description": "Offline Sync (classic) card, section heading and row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (this change), iOS simulator",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "011-mobile-ios-sync-details-before.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync (multi-file) row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (origin/main, where the hold is not kept), iOS simulator",
+      "description": "Offline Sync (multi-file) card and row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (origin/main, where the hold is not kept), iOS simulator",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "012-mobile-ios-sync-details-classic-before.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync (classic) row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (origin/main, where the hold is not kept), iOS simulator",
+      "description": "Offline Sync (classic) card, section heading and row for an upload the server holds for the monthly allowance with no retry_after, captured 23:59 UTC on the last day of a month, clock fixed at 00:01 UTC on the 1st (origin/main, where the hold is not kept), iOS simulator",
       "captured_by": "agent",
       "source": "screencapture"
     }
