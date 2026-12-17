@@ -806,6 +806,10 @@ overlay:
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
+          # SCA-7207 step 2a (David 2026-12-12/12-16, ANX ev_a0df8a3a; runbook list-read-serving.md): serving switch
+          # alone, owner percent unset; omi-deployer guarded canary, 60-min readback before the 5/25/100 owner ramp.
+          # Rollback: delete this line (unset).
+          OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
