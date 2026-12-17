@@ -676,12 +676,7 @@ class _SyncPageState extends State<SyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
       subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
-    } else if (heldOnly) {
-      title = audio.allowanceHeldSeconds > 0
-          ? '${l.heldAudioWaitingStatus} · ${dur(audio.allowanceHeldSeconds)}'
-          : l.heldAudioWaitingStatus;
-      subtitle = l.heldAudioKeptNotice;
-    } else if (audio.hasUploads) {
+    } else if (audio.hasUploads && !heldOnly) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       // Audio held for the monthly allowance is waiting, never counted as transcribing.
       title = audio.transcribingSeconds > 0
@@ -711,6 +706,12 @@ class _SyncPageState extends State<SyncPage> {
           OmiFeedback.error(context, l.internetRequired);
         }
       });
+    } else if (heldOnly) {
+      // Only after every action the user can take: held audio needs nothing from them here.
+      title = audio.allowanceHeldSeconds > 0
+          ? '${l.heldAudioWaitingStatus} · ${dur(audio.allowanceHeldSeconds)}'
+          : l.heldAudioWaitingStatus;
+      subtitle = l.heldAudioKeptNotice;
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;

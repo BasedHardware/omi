@@ -199,6 +199,23 @@ void main() {
     expectWaiting(tester);
   });
 
+  // The server re-asks about a held job every 5 minutes, and reconcile passes land 20-120 s apart.
+  Wal oldHeld(int confirmedAgo) => _held(lastMinute, 600, uploadedAt: next.subtract(const Duration(days: 2)))
+    ..allowanceHeldUntil = 0
+    ..allowanceHeld = true
+    ..jobPendingConfirmedAt = next.millisecondsSinceEpoch ~/ 1000 - confirmedAgo;
+
+  testWidgets('a held upload older than a day, confirmed 400 s ago, still waits', (tester) async {
+    await pumpAt(tester, oldHeld(400));
+    expectWaiting(tester);
+    expect(find.text('Uploads waiting on the server'), findsNothing);
+  });
+
+  testWidgets('a held upload confirmed 902 s ago counts as waiting on the server', (tester) async {
+    await pumpAt(tester, oldHeld(902));
+    expect(find.textContaining('waiting on the server'), findsWidgets);
+  });
+
   testWidgets('an upload the server no longer holds reads Transcribing, with no allowance row', (tester) async {
     await pumpAt(
         tester, _held(lastMinute, 600, uploadedAt: next.subtract(const Duration(minutes: 1)))..allowanceHeldUntil = 0);

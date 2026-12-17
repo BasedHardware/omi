@@ -216,6 +216,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWalsAfterConfirmation();
     }
 
+    // Audio held for the monthly allowance is waiting, never counted as transcribing.
+    final heldTitle = amounts.allowanceHeldSeconds > 0
+        ? '${l.heldAudioWaitingStatus} · ${dur(amounts.allowanceHeldSeconds)}'
+        : l.heldAudioWaitingStatus;
+
     if (isActive && step != null && step.step != SyncStep.transcribe) {
       final run = _runTracker.runSeconds ?? 0;
       title = run > 0 ? l.syncCardSyncingAmount(dur(run)) : l.syncCardSyncingTitle;
@@ -246,13 +251,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (isActive || uploaded > 0) {
+    } else if (isActive || (uploaded > 0 && !heldOnly)) {
       // Uploads finished; the server is turning them into conversations.
-      // Audio held for the monthly allowance is waiting, never counted as transcribing.
       if (heldOnly) {
-        title = amounts.allowanceHeldSeconds > 0
-            ? '${l.heldAudioWaitingStatus} · ${dur(amounts.allowanceHeldSeconds)}'
-            : l.heldAudioWaitingStatus;
+        title = heldTitle;
         subtitle = l.heldAudioKeptNotice;
       } else {
         final job = p.offlineServerProcessingSeconds;
@@ -290,6 +292,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
+    } else if (heldOnly) {
+      // Only after every action the user can take: held audio needs nothing from them here.
+      title = heldTitle;
+      subtitle = l.heldAudioKeptNotice;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;

@@ -1119,10 +1119,10 @@ class Wal implements CustodyIndexRow {
   bool refusalReported(int nowSeconds) =>
       status == WalStatus.uploadRejected && uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
 
-  /// Display-only expiry: an old uploaded handle needs a recent server wait.
-  /// Never retires the WAL or authorizes deleting any audio.
+  /// Display-only expiry: an old uploaded handle needs a recent server wait, 15 min for an allowance hold
+  /// (the server re-asks every 5). Never retires the WAL or authorizes deleting any audio.
   int? get pendingWorkExpiresAt => status == WalStatus.uploaded && !catchUpStaleHandleOff
-      ? max(uploadedAt + 86401, jobPendingConfirmedAt + 301)
+      ? max(uploadedAt + 86401, jobPendingConfirmedAt + (allowanceHeldByServer ? 901 : 301))
       : null;
 
   bool countsAsPendingWork({int? nowSeconds}) {
