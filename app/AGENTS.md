@@ -98,6 +98,9 @@ Native: `ruby ios/test/batch_audio_energy_test.rb`.
 ### Performance
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
 Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/README.md)).
+- Foreground work over the WAL ledger must scale: test it at two sizes (`N=20` and `N=6,800` rows) and assert
+  the large case does no extra full-ledger copies or scans (e.g. `test/unit/local_conversation_audio_test.dart`).
+  Main-thread call-site guards live in `test/unit/mobile_main_thread_guard_test.dart`; extend them, never bypass.
 
 ### Test Patterns
 - Mock singletons (SharedPreferencesUtil, AuthService, FirebaseAuth) since they aren't injectable
