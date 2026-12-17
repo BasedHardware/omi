@@ -22,6 +22,7 @@ from config.batch_census import (
     AgeCutoff,
     BY_KEY,
 )
+from config.request_timeouts import sync_jobs_run_timeout
 from database import batch_census_export
 from database.batch_census_export import StockSample, sample_entry
 from utils.observability import batch_census as metrics
@@ -732,10 +733,15 @@ def test_deadline_clocks_stay_in_custody_not_in_the_age_reading():
         assert entry.custody is not None and entry.custody.clock == deadline, key
 
 
-def test_scheduler_declares_the_census_run_without_creating_it_in_code():
-    import ast
+def test_scheduler_declares_the_census_run_without_creating_it_in_code(monkeypatch):
+    import asyncio
     import yaml
+    from starlette.applications import Starlette
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+    from starlette.testclient import TestClient
     from utils.sync import batch_census as sweep
+    from utils.other.timeout import TimeoutMiddleware
 
     document = yaml.safe_load(SCHEDULER.read_text())
     jobs = document['environments']['prod']['jobs']
@@ -746,21 +752,25 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     assert census['owner'] == 'backend/docs/runbooks/batch-stuck-census.md'
     assert census['attempt_deadline'] == '1800s'
 
-    main_tree = ast.parse((REPO / 'backend/main.py').read_text())
-    paths_timeout = next(
-        statement.value
-        for statement in main_tree.body
-        if isinstance(statement, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == 'paths_timeout' for target in statement.targets)
-    )
-    census_timeout = next(
-        value
-        for key, value in zip(paths_timeout.keys, paths_timeout.values)
-        if isinstance(key, ast.Constant) and key.value == '/v2/batch-census/run'
-    )
-    assert ast.unparse(census_timeout) == "os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500)"
-    endpoint_timeout = ast.literal_eval(census_timeout.args[1])
+    path = '/v2/batch-census/run'
+
+    async def slow_census_route(_request):
+        await asyncio.sleep(0.05)
+        return PlainTextResponse('ok')
+
+    def census_app():
+        app = Starlette(routes=[Route(path, slow_census_route, methods=['POST'])])
+        app.add_middleware(TimeoutMiddleware, paths_timeout={path: sync_jobs_run_timeout()})
+        return app
+
+    monkeypatch.delenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', raising=False)
+    endpoint_timeout = sync_jobs_run_timeout()
     assert endpoint_timeout == 1_500
+    assert TestClient(census_app()).post(path).status_code == 200
+
+    monkeypatch.setenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', '0.01')
+    assert sync_jobs_run_timeout() == '0.01'
+    assert TestClient(census_app()).post(path).status_code == 504
 
     count_requests = (
         len(ENTRIES)
