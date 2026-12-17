@@ -93,6 +93,7 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
+| A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
 
 ## Preflight
 
@@ -202,6 +203,19 @@ not prove a transcript reached a conversation.
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
+
+## Paid-plan release
+
+`POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
+proof. Python calls it after it stores a newly paid plan. The handler runs
+`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
+unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
+or one being deleted (final: Python stops retrying) and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
+`"dry_run": true` answers the same, rolls the release back and is not counted.
+
+| Rule | Test |
+| --- | --- |
+| Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
 
 ## Compute route metrics
 

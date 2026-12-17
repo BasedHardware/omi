@@ -172,7 +172,11 @@ and (2) the owner's cached transcription preference has `single_language_mode=Tr
 (failing open to auto-detect with `record_fallback` on `stt_prerecorded` or
 `conversations_v3`). Parakeet-served codes (`en`, `pt`, `es`, etc.),
 multilingual users (`single_language_mode=False`), `'multi'`/`'und'`, and
-unmapped values omit the field so Velma-2 auto-detects.
+unmapped values omit the field so Velma-2 auto-detects. The Go session vendor
+path (`backend-go/cmd/workerd`, owners pinned `to_go`) applies the same two
+gates to its Velma-2 upload (`backend-go/internal/adapters/speech/language_hint.go`),
+reading `single_language_mode` under the deletion fence with a 750 ms bound and
+failing open on `omi_fallback_total{component="stt_prerecorded"}`.
 An explicit `STT_ROUTING_TARGETS_JSON` registry overrides these defaults.
 Parakeet's live RNNT model is English-only.
 Listen startup loads transcription preferences once and uses its
@@ -1467,3 +1471,20 @@ refills read only missing slots, capped at 64 extra raw rows per request.
 orphan sweep also covers rows whose durable job is terminal, rechecking the job
 and admission timestamp transactionally. Legacy unstamped rows first receive a
 server admission timestamp and wait the existing orphan age bound.
+
+### Historical batch projection
+
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
+release as historical regardless of its clock. It also applies the historical age rule to trusted
+batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
+A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
+and cards containing that speech retain the tier. Existing notes remain readable. The owner can
+request missing notes through the capped historical summary endpoint. Disable the switch only after
+closing release. It stops new stamping and leaves stored tiers intact.
+
+A builder can load an ordinary recording just before a historical append. Each paid v3 outline
+attempt checks the current tier inside its existing lease transaction, before debiting an attempt.
+This costs one masked read per distinct source in that group per attempted route. A missing or
+historical source invalidates the pass. A pass already authorized before the append can finish
+only on its earlier speech. The projection commit rejects a changed tier. A known historical
+group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).

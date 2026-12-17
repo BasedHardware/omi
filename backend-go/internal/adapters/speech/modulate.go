@@ -106,6 +106,10 @@ func modulateTransport() *http.Transport {
 type Request struct {
 	Audio    []byte
 	Language string
+	// LanguageHint is set only by a caller that gated it on the owner's
+	// single-language mode. Velma-2 receives ModulateLanguageHint(LanguageHint) as
+	// its language field. Language is never sent; an empty hint keeps auto-detection.
+	LanguageHint string
 	// DisableDiarization opts out of Python's default speaker diarization.
 	DisableDiarization bool
 	// UseOwnerKey selects an explicitly supported owner-key route. The Python

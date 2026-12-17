@@ -1701,8 +1701,14 @@ async def test_keyed_v3_summary_flex_timeout_still_stops(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_background_outline_requires_explicit_opt_in(monkeypatch):
-    monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+@pytest.mark.parametrize('switch, expected_tier', [(None, 'flex'), ('off', None), ('false', None)])
+async def test_background_outline_flex_defaults_on_and_off_rolls_back(monkeypatch, switch, expected_tier):
+    if switch is None:
+        monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+    else:
+        monkeypatch.setenv(executor.OUTLINE_FLEX_SWITCH, switch)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    _install_retry_clock(monkeypatch)
     lane = 'omi:auto:conversation-v3-outline'
     resolved = resolve_chat_completion_route(
         gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
@@ -1711,7 +1717,7 @@ async def test_background_outline_requires_explicit_opt_in(monkeypatch):
     await execute_chat_completion(
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=110_000
     )
-    assert [call.request.get('service_tier') for call in provider.calls] == [None]
+    assert [call.request.get('service_tier') for call in provider.calls] == [expected_tier]
 
 
 @pytest.mark.asyncio
@@ -1719,7 +1725,7 @@ async def test_background_outline_requires_explicit_opt_in(monkeypatch):
     'outline_switch, summary_switch, expected',
     [
         ('on', None, {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
-        (None, 'on', {'conversation-v3-outline': None, 'conversation-v3-summary': 'flex'}),
+        ('off', 'on', {'conversation-v3-outline': None, 'conversation-v3-summary': 'flex'}),
         ('on', 'on', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': 'flex'}),
         ('on', 'off', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
     ],
