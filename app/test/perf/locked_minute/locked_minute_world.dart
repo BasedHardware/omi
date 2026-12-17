@@ -49,6 +49,7 @@ import '../../../integration_test/perf/heavy_fixture.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/capture/virtual_capture_time.dart';
+import '../../support/live_preview_fakes.dart';
 import '../support/counting_io.dart';
 
 const lockedMinuteOwner = 'locked-minute-owner';
@@ -237,6 +238,8 @@ Future<LockedMinuteRun> _run(
           now: world.clock.now,
         );
   world.controller.installMobileStandardBatch(batch);
+  // The socket declares local preview only with a preview installed, and Standard batch needs that grant.
+  if (standardBatch) world.controller.installLivePreview(fakeLocalPreview());
   final sync = SyncProvider(walService: world.wal, startBackgroundSync: false);
   // The live conversation route stays on top while the phone is locked.
   final detail = LiveConversationRefresher(
@@ -358,8 +361,10 @@ void _seedStaleBatchBuffer(Directory documents) {
 }
 
 /// The server's Standard batch grant: on connect, and as its reply to each client lease renewal.
-const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
-const _batchAdmission = '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true}';
+/// Since #27139 (SCA-9557) the phone journals only for local preview: both fields, on a socket that declared it.
+const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}';
+const _batchAdmission =
+    '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true,"local_preview":true}';
 
 /// Answers every `mobile_batch_capability_v1` client state the app sent since the last call.
 class _BatchGrants {
