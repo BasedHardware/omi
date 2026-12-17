@@ -2545,6 +2545,8 @@ environment_shared:
             category: memory_rollout
           PINECONE_INDEX_NAME:
             category: integrations
+          # SCA-8262: first-seen owners start partitioned in these families; kill switch: 'off'.
+          PINECONE_NEW_OWNER_PARTITION_FAMILIES: {value: 'ns2,ns4', category: ops_kill}
           OMI_ENV_STAGE:
             value: '{env}'
             category: runtime_identity
@@ -2634,6 +2636,8 @@ environment_shared:
             category: memory_rollout
           PINECONE_INDEX_NAME:
             category: integrations
+          # SCA-8262: first-seen owners start partitioned in these families; kill switch: 'off'.
+          PINECONE_NEW_OWNER_PARTITION_FAMILIES: {value: 'ns2,ns4', category: ops_kill}
           X_OAUTH_CLIENT_ID:
             env_var: X_OAUTH_CLIENT_ID
             category: oauth_metadata

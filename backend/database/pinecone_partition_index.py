@@ -25,6 +25,25 @@ logger = logging.getLogger(__name__)
 # ids (~69 KB) get HTTP 413 while 800 pass (measured 2026-11-14).
 _FETCH_QUERY_BUDGET_BYTES = 16_000
 
+# Families whose first-seen owners start in their partition when the shared
+# namespace holds nothing of theirs (1 RU/q instead of ~76 RU/q on omi-uc1).
+# Kill switch: set to "off" (or empty) to register every new owner as legacy
+# again. Owners already registered keep their committed route either way.
+NEW_OWNER_PARTITION_FAMILIES_ENV = 'PINECONE_NEW_OWNER_PARTITION_FAMILIES'
+DEFAULT_NEW_OWNER_PARTITION_FAMILIES = frozenset({'ns2', 'ns4'})
+# One filtered top-1 query, run once per first-seen owner and family.
+_NEW_OWNER_PROBE_TIMEOUT_SECONDS = 2.0
+
+
+def new_owner_partition_families() -> frozenset[str]:
+    raw = os.getenv(NEW_OWNER_PARTITION_FAMILIES_ENV)
+    if raw is None:
+        return DEFAULT_NEW_OWNER_PARTITION_FAMILIES
+    names = {part.strip() for part in raw.split(',')} - {''}
+    if names & {'off', 'none', 'false', '0'}:
+        return frozenset()
+    return frozenset(names & state.FAMILIES)
+
 
 def _fetch_batches(ids: list[str]) -> Iterator[list[str]]:
     batch: list[str] = []
@@ -90,7 +109,46 @@ class OwnerIndex:
         return state.PartitionKey(self.index_name, family, self.uid)
 
     def _route(self, family: str) -> str:
-        return state.get_route(self._key(family), firestore_client=self.firestore_client).primary_namespace
+        return state.get_route(
+            self._key(family),
+            firestore_client=self.firestore_client,
+            new_owner_probe=self._new_owner_probe(family),
+        ).primary_namespace
+
+    def _new_owner_probe(self, family: str) -> state.NewOwnerProbe | None:
+        if family not in new_owner_partition_families():
+            return None
+
+        def shared_namespace_is_empty() -> bool:
+            dimension = _field(self.index.describe_index_stats(), 'dimension')
+            response: Any = None
+            error: BaseException | None = None
+            succeeded = False
+            try:
+                response = self.index.query(
+                    namespace=family,
+                    vector=[1.0] + [0.0] * (dimension - 1),
+                    filter={'uid': {'$eq': self.uid}},
+                    top_k=1,
+                    include_values=False,
+                    include_metadata=False,
+                    _request_timeout=_NEW_OWNER_PROBE_TIMEOUT_SECONDS,
+                )
+                succeeded = True
+            except BaseException as exc:
+                error = exc
+                raise
+            finally:
+                try:
+                    self._meter_query(
+                        family, family, 'new_owner_route_probe', response, succeeded=succeeded, error=error
+                    )
+                finally:
+                    error = None
+            # Any match, or a response without a matches list, keeps the owner legacy.
+            return list(_field(response, 'matches')) == []
+
+        return shared_namespace_is_empty
 
     def _check_filter(self, value: Any) -> None:
         if not _owner_filter(value, self.uid):
@@ -172,6 +230,7 @@ class OwnerIndex:
             attempted_namespaces=[key.family, key.partition_namespace] if method == 'delete' else None,
             filter_digest=filter_digest,
             firestore_client=self.firestore_client,
+            new_owner_probe=self._new_owner_probe(family),
         )
         other = key.partition_namespace if ticket.primary_namespace == key.family else key.family
         try:
