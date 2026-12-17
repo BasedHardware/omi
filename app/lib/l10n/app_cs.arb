@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Pouze v zařízení",
     "dreamReportExplainer": "Dream uklízí váš účet na pozadí. Opravuje překlepy a špatně vyslechnutá jména ve vašich konverzacích, slučuje duplicity a přeměňuje to, o čem mluvíte, na vzpomínky a navrhované úkoly.",
     "dreamReportPassExplainer": "Každé spuštění je jeden průchod: jedna kontrola toho, co se ve vašem účtu změnilo od posledního průchodu. Jakoukoli změnu, kterou Dream provede, můžete vrátit v Nedávných změnách.",
-    "googleTasksDueDateOnly": "Vaše úkoly se synchronizují s vaším účtem Google Tasks. Google Tasks uchovává datum splnění, ale ne čas, takže vás vlastní připomínky Omi i nadále upozorňují v čase, který jste nastavili."
+    "googleTasksDueDateOnly": "Vaše úkoly se synchronizují s vaším účtem Google Tasks. Google Tasks uchovává datum splnění, ale ne čas, takže vás vlastní připomínky Omi i nadále upozorňují v čase, který jste nastavili.",
+    "phoneRecordingsPickerTitle": "Nahrávky v zařízení",
+    "phoneRecordingsPickerHint": "Vyberte nahrávky k přepisu v cloudu. Dokud nepotvrdíte, nic se nepošle.",
+    "phoneRecordingsSearch": "Hledat podle dne nebo času",
+    "phoneRecordingFromOmi": "Z Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Vybrána 1 nahrávka} other{Vybráno {count} nahrávek}}",
+    "phoneRecordingsSendDuration": "Odeslat {duration} do cloudu",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Odeslat 1 nahrávku do cloudu?} other{Odeslat {count} nahrávek do cloudu?}}",
+    "storageSavedBackupsTitle": "Uložené zálohy konverzací",
+    "storageSavedBackupsSubtitle": "Vaše konverzace jsou už uložené. Smazáním těchto kopií v telefonu uvolníte místo, ale krátké mezery, které přepis v zařízení nezachytil, už nebude možné obnovit.",
+    "storageDeleteBackups": "Smazat zálohy z tohoto telefonu",
+    "storageDeleteBackupsTitle": "Smazat {duration} záloh konverzací?",
+    "storageDeleteBackupsMessage": "Vaše uložené konverzace zůstanou. Krátké mezery, které přepis v zařízení nezachytil, už pak z těchto kopií nebude možné obnovit. Během mazání se synchronizace pozastaví.",
+    "storageDeleteAllBackupsNote": "Také smaže {duration} záloh uložených konverzací. Krátké mezery, které přepis v zařízení nezachytil, už nebude možné obnovit."
 }

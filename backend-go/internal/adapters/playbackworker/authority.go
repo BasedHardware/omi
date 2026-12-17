@@ -18,14 +18,14 @@ import (
 
 // Config requires explicit regional routing, deletion gates and queue bindings.
 // CheckWrite maps pushdowner deletion and destructive refusals to their typed
-// playback errors. Cutover returns true for migrating, new or malformed records.
+// playback errors. Cutover checks the generation and state in the same transaction as each stamp.
 type Config struct {
 	Docs        *docstore.Store
 	Redis       *redisx.Client
 	Stage       string
 	CheckWrite  func(context.Context, string, string) error
-	Cutover     func(context.Context, string) (bool, error)
-	Bucket      func(string) string
+	Cutover     func(*docstore.Tx, string) (bool, error)
+	Bucket      func(context.Context, string) (string, error)
 	Objects     *gcs.ObjectsService
 	Sources     Sources
 	Queue       Dispatcher
@@ -43,7 +43,7 @@ func New(ctx context.Context, cfg Config) (*Worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Worker{auth: store{cfg}, blobs: objects{cfg.Objects, cfg.Bucket}, sources: cfg.Sources, encoder: encoder, queue: cfg.Queue, clock: cfg.Clock, onDemand: cfg.OnDemand, attempts: cfg.MaxAttempts}, nil
+	return &Worker{auth: store{cfg}, blobs: objects{cfg.Objects}, bucket: cfg.Bucket, sources: cfg.Sources, encoder: encoder, queue: cfg.Queue, clock: cfg.Clock, onDemand: cfg.OnDemand, attempts: cfg.MaxAttempts}, nil
 }
 
 type store struct{ Config }
@@ -104,7 +104,7 @@ func readRow(tx *docstore.Tx, uid, id string) (doc, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if found {
+	if found || pb.Quarantined(d) {
 		return nil, v, pb.ErrDeleted
 	}
 	return d, v, nil
@@ -144,8 +144,8 @@ func loadRows(tx *docstore.Tx, j job) (snapshot, error) {
 	return out, nil
 }
 
-func (s store) admit(ctx context.Context, uid string) error {
-	skip, err := s.Cutover(ctx, uid)
+func (s store) admit(tx *docstore.Tx, uid string) error {
+	skip, err := s.Cutover(tx, uid)
 	if err != nil {
 		return err
 	}
@@ -161,6 +161,9 @@ func (s store) load(ctx context.Context, c apix.Call, j job) (snapshot, error) {
 	}
 	var out snapshot
 	err := s.Docs.FencedRead(ctx, tenant{j.UID, ctx.Err}, j.UID, func(tx *docstore.Tx) error {
+		if err := s.admit(tx, j.UID); err != nil {
+			return err
+		}
 		var e error
 		out, e = loadRows(tx, j)
 		return e
@@ -168,7 +171,7 @@ func (s store) load(ctx context.Context, c apix.Call, j job) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	return out, s.admit(ctx, j.UID)
+	return out, nil
 }
 
 // check runs immediately before and after each external write. The stamp
@@ -181,9 +184,6 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 	if err != nil || !ok || token != b.token {
 		return errRetry
 	}
-	if err := s.admit(ctx, b.UID); err != nil {
-		return err
-	}
 	for id := range b.versions {
 		if err := s.CheckWrite(ctx, b.UID, id); err != nil {
 			return err
@@ -194,14 +194,11 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 		run = s.Docs.Fenced
 	}
 	return run(ctx, tenant{b.UID, ctx.Err}, b.UID, func(tx *docstore.Tx) error {
-		for id, v := range b.versions {
-			_, current, e := readRow(tx, b.UID, id)
-			if e != nil {
-				return e
-			}
-			if !current.Equal(v) {
-				return errRetry
-			}
+		if err := s.admit(tx, b.UID); err != nil {
+			return err
+		}
+		if e := b.checkVersions(tx); e != nil {
+			return e
 		}
 		if update == nil {
 			return nil
@@ -212,4 +209,17 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 		}
 		return tx.UpdateAtVersion(ref, update, b.versions[b.Conversation])
 	})
+}
+
+func (b *build) checkVersions(tx *docstore.Tx) error {
+	for id, v := range b.versions {
+		_, current, e := readRow(tx, b.UID, id)
+		if e != nil {
+			return e
+		}
+		if !current.Equal(v) {
+			return errRetry
+		}
+	}
+	return nil
 }

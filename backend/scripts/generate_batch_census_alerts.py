@@ -25,6 +25,7 @@ DASHBOARD_URL = f'https://monitor.omi.me/d/{DASHBOARD_UID}'
 # An age reading is only useful while its own observation is fresh. The
 # scheduler runs every ten minutes; thirty minutes leaves two missed runs.
 FRESH_SECONDS = 1800
+SNAPSHOT_FRESH_SECONDS = 15 * 60
 BLIND_UID = 'omi-census-stocks-blind'
 SNAPSHOT_BLIND_UID = 'omi-census-snapshot-blind'
 
@@ -90,7 +91,7 @@ def _reduce(ref_id: str, expression: str) -> dict:
     }
 
 
-def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
+def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m') -> dict:
     return {
         'uid': uid,
         'orgID': 1,
@@ -98,11 +99,11 @@ def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
         'ruleGroup': RULE_GROUP,
         'title': title,
         'condition': 'C',
-        'data': [_query('A', expr), _math('B', '$A > 0'), _reduce('C', 'B')],
+        'data': [_query('A', expr), _math('B', f'$A > {threshold}'), _reduce('C', 'B')],
         'updated': '2026-11-14T00:00:00Z',
         'noDataState': 'Alerting',
         'execErrState': 'KeepLast',
-        'for': '15m',
+        'for': pending,
         'keep_firing_for': '0s',
         'annotations': {
             'summary': summary,
@@ -303,6 +304,8 @@ def rules() -> list[dict]:
             'Batch stuck-state census has not completed',
             '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
             'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
+            threshold=SNAPSHOT_FRESH_SECONDS,
+            pending='0s',
         )
     )
     rendered.append(

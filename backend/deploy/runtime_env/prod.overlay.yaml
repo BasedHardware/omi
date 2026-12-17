@@ -674,6 +674,11 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
+          # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
+          SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
+            secret: SUPERWALL_CUSTOM_STORE_API_KEY
+            version: '1'
           GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
             secret: go-batch-session-edge-key
             version: '1'
@@ -746,6 +751,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
+          # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
+          SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
+          SUPERWALL_FIRST_REPORT_HANDLER_URL: &superwall_first_report_url {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report', category: reliability}
           # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
           # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
           # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
@@ -2010,11 +2019,10 @@ overlay:
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # O4 excluded consumer: preserve decision cache 0, owner enforcement 0,
-          # negative/TTL60 caches 0. SCA-3508 temporarily clears checks shadow (10 -> 0)
-          # for certificate observation. Restore 10 when the window closes, even on expiry.
+          # shadow 10, negative/TTL60 caches 0 (Release 2026-11-17 reconciliation).
           # This does not admit backfill enforcement when the shared kill switch clears.
           # Monthly reader/epoch and every unrelated lever keep their existing values.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -2294,6 +2302,7 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -2339,6 +2348,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
+          SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
@@ -2759,6 +2770,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          # #28715 + #28809 (#28410) Stage 2 24h soak after clean 10/10 Stage 1b proof (#28891): bounded all-owners scan at 50/hr on backend-integration only (300-min monthly cap untouched); rollback: set ENABLED='false', OWNERS='', UNITS='', MAX_PER_HOUR='0'.
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
           # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.

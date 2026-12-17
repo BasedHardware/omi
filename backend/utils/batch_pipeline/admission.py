@@ -19,9 +19,9 @@ from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
-from utils.fair_use import RestrictionWriteRequired, get_hard_restriction_status, is_daily_audio_ceiling_exceeded
+from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
-from utils.sync.backfill import backfill_speech_reserved, reserve_backfill_speech, retry_after_next_utc_day
+from utils.sync.backfill import reserve_backfill_speech, retry_after_next_utc_day
 
 logger = logging.getLogger(__name__)
 # Leave transport/serialization headroom under the running worker's 5s timeout.
@@ -95,9 +95,7 @@ def deadline_seconds(requested: str | float | None) -> float:
     return min(MAX_AUTHORIZE_SECONDS, max(AUTHORIZE_SECONDS, value))
 
 
-def batch_admission(
-    job: dict, seconds: float, provider: str, *, path: DispatchPath, ready_usage_only: bool = False
-) -> tuple[bool, str]:
+def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchPath) -> tuple[bool, str]:
     """Spend gate with its bounded DispatchReason surfaced for the durable per-unit record."""
     if admitted_as_byok(job):
         return record_decision(path, True, DispatchReason.BYOK), DispatchReason.BYOK.value
@@ -105,8 +103,6 @@ def batch_admission(
         # Pre-rollover stock is billed to its (already closed) capture month, so the
         # current month's allowance is not the budget it spends (SCA-6157).
         return record_decision(path, True, DispatchReason.LEGACY_PERIOD), DispatchReason.LEGACY_PERIOD.value
-    if ready_usage_only:
-        return sync_admission(job['owner_id'], seconds, provider, lane='batch', path=path, ready_usage_only=True)
     return sync_admission(job['owner_id'], seconds, provider, lane='batch', path=path)
 
 
@@ -148,20 +144,8 @@ def _read_batch(tx, leases, current):
     return groups, blocked
 
 
-async def authorize(
-    store,
-    leases: list[dict],
-    *,
-    now: float | None = None,
-    budget: str | float | None = None,
-    speculative: bool = False,
-) -> dict:
+async def authorize(store, leases: list[dict], *, now: float | None = None, budget: str | float | None = None) -> dict:
     """Return completed decisions within the call's deadline; unfinished work never gets an allow.
-
-    speculative (SCA-5987 PR B) never writes: no seal, no subscription provisioning, no
-    fair-use transition, no new backfill charge and no allowance observation. Every lease
-    it cannot allow write-free, for any reason, is returned in ``sync_required`` for the
-    worker's synchronous call, which alone decides holds.
 
     Keep each owner's leases serial: fresh funding/fair-use is check-then-act,
     not an atomic reservation. Only disjoint owners may overlap.
@@ -202,7 +186,7 @@ async def authorize(
         if approved and time.monotonic() < deadline:
             allowed.append(segment)
             retries.pop(segment, None)
-            if not idle and not speculative:
+            if not idle:
                 observations.append(observed())
         else:
             retries[segment] = 30
@@ -261,7 +245,6 @@ async def authorize(
                     float(job.get('duration_seconds', 0)),
                     'parakeet',
                     path=DispatchPath.BATCH_GPU,
-                    **({'ready_usage_only': True} if speculative else {}),
                 )
                 if not permitted:
                     # An exhausted allowance/budget is durable until the plan
@@ -296,12 +279,7 @@ async def authorize(
                 # Overlap the independent Redis meter read with the restriction
                 # check for this lease only. Preserve restriction precedence.
                 restriction, ceiling = await asyncio.gather(
-                    stage(
-                        'restriction',
-                        get_hard_restriction_status,
-                        job['owner_id'],
-                        **({'write_free': True} if speculative else {}),
-                    ),
+                    stage('restriction', get_hard_restriction_status, job['owner_id']),
                     stage('daily_ceiling', is_daily_audio_ceiling_exceeded, job['owner_id']),
                     return_exceptions=True,
                 )
@@ -329,29 +307,17 @@ async def authorize(
                 if not math.isfinite(duration) or duration <= 0:
                     unevaluated = 'zero_duration'
                     raise ValueError('durable content duration required for spend admission')
-                if speculative:
-                    reserved = await stage(
-                        'backfill_reservation',
-                        backfill_speech_reserved,
-                        f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
-                    )
-                    if not reserved:
-                        return
-                reservation = (
-                    None
-                    if speculative
-                    else await stage(
-                        'backfill_reservation',
-                        reserve_backfill_speech,
-                        job['owner_id'],
-                        # The guard charges a key once. With the intake, one charge
-                        # covers the whole upload; without it each unit carries
-                        # only its own length, so each charges its own key.
-                        f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
-                        math.ceil(duration * 1000),
-                    )
+                reservation = await stage(
+                    'backfill_reservation',
+                    reserve_backfill_speech,
+                    job['owner_id'],
+                    # The guard charges a key once. With the intake, one charge
+                    # covers the whole upload; without it each unit carries
+                    # only its own length, so each charges its own key.
+                    f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
+                    math.ceil(duration * 1000),
                 )
-                if reservation is not None and not reservation.allowed:
+                if not reservation.allowed:
                     retries[segment] = max(1, min(86400, reservation.retry_after or 3600))
                     held_reason[segment] = 'backfill_reservation'
                     return
@@ -422,12 +388,8 @@ async def authorize(
             if pending is not None and already_sealed(job):
                 pending.setdefault(job['owner_id'], []).append((segment, recheck, idle, observed))
                 return
-            if speculative and not already_sealed(job):
-                return
             approved = await snapshot_stage(recheck) if already_sealed(job) else await stage('seal', store.run, seal)
             settle(segment, approved, idle, observed)
-        except RestrictionWriteRequired:
-            pass  # speculative only: the synchronous call persists the transition.
         except BatchPrivacyBlocked:
             retries[segment] = 30
             held_reason[segment] = 'privacy_blocked'
@@ -523,13 +485,4 @@ async def authorize(
         await asyncio.gather(*(observe(*row) for row in observations[start : start + _ADMISSION_WIDTH]))
     order = {lease['segment_id']: index for index, lease in enumerate(leases)}
     allowed.sort(key=order.__getitem__)
-    if speculative:
-        granted = set(allowed)
-        return {
-            'speculative': True,
-            'allowed': allowed,
-            'sync_required': [lease['segment_id'] for lease in leases if lease['segment_id'] not in granted],
-            'retry_after': {},
-            'held_reason': {},
-        }
     return {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}

@@ -685,7 +685,9 @@ async def _finalize_admitted_conversation(
             )
         elif derived_effects:
             with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+                conversation.finished_at if background_flex_eligible else None,
+                features=frozenset({'memory_l1'}),
+                after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
         elif not lazy_effects and not getattr(conversation, 'discarded', False):
@@ -694,7 +696,9 @@ async def _finalize_admitted_conversation(
             # leaves the job retryable instead of dropping the source.
             stage = 'memory_extraction'
             with background_flex(
-                conversation.finished_at if background_flex_eligible else None, features=frozenset({'memory_l1'})
+                conversation.finished_at if background_flex_eligible else None,
+                features=frozenset({'memory_l1'}),
+                after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
         stage = 'integrations'

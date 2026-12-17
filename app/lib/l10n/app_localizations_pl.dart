@@ -17566,4 +17566,68 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Nagrania na urządzeniu';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Wybierz nagrania do transkrypcji w chmurze. Nic nie zostanie wysłane, dopóki nie potwierdzisz.';
+
+  @override
+  String get phoneRecordingsSearch => 'Szukaj według dnia lub godziny';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Wybrano nagrań: $count',
+      one: 'Wybrano 1 nagranie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Wyślij $duration do chmury';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Wysłać nagrania ($count) do chmury?',
+      one: 'Wysłać 1 nagranie do chmury?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Zapisane kopie rozmów';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Twoje rozmowy są już zapisane. Usunięcie tych kopii na telefonie zwolni miejsce, ale krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można odzyskać.';
+
+  @override
+  String get storageDeleteBackups => 'Usuń kopie z tego telefonu';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Usunąć kopie rozmów ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Twoje zapisane rozmowy pozostaną. Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać z tych kopii. Synchronizacja jest wstrzymywana na czas usuwania.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Spowoduje to również usunięcie zapisanych kopii rozmów ($duration). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.';
+  }
 }

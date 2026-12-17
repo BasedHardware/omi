@@ -354,7 +354,10 @@ def test_dev_listen_requests_guard_counts_only_successful_upgrades():
 
 def test_prod_listen_requests_guard_counts_every_response_code():
     """SCA-8045 revert: the prod 101-only guard failed its 24h lag gate, so prod
-    counts every LB response code again, as it did before #27963."""
+    counts every LB response code again, as it did before #27963. SCA-8856: listend
+    took /v4/listen at the LB, so both backends count; zero keeps the HPA computing
+    once the always-present series query lists the rule."""
     query = _listen_requests_rule('prod')['metricsQuery']
     assert 'response_code' not in query
-    assert 'or vector(0)' not in query
+    assert 'custom-domains-api-omi-me-(backend-listen|listend)-49a4-be' in query
+    assert query.rstrip().endswith('or vector(0)')

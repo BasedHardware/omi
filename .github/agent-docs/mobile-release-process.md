@@ -220,12 +220,13 @@ version lookup fails or returns malformed data. A successful empty response is
 still allowed to seed from `pubspec.yaml`; a command failure is never turned
 into build zero.
 
-Both Android internal builders read the Play production track. When an
-Android hotfix has already reached or passed the version selected from
-Apple, use the next patch version above Play. Otherwise keep the Apple
-version. Completed and in-progress releases count toward this floor, just
-as they do when the train selects a candidate. A failed read or unrecognized
-live release stops allocation. Draft and halt gates remain in the train.
+The automatic Android builder reads the Play production track. If the
+version selected from Apple is at or below the highest completed, in-progress
+or halted release, the builder increments that Play version's patch number.
+The operator brake requires a strictly newer version to replace a halted
+release. Drafts do not set this floor. The train still stops on a halt or
+draft, and only an operator can stage a replacement. An unreadable production
+track or unrecognized version stops allocation.
 
 The Android build number also clears version codes Play has already burned off
 every track: the lane reads the highest build number across all tracks plus the

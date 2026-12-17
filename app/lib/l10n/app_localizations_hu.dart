@@ -17575,4 +17575,68 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Felvételek az eszközön';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Válaszd ki a felvételeket, amelyeket a felhőben kell átírni. Megerősítésig semmi nem kerül elküldésre.';
+
+  @override
+  String get phoneRecordingsSearch => 'Keresés nap vagy idő szerint';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi-ról';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count felvétel kijelölve',
+      one: '1 felvétel kijelölve',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration küldése a felhőbe';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Elküldjük a $count felvételt a felhőbe?',
+      one: 'Elküldjük az 1 felvételt a felhőbe?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Mentett beszélgetések biztonsági mentései';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'A beszélgetéseid már el vannak mentve. A telefonos másolatok törlése helyet szabadít fel, de az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek helyreállíthatók.';
+
+  @override
+  String get storageDeleteBackups => 'Biztonsági mentések törlése erről a telefonról';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Töröljük a beszélgetések biztonsági mentéseit ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'A mentett beszélgetések megmaradnak. Az eszközön készült átirat által kihagyott rövid kimaradt részek ezután nem lesznek helyreállíthatók ezekből a másolatokból. A szinkronizálás szünetel a törlés alatt.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Emellett a mentett beszélgetések biztonsági mentéseit is törli ($duration). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók.';
+  }
 }

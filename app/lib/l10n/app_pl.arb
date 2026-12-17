@@ -5262,5 +5262,18 @@
     "syncDetailsOnDeviceOnly": "Tylko na urządzeniu",
     "dreamReportExplainer": "Dream porządkuje Twoje konto w tle. Poprawia literówki i źle usłyszane imiona w Twoich rozmowach, scala duplikaty i zamienia to, o czym rozmawiasz, na wspomnienia i sugerowane zadania.",
     "dreamReportPassExplainer": "Każde uruchomienie to jeden przebieg: pojedyncze sprawdzenie tego, co zmieniło się w Twoim koncie od ostatniego przebiegu. Każdą zmianę wprowadzoną przez Dream możesz cofnąć w Ostatnich zmianach.",
-    "googleTasksDueDateOnly": "Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie."
+    "googleTasksDueDateOnly": "Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie.",
+    "phoneRecordingsPickerTitle": "Nagrania na urządzeniu",
+    "phoneRecordingsPickerHint": "Wybierz nagrania do transkrypcji w chmurze. Nic nie zostanie wysłane, dopóki nie potwierdzisz.",
+    "phoneRecordingsSearch": "Szukaj według dnia lub godziny",
+    "phoneRecordingFromOmi": "Z Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Wybrano 1 nagranie} other{Wybrano nagrań: {count}}}",
+    "phoneRecordingsSendDuration": "Wyślij {duration} do chmury",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Wysłać 1 nagranie do chmury?} other{Wysłać nagrania ({count}) do chmury?}}",
+    "storageSavedBackupsTitle": "Zapisane kopie rozmów",
+    "storageSavedBackupsSubtitle": "Twoje rozmowy są już zapisane. Usunięcie tych kopii na telefonie zwolni miejsce, ale krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można odzyskać.",
+    "storageDeleteBackups": "Usuń kopie z tego telefonu",
+    "storageDeleteBackupsTitle": "Usunąć kopie rozmów ({duration})?",
+    "storageDeleteBackupsMessage": "Twoje zapisane rozmowy pozostaną. Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać z tych kopii. Synchronizacja jest wstrzymywana na czas usuwania.",
+    "storageDeleteAllBackupsNote": "Spowoduje to również usunięcie zapisanych kopii rozmów ({duration}). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać."
 }

@@ -1,6 +1,10 @@
 # Renders nothing unless enabled. Enabled, it renders a Deployment at `replicas` (0 by
-# default), its KSA and PodMonitoring, and no Service: nothing routes sockets to it.
+# default), its KSA and PodMonitoring, and a Service only on explicit opt-in.
 enabled: false
+service:
+  enabled: false
+# Existing Secret containing PUSHER_SHARED_SECRET for trigger stream verification.
+sharedSecretName: ""
 environment: dev
 image:
   digest: ""
@@ -30,12 +34,13 @@ redisSecret: ""
 firestoreServiceAccount: ""
 # Empty uses the default database. Set a verified named database in prod only.
 firestoreDatabaseId: ""
+# Shadow default. For live custody set at most 13 with the default 512Mi limit.
 maxSessions: 1000
 maxFrameBytes: 4194304
 receiveTimeoutSeconds: 300
 # SIGTERM: readiness fails at once (the preStop hook already flipped it), open sockets get
 # shutdownGraceSeconds to move, are closed 1012, and their queues get drainTimeoutSeconds.
-# terminationGracePeriodSeconds is derived from these.
+# terminationGracePeriodSeconds includes another 30s for live custody.
 shutdownGraceSeconds: 10
 drainTimeoutSeconds: 30
 podMonitoring:

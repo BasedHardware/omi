@@ -15,7 +15,7 @@ if ! jq -e --arg sha "$GITHUB_SHA" '
       environment: "prod", branch: "main", expected_sha: $sha,
       break_glass_lock: "false", gateway_feature_mode: "chart-default",
       chat_agent_route: "chart-default", allow_direct_model_exception: "chart-default",
-      control_sha: "", evidence_request_id: "", evidence_request: "",
+      control_sha: "",
       image_tag: "", image_reference: "", helm_revision: "",
       stt_service_models: "", translation_service_models: "", listen_edge_image_digest: "",
       listend_source_sha: "", listend_image: "", listend_receiver_image: "",

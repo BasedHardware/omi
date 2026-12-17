@@ -610,8 +610,7 @@ def helm_serving_receipt(run_id, artifact_id):
 def verify_incumbent(live, before, receipt, *, require_drained=False):
     deployment = live.deployment()
     require(
-        version(deployment) == before["deployment"]
-        and receipt["serving_image"] == before["image"]
+        receipt["serving_image"] == before["image"]
         and receipt["serving_deployment_uid"] == before["deployment"][0],
         "serving_receipt_live_mismatch",
     )
@@ -627,6 +626,9 @@ def verify_incumbent(live, before, receipt, *, require_drained=False):
             and receipt["serving_template_sha256"] == before["template_sha256"],
             "serving_receipt_live_mismatch",
         )
+    # The receipt binds serving identity. A concurrent Deployment update
+    # invalidates this read independently, even when the receipt matches.
+    require(version(deployment) == before["deployment"], "state_changed_while_verifying")
     return verify_ready(live, deployment, before["image"], require_drained=require_drained)
 
 
@@ -1041,6 +1043,26 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
+def log_request_failure(error):
+    # Commands, captured output and failed value conversions can contain payloads.
+    if isinstance(error, subprocess.CalledProcessError):
+        message = f"monitoring command exited with status {error.returncode}"
+    elif isinstance(error, subprocess.TimeoutExpired):
+        message = f"monitoring command timed out after {error.timeout}s"
+    elif isinstance(error, subprocess.SubprocessError):
+        message = "monitoring command failed"
+    elif isinstance(error, json.JSONDecodeError):
+        message = error.msg
+    elif isinstance(error, UnicodeError):
+        message = "invalid monitoring response encoding"
+    elif isinstance(error, ValueError) and str(error).startswith("could not convert string to float"):
+        message = "invalid numeric monitoring sample"
+    else:
+        message = str(error)
+    detail = message.splitlines()[0][:200] if message else "no detail"
+    print(f"Pusher request guard: {type(error).__name__}: {detail}", file=sys.stderr)
+
+
 def observe_requests(start, identity, *, survivors=None):
     try:
         _, _, pod_hash = request_guard.rollout_template(identity)
@@ -1048,10 +1070,13 @@ def observe_requests(start, identity, *, survivors=None):
             return request_guard.observe_candidate(start, pod_hash, {pod["name"] for pod in identity["pods"]}, survivors)
         return request_guard.observe(start, request_guard.window_pods(identity, start))
     except request_guard.PodCohortError as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_cohort_or_template_mismatch") from error
     except request_guard.NoRequestRows as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_no_rows") from error
     except (IndexError, KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_telemetry_unavailable") from error
 
 

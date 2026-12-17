@@ -17508,4 +17508,67 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Vaše úkoly se synchronizují s vaším účtem Google Tasks. Google Tasks uchovává datum splnění, ale ne čas, takže vás vlastní připomínky Omi i nadále upozorňují v čase, který jste nastavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Nahrávky v zařízení';
+
+  @override
+  String get phoneRecordingsPickerHint => 'Vyberte nahrávky k přepisu v cloudu. Dokud nepotvrdíte, nic se nepošle.';
+
+  @override
+  String get phoneRecordingsSearch => 'Hledat podle dne nebo času';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vybráno $count nahrávek',
+      one: 'Vybrána 1 nahrávka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Odeslat $duration do cloudu';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Odeslat $count nahrávek do cloudu?',
+      one: 'Odeslat 1 nahrávku do cloudu?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Uložené zálohy konverzací';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaše konverzace jsou už uložené. Smazáním těchto kopií v telefonu uvolníte místo, ale krátké mezery, které přepis v zařízení nezachytil, už nebude možné obnovit.';
+
+  @override
+  String get storageDeleteBackups => 'Smazat zálohy z tohoto telefonu';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Smazat $duration záloh konverzací?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Vaše uložené konverzace zůstanou. Krátké mezery, které přepis v zařízení nezachytil, už pak z těchto kopií nebude možné obnovit. Během mazání se synchronizace pozastaví.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Také smaže $duration záloh uložených konverzací. Krátké mezery, které přepis v zařízení nezachytil, už nebude možné obnovit.';
+  }
 }

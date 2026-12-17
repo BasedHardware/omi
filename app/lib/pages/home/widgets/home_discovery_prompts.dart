@@ -60,6 +60,9 @@ class HomeDiscoveryPrompts extends StatefulWidget {
 }
 
 class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with WidgetsBindingObserver {
+  // A missing pendant is not evidence that this account never entered AI control.
+  static String _agentControlKey(String uid) => 'homeDiscovery/agentControl/v1/$uid';
+
   String? _flagUid;
   Future<HomeDiscoveryFlags?>? _flags;
   Timer? _flagRefresh;
@@ -127,12 +130,13 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       return device.id.isNotEmpty && device.type == DeviceType.omi;
     });
     _onHome = onHome;
-    if (_flagUid != uid || !_onHome || !_foreground || !ownsPendant) {
+    final checkFlags = uid.isNotEmpty && (ownsPendant || SharedPreferencesUtil().getBool(_agentControlKey(uid)));
+    if (_flagUid != uid || !_onHome || !_foreground || !checkFlags) {
       _reset();
       _flagUid = uid;
     }
     if (!_onHome || !_foreground) return widget.fallback;
-    if (uid.isEmpty || !ownsPendant) return HomeAgentCard(fallback: widget.fallback);
+    if (!checkFlags) return HomeAgentCard(fallback: widget.fallback);
     if (_flags == null) _refreshFlags(uid);
     return HomeAgentCard(
       fallback: widget.fallback,
@@ -144,6 +148,8 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
           if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
           final flags = snapshot.data;
           if (flags == null) return widget.fallback;
+          // Disconnect never assigns a slot. Only an explicit off result restores the ordinary card for control.
+          if (!ownsPendant) return flags.agent ? widget.fallback : agent ?? widget.fallback;
           return _choose(context, uid, flags, agent, checking);
         },
       ),
@@ -267,7 +273,12 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
 
     final arm = assign();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (current()) recordArm(arm);
+      if (!current()) return;
+      if (prompt == HomeDiscoveryPrompt.agent && arm == 'control') {
+        final key = _agentControlKey(uid);
+        if (!prefs.getBool(key)) unawaited(prefs.saveBool(key, true));
+      }
+      recordArm(arm);
     });
     if (arm != 'test') return widget.fallback;
     if (prompt == HomeDiscoveryPrompt.agent) return agent!;

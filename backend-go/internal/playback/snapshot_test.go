@@ -84,3 +84,22 @@ func TestClockAndOverlap(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestQuarantineSnapshot(t *testing.T) {
+	for key, value := range map[string]any{"pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"} {
+		owner := Doc{"started_at": "2026-01-01T00:00:00Z", key: value}
+		if p, err := Snapshot("c", owner, nil); !errors.Is(err, ErrDeleted) || len(p.Parts) != 0 {
+			t.Errorf("%s: %v %v", key, p, err)
+		}
+		alias := Doc{"id": "f", "recording_id": "r"}
+		r := Doc{"recording": true, "claims": []any{Doc{"conversation_id": "c"}}, "audio_files": []any{Doc{"id": "f"}}}
+		recordings := map[string]Doc{"r": r}
+		if file, _ := Resolve("c", Doc{}, alias, recordings); file == nil {
+			t.Fatal("valid claim rejected")
+		}
+		r[key] = value
+		if file, source := Resolve("c", Doc{}, alias, recordings); file != nil || source != nil {
+			t.Errorf("%s: nested recording resolved", key)
+		}
+	}
+}

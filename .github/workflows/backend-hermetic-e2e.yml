@@ -350,6 +350,14 @@ jobs:
         # list over the signed Ubuntu HTTPS archives avoids both and leaves
         # the runner's own sources untouched. Bound every network call and cap
         # the step itself as a backstop.
+        #
+        # A mirror also serves a stale index for the few seconds it needs to
+        # rsync, and apt then rejects it against the size and hash the release
+        # file published: "File has unexpected size ... Mirror sync in
+        # progress?" and exit 100 (run 49860701902 failed the sync job at
+        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
+        # help - it refetches the same pre-sync file - so re-run the refresh
+        # until the sync lands, inside a bound the step ceiling still covers.
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -371,7 +379,16 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT::Install-Recommends "false";
           EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          refresh_deadline=$(( SECONDS + 180 ))
+          until sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            if (( SECONDS >= refresh_deadline )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            sleep 5
+          done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
           redis-server --version
 
@@ -500,6 +517,14 @@ jobs:
         # list over the signed Ubuntu HTTPS archives avoids both and leaves
         # the runner's own sources untouched. Bound every network call and cap
         # the step itself as a backstop.
+        #
+        # A mirror also serves a stale index for the few seconds it needs to
+        # rsync, and apt then rejects it against the size and hash the release
+        # file published: "File has unexpected size ... Mirror sync in
+        # progress?" and exit 100 (run 49860701902 failed the sync job at
+        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
+        # help - it refetches the same pre-sync file - so re-run the refresh
+        # until the sync lands, inside a bound the step ceiling still covers.
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -521,7 +546,16 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT::Install-Recommends "false";
           EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          refresh_deadline=$(( SECONDS + 180 ))
+          until sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            if (( SECONDS >= refresh_deadline )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            sleep 5
+          done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
           redis-server --version
 
@@ -556,7 +590,7 @@ jobs:
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
         ports:
           - 6379:6379
         options: >-

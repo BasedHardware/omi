@@ -22,8 +22,8 @@ spec:
     spec:
       serviceAccountName: {{ .Release.Name }}
       automountServiceAccountToken: false
-      # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT, the
-      # binary's 15 s margin and the preStop hook.
+      # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT, live custody drain,
+      # the binary's 15 s margin and the preStop hook.
       terminationGracePeriodSeconds: {{ include "pushd.terminationGrace" . }}
       securityContext:
         runAsNonRoot: true
@@ -39,6 +39,11 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
+            {{- with .Values.sharedSecretName }}
+            - name: PUSHER_SHARED_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ . | quote }}, key: PUSHER_SHARED_SECRET}
+            {{- end }}
             - {name: PUSHD_ADDR, value: ":8080"}
             - {name: PUSHD_MODE, value: {{ .Values.mode | quote }}}
             - {name: PUSHD_SETTINGS, value: {{ .Values.settings | quote }}}

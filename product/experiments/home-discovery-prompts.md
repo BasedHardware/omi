@@ -28,6 +28,13 @@ A dismissal, eligibility change, flag refresh or relaunch cannot substitute anot
 Control gets the quiet-payer fallback. Outside a reserved day the ordinary agent row stays
 available when its experiment is off. Settings keeps the Mac row in both arms.
 
+On builds with the AI disconnect fix, Home remembers an AI control assignment for
+that account on that installation. Forgetting the pendant keeps the fallback while
+the AI rule is active or unreadable. A confirmed off result restores the ordinary
+agent card. Unpaired users without a recorded control assignment keep the existing
+card behavior and receive no new assignment. Earlier builds did not persist AI
+control, so an upgrade alone cannot recover an earlier assignment.
+
 Both arms emit `$feature_flag_called` with the existing key, response and
 `experiment_cohort=eligible_first_v2`. Use the first such event per account and key across
 all builds to assign the analysis cohort. A first exposure without this property belongs to

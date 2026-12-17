@@ -12701,5 +12701,18 @@
     "syncDetailsOnDeviceOnly": "במכשיר בלבד",
     "dreamReportExplainer": "Dream מסדר את החשבון שלך ברקע. הוא מתקן שגיאות הקלדה ושמות שנשמעו בטעות בשיחות שלך, ממזג כפילויות והופך את נושאי השיחות שלך לזיכרונות ולמשימות מוצעות.",
     "dreamReportPassExplainer": "כל ריצה היא מעבר אחד: בדיקה אחת של מה שהשתנה בחשבון שלך מאז הקודם. אפשר לבטל כל שינוי ש-Dream מבצע ב\"שינויים אחרונים\".",
-    "googleTasksDueDateOnly": "המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת."
+    "googleTasksDueDateOnly": "המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת.",
+    "phoneRecordingsPickerTitle": "הקלטות במכשיר",
+    "phoneRecordingsPickerHint": "בחר את ההקלטות לתמלול בענן. לא יישלח דבר עד שתאשר.",
+    "phoneRecordingsSearch": "חיפוש לפי יום או שעה",
+    "phoneRecordingFromOmi": "מ-Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{נבחרה הקלטה אחת} other{נבחרו {count} הקלטות}}",
+    "phoneRecordingsSendDuration": "שליחת {duration} לענן",
+    "phoneRecordingsSendTitle": "{count, plural, =1{לשלוח הקלטה אחת לענן?} other{לשלוח {count} הקלטות לענן?}}",
+    "storageSavedBackupsTitle": "גיבויים של שיחות שנשמרו",
+    "storageSavedBackupsSubtitle": "השיחות שלך כבר נשמרו. מחיקת העותקים האלה מהטלפון תפנה מקום, אבל רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור.",
+    "storageDeleteBackups": "מחיקת הגיבויים מהטלפון הזה",
+    "storageDeleteBackupsTitle": "למחוק גיבויי שיחות באורך {duration}?",
+    "storageDeleteBackupsMessage": "השיחות שנשמרו נשארות. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור מהעותקים האלה לאחר מכן. הסנכרון מושהה בזמן המחיקה.",
+    "storageDeleteAllBackupsNote": "פעולה זו מוחקת גם גיבויי שיחות שנשמרו באורך {duration}. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור לאחר מכן."
 }

@@ -445,3 +445,22 @@ func TestDetailMaxAge(t *testing.T) {
 		t.Errorf("epoch window: %d %s", res.Code, res.Body)
 	}
 }
+
+func TestQuarantineReads(t *testing.T) {
+	for key, value := range map[string]any{"pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"} {
+		t.Run(key, func(t *testing.T) {
+			f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+			f.capture("private", listNow.Add(-time.Minute), map[string]any{key: value})
+			if res := f.poll(""); res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != "[]" {
+				t.Errorf("capture: %d %s", res.Code, res.Body)
+			}
+			if res := f.detail("private", poll); res.Code != http.StatusNotFound {
+				t.Errorf("detail: %d", res.Code)
+			}
+			f.capture("donor", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "private"})
+			if res := f.detail("donor", poll); res.Code != http.StatusNotFound {
+				t.Errorf("bridge: %d", res.Code)
+			}
+		})
+	}
+}

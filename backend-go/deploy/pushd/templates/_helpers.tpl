@@ -29,6 +29,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (kindIs "bool" .Values.enabled) -}}
 {{- fail "enabled: expected a boolean" -}}
 {{- end -}}
+{{- $service := default dict .Values.service -}}
+{{- if and (hasKey $service "enabled") (not (kindIs "bool" $service.enabled)) -}}
+{{- fail "service.enabled: expected a boolean" -}}
+{{- end -}}
 {{- if not (has .Values.mode (list "shadow" "serve")) -}}
 {{- fail "mode must be shadow or serve" -}}
 {{- end -}}
@@ -57,6 +61,17 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if or (not .Values.redisSecret) (not .Values.custodyServiceAccount) -}}
 {{- fail "live custody needs redisSecret and custodyServiceAccount" -}}
 {{- end -}}
+{{- /* cmd/pushd/adapters.go checkServeMemory: reserve 128 MiB, then 20 + 8 MiB per socket. */ -}}
+{{- $memory := toString .Values.resources.limits.memory -}}
+{{- if not (regexMatch "^[1-9][0-9]*(Mi|Gi)$" $memory) -}}
+{{- fail "live custody needs resources.limits.memory in whole Mi or Gi" -}}
+{{- end -}}
+{{- $limitMi := mul (trimSuffix "Mi" $memory | trimSuffix "Gi" | int64) (ternary 1024 1 (hasSuffix "Gi" $memory)) -}}
+{{- $capacity := div (sub $limitMi 128) 28 -}}
+{{- $sessions := int64 .Values.maxSessions -}}
+{{- if or (lt $sessions 1) (gt $sessions $capacity) (ne (toString $sessions) (toString .Values.maxSessions)) -}}
+{{- fail (printf "live custody needs a positive integer maxSessions fitting resources.limits.memory (%s fits %d sessions)" $memory (max 0 $capacity)) -}}
+{{- end -}}
 {{- else if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
 {{- fail "live settings need redisSecret and firestoreServiceAccount" -}}
 {{- end -}}
@@ -69,5 +84,5 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}
-{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 20 -}}
+{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 20 (ternary 30 0 (eq .Values.custody "live")) -}}
 {{- end -}}

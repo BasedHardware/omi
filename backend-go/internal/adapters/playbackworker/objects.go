@@ -18,7 +18,6 @@ import (
 
 type objects struct {
 	service *gcs.ObjectsService
-	bucket  func(string) string
 }
 
 func status(err error, code int) bool {
@@ -40,11 +39,15 @@ func (o objects) lookup(ctx context.Context, bucket, key string) (int64, error) 
 	return item.Generation, nil
 }
 
-func download(ctx context.Context, s *gcs.ObjectsService, bucket, key string, gen, limit int64) ([]byte, error) {
+func download(ctx context.Context, s *gcs.ObjectsService, bucket, key string, gen, meta, limit int64) ([]byte, error) {
 	if gen <= 0 {
 		return nil, pb.ErrInvalid
 	}
-	resp, err := s.Get(bucket, key).IfGenerationMatch(gen).Context(ctx).Download()
+	call := s.Get(bucket, key).IfGenerationMatch(gen)
+	if meta > 0 {
+		call.IfMetagenerationMatch(meta)
+	}
+	resp, err := call.Context(ctx).Download()
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +70,7 @@ func (o objects) manifest(ctx context.Context, bucket, key string) ([]pb.Span, i
 	if err != nil || gen == 0 {
 		return nil, 0, err
 	}
-	raw, err := download(ctx, o.service, bucket, key, gen, 1<<20)
+	raw, err := download(ctx, o.service, bucket, key, gen, 0, 1<<20)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -79,7 +82,7 @@ func (o objects) manifest(ctx context.Context, bucket, key string) ([]pb.Span, i
 }
 
 func (o objects) cached(ctx context.Context, b *build) ([]pb.Span, bool, error) {
-	bucket, key := o.bucket(b.UID), b.key()
+	bucket, key := b.destination, b.key()
 	gen, err := o.lookup(ctx, bucket, key)
 	if err != nil || gen == 0 || b.Version != 2 {
 		return nil, gen > 0, err
@@ -120,7 +123,7 @@ func (o objects) create(ctx context.Context, c apix.Call, bucket string, item *g
 }
 
 func (o objects) publish(ctx context.Context, c apix.Call, b *build, data []byte, spans []pb.Span, guard func(apix.Call) error) error {
-	bucket, key := o.bucket(b.UID), b.key()
+	bucket, key := b.destination, b.key()
 	media := &gcs.Object{Name: key, ContentType: "audio/mpeg"}
 	if b.Version == 2 {
 		if err := o.sidecar(ctx, c, bucket, key, spans, guard); err != nil {
@@ -141,7 +144,7 @@ func (o objects) publish(ctx context.Context, c apix.Call, b *build, data []byte
 }
 
 func (o objects) mark(ctx context.Context, c apix.Call, b *build, reason string, guard func(apix.Call) error) error {
-	bucket := o.bucket(b.UID)
+	bucket := b.destination
 	key := "playback/" + b.UID + "/" + b.Conversation + "/" + b.FileID + ".unavailable"
 	if b.Version == 2 {
 		reason = b.fingerprint + ":" + reason

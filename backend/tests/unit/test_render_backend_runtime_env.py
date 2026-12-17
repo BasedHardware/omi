@@ -1029,18 +1029,24 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
         ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
     }
+    # #28052: the Superwall custom store events key, version 1, on the roles that report Stripe lifecycle
+    # events (the API webhook, the first-report task handler); the projection pump inherits it from integration.
+    superwall_key = ('SUPERWALL_CUSTOM_STORE_API_KEY', 'SUPERWALL_CUSTOM_STORE_API_KEY', '1')
     pinned = {
         ('services', 'backend'): {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
             settle_older,
             locked_owners,
             recovery_dsn,
+            superwall_key,
         }
         | batch_step0,
         **{
             ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
+            for name in ('backend-sync', 'backend-sync-backfill')
         },
+        ('services', 'backend-integration'): {settle_older, locked_owners, recovery_dsn, superwall_key} | batch_step0,
+        ('services', 'backend-projection-pump'): {settle_older, locked_owners, superwall_key},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
@@ -1630,8 +1636,7 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 bpp_owner_memo_enforce=100,
             )
             if name == 'cloud_run/backend-sync-backfill':
-                # SCA-3508: backfill also needs checks shadow at zero to compare certificates.
-                wanted.update(batch_timeliness_leader=0, bpp_owner_memo_enforce=0)
+                wanted.update(batch_timeliness_leader=0, bpp_owner_memo_enforce=0, privacy_checks_shadow=10)
             else:
                 wanted.update(
                     usage_month_cache=100,
