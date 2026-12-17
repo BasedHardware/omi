@@ -12716,12 +12716,12 @@
     "storageDeleteBackupsMessage": "మీ సేవ్ చేసిన సంభాషణలు అలాగే ఉంటాయి. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత ఈ కాపీల నుండి తిరిగి పొందలేము. అవి తొలగించబడుతున్న సమయంలో సింకింగ్ ఆగిపోతుంది.",
     "storageDeleteAllBackupsNote": "సేవ్ చేసిన {duration} సంభాషణ బ్యాకప్‌లను కూడా తొలగిస్తుంది. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత తిరిగి పొందలేము.",
     "diagnosticsHistoryUnavailable": "కనెక్షన్ చరిత్ర అందుబాటులో లేదు",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "యాక్టివ్ ప్లాన్ కనుగొనబడలేదు. మీ కొనుగోలులో Pro ఉందా? లింక్ లేదా కోడ్ కోసం మీ ఆర్డర్ ఇమెయిల్‌ను చెక్ చేయండి.",
+    "restoreEnterCode": "కోడ్‌ను నమోదు చేయండి",
+    "shopifyClaimUsed": "ఈ ఆఫర్ ఇప్పటికే క్లెయిమ్ చేయబడింది.",
+    "shopifyClaimHasPlan": "మీ దగ్గర ఇప్పటికే యాక్టివ్ ప్లాన్ ఉంది.",
+    "shopifyClaimRevoked": "ఈ ఆఫర్ ఇకపై అందుబాటులో లేదు.",
+    "shopifyClaimInvalid": "ఈ లింక్ చెల్లదు. ఒరిజినల్ లింక్ కోసం మీ ఆర్డర్ ఇమెయిల్‌ను చెక్ చేయండి.",
+    "shopifyClaimFailed": "Omi Proను క్లెయిమ్ చేయడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి.",
+    "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది."
 }

@@ -12716,12 +12716,12 @@
     "storageDeleteBackupsMessage": "Сачувани разговори остају. Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате из ових копија. Синхронизација се привремено зауставља док се копије бришу.",
     "storageDeleteAllBackupsNote": "Овиме се бришу и сачуване резервне копије разговора ({duration}). Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате.",
     "diagnosticsHistoryUnavailable": "Историја повезивања није доступна",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "Није пронађен активан план. Да ли ваша куповина укључује Pro? Проверите линк или код у имејлу са поруџбином.",
+    "restoreEnterCode": "Унесите код",
+    "shopifyClaimUsed": "Ова понуда је већ искоришћена.",
+    "shopifyClaimHasPlan": "Већ имате активан план.",
+    "shopifyClaimRevoked": "Ова понуда више није доступна.",
+    "shopifyClaimInvalid": "Овај линк није важећи. Оригинални линк потражите у имејлу са поруџбином.",
+    "shopifyClaimFailed": "Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.",
+    "shopifyClaimSuccess": "Omi Pro је активан до {date}."
 }

@@ -12716,12 +12716,12 @@
     "storageDeleteBackupsMessage": "گفتگوهای ذخیره‌شده شما باقی می‌مانند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً از این نسخه‌ها قابل بازیابی نیستند. تا زمان حذف آن‌ها، همگام‌سازی متوقف می‌ماند.",
     "storageDeleteAllBackupsNote": "این عمل همچنین {duration} نسخه پشتیبان گفتگوهای ذخیره‌شده را حذف می‌کند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً قابل بازیابی نیستند.",
     "diagnosticsHistoryUnavailable": "سابقه اتصال در دسترس نیست",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "هیچ طرح فعالی یافت نشد. آیا خرید شما شامل Pro بود؟ برای دریافت لینک یا کد، ایمیل سفارش خود را بررسی کنید.",
+    "restoreEnterCode": "وارد کردن کد",
+    "shopifyClaimUsed": "این پیشنهاد قبلاً دریافت شده است.",
+    "shopifyClaimHasPlan": "شما قبلاً یک طرح فعال دارید.",
+    "shopifyClaimRevoked": "این پیشنهاد دیگر در دسترس نیست.",
+    "shopifyClaimInvalid": "این لینک نامعتبر است. برای یافتن لینک اصلی، ایمیل سفارش خود را بررسی کنید.",
+    "shopifyClaimFailed": "دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.",
+    "shopifyClaimSuccess": "Omi Pro تا {date} فعال است."
 }

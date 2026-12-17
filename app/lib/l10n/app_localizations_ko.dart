@@ -17331,29 +17331,28 @@ class AppLocalizationsKo extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => '연결 기록을 사용할 수 없음';
 
   @override
-  String get restoreNoPlanHint =>
-      'No active plan found. Did your purchase include Pro? Check your order email for a link or code.';
+  String get restoreNoPlanHint => '활성화된 플랜을 찾을 수 없습니다. 구매에 Pro가 포함되어 있나요? 주문 이메일에서 링크나 코드를 확인하세요.';
 
   @override
-  String get restoreEnterCode => 'Enter code';
+  String get restoreEnterCode => '코드 입력';
 
   @override
-  String get shopifyClaimUsed => 'This offer has already been claimed.';
+  String get shopifyClaimUsed => '이 혜택은 이미 사용되었습니다.';
 
   @override
-  String get shopifyClaimHasPlan => 'You already have an active plan.';
+  String get shopifyClaimHasPlan => '이미 활성화된 플랜이 있습니다.';
 
   @override
-  String get shopifyClaimRevoked => 'This offer is no longer available.';
+  String get shopifyClaimRevoked => '이 혜택은 더 이상 사용할 수 없습니다.';
 
   @override
-  String get shopifyClaimInvalid => 'This link is invalid. Check your order email for the original link.';
+  String get shopifyClaimInvalid => '이 링크는 유효하지 않습니다. 주문 이메일에서 원래 링크를 확인하세요.';
 
   @override
-  String get shopifyClaimFailed => 'Couldn’t claim Omi Pro. Please try again.';
+  String get shopifyClaimFailed => 'Omi Pro 수령에 실패했습니다. 다시 시도해 주세요.';
 
   @override
   String shopifyClaimSuccess(String date) {
-    return 'Omi Pro is active until $date.';
+    return 'Omi Pro는 $date까지 활성 상태입니다.';
   }
 }

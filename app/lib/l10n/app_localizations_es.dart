@@ -17644,28 +17644,29 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreNoPlanHint =>
-      'No active plan found. Did your purchase include Pro? Check your order email for a link or code.';
+      'No se encontró ningún plan activo. ¿Tu compra incluía Pro? Revisa el correo de tu pedido para encontrar un enlace o código.';
 
   @override
-  String get restoreEnterCode => 'Enter code';
+  String get restoreEnterCode => 'Ingresar código';
 
   @override
-  String get shopifyClaimUsed => 'This offer has already been claimed.';
+  String get shopifyClaimUsed => 'Esta oferta ya se ha canjeado.';
 
   @override
-  String get shopifyClaimHasPlan => 'You already have an active plan.';
+  String get shopifyClaimHasPlan => 'Ya tienes un plan activo.';
 
   @override
-  String get shopifyClaimRevoked => 'This offer is no longer available.';
+  String get shopifyClaimRevoked => 'Esta oferta ya no está disponible.';
 
   @override
-  String get shopifyClaimInvalid => 'This link is invalid. Check your order email for the original link.';
+  String get shopifyClaimInvalid =>
+      'Este enlace no es válido. Revisa el correo de tu pedido para encontrar el enlace original.';
 
   @override
-  String get shopifyClaimFailed => 'Couldn’t claim Omi Pro. Please try again.';
+  String get shopifyClaimFailed => 'No se pudo canjear Omi Pro. Inténtalo de nuevo.';
 
   @override
   String shopifyClaimSuccess(String date) {
-    return 'Omi Pro is active until $date.';
+    return 'Omi Pro está activo hasta el $date.';
   }
 }

@@ -5242,12 +5242,12 @@
     "storageDeleteBackupsMessage": "Conversațiile salvate rămân. Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior din aceste copii. Sincronizarea se întrerupe temporar în timpul ștergerii.",
     "storageDeleteAllBackupsNote": "Șterge și copiile de rezervă salvate ale conversațiilor ({duration}). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.",
     "diagnosticsHistoryUnavailable": "Istoricul conexiunii nu este disponibil",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "Nu s-a găsit niciun plan activ. Achiziția ta include Pro? Verifică e-mailul comenzii pentru un link sau un cod.",
+    "restoreEnterCode": "Introdu codul",
+    "shopifyClaimUsed": "Această ofertă a fost deja folosită.",
+    "shopifyClaimHasPlan": "Ai deja un plan activ.",
+    "shopifyClaimRevoked": "Această ofertă nu mai este disponibilă.",
+    "shopifyClaimInvalid": "Acest link este invalid. Verifică e-mailul comenzii pentru linkul original.",
+    "shopifyClaimFailed": "Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.",
+    "shopifyClaimSuccess": "Omi Pro este activ până pe {date}."
 }

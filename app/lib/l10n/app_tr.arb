@@ -5277,12 +5277,12 @@
     "storageDeleteBackupsMessage": "Kaydedilen konuşmalarınız güvende kalır. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra bu kopyalardan geri alınamaz. Silme işlemi sırasında senkronizasyon duraklatılır.",
     "storageDeleteAllBackupsNote": "Ayrıca kaydedilmiş konuşma yedeklerinin {duration} kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.",
     "diagnosticsHistoryUnavailable": "Bağlantı geçmişi kullanılamıyor",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "Aktif plan bulunamadı. Satın alımınız Pro içeriyor mu? Bağlantı veya kod için sipariş e-postanızı kontrol edin.",
+    "restoreEnterCode": "Kod girin",
+    "shopifyClaimUsed": "Bu teklif zaten kullanıldı.",
+    "shopifyClaimHasPlan": "Zaten aktif bir planınız var.",
+    "shopifyClaimRevoked": "Bu teklif artık mevcut değil.",
+    "shopifyClaimInvalid": "Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.",
+    "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
+    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif."
 }

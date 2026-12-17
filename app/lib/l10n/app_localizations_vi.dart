@@ -17584,28 +17584,28 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get restoreNoPlanHint =>
-      'No active plan found. Did your purchase include Pro? Check your order email for a link or code.';
+      'Không tìm thấy gói đang hoạt động. Lần mua của bạn có bao gồm Pro không? Hãy kiểm tra email đơn hàng để xem liên kết hoặc mã.';
 
   @override
-  String get restoreEnterCode => 'Enter code';
+  String get restoreEnterCode => 'Nhập mã';
 
   @override
-  String get shopifyClaimUsed => 'This offer has already been claimed.';
+  String get shopifyClaimUsed => 'Ưu đãi này đã được nhận rồi.';
 
   @override
-  String get shopifyClaimHasPlan => 'You already have an active plan.';
+  String get shopifyClaimHasPlan => 'Bạn đã có gói đang hoạt động.';
 
   @override
-  String get shopifyClaimRevoked => 'This offer is no longer available.';
+  String get shopifyClaimRevoked => 'Ưu đãi này không còn khả dụng.';
 
   @override
-  String get shopifyClaimInvalid => 'This link is invalid. Check your order email for the original link.';
+  String get shopifyClaimInvalid => 'Liên kết này không hợp lệ. Hãy kiểm tra email đơn hàng để xem liên kết gốc.';
 
   @override
-  String get shopifyClaimFailed => 'Couldn’t claim Omi Pro. Please try again.';
+  String get shopifyClaimFailed => 'Không thể nhận Omi Pro. Vui lòng thử lại.';
 
   @override
   String shopifyClaimSuccess(String date) {
-    return 'Omi Pro is active until $date.';
+    return 'Omi Pro có hiệu lực đến $date.';
   }
 }

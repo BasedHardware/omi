@@ -12716,12 +12716,12 @@
     "storageDeleteBackupsMessage": "உங்கள் சேமித்த உரையாடல்கள் அப்படியே இருக்கும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் இந்த நகல்களிலிருந்து மீட்டெடுக்க முடியாது. நீக்கப்படும் போது ஒத்திசைவு இடைநிறுத்தப்படும்.",
     "storageDeleteAllBackupsNote": "சேமித்த உரையாடல் காப்புப்பிரதிகளும் ({duration}) நீக்கப்படும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் மீட்டெடுக்க முடியாது.",
     "diagnosticsHistoryUnavailable": "இணைப்பு வரலாறு கிடைக்கவில்லை",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "செயலில் உள்ள திட்டம் எதுவும் கிடைக்கவில்லை. உங்கள் கொள்முதலில் Pro அடங்குகிறதா? இணைப்பு அல்லது குறியீட்டை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.",
+    "restoreEnterCode": "குறியீட்டை உள்ளிடவும்",
+    "shopifyClaimUsed": "இந்தச் சலுகை ஏற்கனவே பயன்படுத்தப்பட்டுவிட்டது.",
+    "shopifyClaimHasPlan": "உங்களிடம் ஏற்கனவே செயலில் உள்ள ஒரு திட்டம் உள்ளது.",
+    "shopifyClaimRevoked": "இந்தச் சலுகை இனி கிடைக்காது.",
+    "shopifyClaimInvalid": "இந்த இணைப்பு செல்லுபடியாகாது. அசல் இணைப்பை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.",
+    "shopifyClaimFailed": "Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.",
+    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது."
 }

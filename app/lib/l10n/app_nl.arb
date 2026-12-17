@@ -5242,12 +5242,12 @@
     "storageDeleteBackupsMessage": "Je opgeslagen gesprekken blijven behouden. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer uit deze kopieën worden hersteld. Tijdens het verwijderen wordt synchronisatie gepauzeerd.",
     "storageDeleteAllBackupsNote": "Hiermee worden ook {duration} aan back-ups van opgeslagen gesprekken verwijderd. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer worden hersteld.",
     "diagnosticsHistoryUnavailable": "Verbindingsgeschiedenis niet beschikbaar",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "Geen actief plan gevonden. Bevat je aankoop Pro? Kijk in je bestel-e-mail voor een link of code.",
+    "restoreEnterCode": "Code invoeren",
+    "shopifyClaimUsed": "Dit aanbod is al ingewisseld.",
+    "shopifyClaimHasPlan": "Je hebt al een actief plan.",
+    "shopifyClaimRevoked": "Dit aanbod is niet meer beschikbaar.",
+    "shopifyClaimInvalid": "Deze link is ongeldig. Kijk in je bestel-e-mail voor de originele link.",
+    "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
+    "shopifyClaimSuccess": "Omi Pro is actief tot {date}."
 }

@@ -5242,12 +5242,12 @@
     "storageDeleteBackupsMessage": "Le conversazioni salvate restano disponibili. Gli eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno più essere recuperati da queste copie. La sincronizzazione va in pausa durante l'eliminazione.",
     "storageDeleteAllBackupsNote": "Elimina anche {duration} di backup delle conversazioni salvate. Gli eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno più essere recuperati.",
     "diagnosticsHistoryUnavailable": "Cronologia delle connessioni non disponibile",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "Nessun piano attivo trovato. Il tuo acquisto include Pro? Controlla l'email dell'ordine per un link o un codice.",
+    "restoreEnterCode": "Inserisci codice",
+    "shopifyClaimUsed": "Questa offerta è già stata riscattata.",
+    "shopifyClaimHasPlan": "Hai già un piano attivo.",
+    "shopifyClaimRevoked": "Questa offerta non è più disponibile.",
+    "shopifyClaimInvalid": "Questo link non è valido. Controlla l'email dell'ordine per il link originale.",
+    "shopifyClaimFailed": "Impossibile riscattare Omi Pro. Riprova.",
+    "shopifyClaimSuccess": "Omi Pro è attivo fino al {date}."
 }

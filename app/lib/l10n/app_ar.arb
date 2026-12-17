@@ -5242,12 +5242,12 @@
     "storageDeleteBackupsMessage": "تبقى محادثاتك المحفوظة كما هي. لن يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز من هذه النسخ بعد ذلك. تتوقف المزامنة مؤقتًا أثناء حذفها.",
     "storageDeleteAllBackupsNote": "يؤدي هذا أيضًا إلى حذف {duration} من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.",
     "diagnosticsHistoryUnavailable": "سجل الاتصال غير متاح",
-    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
-    "restoreEnterCode": "Enter code",
-    "shopifyClaimUsed": "This offer has already been claimed.",
-    "shopifyClaimHasPlan": "You already have an active plan.",
-    "shopifyClaimRevoked": "This offer is no longer available.",
-    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
-    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
-    "shopifyClaimSuccess": "Omi Pro is active until {date}."
+    "restoreNoPlanHint": "لم يتم العثور على خطة نشطة. هل تتضمن عملية شرائك Pro؟ تحقق من البريد الإلكتروني لطلبك للحصول على رابط أو رمز.",
+    "restoreEnterCode": "أدخل الرمز",
+    "shopifyClaimUsed": "تم الاستفادة من هذا العرض بالفعل.",
+    "shopifyClaimHasPlan": "لديك بالفعل خطة نشطة.",
+    "shopifyClaimRevoked": "لم يعد هذا العرض متاحًا.",
+    "shopifyClaimInvalid": "هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.",
+    "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
+    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}."
 }
