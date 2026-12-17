@@ -97,9 +97,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
-	vendors := make(map[session.Route]sessionVendor)
-	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
-	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger)
+	vendors := sessionVendors(s, registry, &gpu, logger)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
@@ -134,6 +132,17 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+}
+
+func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger) map[session.Route]sessionVendor {
+	var count429 map[session.Route]func()
+	if s.routeMetrics {
+		count429 = registerRoutes(registry, gpu)
+	}
+	vendors := make(map[session.Route]sessionVendor)
+	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
+	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, count429[session.Soniox])
+	return vendors
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {

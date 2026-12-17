@@ -148,6 +148,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
+	s.observeAdmissions(out.routes, err)
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -206,6 +207,7 @@ type admittedUpload struct {
 	chunks   []session.Chunk
 	inserted bool
 	silent   int
+	routes   []session.Route
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
@@ -239,6 +241,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		out.inserted = out.inserted || fresh
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
+			out.routes = append(out.routes, row.Route)
 		}
 		if fresh && row.State == session.Silent {
 			out.silent++
