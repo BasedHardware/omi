@@ -67,7 +67,11 @@ def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -
 def _lexically_related_tasks(uid: str, query: str, excluded: set[str]) -> list[dict[str, Any]]:
     """Rank the newest open tasks by how much of each title the transcript repeats."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    items = action_items_db.get_action_items(uid, completed=False, limit=_LEXICAL_DEDUP_SCAN)
+    # created_at >= cutoff gives the indexed newest-first order; legacy rows without
+    # `completed` are harvested and completed rows are dropped by _eligible.
+    items = action_items_db.get_action_items(
+        uid, start_date=cutoff, limit=_LEXICAL_DEDUP_SCAN, probe_filtered_legacy=True
+    )
     eligible = [
         item
         for item in items

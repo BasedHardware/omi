@@ -1,21 +1,27 @@
 """Pinecone Exit replacement for ns4 action-item search: bounded Firestore read + term overlap."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 import database.action_items as action_items_db
 from utils.retrieval.token_overlap import rank_by_overlap
 
-# Projected list reads per search: newest open tasks first, then recent completed ones.
-OPEN_SCAN_LIMIT = 100
-COMPLETED_SCAN_LIMIT = 50
+# One bounded, projected read: tasks created in the lookback, newest first (indexed created_at
+# order), open and legacy-open rows before completed ones.
+SCAN_LIMIT = 150
+LOOKBACK = timedelta(days=365)
 
 
 def lexical_search_action_item_ids(uid: str, query: str, *, limit: int) -> List[str]:
     """Return action-item ids ranked by query-term coverage (open before completed on ties)."""
     if not (query or '').strip() or limit <= 0:
         return []
-    rows: List[Dict[str, Any]] = action_items_db.get_action_items(uid, completed=False, limit=OPEN_SCAN_LIMIT)
-    rows += action_items_db.get_action_items(uid, completed=True, limit=COMPLETED_SCAN_LIMIT)
+    rows: List[Dict[str, Any]] = action_items_db.get_action_items(
+        uid,
+        start_date=datetime.now(timezone.utc) - LOOKBACK,
+        limit=SCAN_LIMIT,
+        probe_filtered_legacy=True,
+    )
     live = [row for row in rows if row.get('id') and not row.get('deleted')]
     ranked = rank_by_overlap(query, live, lambda row: row.get('description'), limit=limit)
     return [str(row['id']) for row, _score in ranked]

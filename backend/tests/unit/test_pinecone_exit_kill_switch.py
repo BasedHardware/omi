@@ -163,25 +163,30 @@ def test_rank_by_overlap_scores_query_and_row_coverage():
     assert rank_by_overlap('the and', rows, lambda row: row, limit=5) == []
 
 
-def test_lexical_action_item_search_ranks_open_then_completed(monkeypatch):
-    open_rows = [
-        {'id': 'a1', 'description': 'Send the budget review to Dana'},
-        {'id': 'a2', 'description': 'Book flights'},
+def test_lexical_action_item_search_reads_newest_first_with_legacy_rows(monkeypatch):
+    rows = [
+        {'id': 'a1', 'description': 'Send the budget review to Dana', 'completed': False},
+        {'id': 'a2', 'description': 'Book flights', 'completed': False},
+        {'id': 'legacy', 'description': 'Budget review notes'},
         {'id': 'a3', 'description': 'Budget draft', 'deleted': True},
+        {'id': 'a4', 'description': 'Finish budget review slides', 'completed': True},
     ]
-    done_rows = [{'id': 'a4', 'description': 'Finish budget review slides'}]
     calls = []
 
-    def get_action_items(uid, *, completed, limit):
-        calls.append((uid, completed, limit))
-        return list(done_rows if completed else open_rows)
+    def get_action_items(uid, **kwargs):
+        calls.append((uid, kwargs))
+        return list(rows)
 
     monkeypatch.setattr(action_item_lexical_search.action_items_db, 'get_action_items', get_action_items)
 
     ids = action_item_lexical_search.lexical_search_action_item_ids('u', 'budget review', limit=10)
 
-    assert ids == ['a1', 'a4']
-    assert calls == [('u', False, 100), ('u', True, 50)]
+    assert ids == ['a1', 'legacy', 'a4']
+    ((uid, kwargs),) = calls
+    # start_date selects the indexed created_at-descending read; the probe keeps legacy open rows.
+    assert uid == 'u' and kwargs['limit'] == 150 and kwargs['probe_filtered_legacy'] is True
+    assert 'completed' not in kwargs
+    assert timedelta(days=364) < NOW - kwargs['start_date'] < timedelta(days=366)
 
 
 def test_action_item_search_routes_use_lexical_ids(monkeypatch, pinecone_off):
@@ -209,10 +214,14 @@ def test_notes_dedup_ranks_recent_open_tasks_without_pinecone(monkeypatch, pinec
         {'id': 'own', 'description': 'Call the dentist', 'created_at': recent, 'conversation_id': 'c1'},
         {'id': 'old', 'description': 'Call the dentist', 'created_at': NOW - timedelta(days=30)},
         {'id': 'locked', 'description': 'Call the dentist', 'created_at': recent, 'is_locked': True},
+        {'id': 'done', 'description': 'Call the dentist', 'created_at': recent, 'completed': True},
     ]
     monkeypatch.setattr(notes, 'probe_recent_dedup_ids', lambda uid, cutoff, excluded: ['x'])
     monkeypatch.setattr(notes, 'find_similar_action_items', _forbidden('find_similar_action_items'))
-    monkeypatch.setattr(notes.action_items_db, 'get_action_items', lambda uid, completed, limit: list(rows))
+    reads = []
+    monkeypatch.setattr(
+        notes.action_items_db, 'get_action_items', lambda uid, **kwargs: reads.append(kwargs) or list(rows)
+    )
     conversation = SimpleNamespace(id='c1', external_data=None)
 
     found = notes.fetch_dedup_candidates_for_query(
@@ -220,6 +229,8 @@ def test_notes_dedup_ranks_recent_open_tasks_without_pinecone(monkeypatch, pinec
     )
 
     assert [item['id'] for item in found] == ['match']
+    assert reads[0]['limit'] == 50 and reads[0]['probe_filtered_legacy'] is True
+    assert NOW - reads[0]['start_date'] < timedelta(days=7, minutes=1)
 
 
 def test_workstream_candidates_come_from_firestore_without_vectors(monkeypatch, pinecone_off):
