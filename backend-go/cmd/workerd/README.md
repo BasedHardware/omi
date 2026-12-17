@@ -204,6 +204,19 @@ not prove a transcript reached a conversation.
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
+## Paid-plan release
+
+`POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
+proof. Python calls it after it stores a newly paid plan. The handler runs
+`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
+unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
+or one being deleted (final: Python stops retrying) and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
+`"dry_run": true` answers the same, rolls the release back and is not counted.
+
+| Rule | Test |
+| --- | --- |
+| Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+
 ## Compute route metrics
 
 Set `GO_BATCH_ROUTE_METRICS_ENABLED=true` on both workerd and apid to measure
