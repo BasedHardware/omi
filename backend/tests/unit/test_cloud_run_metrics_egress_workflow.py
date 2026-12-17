@@ -351,8 +351,14 @@ def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
         'ADAPTER_VALUES': 'backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml',
         'MONITORING_NAMESPACE': 'prod-omi-monitoring',
         'PROD_CONTEXT': 'gke_based-hardware_us-central1_prod-omi-gke',
+        'LB_EXPORTER_RELEASE': 'prod-omi-prometheus-stackdriver-exporter',
+        'LB_EXPORTER_CHART_VERSION': '4.13.0',
+        'LB_EXPORTER_VALUES': (
+            'backend/charts/monitoring/prometheus-stackdriver-exporter/prod_omi_stackdriver_exporter.yaml'
+        ),
     }
     assert (ROOT / adapter['env']['ADAPTER_VALUES']).is_file()
+    assert (ROOT / adapter['env']['LB_EXPORTER_VALUES']).is_file()
     # Every other job skips whenever an adapter input is set.
     for name in ('deploy', 'provision-live-alerts', 'batch-pager-receipt'):
         assert "inputs.adapter_only != true && inputs.adapter_rollback_revision == ''" in jobs[name]['if'], name
@@ -362,10 +368,13 @@ def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
     assert auth['workload_identity_provider'].endswith('/workloadIdentityPools/omi-gha-deploy-prod/providers/github')
     checkout = steps['Checkout reviewed adapter configuration']
     assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': 'false'}
-    # The adapter job never touches the other releases or Grafana.
+    # The adapter job touches only the adapter and, for an upgrade, the LB request
+    # exporter that feeds its Listen rule (SCA-8856); never the other releases or Grafana.
     scripts = '\n'.join(step.get('run', '') for step in steps.values())
-    for other in ('kube-prometheus-stack', 'stackdriver-exporter', 'MONITOR_GRAFANA', 'helm upgrade --install'):
+    for other in ('kube-prometheus-stack', 'cloud-run', 'MONITOR_GRAFANA', 'helm upgrade --install'):
         assert other not in scripts
+    exporter_steps = [name for name, step in steps.items() if 'stackdriver-exporter' in step.get('run', '')]
+    assert exporter_steps == ['Gate the LB exporter upgrade on its live render', 'Upgrade the LB request exporter']
 
 
 def _run_validate(tmp_path, pager='false', adapter='false', revision=''):
@@ -429,8 +438,10 @@ def test_adapter_gates_run_before_any_cluster_write() -> None:
         'Google Auth (prod WIF)',
         'Capture live adapter state and the deployed revision',
         'Gate the upgrade on the rollback manifest and the candidate render',
+        'Gate the LB exporter upgrade on its live render',
         'Gate the rollback on the requested revision',
         'Record the prior revision and rollback command',
+        'Upgrade the LB request exporter',
         'Upgrade the production adapter',
         'Roll back the production adapter',
         'Verify adapter readiness and live HPA metrics',
@@ -443,7 +454,13 @@ def test_adapter_gates_run_before_any_cluster_write() -> None:
         return '\n'.join(line for line in lines if not line.strip().startswith('echo '))
 
     writes = [name for name in names if any(w in executed(name) for w in WRITE_VERBS)]
-    assert writes == ['Upgrade the production adapter', 'Roll back the production adapter']
+    assert writes == [
+        'Upgrade the LB request exporter',
+        'Upgrade the production adapter',
+        'Roll back the production adapter',
+    ]
+    for name in ('Gate the LB exporter upgrade on its live render', 'Upgrade the LB request exporter'):
+        assert by_name[name]['if'] == "env.ADAPTER_MODE == 'upgrade'"
     assert by_name['Gate the upgrade on the rollback manifest and the candidate render']['if'] == (
         "env.ADAPTER_MODE == 'upgrade'"
     )
@@ -482,6 +499,12 @@ def test_upgrade_and_rollback_commands_are_pinned() -> None:
         ' --version "$ADAPTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" --values "$ADAPTER_VALUES"'
         ' --atomic --wait --timeout 10m'
     ) in upgrade
+    exporter = ' '.join(steps['Upgrade the LB request exporter']['run'].replace('\\\n', ' ').split())
+    assert (
+        'helm upgrade "$LB_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter'
+        ' --kube-context "$PROD_CONTEXT" --version "$LB_EXPORTER_CHART_VERSION"'
+        ' --namespace "$MONITORING_NAMESPACE" --values "$LB_EXPORTER_VALUES" --atomic --wait --timeout 10m'
+    ) in exporter
     rollback = ' '.join(steps['Roll back the production adapter']['run'].replace('\\\n', ' ').split())
     assert (
         'helm rollback "$ADAPTER_RELEASE" "$ADAPTER_ROLLBACK_REVISION" --kube-context "$PROD_CONTEXT"'
@@ -1040,3 +1063,77 @@ def test_sync_live_drift_holds_before_write(sync_release, monkeypatch, mode, dri
     with pytest.raises(SystemExit, match='drift'):
         census.reconcile(mode, '' if mode == 'preflight' else '11')
     assert writes == []
+
+
+LIVE_EXPORTER_ARGS = [
+    '--monitoring.metrics-prefixes=loadbalancing.googleapis.com/https/backend_request_count',
+    '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x="a"',
+    '--web.listen-address=:9255',
+]
+
+
+def _exporter_deployment(args, image='stackdriver-exporter:v0.19.0', chart='prometheus-stackdriver-exporter-4.13.0'):
+    return {
+        'kind': 'Deployment',
+        'metadata': {'labels': {'helm.sh/chart': chart}},
+        'spec': {'template': {'spec': {'containers': [{'image': image, 'args': list(args)}]}}},
+    }
+
+
+def _run_exporter_gate(tmp_path, rendered, live):
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (tmp_path / 'rendered.yaml').write_text(yaml.safe_dump_all([{'kind': 'Service'}, rendered]))
+    (tmp_path / 'live.yaml').write_text(yaml.safe_dump(live))
+    (bin_dir / 'helm').write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> {tmp_path}/helm.log\ncat {tmp_path}/rendered.yaml\n'
+    )
+    (bin_dir / 'kubectl').write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> {tmp_path}/kubectl.log\ncat {tmp_path}/live.yaml\n'
+    )
+    for tool in ('helm', 'kubectl'):
+        (bin_dir / tool).chmod(0o755)
+    tools = tmp_path / 'runner' / 'adapter-tools' / 'bin'
+    tools.mkdir(parents=True)
+    (tools / 'python').write_text(f'#!/usr/bin/env bash\nexec {sys.executable} "$@"\n')
+    (tools / 'python').chmod(0o755)
+    review = tmp_path / 'review'
+    review.mkdir()
+    env = {
+        **os.environ,
+        'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+        'RUNNER_TEMP': str(tmp_path / 'runner'),
+        'ADAPTER_REVIEW_DIR': str(review),
+        **_workflow()['jobs']['prometheus-adapter']['env'],
+    }
+    script = _adapter_steps()['Gate the LB exporter upgrade on its live render']['run']
+    return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+
+
+def test_exporter_gate_accepts_a_filter_only_change(tmp_path) -> None:
+    new_filter = '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x=one_of("a","b")'
+    rendered = _exporter_deployment([*LIVE_EXPORTER_ARGS[:1], new_filter, *LIVE_EXPORTER_ARGS[2:]])
+    result = _run_exporter_gate(tmp_path, rendered, _exporter_deployment(LIVE_EXPORTER_ARGS))
+    assert result.returncode == 0, result.stderr
+    assert 'one_of' in result.stdout
+    helm_log = (tmp_path / 'helm.log').read_text()
+    assert 'template prod-omi-prometheus-stackdriver-exporter' in helm_log
+    assert '--version 4.13.0' in helm_log
+
+
+@pytest.mark.parametrize(
+    'rendered, live',
+    [
+        (_exporter_deployment([*LIVE_EXPORTER_ARGS, '--extra']), _exporter_deployment(LIVE_EXPORTER_ARGS)),
+        (_exporter_deployment(LIVE_EXPORTER_ARGS, image='other'), _exporter_deployment(LIVE_EXPORTER_ARGS)),
+        (
+            _exporter_deployment(LIVE_EXPORTER_ARGS),
+            _exporter_deployment(LIVE_EXPORTER_ARGS, chart='prometheus-stackdriver-exporter-4.8.3'),
+        ),
+    ],
+    ids=('extra-arg', 'image', 'chart'),
+)
+def test_exporter_gate_holds_on_unreviewed_drift(tmp_path, rendered, live) -> None:
+    result = _run_exporter_gate(tmp_path, rendered, live)
+    assert result.returncode != 0
+    assert 'HOLD' in result.stderr + result.stdout

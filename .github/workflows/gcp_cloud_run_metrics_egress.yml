@@ -481,6 +481,11 @@ jobs:
       ADAPTER_VALUES: backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml
       MONITORING_NAMESPACE: prod-omi-monitoring
       PROD_CONTEXT: gke_based-hardware_us-central1_prod-omi-gke
+      # The LB request exporter feeds the Listen request rule (SCA-8856), so an
+      # upgrade applies its reviewed filter before the adapter reads it.
+      LB_EXPORTER_RELEASE: prod-omi-prometheus-stackdriver-exporter
+      LB_EXPORTER_CHART_VERSION: 4.13.0
+      LB_EXPORTER_VALUES: backend/charts/monitoring/prometheus-stackdriver-exporter/prod_omi_stackdriver_exporter.yaml
     steps:
       - name: Validate adapter dispatch inputs
         env:
@@ -613,6 +618,40 @@ jobs:
             --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
             --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
 
+      # Read-only. The exporter render may differ from live only in its
+      # --monitoring.filters arguments; anything else is unreviewed drift.
+      - name: Gate the LB exporter upgrade on its live render
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          umask 077
+          helm template "$LB_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version "$LB_EXPORTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" \
+            --values "$LB_EXPORTER_VALUES" > "$ADAPTER_REVIEW_DIR/exporter-rendered.yaml"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get deployment "$LB_EXPORTER_RELEASE" -o yaml > "$ADAPTER_REVIEW_DIR/exporter-live.yaml"
+          "$RUNNER_TEMP/adapter-tools/bin/python" - "$ADAPTER_REVIEW_DIR/exporter-rendered.yaml" \
+            "$ADAPTER_REVIEW_DIR/exporter-live.yaml" "$LB_EXPORTER_CHART_VERSION" <<'PY'
+          import sys
+          import yaml
+          rendered = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get('kind') == 'Deployment']
+          live = yaml.safe_load(open(sys.argv[2]))
+          if len(rendered) != 1:
+              raise SystemExit(f'HOLD: expected one rendered exporter Deployment, found {len(rendered)}')
+          chart = live['metadata'].get('labels', {}).get('helm.sh/chart')
+          if chart != f'prometheus-stackdriver-exporter-{sys.argv[3]}':
+              raise SystemExit(f'HOLD: live exporter chart is {chart}, not {sys.argv[3]}')
+          new = rendered[0]['spec']['template']['spec']['containers'][0]
+          old = live['spec']['template']['spec']['containers'][0]
+          if new['image'] != old['image']:
+              raise SystemExit(f'HOLD: exporter image {old["image"]} would change to {new["image"]}')
+          def kept(args):
+              return [a for a in args if not a.startswith('--monitoring.filters=')]
+          if kept(new.get('args', [])) != kept(old.get('args', [])):
+              raise SystemExit('HOLD: exporter args differ beyond --monitoring.filters')
+          print('Exporter filters:', [a for a in new.get('args', []) if a.startswith('--monitoring.filters=')])
+          PY
+
       - name: Gate the rollback on the requested revision
         if: env.ADAPTER_MODE == 'rollback'
         run: |
@@ -658,7 +697,23 @@ jobs:
             echo '```'
             echo "helm rollback $ADAPTER_RELEASE $ADAPTER_PRIOR_REVISION --namespace $MONITORING_NAMESPACE --wait --timeout 10m"
             echo '```'
+            if [[ "$ADAPTER_MODE" == upgrade ]]; then
+              echo "- An upgrade also applies \`$LB_EXPORTER_VALUES\` to \`$LB_EXPORTER_RELEASE\` first; undo with \`helm rollback $LB_EXPORTER_RELEASE --namespace $MONITORING_NAMESPACE --wait\`."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upgrade the LB request exporter
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          helm upgrade "$LB_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --kube-context "$PROD_CONTEXT" \
+            --version "$LB_EXPORTER_CHART_VERSION" \
+            --namespace "$MONITORING_NAMESPACE" \
+            --values "$LB_EXPORTER_VALUES" \
+            --atomic \
+            --wait \
+            --timeout 10m
 
       - name: Upgrade the production adapter
         if: env.ADAPTER_MODE == 'upgrade'
