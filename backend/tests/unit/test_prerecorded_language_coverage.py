@@ -122,11 +122,11 @@ def test_a_language_a_capability_map_claims_keeps_its_provider(language, expecte
 
 
 @pytest.mark.parametrize('language', PREVIOUSLY_UNROUTABLE)
-def test_an_uncovered_language_reaches_velma_with_language_hint(language):
+def test_an_uncovered_language_reaches_velma_by_detection(language):
     service, resolved_language, model = get_prerecorded_service(language)
 
     assert service == PrerecordedSTTService.MODULATE
-    assert resolved_language == language
+    assert resolved_language == 'multi'
     assert model == 'velma-2'
 
 
@@ -152,7 +152,7 @@ def test_parakeet_only_deployment_still_reaches_velma_for_a_language_it_cannot_s
 
     service, resolved_language, _model = get_prerecorded_service('hi')
     assert service == PrerecordedSTTService.MODULATE
-    assert resolved_language == 'hi'
+    assert resolved_language == 'multi'
 
 
 def test_no_enabled_provider_raises_a_non_retryable_config_failure(monkeypatch):

@@ -69,17 +69,29 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
         if not use_multilingual:
             raise
         raise RecoveryProviderFailed(duration, spans, worker_speech) from None
+    hint = single_language_hint_for_user(binding.owner_id, binding.language, component='stt_prerecorded')
     if use_multilingual:
         # Unknown intake language currently selects Parakeet again. Its European
         # language model cannot recover unsupported-language speech by repadding.
         # Use an independent multilingual provider within the SAME paid intent;
         # attempts=2 disables Modulate's recursive retry branches too.
-        hint_language = single_language_hint_for_user(binding.owner_id, binding.language, component='batch_recovery')
-        dispatch = lambda: modulate_prerecorded_from_bytes(
-            output, language=hint_language, return_language=True, attempts=2
-        )
+        if hint is not None:
+            dispatch = lambda: modulate_prerecorded_from_bytes(
+                output, language=binding.language, return_language=True, attempts=2, language_hint=hint
+            )
+        else:
+            dispatch = lambda: modulate_prerecorded_from_bytes(
+                output, language=binding.language, return_language=True, attempts=2
+            )
     else:
-        dispatch = lambda: prerecorded_from_bytes(output, language=binding.language, return_language=True, attempts=2)
+        if hint is not None:
+            dispatch = lambda: prerecorded_from_bytes(
+                output, language=binding.language, return_language=True, attempts=2, language_hint=hint
+            )
+        else:
+            dispatch = lambda: prerecorded_from_bytes(
+                output, language=binding.language, return_language=True, attempts=2
+            )
     with parakeet_caller('batch_recovery'):
         try:
             response = at_stage('provider', 'provider_failed', dispatch)

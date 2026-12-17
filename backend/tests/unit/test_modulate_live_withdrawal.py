@@ -68,8 +68,7 @@ async def test_real_live_chain_never_dials_default_modulate(monkeypatch, mode):
 
 def test_prerecorded_modulate_selection_and_dispatch_remain_available(monkeypatch):
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
-    assert pre_recorded.get_prerecorded_service('vi') == ('modulate', 'vi', 'velma-2')
-    assert pre_recorded.get_prerecorded_service('xx') == ('modulate', 'multi', 'velma-2')
+    assert pre_recorded.get_prerecorded_service('vi') == ('modulate', 'multi', 'velma-2')
     provider = Mock()
     provider.transcribe_bytes.return_value = [{'text': 'synthetic', 'timestamp': [0, 1]}]
     monkeypatch.setattr(pre_recorded, 'ModulatePrerecordedProvider', lambda: provider)

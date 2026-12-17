@@ -1,8 +1,8 @@
-"""Request-payload and cross-path tests for Modulate (Velma-2) batch language hints."""
+"""Request-payload and cross-path tests for Modulate (Velma-2) opt-in batch language hints."""
 
 import asyncio
+from datetime import datetime, timezone
 from io import BytesIO
-import time
 from unittest.mock import AsyncMock, MagicMock
 import wave
 
@@ -21,10 +21,12 @@ from config.stt_provider_policy import (
 from database import batch_pipeline_intake, users as users_db
 from database.outbox import EnqueueResult
 from testing.pipeline_sim.store import CustomerData, SimStore
-from utils.batch_pipeline import provider_stt, provider_stt_admission, recovery_recognizers
+from utils import chat as chat_utils
+from utils.batch_pipeline import language_metrics, provider_stt, provider_stt_admission, recovery_recognizers
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute
 from utils.conversations.v3 import fast_finish
+from utils.observability.fallback import bucket_component
 from utils.stt import allowance_watch, modulate_batch, pre_recorded
 
 
@@ -62,6 +64,33 @@ def _velma_ok_json() -> dict:
     }
 
 
+def _fast_finish_row(language: str | None) -> dict:
+    return {
+        'recording': True,
+        'v3_manual_end_requested': True,
+        'status': 'completed',
+        'private_cloud_sync_enabled': True,
+        'data_protection_level': 'enhanced',
+        'started_at': datetime(2026, 11, 24, 3, 0, tzinfo=timezone.utc),
+        'language': language,
+        'transcript_segments': [],
+    }
+
+
+def _fast_finish_units(count: int = 2, duration: float = 2.0) -> tuple[list, dict[str, bytes]]:
+    origin = datetime(2026, 11, 24, 3, 0, tzinfo=timezone.utc).timestamp()
+    frames = int(duration * 16000)
+    pcm = b'\x01\x00' * frames
+    units = []
+    blobs: dict[str, bytes] = {}
+    for idx in range(count):
+        path = f'audio/u-{idx}.pcm'
+        blobs[path] = pcm
+        ref = {'bucket': 'b', 'path': path, 'generation': 1, 'start_frame': 0, 'offset_frame': 0, 'frames': frames}
+        units.append((origin + idx * duration, duration, [ref]))
+    return units, blobs
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-test-key')
@@ -80,7 +109,8 @@ def sync_modulate_post(monkeypatch):
     client.__enter__.return_value = client
 
     def post(url, *, headers=None, files=None, data=None, **kwargs):
-        captured.append(dict(data or {}))
+        if str(url).endswith('/velma-2-stt-batch'):
+            captured.append(dict(data or {}))
         return response
 
     client.post.side_effect = post
@@ -111,17 +141,20 @@ def async_modulate_post(monkeypatch):
 
 
 @pytest.fixture
-def set_user_prefs(monkeypatch):
-    """Stub the cached transcription-preferences lookup for tests."""
-    holder: dict[str, object] = {'fn': lambda _uid: {'single_language_mode': False}}
+def user_prefs(monkeypatch):
+    """Stub the cached transcription-preferences lookup and count calls."""
+    state: dict[str, object] = {'fn': lambda _uid: {'single_language_mode': False}, 'calls': []}
 
     def lookup(uid):
-        return holder['fn'](uid)  # type: ignore[operator]
+        state['calls'].append(uid)  # type: ignore[union-attr]
+        return state['fn'](uid)  # type: ignore[operator]
 
     monkeypatch.setattr(users_db, 'get_user_transcription_preferences', lookup)
 
     def configure(value):
-        holder['fn'] = value if callable(value) else (lambda _uid: value)
+        state['calls'].clear()  # type: ignore[union-attr]
+        state['fn'] = value if callable(value) else (lambda _uid: value)
+        return state['calls']
 
     return configure
 
@@ -197,29 +230,30 @@ def test_modulate_language_hint_mapping(raw, expected):
     assert modulate_language_hint(raw) == expected
 
 
-# --- request payload: modulate_batch_async --------------------------------------------------------
+# --- opt-in explicit language_hint on shared request functions ------------------------------------
 
 
 @pytest.mark.parametrize(
-    'language,expected_field',
+    'language,language_hint,expected_field',
     [
-        ('he', 'he'),
-        ('he-IL', 'he'),
-        ('iw', 'he'),
-        ('ar', 'ar'),
-        ('ja', 'ja'),
-        ('en', None),
-        ('pt-BR', None),
-        ('es', None),
-        ('mt', None),
-        ('multi', None),
-        ('und', None),
-        ('xx', None),
-        ('japanese', None),
-        (None, None),
+        # Routing language alone NEVER triggers a hint (default language_hint=None).
+        ('he', None, None),
+        ('ja', None, None),
+        ('ar', None, None),
+        # Explicit language_hint sends only non-Parakeet verified codes.
+        ('he', 'he', 'he'),
+        ('he', 'he-IL', 'he'),
+        ('he', 'iw', 'he'),
+        ('ja', 'ja', 'ja'),
+        ('en', 'en', None),
+        ('pt', 'pt-BR', None),
+        ('es', 'es', None),
+        ('mt', 'mt', None),
+        ('multi', 'multi', None),
+        ('he', 'xx', None),
     ],
 )
-def test_modulate_batch_async_request_payload_language_hint(language, expected_field):
+def test_modulate_batch_async_requires_explicit_language_hint(language, language_hint, expected_field):
     seen_fields: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -229,7 +263,7 @@ def test_modulate_batch_async_request_payload_language_hint(language, expected_f
     async def call():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await modulate_batch.modulate_batch_async(
-                _wav(), language=language, custom_terms=['Omi'], client=client
+                _wav(), language=language, language_hint=language_hint, custom_terms=['Omi'], client=client
             )
 
     asyncio.run(call())
@@ -243,30 +277,29 @@ def test_modulate_batch_async_request_payload_language_hint(language, expected_f
         assert fields['language'] == expected_field
 
 
-# --- request payload: modulate_prerecorded_from_bytes ---------------------------------------------
-
-
 @pytest.mark.parametrize(
-    'language,expected_field',
+    'language,language_hint,expected_field',
     [
-        ('he', 'he'),
-        ('he-IL', 'he'),
-        ('iw', 'he'),
-        ('ar', 'ar'),
-        ('ja', 'ja'),
-        ('en', None),
-        ('pt-BR', None),
-        ('es', None),
-        ('mt', None),
-        ('multi', None),
-        ('und', None),
-        ('xx', None),
-        ('japanese', None),
-        (None, None),
+        ('he', None, None),
+        ('ja', None, None),
+        ('he', 'he', 'he'),
+        ('he', 'he-IL', 'he'),
+        ('he', 'iw', 'he'),
+        ('ja', 'ja', 'ja'),
+        ('en', 'en', None),
+        ('pt', 'pt-BR', None),
+        ('es', 'es', None),
+        ('mt', 'mt', None),
+        ('multi', 'multi', None),
+        ('he', 'xx', None),
     ],
 )
-def test_modulate_prerecorded_from_bytes_request_payload_language_hint(sync_modulate_post, language, expected_field):
-    pre_recorded.modulate_prerecorded_from_bytes(_wav(), return_language=True, language=language)
+def test_modulate_prerecorded_from_bytes_requires_explicit_language_hint(
+    sync_modulate_post, language, language_hint, expected_field
+):
+    pre_recorded.modulate_prerecorded_from_bytes(
+        _wav(), return_language=True, language=language, language_hint=language_hint
+    )
     assert len(sync_modulate_post) == 1
     assert sync_modulate_post[0]['speaker_diarization'] == 'true'
     if expected_field is None:
@@ -275,20 +308,39 @@ def test_modulate_prerecorded_from_bytes_request_payload_language_hint(sync_modu
         assert sync_modulate_post[0]['language'] == expected_field
 
 
-# --- get_prerecorded_service: preserves non-Parakeet hint without changing lane selection ---------
-
-
-def test_get_prerecorded_service_preserves_hebrew_and_keeps_lane_selection(monkeypatch):
+def test_get_prerecorded_service_keeps_main_fallthrough_and_lane_selection(monkeypatch):
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
-    assert pre_recorded.get_prerecorded_service('he') == (PrerecordedSTTService.MODULATE, 'he', 'velma-2')
-    assert pre_recorded.get_prerecorded_service('he-IL') == (PrerecordedSTTService.MODULATE, 'he', 'velma-2')
-    assert pre_recorded.get_prerecorded_service('iw') == (PrerecordedSTTService.MODULATE, 'he', 'velma-2')
+    assert pre_recorded.get_prerecorded_service('he') == (PrerecordedSTTService.MODULATE, 'multi', 'velma-2')
+    assert pre_recorded.get_prerecorded_service('hi') == (PrerecordedSTTService.MODULATE, 'multi', 'velma-2')
     assert pre_recorded.get_prerecorded_service('multi') == (PrerecordedSTTService.MODULATE, 'multi', 'velma-2')
-    assert pre_recorded.get_prerecorded_service('xx-unmapped') == (PrerecordedSTTService.MODULATE, 'multi', 'velma-2')
-    # Parakeet-supported languages keep the Parakeet lane unchanged.
     assert pre_recorded.get_prerecorded_service('en') == (PrerecordedSTTService.PARAKEET, 'en', 'parakeet')
     assert pre_recorded.get_prerecorded_service('pt') == (PrerecordedSTTService.PARAKEET, 'pt', 'parakeet')
     assert pre_recorded.get_prerecorded_service('ru') == (PrerecordedSTTService.PARAKEET, 'ru', 'parakeet')
+
+
+# --- ungated callers (chat voice messages / desktop PTT) must never leak a hint -------------------
+
+
+@pytest.mark.parametrize('single_mode', [False, True])
+@pytest.mark.parametrize('request_language', ['ja', 'he', ''])
+def test_chat_and_ptt_never_send_language_hint(
+    monkeypatch, sync_modulate_post, user_prefs, single_mode, request_language
+):
+    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
+    monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
+    monkeypatch.setattr(chat_utils.user_db, 'get_user_language_preference', lambda _uid: 'ja')
+    user_prefs({'single_language_mode': single_mode, 'language': 'ja'})
+    monkeypatch.setattr(chat_utils, 'linear16_pcm_is_silent', lambda *a, **kw: False)
+    monkeypatch.setattr(
+        pre_recorded,
+        'prerecorded_bytes_route',
+        lambda audio_bytes, language, **kw: (pre_recorded.get_prerecorded_service(language), language),
+    )
+
+    text, _detected = chat_utils.transcribe_pcm_bytes(b'\x01\x00' * 16000, 'owner-ja', language=request_language)
+    assert text == 'Synthetic'
+    assert len(sync_modulate_post) == 1
+    assert 'language' not in sync_modulate_post[0]
 
 
 # --- batch pipeline (provider_stt): gated on single_language_mode + Parakeet exclusion ------------
@@ -297,16 +349,13 @@ def test_get_prerecorded_service_preserves_hebrew_and_keeps_lane_selection(monke
 @pytest.mark.parametrize(
     'route_language,prefs,expected_sent',
     [
-        # Single-language mode ON: sends non-Parakeet route language (never substitutes profile language).
         ('he', {'single_language_mode': True, 'language': 'he'}, 'he'),
         ('he-IL', {'single_language_mode': True, 'language': 'he'}, 'he'),
         ('ar', {'single_language_mode': True, 'language': 'he'}, 'ar'),
         ('ja', {'single_language_mode': True, 'language': 'ja'}, 'ja'),
-        # Single-language mode OFF or missing: never hints (mixed-language audio stays on auto-detect).
         ('he', {'single_language_mode': False, 'language': 'he'}, None),
         ('ja', {'single_language_mode': False, 'language': 'ja'}, None),
         ('he', {}, None),
-        # Parakeet-served languages stay on auto-detect even when single_language_mode is ON.
         ('en', {'single_language_mode': True, 'language': 'en'}, None),
         ('pt-BR', {'single_language_mode': True, 'language': 'pt'}, None),
         ('es', {'single_language_mode': True, 'language': 'es'}, None),
@@ -317,9 +366,9 @@ def test_get_prerecorded_service_preserves_hebrew_and_keeps_lane_selection(monke
     ],
 )
 def test_provider_stt_gates_route_language_on_single_language_mode(
-    async_modulate_post, set_user_prefs, route_language, prefs, expected_sent
+    async_modulate_post, user_prefs, route_language, prefs, expected_sent
 ):
-    set_user_prefs(prefs)
+    user_prefs(prefs)
     item = WorkItem('seg-1', 'owner-he', 10, 'gs://synthetic/audio/seg-1', 2.0, Priority.FRESH)
     inspected = (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}])
 
@@ -332,40 +381,22 @@ def test_provider_stt_gates_route_language_on_single_language_mode(
         assert async_modulate_post[0]['language'] == expected_sent
 
 
-# --- one rule across batch ProviderSttStage and v3 fast-finish ------------------------------------
-
-
 @pytest.mark.parametrize(
-    'declared_language,target_pin,single_mode,expected_sent',
+    'declared_language,single_mode,expected_sent',
     [
-        ('he', 'he', True, 'he'),
-        ('he', 'he', False, None),
-        ('ja', 'en', False, None),  # fast-finish & batch both omit hint for ja when single_language_mode is off
-        ('ja', 'en', True, 'ja'),
-        ('ar', 'ar', True, 'ar'),
-        ('en', 'en', True, None),  # Parakeet-served language gets no hint even with single_language_mode on
-        ('pt', 'pt', True, None),
-        ('es', 'es', True, None),
-        ('multi', 'en', True, None),
-        ('xx-unmapped', 'en', True, None),
+        ('he', True, 'he'),
+        ('he', False, None),
+        ('ja', False, None),
+        ('ja', True, 'ja'),
+        ('en', True, None),
     ],
 )
-def test_batch_stage_and_fast_finish_agree_on_modulate_hint(
-    monkeypatch,
-    async_modulate_post,
-    sync_modulate_post,
-    set_user_prefs,
-    declared_language,
-    target_pin,
-    single_mode,
-    expected_sent,
+def test_provider_stt_stage_roundtrips_single_language_hint(
+    monkeypatch, async_modulate_post, user_prefs, declared_language, single_mode, expected_sent
 ):
-    # Fleet-off matches production so Parakeet-served declarations also reach Modulate on fast-finish.
-    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
-    monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
-    set_user_prefs({'single_language_mode': single_mode, 'language': declared_language})
+    user_prefs({'single_language_mode': single_mode, 'language': declared_language})
 
     class _Outbox:
         def enqueue(self, dedupe_key, owner_id, payload, available_at, *, tx=None, now):
@@ -385,9 +416,8 @@ def test_batch_stage_and_fast_finish_agree_on_modulate_hint(
         conversation_id='conv-1',
         privacy_generation=0,
     )
-    # Intake builds binding.language from the target pin (intake.py:1389), not from route.language.
     route = SttRoute('provider', 'unsupported_language', 'modulate', declared_language)
-    binding = ProjectionBinding('owner-he', 'bp_stage', 'content-stage', ('seg-stage',), language=target_pin)
+    binding = ProjectionBinding('owner-he', 'bp_stage', 'content-stage', ('seg-stage',), language='en')
     enqueue = provider_stt_admission.provider_enqueue(route, _Outbox(), {})
     outcome = batch_pipeline_intake.admit(
         store, [work_item], binding, 100.0, namespace=store.namespace, enqueue=enqueue
@@ -411,52 +441,43 @@ def test_batch_stage_and_fast_finish_agree_on_modulate_hint(
     unit_outcome = asyncio.run(stage.run_async('seg-stage', asyncio.to_thread))
     assert (unit_outcome.outcome, unit_outcome.reason) == ('done', 'processed')
     assert len(async_modulate_post) == 1
-    batch_hint = async_modulate_post[0].get('language')
-
-    ff_route = (pre_recorded.get_prerecorded_service(declared_language), declared_language)
-    words = fast_finish._transcribe_words(b'\x01\x00' * 16000, declared_language, route=ff_route, uid='owner-he')
-    assert words and words[0]['text'] == 'synthetic'
-    assert len(sync_modulate_post) == 1
-    fast_finish_hint = sync_modulate_post[0].get('language')
-
-    assert batch_hint == expected_sent
-    assert fast_finish_hint == expected_sent
-    assert batch_hint == fast_finish_hint
+    assert async_modulate_post[0].get('language') == expected_sent
 
 
-# --- quarantine recovery & speech-redrive: target pin + single_language_mode gate -----------------
+# --- quarantine recovery & speech-redrive: BOTH default and multilingual branches gated -----------
 
 
+@pytest.mark.parametrize('multilingual', [False, True])
 @pytest.mark.parametrize(
     'target_language,user_language,single_mode,live_sessions,expected_sent',
     [
-        # Multilingual-profile user speaking Hebrew live whose conversation carries the 'en' app pin:
-        # intake sets binding.language = target['language'] = 'en'. Recovery never hints 'en'.
         ('en', 'en', False, [{'he': 20}, {'he': 25}], None),
         ('en', 'en', True, [], None),
         ('pt-BR', 'pt', True, [], None),
         ('es', 'es', True, [], None),
-        # Hebrew pin with single_language_mode OFF sends no hint; ON sends 'he'.
         ('he', 'he', False, [{'he': 20}, {'he': 25}], None),
         ('he', 'he', False, [], None),
         ('he', 'he', True, [], 'he'),
         ('ar', 'he', True, [], 'ar'),
-        ('multi', 'he', True, [], 'he'),
         ('multi', 'multi', True, [], None),
         (None, None, True, [], None),
     ],
 )
-def test_recovery_and_speech_redrive_gate_on_single_language_and_omit_parakeet_pins(
+def test_recovery_both_branches_gate_on_single_language_and_omit_parakeet_pins(
     monkeypatch,
     sync_modulate_post,
-    set_user_prefs,
+    user_prefs,
+    multilingual,
     target_language,
     user_language,
     single_mode,
     live_sessions,
     expected_sent,
 ):
-    set_user_prefs({'single_language_mode': single_mode, 'language': user_language or ''})
+    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
+    monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
+    monkeypatch.setenv('BATCH_LANGUAGE_GUARD_ENABLED', 'false')
+    user_prefs({'single_language_mode': single_mode, 'language': user_language or ''})
     monkeypatch.setattr(
         recovery_recognizers,
         'inspect_audio',
@@ -469,7 +490,6 @@ def test_recovery_and_speech_redrive_gate_on_single_language_and_omit_parakeet_p
         'transcription_preferences': {'single_language_mode': single_mode},
         'live_stt_language_sessions_v2': live_sessions,
     }
-    # Mirrors intake.py:1389: binding.language = inherited or target.get('language')
     inherited = profile_inherited_language(target, user, inherit=True, keep_unsupported=False)
     binding_language = inherited or target.get('language')
 
@@ -481,100 +501,152 @@ def test_recovery_and_speech_redrive_gate_on_single_language_and_omit_parakeet_p
         segment_ids=('seg-1',),
         language=binding_language,
     )
-    payload = recovery_recognizers.transcribe(item, binding, _wav(), multilingual=True)
+    payload = recovery_recognizers.transcribe(item, binding, _wav(), multilingual=multilingual)
     assert payload['words']
     assert len(sync_modulate_post) == 1
-    if expected_sent is None:
-        assert 'language' not in sync_modulate_post[0]
-    else:
-        assert sync_modulate_post[0]['language'] == expected_sent
+    assert sync_modulate_post[0].get('language') == expected_sent
 
 
-# --- fail-open on preference read error or timeout ------------------------------------------------
-
-
-def test_prefs_read_error_fails_open_to_auto_detect_and_records_fallback(
-    async_modulate_post, sync_modulate_post, set_user_prefs, captured_fallbacks
-):
-    def explode(_uid):
-        raise RuntimeError('firestore unavailable')
-
-    set_user_prefs(explode)
-    item = WorkItem('seg-err', 'owner-he', 10, 'gs://synthetic/audio/seg-err', 2.0, Priority.FRESH)
-    inspected = (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}])
-
-    asyncio.run(provider_stt.transcribe_async(item, 'he', inspected, service='modulate'))
-    assert len(async_modulate_post) == 1 and 'language' not in async_modulate_post[0]
-
-    ff_route = (pre_recorded.get_prerecorded_service('he'), 'he')
-    fast_finish._transcribe_words(b'\x01\x00' * 16000, 'he', route=ff_route, uid='owner-he')
-    assert len(sync_modulate_post) == 1 and 'language' not in sync_modulate_post[0]
-
-    assert [(e['component'], e['from_mode'], e['to_mode'], e['reason'], e['outcome']) for e in captured_fallbacks] == [
-        ('batch_provider_stt', 'language_hint', 'auto_detect', 'unavailable', 'degraded'),
-        ('v3_fast_finish', 'language_hint', 'auto_detect', 'unavailable', 'degraded'),
-    ]
-
-
-def test_prefs_read_timeout_fails_open_and_records_timeout_fallback(
-    monkeypatch, async_modulate_post, set_user_prefs, captured_fallbacks
-):
-    monkeypatch.setattr(modulate_batch, 'SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS', 0.02)
-
-    def slow(_uid):
-        time.sleep(0.15)
-        return {'single_language_mode': True}
-
-    set_user_prefs(slow)
-    item = WorkItem('seg-slow', 'owner-he', 10, 'gs://synthetic/audio/seg-slow', 2.0, Priority.FRESH)
-    inspected = (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}])
-
-    asyncio.run(provider_stt.transcribe_async(item, 'he', inspected, service='modulate'))
-    assert len(async_modulate_post) == 1 and 'language' not in async_modulate_post[0]
-    assert captured_fallbacks == [
-        {
-            'component': 'batch_provider_stt',
-            'from_mode': 'language_hint',
-            'to_mode': 'auto_detect',
-            'reason': 'timeout',
-            'outcome': 'degraded',
-        }
-    ]
-
-
-# --- voice message / PTT caller (utils.chat.transcribe_pcm_bytes -> pre_recorded) -----------------
+# --- v3 fast-finish: real _chunked_segments & _serial_segments wiring, once-per-pass prefs --------
 
 
 @pytest.mark.parametrize(
-    'single_language_mode,user_language,expected_sent',
+    'language,single_mode,expected_sent,expected_pref_reads',
     [
-        (True, 'he', 'he'),
-        (True, 'he-IL', 'he'),
-        (False, 'he', None),
-        (True, 'en', None),  # Parakeet-served language reaching Modulate under fleet-off stays on auto-detect
-        (True, 'xx-unmapped', None),
+        ('he', True, 'he', 1),
+        ('he', False, None, 1),
+        ('ja', False, None, 1),
+        ('en', True, None, 0),  # Parakeet-served code skips prefs read even when routed to Modulate
     ],
 )
-def test_voice_message_pcm_hints_non_parakeet_and_omits_parakeet_languages(
-    monkeypatch, sync_modulate_post, set_user_prefs, single_language_mode, user_language, expected_sent
+def test_fast_finish_chunked_segments_decides_hint_once_per_pass(
+    monkeypatch, sync_modulate_post, user_prefs, language, single_mode, expected_sent, expected_pref_reads
 ):
-    from utils import chat as chat_utils
-
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_CHUNKED', 'true')
     monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
-    monkeypatch.setattr(chat_utils.user_db, 'get_user_language_preference', lambda _uid: user_language)
-    set_user_prefs({'single_language_mode': single_language_mode})
-    monkeypatch.setattr(chat_utils, 'linear16_pcm_is_silent', lambda *a, **kw: False)
+    monkeypatch.setenv('BATCH_LANGUAGE_GUARD_ENABLED', 'false')
+    calls = user_prefs({'single_language_mode': single_mode, 'language': language})
+    # Two units -> plan() creates 2 chunks, proving the prefs read runs once per pass, not per chunk.
+    units, blobs = _fast_finish_units(count=2, duration=2.0)
+    written: list = []
+    outcome = fast_finish.run(
+        'owner-he',
+        'conv-ff',
+        _fast_finish_row(language),
+        units,
+        lambda ref: blobs[ref['path']],
+        write=lambda uid, cid, segs: written.append(segs) or True,
+        authorize=lambda *_a: True,
+        privacy=lambda: True,
+    )
+    assert outcome == 'written'
+    assert len(sync_modulate_post) == 2
+    assert [post.get('language') for post in sync_modulate_post] == [expected_sent, expected_sent]
+    assert len(calls) == expected_pref_reads
+
+
+@pytest.mark.parametrize(
+    'language,single_mode,expected_sent,expected_pref_reads',
+    [
+        ('he', True, 'he', 1),
+        ('he', False, None, 1),
+        ('ja', False, None, 1),
+        ('en', True, None, 0),
+    ],
+)
+def test_fast_finish_serial_segments_decides_hint_once_per_pass_and_records_route(
+    monkeypatch, sync_modulate_post, user_prefs, language, single_mode, expected_sent, expected_pref_reads
+):
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_CHUNKED', 'false')
+    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
+    monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
+    monkeypatch.setenv('BATCH_LANGUAGE_GUARD_ENABLED', 'true')
+    calls = user_prefs({'single_language_mode': single_mode, 'language': language})
+    routes_recorded: list[tuple] = []
+    monkeypatch.setattr(language_metrics, 'record_route', lambda *args: routes_recorded.append(args))
+
+    units, blobs = _fast_finish_units(count=2, duration=2.0)
+    written: list = []
+    outcome = fast_finish.run(
+        'owner-he',
+        'conv-ff-serial',
+        _fast_finish_row(language),
+        units,
+        lambda ref: blobs[ref['path']],
+        write=lambda uid, cid, segs: written.append(segs) or True,
+        authorize=lambda *_a: True,
+        privacy=lambda: True,
+    )
+    assert outcome == 'written'
+    assert len(sync_modulate_post) == 2
+    assert [post.get('language') for post in sync_modulate_post] == [expected_sent, expected_sent]
+    assert len(calls) == expected_pref_reads
+    assert len(routes_recorded) == 2
+
+
+# --- fail-open on preference read error & deterministic timeout (no tiny real-clock sleeps) -------
+
+
+@pytest.mark.parametrize(
+    'exc_factory,expected_reason',
+    [
+        (lambda: RuntimeError('firestore unavailable'), 'unavailable'),
+        (lambda: TimeoutError('prefs lookup timed out'), 'timeout'),
+    ],
+)
+def test_prefs_read_error_and_timeout_fail_open_with_allowed_fallback_components(
+    monkeypatch, async_modulate_post, sync_modulate_post, user_prefs, captured_fallbacks, exc_factory, expected_reason
+):
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_CHUNKED', 'false')
+    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
+    monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
     monkeypatch.setattr(
-        pre_recorded,
-        'prerecorded_bytes_route',
-        lambda audio_bytes, language, **kw: (pre_recorded.get_prerecorded_service(language), language),
+        recovery_recognizers,
+        'inspect_audio',
+        lambda item, audio: (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}]),
     )
 
-    text, _detected = chat_utils.transcribe_pcm_bytes(b'\x01\x00' * 16000, 'owner-he', language='')
-    assert text == 'Synthetic'
-    assert len(sync_modulate_post) == 1
-    if expected_sent is None:
-        assert 'language' not in sync_modulate_post[0]
-    else:
-        assert sync_modulate_post[0]['language'] == expected_sent
+    def fail(_uid):
+        raise exc_factory()
+
+    user_prefs(fail)
+    item = WorkItem('seg-err', 'owner-he', 10, 'gs://synthetic/audio/seg-err', 2.0, Priority.FRESH)
+    inspected = (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}])
+
+    # 1. Batch provider_stt
+    asyncio.run(provider_stt.transcribe_async(item, 'he', inspected, service='modulate'))
+    assert len(async_modulate_post) == 1 and 'language' not in async_modulate_post[0]
+
+    # 2. Recovery default & multilingual branches
+    binding = ProjectionBinding('owner-he', 'bp_1', 'c1', ('seg-err',), language='he')
+    recovery_recognizers.transcribe(item, binding, _wav(), multilingual=False)
+    recovery_recognizers.transcribe(item, binding, _wav(), multilingual=True)
+
+    # 3. v3 fast-finish
+    units, blobs = _fast_finish_units(count=1, duration=2.0)
+    outcome = fast_finish.run(
+        'owner-he',
+        'conv-ff-err',
+        _fast_finish_row('he'),
+        units,
+        lambda ref: blobs[ref['path']],
+        write=lambda *_a: True,
+        authorize=lambda *_a: True,
+        privacy=lambda: True,
+    )
+    assert outcome == 'written'
+    assert len(sync_modulate_post) == 3 and all('language' not in post for post in sync_modulate_post)
+
+    assert [
+        (bucket_component(e['component']), e['from_mode'], e['to_mode'], e['reason'], e['outcome'])
+        for e in captured_fallbacks
+    ] == [
+        ('stt_prerecorded', 'language_hint', 'auto_detect', expected_reason, 'degraded'),
+        ('stt_prerecorded', 'language_hint', 'auto_detect', expected_reason, 'degraded'),
+        ('stt_prerecorded', 'language_hint', 'auto_detect', expected_reason, 'degraded'),
+        ('conversations_v3', 'language_hint', 'auto_detect', expected_reason, 'degraded'),
+    ]

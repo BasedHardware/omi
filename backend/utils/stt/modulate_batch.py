@@ -99,6 +99,7 @@ async def modulate_batch_async(
     audio_bytes: bytes,
     *,
     language: Optional[str] = None,
+    language_hint: Optional[str] = None,
     diarize: bool = True,
     client: Any = None,
     mark_fallback: bool = False,
@@ -128,7 +129,7 @@ async def modulate_batch_async(
 
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
     data = {'speaker_diarization': str(diarize).lower()}
-    hint = modulate_language_hint(language)
+    hint = modulate_language_hint(language_hint)
     if hint:
         data['language'] = hint
     config = modulate_config(custom_terms)
@@ -195,20 +196,44 @@ async def modulate_batch_async(
 SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS = 0.75
 
 
-def single_language_hint_for_user(uid: str | None, language: str | None, *, component: str) -> str | None:
+def single_language_hint_for_user(
+    uid: str | None,
+    language: str | None,
+    *,
+    component: str,
+    timeout: float | None = SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
+) -> str | None:
     """Gate a Modulate batch language hint on the owner's cached single_language_mode preference.
 
     Velma-2 treats ``language`` as a hard instruction (dropping other languages in mixed audio), so
     hints require both a non-Parakeet hintable code and explicit ``single_language_mode=True``.
-    Reads the existing 120s-TTL preference cache and fails open to auto-detect on error.
+    Reads the existing 120s-TTL preference cache with a bounded timeout and fails open to auto-detect.
     """
-    if not uid or modulate_language_hint(language) is None:
+    hint = modulate_language_hint(language)
+    if not uid or hint is None:
         return None
     try:
         from database.users import get_user_transcription_preferences
+        from utils.executors import db_executor
 
-        prefs = get_user_transcription_preferences(uid)
-        return language if prefs.get('single_language_mode') is True else None
+        if timeout is not None and timeout <= 0:
+            raise TimeoutError()
+        future = db_executor.submit(get_user_transcription_preferences, uid)
+        try:
+            prefs = future.result(timeout=timeout)
+        except TimeoutError:
+            future.cancel()
+            raise
+        return hint if prefs.get('single_language_mode') is True else None
+    except TimeoutError:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.TIMEOUT.value,
+            outcome='degraded',
+        )
+        return None
     except Exception:
         record_fallback(
             component=component,
@@ -222,7 +247,8 @@ def single_language_hint_for_user(uid: str | None, language: str | None, *, comp
 
 async def single_language_hint_for_user_async(uid: str | None, language: str | None, *, component: str) -> str | None:
     """Async variant of ``single_language_hint_for_user`` off the event loop with a bounded timeout."""
-    if not uid or modulate_language_hint(language) is None:
+    hint = modulate_language_hint(language)
+    if not uid or hint is None:
         return None
     try:
         from database.users import get_user_transcription_preferences
@@ -232,7 +258,7 @@ async def single_language_hint_for_user_async(uid: str | None, language: str | N
             run_blocking(db_executor, get_user_transcription_preferences, uid),
             timeout=SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
         )
-        return language if prefs.get('single_language_mode') is True else None
+        return hint if prefs.get('single_language_mode') is True else None
     except asyncio.TimeoutError:
         record_fallback(
             component=component,

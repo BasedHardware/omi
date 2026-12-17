@@ -196,11 +196,10 @@ def get_prerecorded_service(language: Optional[str] = 'en') -> Tuple[str, Option
     if selected is not None:
         return selected
 
-    # Velma's batch API detects the language itself when omitted and accepts an ISO 639-1
-    # language hint when a single language is requested. Unmapped codes stay 'multi' so
-    # callers never send an invalid code.
+    # Velma's batch API detects the language itself rather than taking a language
+    # parameter, so any language no capability map claims still reaches it.
     if provider_is_enabled(MODULATE_PROVIDER, STTServingSurface.PRERECORDED):
-        return PrerecordedSTTService.MODULATE, modulate_language_hint(base_lang) or 'multi', 'velma-2'
+        return PrerecordedSTTService.MODULATE, 'multi', 'velma-2'
 
     # Only reachable with every pre-recorded provider disabled, which no retry resolves.
     raise TranscriptionFailure(TranscriptionOutcome.CONFIG_ERROR, retryable=False)
@@ -671,6 +670,8 @@ def modulate_prerecorded_from_bytes(
     attempts: int = 0,
     return_language: bool = False,
     language: Optional[str] = None,
+    *,
+    language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
@@ -704,7 +705,7 @@ def modulate_prerecorded_from_bytes(
             )
         }
         data = {'speaker_diarization': str(diarize).lower()}
-        hint = modulate_language_hint(language)
+        hint = modulate_language_hint(language_hint)
         if hint:
             data['language'] = hint
 
@@ -767,12 +768,24 @@ def modulate_prerecorded_from_bytes(
             if attempts < 1 and _verification_deadline.get() is None and not _held_single_attempt.get():
                 _fail_fast_retry_sleep()
                 return modulate_prerecorded_from_bytes(
-                    audio_bytes, sample_rate, diarize, attempts + 1, return_language, language
+                    audio_bytes,
+                    sample_rate,
+                    diarize,
+                    attempts + 1,
+                    return_language,
+                    language,
+                    language_hint=language_hint,
                 )
             raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
         if attempts < 2 and _verification_deadline.get() is None and not _held_single_attempt.get():
             return modulate_prerecorded_from_bytes(
-                audio_bytes, sample_rate, diarize, attempts + 1, return_language, language
+                audio_bytes,
+                sample_rate,
+                diarize,
+                attempts + 1,
+                return_language,
+                language,
+                language_hint=language_hint,
             )
         raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
 
@@ -797,17 +810,30 @@ def modulate_prerecorded_from_bytes_with_soniox(
     return_language: bool = False,
     language: Optional[str] = None,
     provider_served: Optional[Callable[[str], None]] = None,
+    *,
+    language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     """Run Modulate, then one bounded Soniox submission only for credit/quota refusal."""
     try:
-        result = modulate_prerecorded_from_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            return_language=return_language,
-            language=language,
-        )
+        if language_hint is not None:
+            result = modulate_prerecorded_from_bytes(
+                audio_bytes,
+                sample_rate=sample_rate,
+                diarize=diarize,
+                attempts=attempts,
+                return_language=return_language,
+                language=language,
+                language_hint=language_hint,
+            )
+        else:
+            result = modulate_prerecorded_from_bytes(
+                audio_bytes,
+                sample_rate=sample_rate,
+                diarize=diarize,
+                attempts=attempts,
+                return_language=return_language,
+                language=language,
+            )
     except Exception as modulate_error:
         reason = _modulate_soniox_failover_reason(modulate_error)
         normalized_language = normalized_stt_language(language)
@@ -1051,9 +1077,22 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         if encoding:
             audio_bytes = _wrap_pcm_as_wav(audio_bytes, sample_rate, channels)
+        if language_hint is not None:
+            return modulate_prerecorded_from_bytes_with_soniox(
+                audio_bytes,
+                sample_rate=sample_rate,
+                diarize=diarize,
+                attempts=attempts,
+                return_language=return_language,
+                language=self._normalize_lang(language),
+                provider_served=self._note_served,
+                language_hint=language_hint,
+            )
         return modulate_prerecorded_from_bytes_with_soniox(
             audio_bytes,
             sample_rate=sample_rate,
@@ -1494,23 +1533,38 @@ def prerecorded_from_bytes(
     *,
     return_provider: bool = False,
     route: Optional[Tuple[Any, Optional[str]]] = None,
+    language_hint: Optional[str] = None,
 ) -> Any:
     """Route pre-recorded bytes transcription through STT_PRERECORDED_MODEL; ``route`` reuses a resolved one."""
     selected, resolved = route or prerecorded_bytes_route(
         audio_bytes, language, sample_rate=sample_rate, channels=channels, encoding=encoding
     )
     provider = get_prerecorded_provider(resolved, selected_service=selected)
-    result = provider.transcribe_bytes(
-        audio_bytes,
-        sample_rate=sample_rate,
-        diarize=diarize,
-        attempts=attempts,
-        encoding=encoding,
-        channels=channels,
-        language=language,
-        return_language=return_language,
-        keywords=keywords,
-    )
+    if language_hint is not None and isinstance(provider, ModulatePrerecordedProvider):
+        result = provider.transcribe_bytes(
+            audio_bytes,
+            sample_rate=sample_rate,
+            diarize=diarize,
+            attempts=attempts,
+            encoding=encoding,
+            channels=channels,
+            language=language,
+            return_language=return_language,
+            keywords=keywords,
+            language_hint=language_hint,
+        )
+    else:
+        result = provider.transcribe_bytes(
+            audio_bytes,
+            sample_rate=sample_rate,
+            diarize=diarize,
+            attempts=attempts,
+            encoding=encoding,
+            channels=channels,
+            language=language,
+            return_language=return_language,
+            keywords=keywords,
+        )
     if return_provider:
         return (
             result,

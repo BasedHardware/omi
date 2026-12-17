@@ -644,13 +644,17 @@ def _wav(pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None, terms=None) -> Any:
+async def _vendor_words(
+    service: str, wav: bytes, duration: float, language: str | None, terms=None, *, language_hint: str | None = None
+) -> Any:
     """One vendor call; failures become ``VendorCallFailure``. ``terms`` reach Modulate only (no fee)."""
     if service == 'modulate':
         from utils.stt.modulate_batch import ModulateBatchError, modulate_batch_async
 
         try:
-            return await modulate_batch_async(wav, language=language, mark_fallback=True, custom_terms=terms)
+            return await modulate_batch_async(
+                wav, language=language, language_hint=language_hint, mark_fallback=True, custom_terms=terms
+            )
         except ModulateBatchError as error:
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
@@ -727,15 +731,18 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
     terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
-    vendor_language = (
-        await single_language_hint_for_user_async(item.owner_id, language, component='batch_provider_stt')
+    hint = (
+        await single_language_hint_for_user_async(item.owner_id, language, component='stt_prerecorded')
         if service == 'modulate'
-        else language
+        else None
     )
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, vendor_language, terms)
+            if hint is not None:
+                response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
+            else:
+                response = await _vendor_words(service, _wav(pcm), duration, language, terms)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
