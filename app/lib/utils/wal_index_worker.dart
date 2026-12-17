@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'isolate_parent_exit.dart';
 import 'wal_index_journal.dart';
 import 'wal_index_row.dart';
 import 'wal_index_rebase.dart';
@@ -38,6 +39,7 @@ typedef _WorkerArgs = ({
   int journalMaxRecords,
   int journalMaxBytes,
   String? fault,
+  Isolate parent,
 });
 typedef _MirrorSync = ({
   bool full,
@@ -573,6 +575,7 @@ class WalIndexWorker {
           journalMaxRecords: journalMaxRecords,
           journalMaxBytes: journalMaxBytes,
           fault: faultForTesting,
+          parent: Isolate.current,
         ),
         onExit: exit.sendPort,
         onError: worker._events.sendPort,
@@ -651,6 +654,9 @@ class WalIndexWorker {
 
   /// Killing the isolate also fails outstanding replies via the exit listener.
   void close() => _isolate.kill(priority: Isolate.immediate);
+
+  @visibleForTesting
+  Isolate get isolateForTesting => _isolate;
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
@@ -666,7 +672,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     :publish,
     :journalMaxRecords,
     :journalMaxBytes,
-    fault: faultSpec
+    fault: faultSpec,
+    :parent
   ) = args;
   final projected = <int, WalRowProjection>{};
   var mirrorSynced = false;
@@ -675,6 +682,8 @@ void _runIndexWorker(_WorkerArgs args) async {
   var hasPreviousMain = false;
   var hasSnapshotBindings = false;
   final requests = ReceivePort();
+  // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
+  sendWhenParentExits(parent, requests.sendPort);
   final rows = _WorkerRows();
   // Each save rewrites the whole index. The backup step already reads the
   // previous main; when it still holds this worker's bytes, unchanged rows are
@@ -1039,6 +1048,7 @@ void _runIndexWorker(_WorkerArgs args) async {
 
   events.send((requests.sendPort, emptyRecovery));
   await for (final message in requests) {
+    if (message == parentExitedMessage) break;
     if (message is (int, bool)) {
       final (requestId, callerHoldsLock) = message;
       _MirrorCommit? projection;
@@ -1360,4 +1370,6 @@ void _runIndexWorker(_WorkerArgs args) async {
       if (locked) await lock.release();
     }
   }
+  // The parent exited: nothing will read another reply.
+  await closeJournal();
 }
