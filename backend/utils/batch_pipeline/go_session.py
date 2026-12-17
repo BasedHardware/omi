@@ -15,7 +15,12 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, workerd_endpoint
-from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable, read_workerd_receipt
+from utils.batch_pipeline.go_transport import (
+    AdmissionFailure,
+    GoAdmissionRefused,
+    GoAdmissionUnavailable,
+    read_workerd_receipt,
+)
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
@@ -175,13 +180,14 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
-    refused = False
+    reason = AdmissionFailure.IDENTITY
     try:
         token = fetch_id_token(GoogleRequest(), audience)
         if send_by is not None and time.time() >= send_by:
             raise _NotSent
         if not isinstance(token, str) or not token:
             raise ValueError('missing workerd identity token')
+        reason = AdmissionFailure.TRANSPORT
         with httpx.stream(
             method,
             origin + path,
@@ -194,22 +200,34 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
             timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
             follow_redirects=False,
         ) as response:
-            if response.status_code in {404, 410}:
+            if response.status_code in {404, 410} and path != ADMISSION_PATH:
                 return None
             # 401 too: session workerd answers it only before admitting or after an expired admission rolled back.
-            refused = response.status_code in {401, 403, 422}
             if response.status_code != 200:
+                reason = {
+                    401: AdmissionFailure.UNAUTHORIZED,
+                    403: AdmissionFailure.FORBIDDEN,
+                    404: AdmissionFailure.MISSING,
+                    410: AdmissionFailure.GONE,
+                    422: AdmissionFailure.INVALID,
+                }.get(response.status_code, AdmissionFailure.HTTP)
                 raise ValueError
+            reason = AdmissionFailure.RECEIPT_BODY
             reply = json.loads(read_workerd_receipt(response, 65536))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
     except Exception as error:
-        if refused:
-            raise GoAdmissionRefused('session workerd refused the request') from None
+        if reason in {AdmissionFailure.UNAUTHORIZED, AdmissionFailure.FORBIDDEN, AdmissionFailure.INVALID}:
+            raise GoAdmissionRefused('session workerd refused the request', reason=reason) from None
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
-        raise GoAdmissionUnavailable('session workerd request unavailable') from None
+        if reason == AdmissionFailure.TRANSPORT:
+            if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)):
+                reason = AdmissionFailure.CONNECT
+            elif isinstance(error, (TimeoutError, httpx.TimeoutException)):
+                reason = AdmissionFailure.TIMEOUT
+        raise GoAdmissionUnavailable('session workerd request unavailable', reason=reason) from None
 
 
 def require_ready_transport(uid):
@@ -234,7 +252,10 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
         or reply.get('disposition') not in dispositions
         or reply.get('upload_id') != handle
     ):
-        raise GoAdmissionUnavailable('session admission has no accepted receipt')
+        reason = AdmissionFailure.RECEIPT_MISMATCH
+        if reply and reply.get('disposition') == 'staged':
+            reason = AdmissionFailure.STAGED
+        raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=reason)
     return reply['disposition'] == 'accepted'
 
 
