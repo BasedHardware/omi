@@ -39,6 +39,9 @@ DAILY = {
     "d_live_stt_audio_seconds": "sum by (provider) (increase(omi_live_stt_audio_seconds_total[1d]))",
     "d_parakeet_audio_duration_sum": "sum (increase(parakeet_audio_duration_seconds_sum[1d]))",
     "d_modulate_rest_audio_seconds": 'sum by (endpoint, outcome) (increase(omi_prerecorded_vendor_audio_seconds_total{provider="modulate",cluster!="__run__"}[1d]))',
+    # Pinecone read units. The repo exports no write-unit or storage series
+    # (metric inventory: omi_pinecone_read_units_total only). Bucket at T is usage day T-1.
+    "d_pinecone_read_units": "sum(increase(omi_pinecone_read_units_total[1d]))",
 }
 
 GMP_DAILY = {

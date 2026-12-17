@@ -287,6 +287,9 @@ def test_cloud_run_series_in_gke_ignored_and_selectors_are_disjoint(mm, tmp_path
     assert prom.GMP_DAILY["d_gmp_modulate_rest_audio_seconds"] == (
         'sum by (namespace, endpoint, outcome) (increase(omi_prerecorded_vendor_audio_seconds_total{project_id="based-hardware",cluster="__run__",job="omi-cloud-run-application-metrics",provider="modulate"}[1d]))'
     )
+    assert prom.DAILY["d_pinecone_read_units"] == "sum(increase(omi_pinecone_read_units_total[1d]))"
+    assert "omi_pinecone_write" not in json.dumps(prom.DAILY)
+    assert "storage" not in prom.DAILY["d_pinecone_read_units"]
 
 
 def test_missing_prices_skips_with_reason(mm, tmp_path, monkeypatch):
