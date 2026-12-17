@@ -179,6 +179,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
     final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
+    final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
+    // Every upload is held for the monthly allowance: it waits, nothing is transcribing.
+    final heldOnly = amounts.onlyAllowanceHeldUploads;
     final sorted = p.displaySortedWals;
     final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
     final waitingWals = p.derivedWals.pendingWork
@@ -200,7 +203,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         !ringFirmware || readyWals.any((wal) => wal.storage == WalStorage.sdcard && wal.fileNum == -1)
             ? 0
             : p.readyRingSeconds;
-    final bool showSpinner = ringDownloading || ((isActive || uploaded > 0) && !paused);
+    final bool showSpinner = ringDownloading || ((isActive || (uploaded > 0 && !heldOnly)) && !paused);
 
     String title;
     String? subtitle;
@@ -245,14 +248,21 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (isActive || uploaded > 0) {
       // Uploads finished; the server is turning them into conversations.
-      final job = p.offlineServerProcessingSeconds;
-      final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
-      title = amounts.processingSeconds > 0
-          ? '${l.syncDetailsTranscribing} · ${dur(amounts.processingSeconds)}'
-          : l.syncCardProcessing;
-      subtitle = l.syncProcessingBackgroundHint;
-      barStep = SyncStep.transcribe;
-      barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+      // Audio held for the monthly allowance is waiting, never counted as transcribing.
+      if (heldOnly) {
+        title = amounts.allowanceHeldSeconds > 0
+            ? '${l.heldAudioWaitingStatus} · ${dur(amounts.allowanceHeldSeconds)}'
+            : l.heldAudioWaitingStatus;
+        subtitle = l.heldAudioKeptNotice;
+      } else {
+        final job = p.offlineServerProcessingSeconds;
+        title = amounts.transcribingSeconds > 0
+            ? '${l.syncDetailsTranscribing} · ${dur(amounts.transcribingSeconds)}'
+            : l.syncCardProcessing;
+        subtitle = l.syncProcessingBackgroundHint;
+        barStep = SyncStep.transcribe;
+        barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+      }
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (attentionWals.isNotEmpty) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
