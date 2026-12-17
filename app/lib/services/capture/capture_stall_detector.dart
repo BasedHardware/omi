@@ -435,6 +435,16 @@ class CaptureStallDetector {
   bool _phoneMoved(Map<String, String> current) {
     final previous = _previousPhone;
     if (previous == null || identical(previous, current)) return false;
+    if (previous is _PhoneStates && current is _PhoneStates) {
+      for (var i = 0; i < previous.buckets.length; i++) {
+        final before = previous.buckets[i], after = current.buckets[i];
+        if (identical(before, after)) continue;
+        for (final id in before.keys) {
+          if (before[id] != after[id]) return true;
+        }
+      }
+      return false;
+    }
     for (final entry in previous.entries) {
       final now = current[entry.key];
       if (now == null || now != entry.value) return true;
@@ -499,48 +509,54 @@ class CaptureStallSnapshotBuilder<T> {
   final int Function(T) _storageOffsetOf;
   final double? Function(T) _downloadFractionOf;
 
-  List<(String, Object, int)>? _phoneInput;
-  Map<String, String>? _phoneStates;
+  final _phoneInput = <String, _PhoneInput>{};
+  var _phoneStates = _PhoneStates.empty();
+  int _revision = 0;
+  @visibleForTesting
+  int entriesCopiedForTesting = 0;
 
   void clear() {
-    _phoneInput = null;
-    _phoneStates = null;
+    _phoneInput.clear();
+    _phoneStates = _PhoneStates.empty();
   }
 
   Map<String, String> _buildPhoneStates(List<T> items) {
-    if (items.isEmpty) {
-      _phoneInput = null;
-      return _phoneStates = const {};
-    }
-    final prev = _phoneInput;
-    final cached = _phoneStates;
-    if (prev != null && cached != null && prev.length == items.length) {
-      var same = true;
-      for (var i = 0; i < items.length; i++) {
-        final item = items[i];
-        final p = prev[i];
-        if (p.$1 != _idOf(item) || p.$2 != _statusOf(item) || p.$3 != _retryCountOf(item)) {
-          same = false;
-          break;
-        }
+    entriesCopiedForTesting = 0;
+    final previous = _phoneStates.buckets;
+    List<Map<String, String>>? next;
+    Map<String, String> writable(String id) {
+      final buckets = next ??= List.of(previous);
+      final i = _PhoneStates.index(id);
+      if (identical(buckets[i], previous[i])) {
+        entriesCopiedForTesting += previous[i].length;
+        buckets[i] = Map.of(previous[i]);
       }
-      if (same) return cached;
+      return buckets[i];
     }
-    final states = HashMap<String, String>();
-    final input = List<(String, Object, int)>.generate(
-      items.length,
-      (i) {
-        final item = items[i];
-        final id = _idOf(item);
-        final status = _statusOf(item);
-        final retryCount = _retryCountOf(item);
-        states[id] = CaptureStallSnapshot.walStateToken(_statusNameOf(item), retryCount);
-        return (id, status, retryCount);
-      },
-      growable: false,
-    );
-    _phoneInput = input;
-    return _phoneStates = states;
+
+    _revision++;
+    var distinct = 0;
+    for (final item in items) {
+      final id = _idOf(item);
+      final status = _statusOf(item);
+      final retry = _retryCountOf(item);
+      var input = _phoneInput[id];
+      if (input?.seen != _revision) distinct++;
+      if (input == null || input.status != status || input.retry != retry) {
+        writable(id)[id] = CaptureStallSnapshot.walStateToken(_statusNameOf(item), retry);
+        input = _phoneInput[id] = _PhoneInput(status, retry);
+      }
+      input.seen = _revision;
+    }
+    if (distinct != _phoneInput.length) {
+      _phoneInput.removeWhere((id, input) {
+        if (input.seen == _revision) return false;
+        writable(id).remove(id);
+        return true;
+      });
+    }
+    if (next != null) _phoneStates = _PhoneStates(next!, distinct);
+    return _phoneStates;
   }
 
   CaptureStallSnapshot build({
@@ -574,4 +590,27 @@ class CaptureStallSnapshotBuilder<T> {
       deviceDownloadFractions: deviceDownloadFractions ?? const {},
     );
   }
+}
+
+class _PhoneInput {
+  _PhoneInput(this.status, this.retry);
+  final Object status;
+  final int retry;
+  int seen = 0;
+}
+
+/// Queued evaluations can retain any earlier snapshot. Copy only the buckets
+/// touched by a change and share all others, including with the detector.
+class _PhoneStates extends UnmodifiableMapBase<String, String> {
+  _PhoneStates(this.buckets, this.length);
+  _PhoneStates.empty() : this(List.filled(_size, const {}), 0);
+  static const _size = 128;
+  static int index(Object? id) => id.hashCode % _size;
+  final List<Map<String, String>> buckets;
+  @override
+  final int length;
+  @override
+  String? operator [](Object? key) => buckets[index(key)][key];
+  @override
+  Iterable<String> get keys => buckets.expand((bucket) => bucket.keys);
 }

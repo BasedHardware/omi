@@ -47,6 +47,7 @@ import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 import 'package:disk_space_2/disk_space_2.dart';
+import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 import 'package:flutter/widgets.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -89,7 +90,8 @@ import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/backend/http/api/conversations.dart'
-    show syncWalCoverageIsPaced, syncWalCoverageRecoveryDue, syncWalHasAnyCoverageWaits, syncWalHasUnresolvedCoverage;
+    show syncWalCoverageReady, syncWalCoverageTurn, syncWalHasUnresolvedCoverage;
+import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageTurn;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/wal_evidence_runs.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -746,23 +748,32 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   DateTime _now() => _nowOverride?.call() ?? DateTime.now();
   bool _isRecordingWaiting(Wal wal) => _isRecordingWaitingWith(
         wal,
-        coverageWaits: true,
+        coverage: syncWalCoverageTurn(),
         recordingWaits: _uploadGate.hasActiveRecordingWaits,
       );
 
-  /// [_isRecordingWaiting] for a drain turn that read both "any waits" flags once
-  /// for every pending WAL. With no tracked coverage file, neither coverage check
-  /// can be true, so it skips both per-WAL reads. [groupWaits] memoizes the
-  /// recording-group answer within one synchronous turn: a grouped wait key
-  /// ignores the file path, so every WAL of one recording shares it.
+  /// The coverage-wait name of [wal]'s file, or '' without a file (never tracked).
+  static String _coverageName(Wal wal) {
+    final path = wal.filePath;
+    return path == null || path.isEmpty ? '' : wal.fileBasename;
+  }
+
+  /// [_isRecordingWaiting] for a drain turn that resolved its coverage view and
+  /// the recording "any waits" flag once for every pending WAL. A turn with no
+  /// tracked coverage file answers both coverage checks without a lookup.
+  /// [groupWaits] memoizes the recording-group answer within one synchronous
+  /// turn: a grouped wait key ignores the file path, so every WAL of one
+  /// recording shares it.
   bool _isRecordingWaitingWith(
     Wal wal, {
-    required bool coverageWaits,
+    required WalCoverageTurn coverage,
     required bool recordingWaits,
     Map<String, bool>? groupWaits,
   }) {
-    if (coverageWaits && syncWalCoverageIsPaced(wal.filePath)) return true;
-    if (!recordingWaits || (coverageWaits && syncWalCoverageRecoveryDue(wal.filePath))) return false;
+    final coverageWaits = coverage.hasAny;
+    final name = coverageWaits ? _coverageName(wal) : '';
+    if (coverageWaits && coverage.isPaced(name)) return true;
+    if (!recordingWaits || (coverageWaits && coverage.recoveryDue(name))) return false;
     final group = recordingWaitGroupKey(wal);
     if (group == null || groupWaits == null) {
       return _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
@@ -772,8 +783,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// The long record wait keeps a recording out of the automatic drain only. A deliberate
   /// single-recording upload and the daily coverage recovery still go through.
-  bool _recordWaitHolds(Wal wal, int nowSeconds) =>
-      wal.recordWaitHolds(nowSeconds) && !syncWalCoverageRecoveryDue(wal.filePath);
+  bool _recordWaitHolds(Wal wal, int nowSeconds, [WalCoverageTurn? coverage]) =>
+      wal.recordWaitHolds(nowSeconds) && !(coverage ?? syncWalCoverageTurn()).recoveryDue(_coverageName(wal));
 
   /// Keeps each recording's record-wait streak in step with the answer its upload just got.
   /// The gate's own pre-dispatch wait is not an answer and changes nothing.
@@ -2318,7 +2329,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       });
     }
 
-    await _persistCaptureCommits(generation);
+    // Never rescan the whole backlog every flush: see _persistFlushedCaptureCommits.
+    await _persistFlushedCaptureCommits(generation, durableWals);
     await _evaluateRetentionPressure();
     onIndexSave?.call('index_save_started');
     final indexSaved = await _saveWalsToFile(generation);
@@ -4419,12 +4431,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // Let one batch finish even when preparation used the whole burst window;
     // aborting and retrying a large multipart body every burst can make no progress.
     bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
+    // Each turn reads coverage waits from memory; load the durable copy first.
+    await syncWalCoverageReady();
     while (true) {
       if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-      final hasCoverageWaits = syncWalHasAnyCoverageWaits();
+      // One coverage view per turn: per-WAL checks below are map lookups only.
+      final coverage = syncWalCoverageTurn();
+      final hasCoverageWaits = coverage.hasAny;
       final hasRecordingWaits = _uploadGate.hasActiveRecordingWaits;
       final checkWait = hasCoverageWaits || hasRecordingWaits;
       final groupWaits = <String, bool>{};
@@ -4439,11 +4455,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               (!checkWait ||
                   !_isRecordingWaitingWith(
                     wal,
-                    coverageWaits: hasCoverageWaits,
+                    coverage: coverage,
                     recordingWaits: hasRecordingWaits,
                     groupWaits: groupWaits,
                   )) &&
-              !_recordWaitHolds(wal, batchNowSeconds) &&
+              !_recordWaitHolds(wal, batchNowSeconds, coverage) &&
               (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain))
             wal,
       ];
@@ -4476,7 +4492,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final candidates = waiting.isNotEmpty ? waiting : turnPending;
       var batch = nextSyncUploadBatch(candidates, batchNowSeconds, holdLabel: holdLabel);
       if (batch.isEmpty) break;
-      final dueRecovery = hasCoverageWaits ? batch.indexWhere((wal) => syncWalCoverageRecoveryDue(wal.filePath)) : -1;
+      final dueRecovery = hasCoverageWaits ? batch.indexWhere((wal) => coverage.recoveryDue(_coverageName(wal))) : -1;
       if (dueRecovery >= 0) {
         batch = [batch[dueRecovery]];
       } else if (batch.any(

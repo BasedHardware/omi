@@ -1,21 +1,57 @@
 // Persists exact-file coverage retry pacing across restarts. The WAL ledger
 // remains the authority for audio bytes and their final disposition.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+
+import 'package:omi/utils/off_ui_isolate.dart';
 
 typedef CoverageWait = ({int firstMs, int dueMs, int nextRecoveryMs, bool retain});
 
 /// Account-scoped pacing for exact sealed files. A bundle ticket is only a
 /// reusable hint, and never moves a member's first observation forward.
 class WalCoverageWaits {
-  WalCoverageWaits(this._now, this._read, this._write);
+  /// [encode] serializes a save (default: synchronous [jsonEncode]); production
+  /// runs it off the UI isolate. [ready] completes once the store can answer
+  /// [_read] for that key from its durable copy; every mutation awaits it.
+  WalCoverageWaits(
+    this._now,
+    this._read,
+    this._write, {
+    Future<String> Function(Map<String, Object?> json)? encode,
+    Future<void> Function(String key)? ready,
+  })  : _encode = encode ?? _encodeHere,
+        _ready = ready;
 
   final DateTime Function() _now;
   final String Function(String key) _read;
   final Future<bool> Function(String key, String value) _write;
+  final Future<String> Function(Map<String, Object?> json) _encode;
+  final Future<void> Function(String key)? _ready;
+  // Saves land in call order: an off-isolate encode must never let an older
+  // index overwrite a newer one.
+  Future<void> _saveChain = Future.value();
+
+  static Future<String> _encodeHere(Map<String, Object?> json) async => jsonEncode(json);
+
+  /// Completes once [owner]'s stored waits are readable from their durable copy.
+  Future<void> ready(String owner) async {
+    final ready = _ready;
+    if (ready != null && owner.isNotEmpty) await ready(_ownerKey(owner));
+  }
+
+  /// One drain turn's view of [owner]'s waits: the index is resolved once, so
+  /// per-WAL checks do no storage read, owner hashing or raw comparison.
+  WalCoverageTurn turn(String owner) {
+    if (owner.isEmpty) return WalCoverageTurn.none;
+    final index = _load(owner);
+    if (index.files.isEmpty) return WalCoverageTurn.none;
+    return WalCoverageTurn._(index, _nowMs);
+  }
 
   static const header = 'x-omi-wal-coverage';
   static const recoveryHeader = 'x-omi-wal-coverage-recovery';
@@ -218,8 +254,9 @@ class WalCoverageWaits {
     return _isPacedIn(index, basename(filePath));
   }
 
-  bool _isPacedIn(_CoverageIndex index, String name) {
-    final now = _nowMs;
+  bool _isPacedIn(_CoverageIndex index, String name) => _isPacedAt(index, name, _nowMs);
+
+  static bool _isPacedAt(_CoverageIndex index, String name, int now) {
     if (now >= index.pacedUntilMs) return false;
     final known = index.lookup(name);
     if (known == null) return false;
@@ -253,6 +290,7 @@ class WalCoverageWaits {
     int retrySeconds,
   ) async {
     if (owner.isEmpty) return;
+    if (_ready != null) await ready(owner);
     final index = _load(owner);
     final now = _nowMs;
     final delay = min(max(1, retrySeconds), maxWait.inSeconds);
@@ -276,6 +314,7 @@ class WalCoverageWaits {
   /// Checkpoint before requesting a grant so restart and lost responses cannot
   /// cause another full recovery send in the same day.
   Future<bool> reserveRecovery(String owner, Map<String, String> claim) async {
+    if (_ready != null) await ready(owner);
     final index = _load(owner);
     final name = claim['name']!;
     final wait = index.waitFor(claim);
@@ -291,6 +330,7 @@ class WalCoverageWaits {
 
   Future<void> retainLocally(String owner, Map<String, String> claim) async {
     if (owner.isEmpty) return;
+    if (_ready != null) await ready(owner);
     final index = _load(owner);
     final wait = index.waitFor(claim);
     if (wait == null) return;
@@ -300,6 +340,7 @@ class WalCoverageWaits {
 
   Future<void> clear(String owner, List<Map<String, String>> claims, String key) async {
     if (owner.isEmpty || claims.isEmpty) return;
+    if (_ready != null) await ready(owner);
     final index = _load(owner);
     var changed = index.tickets.remove(key) != null;
     for (final claim in claims) {
@@ -311,8 +352,10 @@ class WalCoverageWaits {
     if (changed) await _save(owner, index);
   }
 
-  Future<bool> _save(String owner, _CoverageIndex index) async {
-    final raw = jsonEncode({
+  /// Snapshots [index] now, then encodes and writes it after every earlier save.
+  /// The returned future completes once this exact snapshot is durable (or failed).
+  Future<bool> _save(String owner, _CoverageIndex index) {
+    final json = <String, Object?>{
       'files': {
         for (final entry in index.files.entries)
           entry.key: {
@@ -324,15 +367,186 @@ class WalCoverageWaits {
             if (entry.value.name case final name?) 'name': name,
           },
       },
-      'tickets': index.tickets,
+      'tickets': Map<String, String>.of(index.tickets),
+    };
+    final key = _ownerKey(owner);
+    final result = _saveChain.then((_) async {
+      try {
+        final raw = await _encode(json);
+        if (identical(index, _cachedIndex) && _cachedKey == key) _writtenRaw = raw;
+        return await _write(key, raw);
+      } catch (_) {
+        // Keep the pacing hint in memory if storage is unavailable.
+        return false;
+      }
     });
-    if (identical(index, _cachedIndex)) _writtenRaw = raw;
+    _saveChain = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+}
+
+/// [WalCoverageWaits.turn]: one fixed clock and index for a synchronous drain
+/// turn. Never hold one across an await.
+class WalCoverageTurn {
+  WalCoverageTurn._(this._index, this._nowMs);
+
+  static final none = WalCoverageTurn._(null, 0);
+
+  final _CoverageIndex? _index;
+  final int _nowMs;
+
+  /// Whether any file is tracked for the owner.
+  bool get hasAny => _index != null;
+
+  /// [WalCoverageWaits.isPaced] for a file's basename [name].
+  bool isPaced(String name) {
+    final index = _index;
+    if (index == null || name.isEmpty || _nowMs >= index.pacedUntilMs) return false;
+    return WalCoverageWaits._isPacedAt(index, name, _nowMs);
+  }
+
+  /// [WalCoverageWaits.recoveryDue] for a file's basename [name].
+  bool recoveryDue(String name) {
+    final index = _index;
+    if (index == null || name.isEmpty) return false;
+    final known = index.lookup(name);
+    return known != null && _nowMs >= known.recoveryAtMs;
+  }
+}
+
+/// Durable home of [WalCoverageWaits] outside `SharedPreferences`: one JSON
+/// file per owner key under [directory], replaced atomically (temp + rename)
+/// with async I/O, its bytes encoded off the UI isolate. The in-memory copy is
+/// authoritative after [ready] loads it, so reads never touch disk or
+/// `NSUserDefaults`. A legacy preferences value is read once, moved into its
+/// file, then removed from preferences.
+class WalCoverageFileStore {
+  WalCoverageFileStore(
+    this._directory, {
+    required String Function(String key) legacyRead,
+    required Future<bool> Function(String key, String value) legacyWrite,
+    required Future<bool> Function(String key) legacyRemove,
+  })  : _legacyRead = legacyRead,
+        _legacyWrite = legacyWrite,
+        _legacyRemove = legacyRemove;
+
+  final Future<String> Function() _directory;
+  final String Function(String key) _legacyRead;
+  final Future<bool> Function(String key, String value) _legacyWrite;
+  final Future<bool> Function(String key) _legacyRemove;
+
+  final _memory = <String, String>{};
+  final _loading = <String, Future<void>>{};
+  Future<String?>? _resolving;
+  Future<void> _writes = Future.value();
+
+  /// File loads and preferences reads so far, for tests.
+  @visibleForTesting
+  int diskReadsForTesting = 0;
+  @visibleForTesting
+  int legacyReadsForTesting = 0;
+
+  static const folder = 'wal_coverage_waits';
+
+  static String _pathFor(String root, String key) => '$root/$folder/$key.json';
+
+  // Never hangs a caller: without a documents directory in time, the waits
+  // stay on preferences, their old home.
+  Future<String?> _resolve() => _resolving ??=
+      _directory().timeout(const Duration(seconds: 5)).then<String?>((dir) => dir, onError: (Object _) => null);
+
+  /// Loads [key] from its file (or migrates its legacy preferences value).
+  /// [WalCoverageWaits] awaits this before every mutation and the drain before
+  /// its turns, so no save is ever built from an unloaded index.
+  Future<void> ready(String key) {
+    if (_memory.containsKey(key)) return Future.value();
+    return _loading[key] ??= _load(key).whenComplete(() {
+      _loading.remove(key);
+    });
+  }
+
+  Future<void> _load(String key) async {
+    final root = await _resolve();
+    if (_memory.containsKey(key)) return;
+    if (root == null) {
+      // Preferences stay the home: every write still comes through here.
+      legacyReadsForTesting++;
+      _memory[key] = _legacyRead(key);
+      return;
+    }
+    diskReadsForTesting++;
+    var raw = '';
     try {
-      return await _write(_ownerKey(owner), raw);
-    } catch (_) {
-      // Keep the pacing hint in memory if preferences are unavailable.
+      final file = File(_pathFor(root, key));
+      if (await file.exists()) raw = await file.readAsString();
+    } on FileSystemException {
+      // Unreadable: fall back to the legacy copy below, if any.
+    } on FormatException {
+      // Not UTF-8: a lost pacing hint leaves the original file in the WAL ledger.
+    }
+    if (_memory.containsKey(key)) return;
+    legacyReadsForTesting++;
+    final legacy = _legacyRead(key);
+    if (raw.isNotEmpty) {
+      _memory[key] = raw;
+      // A crash between the file write and the preferences removal leaves both.
+      if (legacy.isNotEmpty) unawaited(_legacyRemove(key).then((_) {}, onError: (Object _) {}));
+      return;
+    }
+    _memory[key] = legacy;
+    // One-time migration; do not leave the blob in NSUserDefaults until the next save.
+    if (legacy.isNotEmpty) unawaited(write(key, legacy));
+  }
+
+  /// Synchronous read for [WalCoverageWaits]: memory only. Until [ready] has
+  /// loaded [key], this answers from preferences without caching it.
+  String read(String key) {
+    final known = _memory[key];
+    if (known != null) return known;
+    unawaited(ready(key));
+    legacyReadsForTesting++;
+    return _legacyRead(key);
+  }
+
+  /// Durable once the returned future completes with true.
+  Future<bool> write(String key, String value) {
+    _memory[key] = value;
+    final result = _writes.then((_) => _persist(key, value));
+    _writes = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<bool> _persist(String key, String value) async {
+    final root = await _resolve();
+    if (root == null) return _legacyWrite(key, value);
+    try {
+      final bytes = await offUiIsolate(() => utf8.encode(value),
+          size: value.length, threshold: 64 * 1024, debugName: 'wal_coverage_waits_utf8');
+      final path = _pathFor(root, key);
+      final tmp = File('$path.tmp');
+      await tmp.parent.create(recursive: true);
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(path);
+    } on FileSystemException {
       return false;
     }
+    legacyReadsForTesting++;
+    if (_legacyRead(key).isNotEmpty) {
+      try {
+        await _legacyRemove(key);
+      } catch (_) {
+        // The file is authoritative; a stale preferences copy is removed later.
+      }
+    }
+    return true;
+  }
+
+  /// [WalCoverageWaits] `encode` that runs [jsonEncode] off the UI isolate
+  /// once the index is large enough to cost a frame.
+  static Future<String> encodeOffIsolate(Map<String, Object?> json) {
+    final files = json['files'];
+    return offUiIsolate(() => jsonEncode(json),
+        size: files is Map ? files.length : 0, threshold: 128, debugName: 'wal_coverage_waits_encode');
   }
 }
 
