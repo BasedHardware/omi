@@ -233,7 +233,7 @@ describe("ledger → TV groups", () => {
     expect(g("pinecone", "variable")).toBe("feesPinecone");
     // saasInfra (legend "Non-GCP infra") holds infra_non_gcp only.
     expect(g("infra_non_gcp", "fixed")).toBe("saasInfra");
-    // Option A: saas_* memo lines are not in the all-in reconcile. Redis and
+    // Option A: saas_* memo lines are not in the all-in reconcile. Product SaaS and
     // PostHog flagged into all-in stack in their own group; other SaaS falls
     // back to Other fixed.
     for (const saas of ["saas_product_runtime", "saas_posthog"]) {
@@ -300,7 +300,7 @@ describe("ledger → TV groups", () => {
       feesPinecone: 35,
       otherVariable: 7,
       gcpFixed: 120,
-      // infra_non_gcp only. Redis + PostHog (25 + 10) stack as prod SaaS.
+      // infra_non_gcp only. Product SaaS + PostHog (25 + 10) stack as prod SaaS.
       // Engineering tooling (15) stays Other fixed.
       saasInfra: 30,
       prodSaas: 35,
@@ -1142,7 +1142,7 @@ describe("monthly software profit, trial-adjusted", () => {
     const l = profitLedger();
     const metrics = softwareProfitMetrics(l);
     const last = metrics.get("2026-11-26")!;
-    // in-all-in 100 + Redis 10 + PostHog 5. PT and the cross-check stay out.
+    // in-all-in 100 + Product SaaS 10 + PostHog 5. PT and the cross-check stay out.
     expect(last.realProdCogsUsd).toBeCloseTo(115, 6);
     expect(last.realProdCogsUsd7d).toBeCloseTo(115, 6);
     // (250 − 115) × 30.44
