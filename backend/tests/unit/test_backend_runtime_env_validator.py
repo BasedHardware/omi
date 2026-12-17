@@ -2747,7 +2747,7 @@ def test_backend_listen_chart_only_workflow_preserves_runtime_project(tmp_path):
     subprocess.run(
         [
             sys.executable,
-            str(ROOT.parent / '.github/scripts/listen_overlay_evidence.py'),
+            str(ROOT.parent / '.github/scripts/listen_helm_argv.py'),
             'argv',
             '--output',
             str(argv_file),
