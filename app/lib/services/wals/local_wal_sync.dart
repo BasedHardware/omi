@@ -519,6 +519,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     final batch = wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false;
     if (batch && (owner == null || owner.isEmpty || owner == 'legacy')) return false;
+    // A sign-out whose stamp has not committed: ownerless rows are the outgoing account's.
+    if (owner == null && WalFileManager.pendingOwnerStamp.isNotEmpty) return false;
     return owner == null || owner == 'legacy' || owner == _currentWalOwnerUid();
   }
 

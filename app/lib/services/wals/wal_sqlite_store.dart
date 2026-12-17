@@ -537,14 +537,17 @@ class WalSqliteStore {
   /// that account's row (same file or device slot): only the twin's row goes, its
   /// file stays with the row that owns it, so no later stamp, load, warm promotion
   /// or JSON export can hand it to another account. Each row keeps its insertion
-  /// order. Returns the rows stamped or collapsed.
-  int stampOwnerlessCold(int coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
+  /// order. Returns the rows stamped or collapsed. A null [coldBefore] stamps every
+  /// ownerless row, warm and resident too (a sign-out the next launch completes).
+  int stampOwnerlessCold(int? coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (!authoritative) throw WalSqliteNotAuthoritative();
-      final rows = _db.select(
-          'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
-          [coldBefore]);
+      final rows = coldBefore == null
+          ? _db.select('SELECT row_key, seq, payload_json FROM wals WHERE owner_uid IS NULL')
+          : _db.select(
+              'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
+              [coldBefore]);
       final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
       final upsert = _db.prepare(_upsertSql);
