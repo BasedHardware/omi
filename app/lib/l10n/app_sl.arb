@@ -12701,5 +12701,18 @@
     "syncDetailsOnDeviceOnly": "Le na napravi",
     "dreamReportExplainer": "Dream pospravlja vaš račun v ozadju. Popravlja tipkarske napake in napačno slišana imena v vaših pogovorih, združuje dvojnike in to, o čem govorite, pretvarja v spomine in predlagane naloge.",
     "dreamReportPassExplainer": "Vsak zagon je en prehod: en pregled tega, kaj se je spremenilo v vašem računu od zadnjega. Vsako spremembo, ki jo naredi Dream, lahko razveljavite v Nedavnih spremembah.",
-    "googleTasksDueDateOnly": "Vaše naloge se sinhronizirajo z vašim računom Google Tasks. Google Tasks ohrani datum zapadlosti, ne pa časa, zato vas lastni opomniki Omi še naprej opozorijo ob času, ki ste ga nastavili."
+    "googleTasksDueDateOnly": "Vaše naloge se sinhronizirajo z vašim računom Google Tasks. Google Tasks ohrani datum zapadlosti, ne pa časa, zato vas lastni opomniki Omi še naprej opozorijo ob času, ki ste ga nastavili.",
+    "phoneRecordingsPickerTitle": "Posnetki v napravi",
+    "phoneRecordingsPickerHint": "Izberite posnetke za prepis v oblaku. Dokler ne potrdite, se nič ne pošlje.",
+    "phoneRecordingsSearch": "Iskanje po dnevu ali času",
+    "phoneRecordingFromOmi": "Z Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Izbran 1 posnetek} other{Izbranih posnetkov: {count}}}",
+    "phoneRecordingsSendDuration": "Pošlji {duration} v oblak",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Pošlji 1 posnetek v oblak?} other{Pošlji posnetke ({count}) v oblak?}}",
+    "storageSavedBackupsTitle": "Shranjene varnostne kopije pogovorov",
+    "storageSavedBackupsSubtitle": "Vaši pogovori so že shranjeni. Z brisanjem teh kopij v telefonu sprostite prostor, a kratkih presledkov, ki jih prepis v napravi ni zajel, ni več mogoče obnoviti.",
+    "storageDeleteBackups": "Izbriši varnostne kopije s tega telefona",
+    "storageDeleteBackupsTitle": "Izbriši varnostne kopije pogovorov ({duration})?",
+    "storageDeleteBackupsMessage": "Shranjeni pogovori ostanejo. Kratkih presledkov, ki jih prepis v napravi ni zajel, iz teh kopij kasneje ni več mogoče obnoviti. Med brisanjem se sinhronizacija začasno ustavi.",
+    "storageDeleteAllBackupsNote": "Izbriše tudi shranjene varnostne kopije pogovorov ({duration}). Kratkih presledkov, ki jih prepis v napravi ni zajel, kasneje ni več mogoče obnoviti."
 }

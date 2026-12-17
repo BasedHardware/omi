@@ -104,7 +104,7 @@ func readRow(tx *docstore.Tx, uid, id string) (doc, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if found {
+	if found || pb.Quarantined(d) {
 		return nil, v, pb.ErrDeleted
 	}
 	return d, v, nil

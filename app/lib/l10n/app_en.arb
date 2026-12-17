@@ -21810,5 +21810,82 @@
     "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set.",
     "@googleTasksDueDateOnly": {
         "description": "Subtitle under 'Connected to Google Tasks' in the Google Tasks integration settings: explains that Google's API drops due times. 'Google Tasks' and 'Omi' are product names."
+    },
+    "phoneRecordingsPickerTitle": "On-device recordings",
+    "@phoneRecordingsPickerTitle": {
+        "description": "Title of the page listing recordings kept on this phone that were never transcribed, which the user can pick one by one to send for cloud transcription."
+    },
+    "phoneRecordingsPickerHint": "Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.",
+    "@phoneRecordingsPickerHint": {
+        "description": "Short explanation at the top of the On-device recordings page. Nothing is selected by default."
+    },
+    "phoneRecordingsSearch": "Search by day or time",
+    "@phoneRecordingsSearch": {
+        "description": "Placeholder of the search field on the On-device recordings page. Users type a date, weekday or time such as 'Dec 10', 'Tuesday' or '3:45'."
+    },
+    "phoneRecordingFromOmi": "From Omi",
+    "@phoneRecordingFromOmi": {
+        "description": "Small source label on a recording row: this audio was recorded by the Omi pendant and copied to the phone."
+    },
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording selected} other{{count} recordings selected}}",
+    "@phoneRecordingsSelected": {
+        "description": "Line above the Send button on the On-device recordings page: how many recordings the user picked. {count} is a number.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "phoneRecordingsSendDuration": "Send {duration} to Cloud",
+    "@phoneRecordingsSendDuration": {
+        "description": "Button on the On-device recordings page that sends the picked recordings for cloud transcription. {duration} is the total length, like '4m' or '1h 5m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}",
+    "@phoneRecordingsSendTitle": {
+        "description": "Title of the confirmation dialog before picked recordings are sent for cloud transcription. {count} is a number.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "storageSavedBackupsTitle": "Saved conversation backups",
+    "@storageSavedBackupsTitle": {
+        "description": "Manage Storage section title: phone copies of audio whose conversations are already saved."
+    },
+    "storageSavedBackupsSubtitle": "Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can't be recovered.",
+    "@storageSavedBackupsSubtitle": {
+        "description": "Manage Storage explanation under 'Saved conversation backups'. Reassuring, not alarming."
+    },
+    "storageDeleteBackups": "Delete backups from this phone",
+    "@storageDeleteBackups": {
+        "description": "Manage Storage action that deletes the phone backup copies of already-saved conversations."
+    },
+    "storageDeleteBackupsTitle": "Delete {duration} of conversation backups?",
+    "@storageDeleteBackupsTitle": {
+        "description": "Confirmation dialog title before deleting phone backup copies of saved conversations. {duration} is the total length, like '36h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteBackupsMessage": "Your saved conversations stay. Any brief gaps on-device transcription missed can't be recovered from these copies afterwards. Syncing pauses while they're deleted.",
+    "@storageDeleteBackupsMessage": {
+        "description": "Confirmation dialog message before deleting phone backup copies of saved conversations."
+    },
+    "storageDeleteAllBackupsNote": "Also deletes {duration} of saved conversation backups. Any brief gaps on-device transcription missed can't be recovered afterwards.",
+    "@storageDeleteAllBackupsNote": {
+        "description": "Second paragraph of the 'Delete everything' confirmation when phone backups of saved conversations are included. {duration} is their total length, like '36h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
     }
 }

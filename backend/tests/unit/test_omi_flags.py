@@ -206,6 +206,44 @@ def test_superwall_layer_follows_the_rollout_bucket(store):
     assert all(omi_flags.rollout_hash(key, uid) < 0.5 for uid in reserved)
 
 
+def test_superwall_paywall_enrollment_honours_the_platform_limit(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    assert not omi_flags.shows_superwall_paywall('u', 'ios'), 'no rule enrolls nobody'
+
+    store.docs[key] = {
+        'active': True,
+        'rollout_percentage': 100,
+        'platforms': ['ios'],
+        'deny_uids': ['denied'],
+        'surfaces': ['mobile', 'backend'],
+    }
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.shows_superwall_paywall('u', 'ios')
+    assert not omi_flags.shows_superwall_paywall('denied', 'ios')
+    for platform in ('android', None, '', 'web', 'macos', 'iOS'):
+        assert not omi_flags.shows_superwall_paywall('u', platform), platform
+        assert omi_flags.in_superwall_paywall_layer('u'), 'the reservation still ignores the platform'
+
+    # Without a platform limit both phones are enrolled, and a request that names no phone still is not.
+    store.docs[key] = {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.shows_superwall_paywall('u', 'ios') and omi_flags.shows_superwall_paywall('u', 'android')
+    assert not omi_flags.shows_superwall_paywall('u', None) and not omi_flags.shows_superwall_paywall('u', 'web')
+
+
+def test_superwall_paywall_enrollment_is_a_subset_of_the_reservation(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    store.docs[key] = {'active': True, 'rollout_percentage': 50, 'platforms': ['ios'], 'surfaces': ['mobile']}
+    store.version += 1
+    omi_flags._cache.reset()
+    uids = [f'user-{i}' for i in range(2000)]
+    enrolled = {uid for uid in uids if omi_flags.shows_superwall_paywall(uid, 'ios')}
+    assert enrolled == {uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)}
+    assert 900 < len(enrolled) < 1100
+
+
 def test_refresh_polls_version_and_reloads_only_on_change(store):
     omi_flags.resolve('proactivity_v2', 'u')
     assert store.reads == 1

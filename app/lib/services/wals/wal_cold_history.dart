@@ -1,8 +1,8 @@
 // Cold WAL history (SCA-6336 PR 2). While wal_index.sqlite is the index, the UI
 // isolate holds only the working set: every resident row (anything still in
 // custody or waiting on the user) plus the newest terminal rows. Older terminal
-// rows ("cold" history) stay in SQLite and are read through these queries, each
-// run on a short-lived connection off the UI isolate. See CUSTODY.md, "Working set".
+// rows ("cold" history) stay in SQLite and are read through these queries, run
+// on the read-only SQLite worker (WalFileManager) so they never delay a commit. See CUSTODY.md, "Working set".
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
@@ -150,18 +150,25 @@ class WalColdQuery {
 typedef WalColdRead = ({List<(String, Wal)> rows, int scanned, WalColdCursor? last});
 
 /// Runs [query] against the store at [path]. Rows whose key is in [exclude]
-/// (rows the ledger already holds) are left out, and so are ownerless rows after a
-/// sign-out stamp failed in this process ([dropOwnerless]): such a row may be another
+/// (rows the ledger already holds) are left out in SQL, and so are ownerless rows after a
+/// sign-out stamp failed or is still pending ([dropOwnerless]): such a row may be another
 /// account's, so no account lists it. Native batch receipts stay visible: they are
 /// never admitted without an owner, and native intake resolves theirs.
-WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Set<String> exclude,
+WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Iterable<String> exclude,
+    {bool dropOwnerless = false}) {
+  final (where, args) = query.sql();
+  return walColdRowsWhereSync(path, coldBefore, where, args, query.limit, exclude, dropOwnerless: dropOwnerless);
+}
+
+/// [walColdRowsSync] for a query already turned into SQL ([WalColdQuery.sql]),
+/// as the SQLite worker receives it: plain strings and values only.
+WalColdRead walColdRowsWhereSync(
+        String path, int coldBefore, String where, List<Object?> args, int? limit, Iterable<String> exclude,
         {bool dropOwnerless = false}) =>
     withWalSqliteStore(path, (store) {
-      final (where, args) = query.sql();
-      final raw = store.coldRows(coldBefore, where: where, args: args, limit: query.limit);
+      final raw = store.coldRows(coldBefore, where: where, args: args, limit: limit, exclude: exclude);
       final rows = <(String, Wal)>[];
       for (final (key, row) in raw) {
-        if (exclude.contains(key)) continue;
         if (dropOwnerless &&
             row['owner_uid'] == null &&
             !'${row['file_path']}'.split('/').last.startsWith('audio_omibatch')) {

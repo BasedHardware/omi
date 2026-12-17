@@ -1630,8 +1630,7 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 bpp_owner_memo_enforce=100,
             )
             if name == 'cloud_run/backend-sync-backfill':
-                # SCA-3508: backfill also needs checks shadow at zero to compare certificates.
-                wanted.update(batch_timeliness_leader=0, bpp_owner_memo_enforce=0)
+                wanted.update(batch_timeliness_leader=0, bpp_owner_memo_enforce=0, privacy_checks_shadow=10)
             else:
                 wanted.update(
                     usage_month_cache=100,

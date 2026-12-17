@@ -94,7 +94,7 @@ class WalFileManager {
 
   /// Forgets the resolved store so the next init resolves it again.
   @visibleForTesting
-  static void resetIndexStoreForTesting() {
+  static Future<void> resetIndexStoreForTesting() {
     _ownerStampFailed = false;
     failOwnerStampForTesting = false;
     _indexStoreResolvedFor = null;
@@ -108,7 +108,7 @@ class WalFileManager {
     _coldBefore = null;
     _dropMirror();
     _invalidateIndex();
-    unawaited(_sqliteWorker.dispose());
+    return Future.wait([_sqliteWorker.dispose(), _sqliteReader.dispose()]);
   }
 
   // Custody and receipt projections of the SQLite rows. Seeded from one read,
@@ -129,15 +129,28 @@ class WalFileManager {
     _mirrorGeneration = null;
   }
 
-  // One long-lived isolate runs every SQLite job in order. Spawning an
-  // isolate per job (Isolate.run) cost 422x the SQLite work itself and a
-  // third of all locked-screen CPU on a phone with ~7,000 WALs.
-  static final _sqliteWorker = PersistentIsolate('wal_sqlite');
+  // One long-lived isolate runs every SQLite job in order on one open
+  // connection. Spawning an isolate per job (Isolate.run) cost 422x the SQLite
+  // work and a third of all locked-screen CPU on a phone with ~7,000 WALs;
+  // sending a closure instead deep-copied its captures (the delta, the seed
+  // row, the ledger) and cost the same third. A job is now a small data
+  // message: the op, the path and only the rows it touches.
+  static final _sqliteWorker = PersistentIsolate('wal_sqlite', walSqliteWorkerHandle);
+  // Cold-history reads (pages, the history summary over tens of thousands of
+  // rows, reference counts) run on a second worker with its own read-only
+  // connection, which never runs schema setup or writes metadata. In
+  // WAL mode a reader never blocks a writer, so a ledger commit during capture
+  // never queues behind a summary.
+  static final _sqliteReader = PersistentIsolate('wal_sqlite_read', walSqliteReaderHandle);
   @visibleForTesting
   static PersistentIsolate get sqliteWorkerForTesting => _sqliteWorker;
+  @visibleForTesting
+  static PersistentIsolate get sqliteReaderForTesting => _sqliteReader;
 
-  // [debugName] names the job for callers; the worker isolate has one name.
-  static Future<T> _sqliteIsolate<T>(T Function() work, String debugName) => _sqliteWorker.run(work);
+  /// The single entry point to the SQLite workers: [op] on [path] with plain-data
+  /// [arguments] (see [WalSqliteOp]).
+  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) =>
+      (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>([op.index, path, ...arguments]);
 
   static Future<bool> _projectFromWorkerLocked() async {
     final worker = _projectionSource;
@@ -222,29 +235,24 @@ class WalFileManager {
     final path = walSqlitePath(documents);
     try {
       if (_followDiskAuthority) {
-        if (await _sqliteIsolate(() => walSqliteAuthoritativeSync(path), 'wal_sqlite_authority')) _sqlitePath = path;
+        if (await _sqliteIsolate<bool>(WalSqliteOp.authority, path)) _sqlitePath = path;
         return;
       }
       final allowed = walSqliteStoreOverride ?? await (_sqliteStoreAllowed ??= _readSqliteStoreGate());
       await withWalIndexLock(_walFile!.path, () async {
         if (!allowed) {
-          final pending = pendingOwnerStamp;
-          if (await File(path).exists() &&
-              await _sqliteIsolate(
-                  () => walSqliteRelinquishSync(documents, pendingStamp: pending), 'wal_sqlite_relinquish')) {
+          if (await File(path).exists() && await _sqliteIsolate<bool>(WalSqliteOp.relinquish, documents)) {
             await _markMutation();
-            if (pending.isNotEmpty && pendingOwnerStamp == pending) {
-              await SharedPreferencesUtil().remove(ownerStampPendingKey);
-            }
             await BootJournal.instance.record('wal_sqlite_index', 'relinquished');
           }
           return;
         }
-        if (!await _sqliteIsolate(() => walSqliteAuthoritativeSync(path), 'wal_sqlite_authority')) {
+        if (!await _sqliteIsolate<bool>(WalSqliteOp.authority, path)) {
           final legacy = await _readIndexed(_identity);
           final rows = await offUiIsolate(() => [for (final wal in legacy) wal.toJson()],
               size: legacy.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_import_encode');
-          final imported = await _sqliteIsolate(() => walSqliteImportSync(path, rows), 'wal_sqlite_import');
+          final imported =
+              await _sqliteIsolate<({bool imported, int rows, int generation})>(WalSqliteOp.import, path, [rows]);
           await _markMutation();
           Logger.debug('WalFileManager: SQLite index holds ${imported.rows} of ${rows.length} JSON rows');
           await BootJournal.instance.record('wal_sqlite_index', imported.imported ? 'imported' : 'adopted');
@@ -258,7 +266,7 @@ class WalFileManager {
       //   and falling back to JSON could split writes onto stale `wals.json`.
       bool? authorityState;
       try {
-        authorityState = await _sqliteIsolate(() => walSqliteAuthorityStateSync(path), 'wal_sqlite_authority');
+        authorityState = await _sqliteIsolate<bool?>(WalSqliteOp.authorityState, path);
       } catch (_) {
         authorityState = null;
       }
@@ -271,10 +279,14 @@ class WalFileManager {
     }
   }
 
-  static Future<List<Wal>> loadWals({String? pendingStamp}) async {
+  static Future<List<Wal>> loadWals() async {
     // A sign-out stamp needs the index slot: wait for it before taking the slot, never inside it.
     await _ownerStamp;
-    return _withIndex(() => _loadWals(pendingStamp ?? pendingOwnerStamp));
+    // A sign-out whose stamp never committed: every ownerless row (warm, resident or cold) is the
+    // outgoing account's. One transaction stamps them all, then the marker clears ([stampOwnerlessCold]).
+    final pending = pendingOwnerStamp;
+    if (pending.isNotEmpty) await stampOwnerlessCold(pending, everywhere: true);
+    return _withIndex(_loadWals);
   }
 
   /// Custody must never mistake a replayed, unindexed journal for an index
@@ -568,22 +580,20 @@ class WalFileManager {
     final names = await LiveWalReceipt.indexedBasenames(primary, backup, exceptOwners: exceptOwners);
     final sqlite = _sqlitePath;
     if (sqlite == null) return names;
-    return names
-      ..addAll(await _sqliteIsolate(
-          () => walSqliteReferencedBasenamesSync(sqlite, exceptOwners: exceptOwners), 'wal_sqlite_basenames'));
+    return names..addAll(await _sqliteIsolate<Set<String>>(WalSqliteOp.basenames, sqlite, [exceptOwners.toList()]));
   }
 
-  static Future<List<Wal>> _loadWals(String pendingStamp) async {
+  static Future<List<Wal>> _loadWals() async {
     if (_walFile == null) await _initLocked();
     final sqlite = _sqlitePath;
     if (sqlite == null) return MobileBatchBuffer.recover(_walFile!.parent, await _loadIndexedWals());
     // The ledger takes the working set; cold history stays in the store, where a
     // leftover batch journal still finds the row that names its audio.
-    final indexed =
-        await _readSqlite(sqlite, _identity, warmTerminal: warmTerminalRows, recovering: pendingStamp.isNotEmpty);
+    final indexed = await _readSqlite(sqlite, _identity, warmTerminal: warmTerminalRows);
     return MobileBatchBuffer.recover(_walFile!.parent, indexed,
-        indexedElsewhere: (name) => _sqliteIsolate(
-            () => withWalSqliteStore(sqlite, (store) => store.byFilePath(name).isNotEmpty), 'wal_sqlite_names'));
+        indexedElsewhere: (name) => _sqliteIsolate<bool>(WalSqliteOp.fileKnown, sqlite, [
+              [name]
+            ]));
   }
 
   // A sign-out's stamp of ownerless cold rows; loads and cold reads wait for it.
@@ -591,10 +601,11 @@ class WalFileManager {
   // The stamp failed: this process lists no ownerless cold row (see walColdRowsSync).
   static bool _ownerStampFailed = false;
 
-  /// The uid of a sign-out whose ownerless-cold stamp has not committed yet. It
-  /// survives sign-out and restarts: until a stamp with it commits, loads stamp
-  /// with it (never the signed-in uid) and cold reads list no ownerless row.
-  static const ownerStampPendingKey = SharedPreferencesUtil.ownerStampPendingKey;
+  /// The uid of a sign-out whose stamp of every ownerless row has not committed yet.
+  /// It survives sign-out and restarts: until the next load's stamp with it commits,
+  /// loads stamp with it (never the signed-in uid), no account admits an ownerless
+  /// row and cold reads list none.
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
   static String get pendingOwnerStamp => SharedPreferencesUtil().getString(ownerStampPendingKey);
 
   /// Fails the next owner stamps (tests: a stamp that cannot commit).
@@ -606,8 +617,12 @@ class WalFileManager {
   /// The next load and every cold read wait for it. [signOut] first records the
   /// outgoing uid ([ownerStampPendingKey]; an older pending one wins), so a stamp
   /// the process never finishes is completed with that uid by the next load.
-  static Future<void> stampOwnerlessCold(String uid, {Set<String> exclude = const {}, bool signOut = false}) {
-    final path = _sqlitePath, before = _coldBefore;
+  /// [everywhere] stamps warm and resident rows too, whatever the cold boundary;
+  /// only that stamp clears the marker (the ledger's warm rows carry the outgoing
+  /// uid in memory until its next save).
+  static Future<void> stampOwnerlessCold(String uid,
+      {Set<String> exclude = const {}, bool signOut = false, bool everywhere = false}) {
+    final path = _sqlitePath, before = everywhere ? null : _coldBefore;
     if (signOut && path != null && uid != 'legacy') {
       final pending = pendingOwnerStamp;
       if (pending.isEmpty) {
@@ -616,7 +631,7 @@ class WalFileManager {
         uid = pending;
       }
     }
-    if (path == null || before == null) return Future.value();
+    if (path == null || (before == null && !everywhere)) return Future.value();
     final previous = _ownerStamp;
     late final Future<void> stamp;
     stamp = _ownerStamp = () async {
@@ -625,15 +640,13 @@ class WalFileManager {
         await _withIndex(() async {
           _invalidateIndex();
           if (failOwnerStampForTesting) throw const FileSystemException('injected owner stamp failure');
-          final stamped = await _sqliteIsolate(
-              () => withWalSqliteStore(path, (store) => store.stampOwnerlessCold(before, uid, exclude: exclude)),
-              'wal_sqlite_owner_stamp');
+          final stamped = await _sqliteIsolate<int>(WalSqliteOp.ownerStamp, path, [before, uid, exclude.toList()]);
           if (stamped == 0) return;
           await _markMutation();
           _dropMirror();
           Logger.debug('WalFileManager: stamped $stamped ownerless cold rows at sign-out');
         });
-        if (pendingOwnerStamp == uid) await SharedPreferencesUtil().remove(ownerStampPendingKey);
+        if (everywhere && pendingOwnerStamp == uid) await SharedPreferencesUtil().remove(ownerStampPendingKey);
       } catch (e) {
         _ownerStampFailed = true;
         Logger.debug('WalFileManager: ownerless cold rows not stamped: $e');
@@ -642,6 +655,15 @@ class WalFileManager {
       }
     }();
     return stamp;
+  }
+
+  /// Whether a stored row of any owner, cold history included, names [fileName].
+  static Future<bool> fileIndexed(String fileName) {
+    final sqlite = _sqlitePath;
+    if (sqlite == null) return Future.value(false);
+    return _sqliteIsolate<bool>(WalSqliteOp.fileKnown, sqlite, [
+      [fileName]
+    ]);
   }
 
   /// Cold reads requested in this process (history, references, summaries).
@@ -654,29 +676,37 @@ class WalFileManager {
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
+    return _sqliteIsolate<WalColdRead>(WalSqliteOp.coldRows, path, _coldArguments(before, query, exclude));
+  }
+
+  /// `[coldBefore, where, args, limit, exclude, dropOwnerless]`: the query as SQL text and values, and
+  /// the ledger's own row keys as a list, which the worker's SQL skips without decoding. Ownerless rows
+  /// drop while a sign-out stamp failed in this process or is still pending ([pendingOwnerStamp]).
+  static List<Object?> _coldArguments(int before, WalColdQuery query, Set<String> exclude) {
+    final (where, args) = query.sql();
     final dropOwnerless = _ownerStampFailed || pendingOwnerStamp.isNotEmpty;
-    return _sqliteIsolate(
-        () => walColdRowsSync(path, before, query, exclude, dropOwnerless: dropOwnerless), 'wal_sqlite_cold_rows');
+    return [before, where, args, query.limit, exclude.toList(), dropOwnerless];
   }
 
   /// Runs after each cold reference read, before its caller sees it (tests change the cold set mid-read).
   @visibleForTesting
   static Future<void> Function()? afterColdReferenceRead;
 
-  /// Cold rows naming each of [basenames] (case-folded), not counting [exclude].
+  /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey]), not counting [exclude].
   static Future<Map<String, int>> coldFileReferences(Set<String> basenames, {Set<String> exclude = const {}}) async {
     await _ownerStamp;
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null || basenames.isEmpty) return const {};
-    final counts = await _sqliteIsolate(
-        () => withWalSqliteStore(path, (store) => store.coldFileReferences(before, basenames, exclude: exclude)),
-        'wal_sqlite_cold_refs');
+    final counts = await _sqliteIsolate<Map<String, int>>(
+        WalSqliteOp.coldReferences, path, [before, basenames.toList(), exclude.toList(), walStorageFoldsCase]);
     await afterColdReferenceRead?.call();
     return counts;
   }
 
-  /// Runs [summarize] off the UI isolate over every cold row matching [query].
+  /// Runs [summarize] on the reader worker over every cold row matching [query].
+  /// [summarize] must be a top-level or static function: it is sent, and a
+  /// closure would copy everything it captures.
   static Future<T?> summarizeColdRows<T>(
     WalColdQuery query,
     T Function(List<Wal> rows) summarize, {
@@ -686,11 +716,7 @@ class WalFileManager {
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
-    final dropOwnerless = _ownerStampFailed || pendingOwnerStamp.isNotEmpty;
-    return _sqliteIsolate(() {
-      final read = walColdRowsSync(path, before, query, exclude, dropOwnerless: dropOwnerless);
-      return summarize([for (final (_, wal) in read.rows) wal]);
-    }, 'wal_sqlite_cold_summary');
+    return _sqliteIsolate<T>(WalSqliteOp.coldSummary, path, [..._coldArguments(before, query, exclude), summarize]);
   }
 
   static List<Wal> _identity(List<Wal> rows) => rows;
@@ -716,7 +742,7 @@ class WalFileManager {
     final existing = _mirror;
     if (existing != null) return existing;
     final path = _sqlitePath!;
-    final seed = await _sqliteIsolate(() => walSqliteProjectionsSync(path), 'wal_sqlite_projection');
+    final seed = await _sqliteIsolate<WalSqliteProjections>(WalSqliteOp.projections, path);
     _dropMirror();
     final mirror = WalProjectionMirror()..reset(List<int>.generate(seed.keys.length, (i) => i), seed.rows);
     for (final (token, key) in seed.keys.indexed) {
@@ -755,25 +781,14 @@ class WalFileManager {
   /// Select by confirmation time off the UI isolate. A second engine can
   /// invalidate the result while the caller yields between unlink batches.
   static Future<({int generation, List<Map<String, dynamic>> rows})> retainedCopies(int cutoff) async {
-    final path = _sqlitePath!;
-    return _sqliteIsolate(
-        () => withWalSqliteStore(
-            path,
-            (store) => store.snapshot(() {
-                  if (!store.authoritative) throw WalSqliteNotAuthoritative();
-                  return (generation: store.generation, rows: store.retainedCopies(cutoff));
-                })),
-        'wal_retention_candidates');
+    return _sqliteIsolate(WalSqliteOp.retainedCopies, _sqlitePath!, [cutoff]);
   }
 
   /// Hold the same cross-engine lock as every ledger writer from the last
   /// generation check through the synchronous, bounded file unlinks.
   static Future<bool> withRetentionFence(int generation, void Function() unlink) => _withIndex(() async {
         final path = _sqlitePath;
-        if (path == null ||
-            !await _sqliteIsolate(
-                () => withWalSqliteStore(path, (store) => store.authoritative && store.generation == generation),
-                'wal_retention_fence')) {
+        if (path == null || !await _sqliteIsolate<bool>(WalSqliteOp.retentionFence, path, [generation])) {
           return false;
         }
         unlink();
@@ -790,9 +805,10 @@ class WalFileManager {
       _withIndex(() async {
         final path = _sqlitePath;
         if (path == null) throw WalSqliteNotAuthoritative();
-        final changes = <WalSqliteChange>[
+        // Only these rows cross to the worker: never the delta, the seed or a closure over them.
+        final changes = walSqliteChangePairs([
           for (final entry in delta.changed.entries) (row: entry.value, original: delta.original[entry.key]),
-        ];
+        ]);
         final removals = <Map<String, dynamic>>[
           for (final token in delta.removed)
             if (delta.original[token] case final original?) original,
@@ -804,19 +820,8 @@ class WalFileManager {
         _invalidateIndex();
         final revision = _indexRevision;
         final watch = Stopwatch()..start();
-        final commit = await _sqliteIsolate(
-          () => withWalSqliteStore(
-            path,
-            (store) => store.applyDelta(
-              changed: changes,
-              removedOriginals: removals,
-              expectedGeneration: expected,
-              rebased: rebased,
-              requireAuthority: true,
-            ),
-          ),
-          'wal_sqlite_commit',
-        );
+        final commit =
+            await _sqliteIsolate<WalSqliteCommit>(WalSqliteOp.commit, path, [changes, removals, expected, rebased]);
         await _markMutation();
         _applyCommitToMirror(commit, revision);
         WalIndexSaveMeter.record((
@@ -961,36 +966,17 @@ class WalFileManager {
   /// fresh ledger adopts them without rewriting any row.
   /// [warmTerminal]: a ledger load. Only the working set is read (see
   /// [WalSqliteStore.coldBefore]) and its boundary becomes [sqliteColdBefore].
-  static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project,
-      {int? warmTerminal, bool recovering = false}) async {
+  static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project, {int? warmTerminal}) async {
     indexReadsForTesting++;
-    final read = await _sqliteIsolate(
-      () => withWalSqliteStore(path, (store) {
-        return store.snapshot(() {
-          final wals = <Wal>[];
-          var skipped = 0;
-          final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal, recovering: recovering);
-          for (final row in warmTerminal == null ? store.allRows() : store.warmRows(coldBefore)) {
-            try {
-              final wal = decodeWalIndexRow(row)
-                ..loadedIndexToken = wals.length
-                ..loadedIndexSource = path;
-              // The working set's row keys are built here, off the UI isolate (cold-read shadows).
-              if (warmTerminal != null) walRowKey(wal);
-              wals.add(wal);
-            } catch (_) {
-              // Never written by this store's writers; the row stays stored.
-              skipped++;
-            }
-          }
-          return (generation: store.generation, value: project(wals), skipped: skipped, coldBefore: coldBefore);
-        });
-      }),
-      'wal_sqlite_read',
-    );
+    // The worker decodes the rows and builds the working set's row keys; only the two projections
+    // this file reads cross back.
+    final custody = identical(project, CustodyIndex.new);
+    assert(custody || identical(project, _identity), 'SQLite reads project to List<Wal> or CustodyIndex only');
+    final read = await _sqliteIsolate<({int generation, Object value, int skipped, int? coldBefore})>(
+        WalSqliteOp.read, path, [custody, warmTerminal]);
     if (warmTerminal != null) _coldBefore = read.coldBefore;
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
-    final value = read.value;
+    final value = read.value as T;
     if (value is List<Wal>) {
       _sqliteLastLoadGeneration = read.generation;
       final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion);
@@ -1239,14 +1225,7 @@ class WalFileManager {
       final rows = await offUiIsolate(() => [for (final wal in wals) wal.toJson()],
           size: wals.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_snapshot_encode');
       // A ledger that loaded only its working set replaces only that: cold history is not in [wals].
-      final coldBefore = _coldBefore;
-      await _sqliteIsolate(
-          () => withWalSqliteStore(
-              sqlite,
-              (store) => coldBefore == null
-                  ? store.replaceAll(rows, requireAuthority: true)
-                  : store.replaceWarm(rows, coldBefore, requireAuthority: true)),
-          'wal_sqlite_replace');
+      await _sqliteIsolate<int>(WalSqliteOp.replaceAll, sqlite, [rows, true, _coldBefore]);
       await _markMutation();
       _dropMirror();
       WalIndexSaveMeter.record(
@@ -1378,8 +1357,7 @@ class WalFileManager {
         _invalidateIndex();
         final sqlite = _sqlitePath;
         if (sqlite != null) {
-          await _sqliteIsolate(
-              () => withWalSqliteStore(sqlite, (store) => store.replaceAll(const [])), 'wal_sqlite_clear');
+          await _sqliteIsolate<int>(WalSqliteOp.replaceAll, sqlite, [const <Map<String, dynamic>>[], false, null]);
           _coldBefore = null;
           _dropMirror();
         }
@@ -1468,10 +1446,9 @@ class WalFileManager {
             ) ||
             // Cold history is not in [existingWals]; the store knows every row.
             (sqlite != null &&
-                await _sqliteIsolate(
-                    () => withWalSqliteStore(sqlite,
-                        (store) => store.byFilePath(fileName).isNotEmpty || store.byFilePath(fullPath).isNotEmpty),
-                    'wal_sqlite_names'));
+                await _sqliteIsolate<bool>(WalSqliteOp.fileKnown, sqlite, [
+                  [fileName, fullPath]
+                ]));
 
         if (alreadyTracked) {
           Logger.debug(

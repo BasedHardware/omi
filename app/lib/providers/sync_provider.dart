@@ -144,8 +144,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   bool get hasPhoneOnlyPending => derivedWals.hasPhoneOnlyPending;
   bool get canReviewPhoneRecordings => derivedWals.hasReviewCandidates && _phoneLedger.canReviewPhoneRecordings;
 
-  PhoneRecordingReview? reviewPhoneRecordings() =>
-      canReviewPhoneRecordings ? _phoneLedger.reviewPhoneRecordings() : null;
+  /// Recordings the user may pick, one by one, for cloud transcription. Nothing is selected for them.
+  List<Wal> get phoneReviewCandidates => canReviewPhoneRecordings ? _phoneLedger.phoneReviewCandidates : const [];
+
+  Wal? phoneReviewCandidate(String id) => canReviewPhoneRecordings ? _phoneLedger.phoneReviewCandidate(id) : null;
+
+  PhoneRecordingReview? reviewPhoneRecordings(Iterable<Wal> selected) =>
+      canReviewPhoneRecordings ? _phoneLedger.reviewPhoneRecordings(selected) : null;
 
   Future<bool> confirmPhoneRecordings(PhoneRecordingReview review) async {
     final generation = _sessionGeneration;
@@ -205,6 +210,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// A publication withheld in the background, delivered once on return to the foreground.
   bool _notifyDeferred = false;
+  bool _walViewsDeferred = false; // A locked refresh skipped the views; resume rebuilds them once.
 
   @visibleForTesting
   bool get hasDeferredNotification => _notifyDeferred;
@@ -227,7 +233,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   void _onForegroundChanged() {
     if (_isDisposed || !_foreground) return;
     _backlogPacing.end();
-    if (_walUpdateTimer != null && _walUpdatePending) {
+    if (_walViewsDeferred) _walUpdatePending = true;
+    if (_walUpdatePending) {
       // A background-length debounce must not hold the first visible frame.
       _walUpdateTimer?.cancel();
       _walUpdateTimer = null;
@@ -885,6 +892,15 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       _allWals = wals;
       _observeColdHistory();
       if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
+      // Locked: skip the display and stall views (the drain reads [_allWals]); resume rebuilds them (SCA-9445).
+      if (!_foreground) {
+        _walViewsDeferred = true;
+        _isLoadingWals = false;
+        _publishSyncedCompletions(generation);
+        notifyListeners();
+        return;
+      }
+      _walViewsDeferred = false;
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${missingWals.length} missing)');
       // Upload-stall attention counts recordings, not WAL fragments: capture
       // writes ~1-minute fragments and other UI paths collapse them with
@@ -1140,7 +1156,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final uploadedCount =
           targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds) == StorageClearScope.uploaded).length;
       final pendingCount =
-          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds)?.isNotUploaded ?? false).length;
+          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds)?.isPending ?? false).length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
@@ -1153,20 +1169,23 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
                 onProgress: progress,
                 includeAccepted: false,
                 phone: scope != StorageClearScope.notUploadedOmi,
-                device: scope != StorageClearScope.notUploadedPhone,
+                device: scope == StorageClearScope.notUploadedOmi || scope == StorageClearScope.all,
+                phoneWhere: scope.phonePendingFilter,
               ),
             _ => syncs.deleteAllCorruptedWals(onProgress: progress),
           };
         }
         return switch (kind) {
           'synced' => stores.deleteAllSyncedWals() as Future<void>,
-          'pending' => stores.deleteAllPendingWals() as Future<void>,
+          'pending' => scope == StorageClearScope.savedBackups
+              ? Future<void>.error(UnsupportedError('scoped pending delete needs WalSyncs'))
+              : stores.deleteAllPendingWals() as Future<void>,
           _ => stores.deleteAllCorruptedWals() as Future<void>,
         };
       }
 
-      if (!scope.isNotUploaded) await step((p) => run('synced', p), uploadedCount);
-      if (scope != StorageClearScope.uploaded) await step((p) => run('pending', p), pendingCount);
+      if (scope.deletesUploaded) await step((p) => run('synced', p), uploadedCount);
+      if (scope.deletesPending) await step((p) => run('pending', p), pendingCount);
       if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
 
       onProgress?.call(StorageClearProgress(StorageClearPhase.verifying, done: total, total: total));

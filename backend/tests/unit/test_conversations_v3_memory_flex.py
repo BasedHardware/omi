@@ -48,15 +48,46 @@ def test_recent_conversation_sends_a_memory_l1_budget_only(budgets, monkeypatch)
     assert structure == 0
 
 
-def test_short_pass_old_conversation_or_kill_switch_stays_standard(budgets, monkeypatch):
+def test_short_pass_publishable_deadline_or_kill_switch_stays_standard(budgets, monkeypatch):
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
     with pass_budget.limit():
         monkeypatch.setattr(pass_budget, 'deadline', lambda: memory.monotonic() + 30)
         memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
-    memory._extract('u', 'c', _row(datetime.now(timezone.utc) - timedelta(hours=3)))
+    # 10s before close + 2h Standard can still meet it; Flex cannot.
+    memory._extract('u', 'c', _row(datetime.now(timezone.utc) - timedelta(hours=2) + timedelta(seconds=10)))
     memory._extract('u', 'c', _row(None))
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'off')
     memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
     assert [l1 for l1, _ in budgets] == [0, 0, 0, 0]
+
+
+def test_conversation_past_close_plus_two_hours_still_gets_the_worker_budget(budgets, monkeypatch):
+    """Nothing is left to protect past close + 2h, so only the 57s worker window bounds Flex."""
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    memory._extract('u', 'c', _row(datetime.now(timezone.utc) - timedelta(hours=3)))
+    ((l1, structure),) = budgets
+    assert 54_000 < l1 <= 57_000
+    assert structure == 0
+
+
+def test_past_deadline_needs_opt_in_so_conv_structure_keeps_its_rule(monkeypatch):
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    old = datetime.now(timezone.utc) - timedelta(hours=3)
+    with background_flex.background_flex(old, features=frozenset({'conv_structure'})):
+        assert background_flex.budget_ms('conv_structure') == 0
+
+
+def test_nested_scope_restores_the_outer_memory_budget(monkeypatch):
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    now = datetime.now(timezone.utc)
+    with memory.flex_scope(now):
+        outer = background_flex.budget_ms('memory_l1')
+        with background_flex.background_flex(now, features=frozenset({'conversation_v3_summary'})):
+            assert background_flex.budget_ms('memory_l1') == 0
+            assert background_flex.budget_ms('conversation_v3_summary') > 54_000
+        assert outer - 1_000 < background_flex.budget_ms('memory_l1') <= outer
+        assert background_flex.budget_ms('conversation_v3_summary') == 0
+    assert background_flex.budget_ms('memory_l1') == 0
 
 
 def test_full_pass_keeps_flex(budgets, monkeypatch):

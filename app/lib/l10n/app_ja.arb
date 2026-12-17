@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "デバイス内のみ",
     "dreamReportExplainer": "Dreamはバックグラウンドでアカウントを整理します。会話内の誤字や聞き間違えた名前を修正し、重複を統合し、話した内容を記憶や提案されたタスクに変換します。",
     "dreamReportPassExplainer": "各実行は1回のパスで、前回以降にアカウントで変更された内容をチェックします。Dreamが行った変更は「最近の変更」で取り消せます。",
-    "googleTasksDueDateOnly": "タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。"
+    "googleTasksDueDateOnly": "タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。",
+    "phoneRecordingsPickerTitle": "端末内の録音",
+    "phoneRecordingsPickerHint": "クラウドで文字起こしする録音を選択してください。確定するまで何も送信されません。",
+    "phoneRecordingsSearch": "日付や時刻で検索",
+    "phoneRecordingFromOmi": "Omiから",
+    "phoneRecordingsSelected": "{count, plural, =1{1件の録音を選択中} other{{count}件の録音を選択中}}",
+    "phoneRecordingsSendDuration": "{duration}をクラウドに送信",
+    "phoneRecordingsSendTitle": "{count, plural, =1{1件の録音をクラウドに送信しますか？} other{{count}件の録音をクラウドに送信しますか？}}",
+    "storageSavedBackupsTitle": "保存済み会話のバックアップ",
+    "storageSavedBackupsSubtitle": "会話はすでに保存されています。これらの端末内コピーを削除すると容量を解放できますが、端末内の文字起こしで取りこぼした短い区間は復元できません。",
+    "storageDeleteBackups": "この端末からバックアップを削除",
+    "storageDeleteBackupsTitle": "会話バックアップ（{duration}）を削除しますか？",
+    "storageDeleteBackupsMessage": "保存済みの会話はそのまま残ります。端末内の文字起こしで取りこぼした短い区間は、削除後にこれらのコピーから復元できません。削除の間、同期は一時停止されます。",
+    "storageDeleteAllBackupsNote": "保存済み会話のバックアップ（{duration}）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。"
 }

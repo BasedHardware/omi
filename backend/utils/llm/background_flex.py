@@ -18,11 +18,25 @@ _deadline: ContextVar[tuple[float, frozenset[str]] | None] = ContextVar('backgro
 
 
 @contextmanager
-def background_flex(closed_at: datetime | None, *, features: frozenset[str]):
+def background_flex(
+    closed_at: datetime | None,
+    *,
+    features: frozenset[str],
+    max_seconds: float = _MAX_WORKER_SECONDS,
+    after_deadline: bool = False,
+):
+    """Scope a Flex budget of at most ``max_seconds`` that keeps close + 2h publishable.
+
+    With ``after_deadline``, a conversation already past close + 2h has no publication deadline left to
+    protect, so only ``max_seconds`` bounds its budget; without it, that conversation gets no Flex.
+    """
     deadline = None
     if background_flex_retry_enabled() and isinstance(closed_at, datetime) and closed_at.tzinfo is not None:
+        seconds = max_seconds
         remaining = (closed_at + timedelta(hours=2) - datetime.now(timezone.utc)).total_seconds()
-        deadline = (monotonic() + min(remaining - _PUBLICATION_RESERVE_SECONDS, _MAX_WORKER_SECONDS), features)
+        if remaining > 0 or not after_deadline:
+            seconds = min(seconds, remaining - _PUBLICATION_RESERVE_SECONDS)
+        deadline = (monotonic() + seconds, features)
     token = _deadline.set(deadline)
     try:
         yield

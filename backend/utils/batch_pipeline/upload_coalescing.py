@@ -28,7 +28,7 @@ from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import run_blocking, db_executor, storage_executor, sync_executor
-from utils.sync import designed_refusal
+from utils.sync import capture_receipt_telemetry, designed_refusal
 
 EVENTS = Counter('omi_batch_upload_coalescing_total', 'Pre-unit custody outcomes; no identities', ['outcome'])
 SCAN_EVENTS = Counter('omi_batch_upload_coalescing_scan_total', 'Strict scan outcomes; no identities', ['outcome'])
@@ -244,11 +244,13 @@ async def offer(store, artifacts, seed, *, arguments, context, language, policy,
         # Intentional coalescing wait: bounded reason for the rollout guard. It shares
         # the sync_batch_unavailable code with admission failures, which stay unmarked.
         designed_refusal.mark_designed_refusal('coalescing_wait')
-        return JSONResponse(
+        response = JSONResponse(
             status_code=503,
             headers={'Retry-After': '1'},
             content={'code': 'sync_batch_unavailable', 'detail': 'Retain local audio'},
         )
+        capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch='coalescing_wait')
+        return response
     if admitted is None:
         EVENTS.labels(outcome='quota_bypass').inc()
         return None

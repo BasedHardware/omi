@@ -12,7 +12,7 @@
 #                        registry keeps the prod approval and WIF binding.
 #   listend-image-only  Publish only the admitted linux/amd64 listend relay image.
 #   workerd-image-only  Publish only the admitted prod workerd image.
-#   workerd-install     Preflight and roll an existing release with unchanged claim inputs.
+#   workerd-install     Check claims, apply pending additive SQL, preflight and roll.
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
 #                       It never installs. Both paths retain protected prod admission and deploy-backend-cloud-run-prod.
@@ -945,6 +945,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Resolve admitted image tag
         id: image-tag
@@ -1465,38 +1467,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run migration Job
-        if: env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'
-        env:
-          WORKERD_DIGEST: ${{ inputs.workerd_digest }}
-        run: |
-          set -euo pipefail
-          values=(-f "$CHART/values-prod.yaml")
-          [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
-          render() {
-            helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${values[@]}" \
-              --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=true --show-only "$1"
-          }
-          # A chart with a dedicated migration account (batchshadowd) applies it first.
-          if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then
-            render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -
-          fi
-          render templates/migration.yaml > "$RUNNER_TEMP/migration.yaml"
-          job="$(kubectl create --dry-run=client -f "$RUNNER_TEMP/migration.yaml" -o jsonpath='{.metadata.name}')"
-          [[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }
-          if kubectl -n "$NAMESPACE" get "job/$job" >/dev/null 2>&1; then
-            kubectl -n "$NAMESPACE" delete "job/$job" --wait=true
-          fi
-          kubectl -n "$NAMESPACE" create -f "$RUNNER_TEMP/migration.yaml"
-          if ! kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s; then
-            kubectl -n "$NAMESPACE" describe "job/$job" || true
-            kubectl -n "$NAMESPACE" logs "job/$job" --tail=50 || true
-            echo "::error::$RELEASE migration did not complete; the Deployment is unchanged." >&2
-            exit 1
-          fi
-          echo "- Migration: \`job/$job\` complete" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Admit isolated claims and verify the pre-applied schema
+      - name: Admit isolated claims
         id: preflight
         if: inputs.mode == 'workerd-install' && env.ACTION == 'install'
         env:
@@ -1588,6 +1559,67 @@ jobs:
             kubectl -n "$NAMESPACE" get secret prod-omi-backend-secrets -o json |
               python3 backend/scripts/verify_k8s_secret_keys.py backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml
           fi
+
+      - name: Run migration Job
+        if: env.ACTION == 'migrate' || env.ACTION == 'install'
+        env:
+          WORKERD_DIGEST: ${{ inputs.workerd_digest }}
+        run: |
+          set -euo pipefail
+          values=(-f "$CHART/values-prod.yaml")
+          [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
+          render() {
+            helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${values[@]}" \
+              --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=true --show-only "$1"
+          }
+          # A chart with a dedicated migration account (batchshadowd) applies it first.
+          if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then
+            render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -
+          fi
+          render templates/migration.yaml > "$RUNNER_TEMP/migration.yaml"
+          # Only the runtime account reads the plan. A failed probe is never permission to migrate.
+          if [[ "$ACTION" == install && "$RELEASE" == prod-omi-workerd ]]; then
+            probe="workerd-plan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            kubectl create --dry-run=client -f "$RUNNER_TEMP/migration.yaml" -o json |
+              jq -e --arg image "$REPOSITORY@$WORKERD_DIGEST" '
+                select(.spec.activeDeadlineSeconds == 120 and (.spec.template.spec.containers | length) == 1) |
+                .spec.template.spec.containers[0] |= (
+                  select(.image == $image and .args == ["migrate"] and
+                    .env == [{name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-migrator",key:"DATABASE_URL"}}}]) |
+                  .args = ["migrate-additive"]) |
+                select(.spec.template.spec.containers[0].args == ["migrate-additive"])
+              ' > "$RUNNER_TEMP/additive.json"
+            jq --arg probe "$probe" '
+              .metadata.name = $probe |
+              .spec.template.spec.containers[0] |= (
+                .args = ["migration-plan"] | .env[0].valueFrom.secretKeyRef.name = "prod-omi-workerd-runtime")
+            ' "$RUNNER_TEMP/additive.json" | kubectl -n "$NAMESPACE" create -f -
+            kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$probe" --timeout=150s
+            plan="$(kubectl -n "$NAMESPACE" logs "job/$probe")"
+            case "$plan" in
+              current) echo "- Migration: schema current" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              pending) mv "$RUNNER_TEMP/additive.json" "$RUNNER_TEMP/migration.yaml" ;;
+              *) echo "::error::Unknown migration plan" >&2; exit 1 ;;
+            esac
+          fi
+          job="$(kubectl create --dry-run=client -f "$RUNNER_TEMP/migration.yaml" -o jsonpath='{.metadata.name}')"
+          [[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }
+          if kubectl -n "$NAMESPACE" get "job/$job" >/dev/null 2>&1; then
+            kubectl -n "$NAMESPACE" delete "job/$job" --wait=true
+          fi
+          kubectl -n "$NAMESPACE" create -f "$RUNNER_TEMP/migration.yaml"
+          if ! kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s; then
+            kubectl -n "$NAMESPACE" describe "job/$job" || true
+            kubectl -n "$NAMESPACE" logs "job/$job" --tail=50 || true
+            echo "::error::$RELEASE migration did not complete; the Deployment is unchanged." >&2
+            exit 1
+          fi
+          echo "- Migration: \`job/$job\` complete" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify runtime schema
+        if: inputs.mode == 'workerd-install' && env.ACTION == 'install'
+        run: |
+          set -euo pipefail
           # This command exits before queue.Start. Use only the runtime account and never the migrator.
           probe="workerd-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           jq --arg job "$probe" '

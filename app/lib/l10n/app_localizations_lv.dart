@@ -17547,4 +17547,68 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Jūsu uzdevumi tiek sinhronizēti ar jūsu Google Tasks kontu. Google Tasks saglabā termiņa datumu, bet ne laiku, tāpēc Omi paša atgādinājumi jūs tomēr brīdinās jūsu iestatītajā laikā.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Ieraksti ierīcē';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Izvēlieties ierakstus, ko transkribēt mākonī. Nekas netiks nosūtīts, kamēr neapstiprināsit.';
+
+  @override
+  String get phoneRecordingsSearch => 'Meklēt pēc dienas vai laika';
+
+  @override
+  String get phoneRecordingFromOmi => 'No Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atlasīti $count ieraksti',
+      one: 'Atlasīts 1 ieraksts',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Sūtīt $duration uz mākoni';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sūtīt $count ierakstus uz mākoni?',
+      one: 'Sūtīt 1 ierakstu uz mākoni?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Saglabāto sarunu dublējumi';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Jūsu sarunas jau ir saglabātas. Izdzēšot šīs tālruņa kopijas, tiks atbrīvota vieta, bet īsos posmus, ko izlaida ierīces transkribēšana, atjaunot nevarēs.';
+
+  @override
+  String get storageDeleteBackups => 'Dzēst dublējumus no šī tālruņa';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Dzēst $duration sarunu dublējumu?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Saglabātās sarunas paliek. Īsos posmus, ko izlaida ierīces transkribēšana, pēc tam no šīm kopijām atjaunot nevarēs. Kamēr tie tiek dzēsti, sinhronizācija tiek apturēta.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Tiek izdzēsti arī $duration saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs.';
+  }
 }

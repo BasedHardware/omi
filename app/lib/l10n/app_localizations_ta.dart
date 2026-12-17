@@ -17658,4 +17658,68 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'உங்கள் பணிகள் உங்கள் Google Tasks கணக்கிற்கு ஒத்திசைக்கப்படுகின்றன. Google Tasks நிலுவைத் தேதியை மட்டுமே வைத்திருக்கும், நேரத்தை அல்ல; எனவே Omi இன் சொந்த நினைவூட்டல்கள் நீங்கள் அமைத்த நேரத்தில் உங்களுக்கு இன்னும் எச்சரிக்கை அளிக்கும்.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'சாதனத்தில் உள்ள பதிவுகள்';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'கிளவுட்டில் எழுத்துமாற்றம் செய்ய வேண்டிய பதிவுகளைத் தேர்ந்தெடுக்கவும். நீங்கள் உறுதிப்படுத்தும் வரை எதுவும் அனுப்பப்படாது.';
+
+  @override
+  String get phoneRecordingsSearch => 'நாள் அல்லது நேரத்தால் தேடு';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi இலிருந்து';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பதிவுகள் தேர்வுசெய்யப்பட்டன',
+      one: '1 பதிவு தேர்வுசெய்யப்பட்டது',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration ஐக் கிளவுட்டுக்கு அனுப்பு';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பதிவுகளைக் கிளவுட்டுக்கு அனுப்பவா?',
+      one: '1 பதிவைக் கிளவுட்டுக்கு அனுப்பவா?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'சேமிக்கப்பட்ட உரையாடல் காப்புப்பிரதிகள்';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'உங்கள் உரையாடல்கள் ஏற்கனவே சேமிக்கப்பட்டுள்ளன. தொலைபேசியில் உள்ள இந்த நகல்களை நீக்குவதால் இடம் கிடைக்கும், ஆனால் சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை மீட்டெடுக்க முடியாது.';
+
+  @override
+  String get storageDeleteBackups => 'இந்தத் தொலைபேசியில் உள்ள காப்புப்பிரதிகளை நீக்கு';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'உரையாடல் காப்புப்பிரதிகளை ($duration) நீக்கவா?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'உங்கள் சேமித்த உரையாடல்கள் அப்படியே இருக்கும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் இந்த நகல்களிலிருந்து மீட்டெடுக்க முடியாது. நீக்கப்படும் போது ஒத்திசைவு இடைநிறுத்தப்படும்.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'சேமித்த உரையாடல் காப்புப்பிரதிகளும் ($duration) நீக்கப்படும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் மீட்டெடுக்க முடியாது.';
+  }
 }

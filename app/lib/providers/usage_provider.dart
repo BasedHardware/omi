@@ -1140,6 +1140,7 @@ class UsageProvider with ChangeNotifier {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     if (_isPaymentLoading) return null;
 
@@ -1149,7 +1150,11 @@ class UsageProvider with ChangeNotifier {
 
     try {
       final sessionData = await createCheckoutSession(
-          priceId: priceId, promotionCode: promotionCode, trialDays: trialDays, currency: currency);
+          priceId: priceId,
+          promotionCode: promotionCode,
+          trialDays: trialDays,
+          currency: currency,
+          superwallPaywall: superwallPaywall);
       return sessionData;
     } catch (e) {
       _error = 'Failed to create checkout session. Please try again later.';

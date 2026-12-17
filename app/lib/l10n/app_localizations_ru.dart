@@ -17564,4 +17564,68 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Ваши задачи синхронизируются с вашим аккаунтом Google Tasks. Google Tasks сохраняет срок выполнения, но не время, поэтому собственные напоминания Omi по-прежнему срабатывают в назначенное вами время.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Записи на устройстве';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Выберите записи для расшифровки в облаке. Ничего не будет отправлено, пока вы не подтвердите.';
+
+  @override
+  String get phoneRecordingsSearch => 'Поиск по дате или времени';
+
+  @override
+  String get phoneRecordingFromOmi => 'С Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Выбрано записей: $count',
+      one: 'Выбрана 1 запись',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Отправить $duration в облако';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Отправить записи ($count) в облако?',
+      one: 'Отправить 1 запись в облако?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Сохранённые копии разговоров';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Ваши разговоры уже сохранены. Удаление этих копий на телефоне освободит место, но короткие пропуски, которые упустила расшифровка на устройстве, восстановить будет нельзя.';
+
+  @override
+  String get storageDeleteBackups => 'Удалить копии с этого телефона';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Удалить копии разговоров ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Сохранённые разговоры останутся. Короткие пропуски, которые упустила расшифровка на устройстве, потом нельзя будет восстановить из этих копий. Синхронизация приостанавливается на время удаления.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Также будут удалены сохранённые копии разговоров ($duration). Короткие пропуски, которые упустила расшифровка на устройстве, потом нельзя будет восстановить.';
+  }
 }

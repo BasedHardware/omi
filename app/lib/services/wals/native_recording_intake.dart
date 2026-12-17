@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
@@ -15,6 +16,7 @@ import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/experiments/watch_copy_dedupe.dart';
 import 'package:omi/utils/batch_recording.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 import 'legacy_recording_owners.dart';
 import 'native_custody_diagnostics.dart';
 
@@ -84,11 +86,27 @@ class NativeRecordingIntake {
   final WatchLiveCoverage coverage;
   final Future<bool> Function() dedupeOff;
   Future<void> _tail = Future.value();
+  // The scan queued behind the running one and not started yet. A burst of
+  // finalize notifications joins it: one walk runs, one trailing walk sees
+  // every file that arrived during it (M6B: 1.8% of locked CPU in directory
+  // iteration). Only a request for the same session and account joins.
+  ({Future<void> work, int generation, String uid})? _queued;
+
+  /// Directory walks started so far, for tests.
+  @visibleForTesting
+  int walksForTesting = 0;
 
   Future<void> scan() {
     final generation = ledger.sessionGeneration;
     final uid = SharedPreferencesUtil().uid;
-    final work = _tail.then((_) => _scan(generation, uid));
+    final queued = _queued;
+    if (queued != null && queued.generation == generation && queued.uid == uid) return queued.work;
+    late final Future<void> work;
+    work = _tail.then((_) {
+      if (identical(_queued?.work, work)) _queued = null;
+      return _scan(generation, uid);
+    });
+    _queued = (work: work, generation: generation, uid: uid);
     _tail = work.catchError((_) {});
     return work;
   }
@@ -97,6 +115,7 @@ class NativeRecordingIntake {
     if (uid.isEmpty || generation != ledger.sessionGeneration) return;
     final dir = await directory();
     if (!await dir.exists()) return;
+    walksForTesting++;
     final ownersFile = File('${dir.path}/omibatch_owners.json');
     final owners = await LegacyRecordingOwners.read(dir);
     final prefs = await SharedPreferences.getInstance();
@@ -113,21 +132,17 @@ class NativeRecordingIntake {
     }
     final files = <String, File>{};
     final parked = <String, File>{};
-    final listed = await dir.list().where((entry) => entry is File).cast<File>().toList();
+    final listed = await _listBatchFileNames(dir.path);
     // A file whose row is cold history (any owner) keeps that row's ownership:
     // read those rows in before anything below resolves an owner (SCA-6336).
     await ledger.readNativeFilesFromHistory([
-      for (final name in [
-        for (final entry in listed)
-          if (path.basename(entry.path).startsWith('audio_omibatch')) _finalName(path.basename(entry.path)),
-        ...jobs.keys,
-      ])
+      for (final name in [for (final name in listed) _finalName(name), ...jobs.keys])
         if (ledger.nativeWalForFileName(name) == null) name,
     ]);
     if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
     var historyRead = ledger.coldHistoryRevision;
-    for (final entry in listed) {
-      final name = entry.path.split('/').last;
+    for (final name in listed) {
+      final entry = File('${dir.path}/$name');
       if (name.startsWith(_parkPrefix) && (name.endsWith('.bin') || name.endsWith('.bin.part'))) {
         final finalName = _finalName(name);
         if (ledger.nativeWalForFileName(finalName) == null) {
@@ -249,6 +264,12 @@ class NativeRecordingIntake {
         }
         receipt = await _parkReceipt(file);
       } else {
+        // A stored row (any owner) names this file but is not in RAM: it left during this scan.
+        // Never resolve an owner over it; the next scan reads that row in first (R2).
+        if (await WalFileManager.fileIndexed(name)) {
+          complete = false;
+          continue;
+        }
         owner = info.isWatch
             ? await watchRecordingOwner(dir, name)
             : await owners.resolve(file, name, uid, timerStart: info.timerStart);
@@ -389,6 +410,18 @@ Future<({int frames, int bytes})> _readFraming(String path) async {
     await raf.close();
   }
 }
+
+/// The batch audio names in [dirPath], listed and filtered off the UI isolate: a
+/// retained native folder grows with every cut (M8b: per-entry path parsing hung the UI).
+Future<List<String>> _listBatchFileNames(String dirPath) => offUiIsolate(
+    () => [
+          // omi-perf-allow: sync-file-io -- runs on the offUiIsolate worker, never the UI isolate
+          for (final entry in Directory(dirPath).listSync())
+            if (entry is File) entry.path.substring(entry.path.lastIndexOf('/') + 1),
+        ].where((name) => name.startsWith('audio_omibatch')).toList(),
+    size: 1,
+    threshold: 0,
+    debugName: 'nativeIntakeList');
 
 Future<Map<String, String>> _decodeLegacyMap(String raw) =>
     offUiIsolate(() => Map<String, String>.from(jsonDecode(raw) as Map), size: raw.length, threshold: 16 * 1024);

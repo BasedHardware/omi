@@ -160,7 +160,6 @@ class ComputeClient:
         # Track 1A). Every other worker RPC stays on base_url with the worker audience.
         admission_base = _https_base(admission_url) if admission_url else self.base_url
         self.url = admission_base + '/v2/batch-pipeline/authorize-compute'
-        self.speculative_url = admission_base + '/v2/batch-pipeline/authorize-compute-speculative'
         self.admission_audience = admission_base if admission_url else audience
         self.audience, self.stage = audience, stage
         self._token_source = token or (lambda: fetch_id_token(GoogleRequest(), audience))
@@ -276,52 +275,6 @@ class ComputeClient:
         except Exception:
             self._expire_admission_bearer()
             raise
-
-    def speculative(self, leases: list[LeasedWork]) -> dict | None:
-        """SCA-5987 PR B: write-free early recheck. None unless the server acknowledged it.
-
-        A server without the route answers non-200 (404) and ran no policy; a 200 without
-        the echoed ``speculative: true`` is never trusted as a receipt either. Returns
-        ``{'allowed': [...], 'sync_required': [...]}`` restricted to these leases.
-        """
-        token = self._admission_bearer()
-        body = {
-            'stage': self.stage,
-            'leases': [{'segment_id': lease.item.segment_id, 'token': lease.token} for lease in leases],
-        }
-        request = Request(
-            self.speculative_url,
-            data=json.dumps(body).encode(),
-            method='POST',
-            headers={
-                'Content-Type': 'application/json',
-                'Authorization': f'Bearer {token}',
-                'X-Omi-Admission-Seconds': str(ADMISSION_DEADLINE_SECONDS),
-            },
-        )
-        try:
-            with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS, retry_stale_socket=True) as response:
-                raw = response.read(65537)
-        except OSError as error:
-            if str(error).startswith('compute HTTP 404'):
-                return None
-            self._expire_admission_bearer()
-            raise
-        if len(raw) > 65536:
-            raise InvalidReceipt('oversized speculative admission response')
-        try:
-            result = json.loads(raw)
-        except (ValueError, UnicodeError, RecursionError):
-            raise InvalidReceipt('invalid speculative admission JSON') from None
-        if not isinstance(result, dict) or result.get('speculative') is not True:
-            return None
-        identities = {lease.item.segment_id for lease in leases}
-        allowed, sync = result.get('allowed'), result.get('sync_required')
-        if not isinstance(allowed, list) or not isinstance(sync, list):
-            raise InvalidReceipt('invalid speculative admission receipt')
-        if any(not isinstance(value, str) or value not in identities for value in allowed + sync):
-            raise InvalidReceipt('foreign speculative admission receipt')
-        return {'allowed': allowed, 'sync_required': sync}
 
     def shadow_recover(self, segment_id: str) -> dict:
         with self._lock:

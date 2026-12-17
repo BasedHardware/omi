@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Tikai ierīcē",
     "dreamReportExplainer": "Dream sakārto jūsu kontu fonā. Tas izlabo rakstīšanas kļūdas un nepareizi sadzirdētos vārdus jūsu sarunās, apvieno dublējumus un pārvērš to, par ko jūs runājat, atmiņās un ieteiktajos uzdevumos.",
     "dreamReportPassExplainer": "Katra izpilde ir viens etaps: viena pārbaude par to, kas jūsu kontā mainījās kopš iepriekšējās reizes. Jebkuru Dream veikto izmaiņu varat atsaukt sadaļā „Pēdējās izmaiņas“.",
-    "googleTasksDueDateOnly": "Jūsu uzdevumi tiek sinhronizēti ar jūsu Google Tasks kontu. Google Tasks saglabā termiņa datumu, bet ne laiku, tāpēc Omi paša atgādinājumi jūs tomēr brīdinās jūsu iestatītajā laikā."
+    "googleTasksDueDateOnly": "Jūsu uzdevumi tiek sinhronizēti ar jūsu Google Tasks kontu. Google Tasks saglabā termiņa datumu, bet ne laiku, tāpēc Omi paša atgādinājumi jūs tomēr brīdinās jūsu iestatītajā laikā.",
+    "phoneRecordingsPickerTitle": "Ieraksti ierīcē",
+    "phoneRecordingsPickerHint": "Izvēlieties ierakstus, ko transkribēt mākonī. Nekas netiks nosūtīts, kamēr neapstiprināsit.",
+    "phoneRecordingsSearch": "Meklēt pēc dienas vai laika",
+    "phoneRecordingFromOmi": "No Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Atlasīts 1 ieraksts} other{Atlasīti {count} ieraksti}}",
+    "phoneRecordingsSendDuration": "Sūtīt {duration} uz mākoni",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Sūtīt 1 ierakstu uz mākoni?} other{Sūtīt {count} ierakstus uz mākoni?}}",
+    "storageSavedBackupsTitle": "Saglabāto sarunu dublējumi",
+    "storageSavedBackupsSubtitle": "Jūsu sarunas jau ir saglabātas. Izdzēšot šīs tālruņa kopijas, tiks atbrīvota vieta, bet īsos posmus, ko izlaida ierīces transkribēšana, atjaunot nevarēs.",
+    "storageDeleteBackups": "Dzēst dublējumus no šī tālruņa",
+    "storageDeleteBackupsTitle": "Dzēst {duration} sarunu dublējumu?",
+    "storageDeleteBackupsMessage": "Saglabātās sarunas paliek. Īsos posmus, ko izlaida ierīces transkribēšana, pēc tam no šīm kopijām atjaunot nevarēs. Kamēr tie tiek dzēsti, sinhronizācija tiek apturēta.",
+    "storageDeleteAllBackupsNote": "Tiek izdzēsti arī {duration} saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs."
 }

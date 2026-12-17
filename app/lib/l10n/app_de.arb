@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Nur auf dem Gerät",
     "dreamReportExplainer": "Dream räumt Ihr Konto im Hintergrund auf. Dabei korrigiert es Tippfehler und falsch gehörte Namen in Ihren Unterhaltungen, führt Duplikate zusammen und wandelt das, worüber Sie sprechen, in Erinnerungen und vorgeschlagene Aufgaben um.",
     "dreamReportPassExplainer": "Jeder Lauf ist ein Durchgang: eine Prüfung dessen, was sich seit dem letzten Durchgang in Ihrem Konto geändert hat. Jede Änderung von Dream können Sie unter Letzte Änderungen rückgängig machen.",
-    "googleTasksDueDateOnly": "Ihre Aufgaben werden mit Ihrem Google Tasks-Konto synchronisiert. Google Tasks behält zwar das Fälligkeitsdatum, aber nicht die Uhrzeit, deshalb erinnert Sie Omi mit eigenen Erinnerungen weiterhin zu der von Ihnen festgelegten Zeit."
+    "googleTasksDueDateOnly": "Ihre Aufgaben werden mit Ihrem Google Tasks-Konto synchronisiert. Google Tasks behält zwar das Fälligkeitsdatum, aber nicht die Uhrzeit, deshalb erinnert Sie Omi mit eigenen Erinnerungen weiterhin zu der von Ihnen festgelegten Zeit.",
+    "phoneRecordingsPickerTitle": "Aufnahmen auf dem Gerät",
+    "phoneRecordingsPickerHint": "Wählen Sie die Aufnahmen aus, die in der Cloud transkribiert werden sollen. Es wird nichts gesendet, bis Sie bestätigen.",
+    "phoneRecordingsSearch": "Nach Tag oder Uhrzeit suchen",
+    "phoneRecordingFromOmi": "Von Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 Aufnahme ausgewählt} other{{count} Aufnahmen ausgewählt}}",
+    "phoneRecordingsSendDuration": "{duration} an die Cloud senden",
+    "phoneRecordingsSendTitle": "{count, plural, =1{1 Aufnahme an die Cloud senden?} other{{count} Aufnahmen an die Cloud senden?}}",
+    "storageSavedBackupsTitle": "Backups gespeicherter Unterhaltungen",
+    "storageSavedBackupsSubtitle": "Ihre Unterhaltungen sind bereits gespeichert. Wenn Sie diese Kopien auf dem Telefon löschen, geben Sie Speicherplatz frei. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich jedoch nicht wiederherstellen.",
+    "storageDeleteBackups": "Backups von diesem Telefon löschen",
+    "storageDeleteBackupsTitle": "{duration} an Unterhaltungs-Backups löschen?",
+    "storageDeleteBackupsMessage": "Ihre gespeicherten Unterhaltungen bleiben erhalten. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht mehr aus diesen Kopien wiederherstellen. Die Synchronisierung wird beim Löschen angehalten.",
+    "storageDeleteAllBackupsNote": "Löscht auch {duration} an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen."
 }

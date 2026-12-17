@@ -5262,5 +5262,18 @@
     "syncDetailsOnDeviceOnly": "Sur l'appareil uniquement",
     "dreamReportExplainer": "Dream range votre compte en arrière-plan. Il corrige les fautes de frappe et les noms mal entendus dans vos conversations, fusionne les doublons et transforme ce dont vous parlez en souvenirs et en tâches suggérées.",
     "dreamReportPassExplainer": "Chaque exécution est un passage : une vérification de ce qui a changé dans votre compte depuis le précédent. Vous pouvez annuler toute modification apportée par Dream dans Modifications récentes.",
-    "googleTasksDueDateOnly": "Vos tâches se synchronisent avec votre compte Google Tasks. Google Tasks conserve la date d'échéance mais pas l'heure, c'est pourquoi les rappels propres à Omi vous alertent toujours à l'heure que vous avez définie."
+    "googleTasksDueDateOnly": "Vos tâches se synchronisent avec votre compte Google Tasks. Google Tasks conserve la date d'échéance mais pas l'heure, c'est pourquoi les rappels propres à Omi vous alertent toujours à l'heure que vous avez définie.",
+    "phoneRecordingsPickerTitle": "Enregistrements sur l'appareil",
+    "phoneRecordingsPickerHint": "Choisissez les enregistrements à transcrire dans le cloud. Rien n'est envoyé avant confirmation.",
+    "phoneRecordingsSearch": "Rechercher par jour ou heure",
+    "phoneRecordingFromOmi": "D'Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 enregistrement sélectionné} other{{count} enregistrements sélectionnés}}",
+    "phoneRecordingsSendDuration": "Envoyer {duration} vers le cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Envoyer 1 enregistrement vers le cloud ?} other{Envoyer {count} enregistrements vers le cloud ?}}",
+    "storageSavedBackupsTitle": "Sauvegardes de conversations enregistrées",
+    "storageSavedBackupsSubtitle": "Vos conversations sont déjà enregistrées. Supprimer ces copies du téléphone libère de l'espace, mais les brèves lacunes que la transcription sur l'appareil a manquées ne pourront pas être récupérées.",
+    "storageDeleteBackups": "Supprimer les sauvegardes de ce téléphone",
+    "storageDeleteBackupsTitle": "Supprimer {duration} de sauvegardes de conversations ?",
+    "storageDeleteBackupsMessage": "Vos conversations enregistrées sont conservées. Les brèves lacunes que la transcription sur l'appareil a manquées ne pourront pas être récupérées à partir de ces copies par la suite. La synchronisation est suspendue pendant la suppression.",
+    "storageDeleteAllBackupsNote": "Supprime également {duration} de sauvegardes de conversations enregistrées. Les brèves lacunes que la transcription sur l'appareil a manquées ne pourront pas être récupérées par la suite."
 }

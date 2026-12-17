@@ -5262,5 +5262,18 @@
     "syncDetailsOnDeviceOnly": "Yalnızca cihazda",
     "dreamReportExplainer": "Dream hesabınızı arka planda düzenler. Konuşmalarınızdaki yazım hatalarını ve yanlış duyulan isimleri düzeltir, kopyaları birleştirir ve konuştuğunuz konuları anılara ve önerilen görevlere dönüştürür.",
     "dreamReportPassExplainer": "Her çalıştırma bir turdur: bir öncekinden bu yana hesabınızda değişenler üzerinde tek bir kontrol. Dream'in yaptığı herhangi bir değişikliği Son Değişiklikler'den geri alabilirsiniz.",
-    "googleTasksDueDateOnly": "Görevleriniz Google Tasks hesabınıza senkronize edilir. Google Tasks son teslim tarihini tutar ancak saati tutmaz; bu nedenle Omi'nin kendi hatırlatıcıları belirlediğiniz saatte sizi uyarmaya devam eder."
+    "googleTasksDueDateOnly": "Görevleriniz Google Tasks hesabınıza senkronize edilir. Google Tasks son teslim tarihini tutar ancak saati tutmaz; bu nedenle Omi'nin kendi hatırlatıcıları belirlediğiniz saatte sizi uyarmaya devam eder.",
+    "phoneRecordingsPickerTitle": "Cihazdaki kayıtlar",
+    "phoneRecordingsPickerHint": "Bulutta yazıya dökülecek kayıtları seçin. Onaylayana kadar hiçbir şey gönderilmez.",
+    "phoneRecordingsSearch": "Güne veya saate göre ara",
+    "phoneRecordingFromOmi": "Omi'den",
+    "phoneRecordingsSelected": "{count, plural, =1{1 kayıt seçildi} other{{count} kayıt seçildi}}",
+    "phoneRecordingsSendDuration": "Buluta {duration} gönder",
+    "phoneRecordingsSendTitle": "{count, plural, =1{1 kayıt buluta gönderilsin mi?} other{{count} kayıt buluta gönderilsin mi?}}",
+    "storageSavedBackupsTitle": "Kaydedilen konuşma yedekleri",
+    "storageSavedBackupsSubtitle": "Konuşmalarınız zaten kaydedilmiş durumda. Bu telefon kopyalarını silmek alan açar, ancak cihazdaki transkripsiyonun kaçırdığı kısa bölümler geri alınamaz.",
+    "storageDeleteBackups": "Bu telefondaki yedekleri sil",
+    "storageDeleteBackupsTitle": "{duration} konuşma yedeği silinsin mi?",
+    "storageDeleteBackupsMessage": "Kaydedilen konuşmalarınız güvende kalır. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra bu kopyalardan geri alınamaz. Silme işlemi sırasında senkronizasyon duraklatılır.",
+    "storageDeleteAllBackupsNote": "Ayrıca kaydedilmiş konuşma yedeklerinin {duration} kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz."
 }

@@ -17554,4 +17554,68 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Suas tarefas são sincronizadas com a sua conta do Google Tasks. O Google Tasks mantém a data de vencimento, mas não o horário, por isso os lembretes do próprio Omi continuam alertando você no horário que você definiu.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Gravações no dispositivo';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Escolha as gravações para transcrever na nuvem. Nada será enviado até você confirmar.';
+
+  @override
+  String get phoneRecordingsSearch => 'Pesquisar por dia ou horário';
+
+  @override
+  String get phoneRecordingFromOmi => 'Do Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gravações selecionadas',
+      one: '1 gravação selecionada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Enviar $duration para a nuvem';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Enviar $count gravações para a nuvem?',
+      one: 'Enviar 1 gravação para a nuvem?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Backups de conversas salvas';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Suas conversas já estão salvas. Excluir essas cópias no telefone libera espaço, mas as pequenas lacunas que a transcrição no dispositivo não capturou não poderão ser recuperadas.';
+
+  @override
+  String get storageDeleteBackups => 'Excluir backups deste telefone';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Apagar $duration de backups de conversas?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Suas conversas salvas permanecem. As pequenas lacunas que a transcrição no dispositivo não capturou não poderão ser recuperadas dessas cópias depois. A sincronização pausa enquanto elas são excluídas.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Também exclui $duration de backups de conversas salvas. As pequenas lacunas que a transcrição no dispositivo não capturou não poderão ser recuperadas depois.';
+  }
 }
