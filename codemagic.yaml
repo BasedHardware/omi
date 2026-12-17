@@ -18,7 +18,8 @@ workflows:
           done
 
   # ============================================
-  # AUTO-DEPLOY WORKFLOWS (Triggered on push to main)
+  # GitHub selects mobile changes. Filtering the cloned tip here would
+  # skip a pending batch before the first script checks out its source.
   # ============================================
 
   ios-internal-auto:
@@ -49,10 +50,6 @@ workflows:
         - $HOME/.pub-cache
         - $HOME/.gradle/caches
         - $HOME/Library/Caches/CocoaPods
-    when:
-      changeset:
-        includes:
-          - 'app/**'
     working_directory: app
     scripts:
       - name: Verify dispatcher source pin
@@ -251,10 +248,6 @@ workflows:
         - $HOME/opt
         - $HOME/.pub-cache
         - $HOME/.gradle/caches
-    when:
-      changeset:
-        includes:
-          - 'app/**'
     working_directory: app
     scripts:
       - name: Verify dispatcher source pin
