@@ -972,10 +972,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get showShortConversationsDesc => 'Eşik değerinden kısa konuşmaları göster';
 
   @override
-  String get showDiscardedConversations => 'Atılan Konuşmaları Göster';
+  String get showDiscardedConversations => 'Filtrelenen Konuşmaları Göster';
 
   @override
-  String get showDiscardedConversationsDesc => 'Atılanmış olarak işaretlenmiş konuşmaları dahil et';
+  String get showDiscardedConversationsDesc =>
+      'Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran\'a dahil et';
 
   @override
   String get shortConversationThreshold => 'Kısa Konuşma Eşiği';
@@ -17592,4 +17593,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Ayrıca kaydedilmiş konuşma yedeklerinin $duration kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
 }

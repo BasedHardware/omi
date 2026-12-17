@@ -1783,8 +1783,8 @@
     "shortcutChangeInstruction": "Spustelėkite spartųjį klavišą, kad jį pakeistumėte. Paspauskite Escape, kad atšauktumėte.",
     "shortcuts": "Spartieji klavišai",
     "showAll": "Rodyti viską →",
-    "showDiscardedConversations": "Rodyti atmestus pokalbius",
-    "showDiscardedConversationsDesc": "Įtraukti pokalbius, pažymėtus kaip atmesti",
+    "showDiscardedConversations": "Rodyti filtruotus pokalbius",
+    "showDiscardedConversationsDesc": "Įtraukti filtruotus ir fono triukšmo pokalbius pradžios ekrane",
     "showEventsNoParticipants": "Rodyti renginius be dalyvių",
     "showEventsNoParticipantsDesc": "Kai įjungta, „Coming Up\" rodo renginius be dalyvių ar vaizdo nuorodos.",
     "showEventsWithoutParticipants": "Rodyti įvykius be dalyvių",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Ištrinti šio telefono atsarginę kopiją",
     "storageDeleteBackupsTitle": "Ištrinti {duration} pokalbių atsarginių kopijų?",
     "storageDeleteBackupsMessage": "Išsaugoti pokalbiai išliks. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau iš šių kopijų atkurti nebus galima. Sinchronizavimas pristabdomas, kol jos ištrinamos.",
-    "storageDeleteAllBackupsNote": "Taip pat ištrins {duration} išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima."
+    "storageDeleteAllBackupsNote": "Taip pat ištrins {duration} išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima.",
+    "diagnosticsHistoryUnavailable": "Ryšio istorija nepasiekiama"
 }

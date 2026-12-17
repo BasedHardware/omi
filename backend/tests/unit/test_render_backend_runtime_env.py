@@ -1032,6 +1032,13 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # #28052: the Superwall custom store events key, version 1, on the roles that report Stripe lifecycle
     # events (the API webhook, the first-report task handler); the projection pump inherits it from integration.
     superwall_key = ('SUPERWALL_CUSTOM_STORE_API_KEY', 'SUPERWALL_CUSTOM_STORE_API_KEY', '1')
+    # #28412 parked language pilot (Chief of Staff acting for Nik, 2026-12-17): one owner uid, version 1, on the
+    # recovery role only.
+    parked_language_owners = (
+        'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
+        'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
+        '1',
+    )
     pinned = {
         ('services', 'backend'): {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
@@ -1045,7 +1052,14 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
             for name in ('backend-sync', 'backend-sync-backfill')
         },
-        ('services', 'backend-integration'): {settle_older, locked_owners, recovery_dsn, superwall_key} | batch_step0,
+        ('services', 'backend-integration'): {
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+            superwall_key,
+            parked_language_owners,
+        }
+        | batch_step0,
         ('services', 'backend-projection-pump'): {settle_older, locked_owners, superwall_key},
     }
     prod = _MANIFEST['environments']['prod']

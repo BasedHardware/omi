@@ -184,6 +184,10 @@
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS",
       "why": "Reviewed 2026-12-16 (#28715 + #28809 / #28410 Stage 2 24h soak after clean 10/10 Stage 1b proof #28891): only QuarantineRecovery._recover_parked_empty_asr reads parked_empty_asr_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the owner scope unset."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED",
+      "why": "Reviewed 2026-12-17 (#28412 one-owner pilot, Chief of Staff acting for Nik): only QuarantineRecovery._recover_parked_language reads parked_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the switch off."
     }
   ]
 }

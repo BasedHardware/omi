@@ -298,8 +298,8 @@
     "visibilitySubtitle": "목록에 표시할 대화 제어",
     "showShortConversations": "짧은 대화 표시",
     "showShortConversationsDesc": "임계값보다 짧은 대화 표시",
-    "showDiscardedConversations": "폐기된 대화 표시",
-    "showDiscardedConversationsDesc": "폐기된 것으로 표시된 대화 포함",
+    "showDiscardedConversations": "필터링된 대화 표시",
+    "showDiscardedConversationsDesc": "홈에 필터링된 대화와 배경 소음 대화를 표시합니다",
     "shortConversationThreshold": "짧은 대화 임계값",
     "shortConversationThresholdSubtitle": "이보다 짧은 대화는 위에서 활성화하지 않는 한 숨겨집니다",
     "durationThreshold": "지속 시간 임계값",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "이 휴대전화에서 백업 삭제",
     "storageDeleteBackupsTitle": "대화 백업 {duration}을(를) 삭제하시겠습니까?",
     "storageDeleteBackupsMessage": "저장된 대화는 그대로 유지됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 삭제 후 이 사본에서 복구할 수 없습니다. 삭제 중에는 동기화가 일시 중지됩니다.",
-    "storageDeleteAllBackupsNote": "저장된 대화 백업 {duration}도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다."
+    "storageDeleteAllBackupsNote": "저장된 대화 백업 {duration}도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.",
+    "diagnosticsHistoryUnavailable": "연결 기록을 사용할 수 없음"
 }

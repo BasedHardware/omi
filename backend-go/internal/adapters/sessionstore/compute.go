@@ -123,7 +123,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
 	return expireClaims + `seed AS (
         SELECT c.uid,c.session_id,c.kind,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
           t.entitlement_check_at IS NOT NULL AS held
-        FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
+        FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=c.uid COLLATE "default"
         WHERE s.deleted_at IS NULL AND ` + eligible + `
           AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
           AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
@@ -215,7 +215,10 @@ const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3
 
 // Admission and dispatch must check the same lease and current policy.
 const activeComputeReservation = liveComputeReservation + `
-          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`
+          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))`
+
+const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
+		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -223,11 +226,13 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND `+activeComputeReservation,
-		a.Tenant(), key, token)
+	tag, err := s.pool.Exec(ctx, authorizeSQL, a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
 }
+
+const recheckGPUSQL = `SELECT EXISTS (
+        SELECT FROM session_chunks c, sessions s
+        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation + `)`
 
 // RecheckGPU validates a previously granted reservation without granting,
 // renewing or settling it. Unpaid reservations cannot dispatch.
@@ -236,10 +241,7 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 		return false, err
 	}
 	var valid bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
-        SELECT FROM session_chunks c, sessions s
-        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+activeComputeReservation+`)`,
-		a.Tenant(), key, token).Scan(&valid)
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&valid)
 	return valid, err
 }
 

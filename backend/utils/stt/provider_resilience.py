@@ -21,28 +21,6 @@ from utils.stt.live_reason import LIVE_STT_REASONS
 
 logger = logging.getLogger(__name__)
 
-# Trip-counter zero baseline: same closed reason vocabulary the serve/serve
-# funnel reports, plus 'untyped' for trips whose caller could not name a cause.
-_CIRCUIT_TRIP_PROVIDERS: Final = ('deepgram', 'modulate', 'parakeet', 'soniox')
-_CIRCUIT_TRIP_CLASSES: Final = (
-    'auth',
-    'capacity_full',
-    'config_incomplete',
-    'connection_lost',
-    'empty_streak',
-    'first_text_deadline',
-    'modulate_serve_error',
-    'provider_429',
-    'provider_5xx',
-    'provider_auth_rejected',
-    'provider_budget_exhausted',
-    'provider_rate_limited',
-    'quota',
-    'send_failed',
-    'timeout',
-    'untyped',
-)
-
 
 def circuit_trip_reason(error_class: str) -> str:
     """Normalize known causes without guessing that capacity is an outage.
@@ -64,28 +42,6 @@ def circuit_trip_reason(error_class: str) -> str:
     if error_class in {'connection_lost', 'send_failed'}:
         return 'connect'
     return 'capacity' if error_class == 'capacity_full' else 'unknown'
-
-
-def initialize_stt_circuit_trip_children() -> None:
-    """Pre-create the trip counter's zero children; never raises.
-
-    A lazily created counter's first sample already holds an outage's opening
-    burst and increase() reads it as zero, so the trip a dashboards reads at
-    breaker-open must exist before the first trip happens.
-    """
-
-    try:
-        for provider in _CIRCUIT_TRIP_PROVIDERS:
-            for kind in ('selection', 'account'):
-                for error_class in _CIRCUIT_TRIP_CLASSES:
-                    OMI_STT_PROVIDER_CIRCUIT_TRIP_TOTAL.labels(
-                        provider=provider, kind=kind, error_class=error_class, reason=circuit_trip_reason(error_class)
-                    )
-    except Exception:
-        pass
-
-
-initialize_stt_circuit_trip_children()
 
 
 class _SelectionState(NamedTuple):

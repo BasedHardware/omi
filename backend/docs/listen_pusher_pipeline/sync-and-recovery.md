@@ -157,6 +157,22 @@ The default registry retains `modulate-velma-2` with `ramp_percent=0`, so it
 cannot enter static, cost-routed, escape, or router-error live chains. This
 withdraws the live cost trial; prerecorded transcription and batch language
 identification retain their independent Modulate configuration and endpoints.
+Modulate Velma-2 batch requests (`POST /api/velma-2-stt-batch`, both
+`utils/stt/modulate_batch.py` and `utils/stt/pre_recorded.py`) accept an
+explicit opt-in `language_hint` parameter and never derive a hint from the
+routing `language` alone (so ungated callers such as chat voice messages and
+desktop PTT stay unhinted). Only the gated callers—batch `provider_stt`,
+quarantine recovery and speech-redrive (`recovery_recognizers`, both default
+and multilingual branches), and v3 `fast_finish` (decided once per pass)—pass
+`language_hint`, resolved via `utils/stt/modulate_batch.py:single_language_hint_for_user[_async]`
+only when (1) the declared language is a verified Modulate code that batch
+Parakeet cannot serve (`config/stt_provider_policy.py:modulate_language_hint`,
+36 languages plus legacy aliases `iw->he`, `in->id`, `fil->tl`, `nb/nn->no`),
+and (2) the owner's cached transcription preference has `single_language_mode=True`
+(failing open to auto-detect with `record_fallback` on `stt_prerecorded` or
+`conversations_v3`). Parakeet-served codes (`en`, `pt`, `es`, etc.),
+multilingual users (`single_language_mode=False`), `'multi'`/`'und'`, and
+unmapped values omit the field so Velma-2 auto-detects.
 An explicit `STT_ROUTING_TARGETS_JSON` registry overrides these defaults.
 Parakeet's live RNNT model is English-only.
 Listen startup loads transcription preferences once and uses its

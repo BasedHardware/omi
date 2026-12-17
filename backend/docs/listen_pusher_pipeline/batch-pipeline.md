@@ -360,7 +360,7 @@ omit private UID keys so live env survives a merge; Helm keeps every legacy
 allowlist until a separate removal PR after live seed and verification.
 OIDC sync tasks and delayed inline sync work await the first/expired cohort read
 before selecting lineage routing. Dream pass and model-turn admission, pusher
-shadow finalization, mobile batch renewals and
+shadow finalization and
 live-demand handovers also warm membership before deciding; warm checks make
 zero reads. Live audio archive snapshots each phase decision for an admitted connection
 to avoid packet gaps at cache expiry; cohort changes apply to that archive

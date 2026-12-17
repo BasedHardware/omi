@@ -448,14 +448,24 @@ def test_timeout_override_validation_runs_both_directions():
     def sync_job():
         return {'ok': True}
 
+    @app.post('/v2/batch-census/run')
+    def batch_census():
+        return {'ok': True}
+
     @app.post('/v2/no-override')
     def no_override():
         return {'ok': True}
 
-    entries = inventory.iter_inventory_entries(app, paths_timeout={'/v2/sync-jobs/run': 1500, '/missing': 10})
+    timeout_overrides = {
+        '/v2/sync-jobs/run': 1500,
+        '/v2/batch-census/run': 1500,
+        '/missing': 10,
+    }
+    entries = inventory.iter_inventory_entries(app, paths_timeout=timeout_overrides)
     manifest = _manifest(
         [
             _route('POST', '/v2/sync-jobs/run', policy=_policy(timeout_class='sync_job')),
+            _route('POST', '/v2/batch-census/run', policy=_policy(timeout_class='sync_job')),
             _route('POST', '/v2/no-override', policy=_policy(timeout_class='audio_merge')),
         ]
     )
@@ -463,7 +473,7 @@ def test_timeout_override_validation_runs_both_directions():
     problems, summary = inventory.validate_inventory(
         entries=entries,
         manifest=manifest,
-        paths_timeout={'/v2/sync-jobs/run': 1500, '/missing': 10},
+        paths_timeout=timeout_overrides,
     )
 
     joined = '\n'.join(problems)

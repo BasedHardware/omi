@@ -134,6 +134,14 @@
    ]
   },
   {
+   "id": "01a147f6-23e1-0000-c5aa-3f3e5d74817e",
+   "name": "Anonymous ingestion for ops events (cost cut 2026-10-17)",
+   "execution_order": 4,
+   "enabled": false,
+   "kind": "unmanaged",
+   "note": "Disabled. Intended to skip person processing for ops events by setting $process_person_profile=false outside the keep list, $-prefixed events and onboarding, account and purchase flows. No billing savings assumed."
+  },
+  {
    "id": "01a147fe-0748-0000-6dd2-c23e39cf9a3a",
    "hog_file": "contracts/analytics/posthog/keep-list.hog",
    "hog_sha256": "ed429a91290ed0f1970472ecd65a6aa7d048b332dd7ef01e1bde808a531841d5",

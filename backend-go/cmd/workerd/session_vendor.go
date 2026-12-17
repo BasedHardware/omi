@@ -67,6 +67,11 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 		return false, ctx.Err()
 	case slots <- struct{}{}:
 	}
+	var acquired time.Time
+	if s.vendorSlots != nil {
+		acquired = time.Now()
+		s.vendorSlots.WithLabelValues(string(route)).Inc()
+	}
 	// Start both budgets before claiming. Only a claimed lease transfers
 	// ownership of the contexts and slot to an in-flight worker.
 	pass, cancel := context.WithTimeout(ctx, vendorLease)
@@ -74,6 +79,10 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	release := func() {
 		stop()
 		cancel()
+		if s.vendorSlots != nil {
+			s.vendorSlots.WithLabelValues(string(route)).Dec()
+			s.slotSeconds.WithLabelValues(string(route)).Add(time.Since(acquired).Seconds())
+		}
 		<-slots
 	}
 	leases, err := s.claimVendor(call, route)

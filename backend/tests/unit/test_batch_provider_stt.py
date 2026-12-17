@@ -2173,7 +2173,7 @@ def test_vendor_slice_one_wav_restores_all_tokens_and_splits_voice_at_seam(world
     pcm, duration, spans = _slice_input()
     calls = []
 
-    async def vendor(name, wav, seconds, language, terms):
+    async def vendor(name, wav, seconds, language, terms, *, language_hint=None):
         with wave.open(io.BytesIO(wav)) as audio:
             calls.append((name, seconds, audio.readframes(audio.getnframes())))
         return [

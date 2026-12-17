@@ -22,6 +22,7 @@ from config.batch_census import (
     AgeCutoff,
     BY_KEY,
 )
+from config.request_timeouts import DEFAULT_SYNC_JOBS_RUN_TIMEOUT_SECONDS
 from database import batch_census_export
 from database.batch_census_export import StockSample, sample_entry
 from utils.observability import batch_census as metrics
@@ -63,7 +64,11 @@ class FakeQuery:
         return FakeQuery(self.store, self.name, self.scope, **state)
 
     def where(self, filter=None, **_kwargs):
-        return self._clone(filters=self.filters + ((filter.field_path, filter.op_string, filter.value),))
+        value = filter.value.id if filter.field_path == '__name__' and hasattr(filter.value, 'id') else filter.value
+        return self._clone(filters=self.filters + ((filter.field_path, filter.op_string, value),))
+
+    def document(self, document_id):
+        return SimpleNamespace(id=document_id)
 
     def select(self, fields):
         return self._clone(projection=tuple(fields))
@@ -78,11 +83,27 @@ class FakeQuery:
         query = self
 
         class _Aggregation:
-            def get(self, timeout=None):
-                query.store.calls.append(('count', query.name, query.scope, query.filters, timeout))
+            def get(self, transaction=None, retry='default', timeout=None):
+                call = ('count', query.name, query.scope, query.filters, timeout)
+                if transaction is not None:
+                    call += (transaction, retry)
+                elif retry != 'default':
+                    call += (retry,)
+                query.store.calls.append(call)
                 error = query.store.count_errors.get(query.name)
                 if error is not None:
                     raise error
+                if transaction is not None and query.name in query.store.partition_counts:
+                    value = query.store.partition_counts[query.name].pop(0)
+                    if isinstance(value, Exception):
+                        raise value
+                    return [[SimpleNamespace(value=value)]]
+                if any(field == '__name__' for field, _op, _value in query.filters):
+                    # Ordinary census assertions get the full fake total from
+                    # the first range; dedicated tests script every partition.
+                    if not any(field == '__name__' and op == '>=' for field, op, _value in query.filters):
+                        return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
+                    return [[SimpleNamespace(value=0)]]
                 return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
 
         return _Aggregation()
@@ -101,18 +122,72 @@ class FakeQuery:
 
 
 class FakeClient:
-    def __init__(self, counts=None, oldest=None, *, count_errors=None, clock_errors=None):
+    def __init__(
+        self,
+        counts=None,
+        oldest=None,
+        *,
+        count_errors=None,
+        clock_errors=None,
+        partition_counts=None,
+        commit_error=None,
+    ):
         self.counts = counts or {}
         self.oldest = oldest or {}
         self.count_errors = count_errors or {}
         self.clock_errors = clock_errors or {}
+        self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
+        self.commit_error = commit_error
         self.calls = []
+        self.transaction_events = []
+        self.transaction_rpc_calls = []
+        self._database_string = 'projects/test-project/databases/(default)'
+        self._rpc_metadata = ()
+        self._firestore_api = FakeFirestoreApi(self)
 
     def collection(self, name):
         return FakeQuery(self, name, COLLECTION)
 
     def collection_group(self, name):
         return FakeQuery(self, name, COLLECTION_GROUP)
+
+    def transaction(self, *, max_attempts, read_only):
+        assert max_attempts == 1 and read_only
+        return FakeTransaction(self)
+
+
+class FakeFirestoreApi:
+    def __init__(self, store):
+        self.store = store
+
+    def begin_transaction(self, *, request, metadata, retry, timeout):
+        self.store.transaction_events.append('begin')
+        self.store.transaction_rpc_calls.append(('begin', request, metadata, retry, timeout))
+        return SimpleNamespace(transaction=b'snapshot')
+
+    def commit(self, *, request, metadata, retry, timeout):
+        self.store.transaction_events.append('commit')
+        self.store.transaction_rpc_calls.append(('commit', request, metadata, retry, timeout))
+        if self.store.commit_error is not None:
+            raise self.store.commit_error
+
+    def rollback(self, *, request, metadata, retry, timeout):
+        self.store.transaction_events.append('rollback')
+        self.store.transaction_rpc_calls.append(('rollback', request, metadata, retry, timeout))
+
+
+class FakeTransaction:
+    def __init__(self, store):
+        self.store = store
+        self._id = None
+
+    @property
+    def id(self):
+        return self._id
+
+    @property
+    def in_progress(self):
+        return self._id is not None
 
 
 def test_count_and_oldest_use_the_production_collection_without_reading_content():
@@ -125,6 +200,8 @@ def test_count_and_oldest_use_the_production_collection_without_reading_content(
     counts = [call for call in client.calls if call[0] == 'count']
     assert [call[1] for call in counts] == ['batch_pipeline_prod_jobs']
     assert counts[0][3] == (('state', '==', 'ready'),)
+    assert counts[0][5] is batch_census_export._NO_COUNT_RETRY
+    assert not counts[0][5]._predicate(RuntimeError())
     streams = [call for call in client.calls if call[0] == 'stream']
     assert [call[1] for call in streams] == ['batch_pipeline_prod_jobs']
     # Exactly the clock field: no document content can reach a log or a label.
@@ -161,6 +238,84 @@ def test_collection_group_scope_is_used_for_group_stocks():
     sample_entry(client, entry, now=1_000.0, timeout=1.0)
 
     assert [call[2] for call in client.calls] == [COLLECTION_GROUP, COLLECTION_GROUP]
+
+
+def test_partition_ranges_are_disjoint_and_cover_document_id_order():
+    ranges = batch_census_export.COUNT_PARTITION_RANGES
+    assert ranges == ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
+    ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'f' * 64, 'z', '世界')
+    for document_id in ids:
+        matches = [
+            lower is None or document_id >= lower
+            for lower, upper in ranges
+            if (lower is None or document_id >= lower) and (upper is None or document_id < upper)
+        ]
+        assert len(matches) == 1, document_id
+
+
+@pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
+def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key):
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    client = FakeClient(partition_counts={name: [2, 3, 5, 7]})
+
+    sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert sample.units == 17
+    counts = [call for call in client.calls if call[0] == 'count']
+    assert len(counts) == batch_census_export.COUNT_PARTITION_CAP
+    assert all(
+        call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
+    )
+    assert {call[5] for call in counts} == {counts[0][5]}
+    assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
+    name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
+    assert name_filters == [(('<', '4'),), (('>=', '4'), ('<', '8')), (('>=', '8'), ('<', 'c')), (('>=', 'c'),)]
+    assert client.transaction_events == ['begin', 'commit']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit']
+    assert all(call[3] is None for call in client.transaction_rpc_calls)
+    assert all(
+        call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
+    )
+
+
+def test_partition_failure_discards_partial_total_and_does_not_retry():
+    from database.batch_census_export import CensusOperationError
+
+    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, RuntimeError('private detail')]})
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    counts = [call for call in client.calls if call[0] == 'count']
+    assert len(counts) == 3
+    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts)
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
+
+
+def test_commit_failure_rolls_back_after_all_four_ranges():
+    from database.batch_census_export import CensusOperationError
+
+    client = FakeClient(
+        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7]},
+        commit_error=RuntimeError('private commit detail'),
+    )
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert len([call for call in client.calls if call[0] == 'count']) == batch_census_export.COUNT_PARTITION_CAP
+    assert client.transaction_events == ['begin', 'commit', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit', 'rollback']
+    assert all(call[1]['transaction'] == b'snapshot' for call in client.transaction_rpc_calls[1:])
+    assert all(call[3] is None for call in client.transaction_rpc_calls)
+    assert all(
+        call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
+    )
 
 
 def test_one_failing_stock_does_not_blind_the_others(monkeypatch):
@@ -331,7 +486,7 @@ def test_flow_depth_counts_only_live_work_without_an_oldest_read(key, scope, fil
     sample = sample_entry(client, entry, now=3600.0, timeout=5)
     if key in {'dream_due:ready', 'conversation_batch_purge:ready'}:
         filters = (('due_at', '<=', datetime.fromtimestamp(3600, timezone.utc)),)
-    assert client.calls == [('count', name, scope, filters, 5)]
+    assert client.calls == [('count', name, scope, filters, 5, batch_census_export._NO_COUNT_RETRY)]
     assert sample.units == 2_000_001
 
 
@@ -457,8 +612,8 @@ def test_undated_stocks_publish_a_count_and_no_oldest_read():
     )
 
 
-def test_every_stock_costs_one_count_and_at_most_one_oldest_read():
-    """The per-stock read budget: one collection, one count, <=1 clock-only read."""
+def test_every_stock_keeps_its_count_cap_and_at_most_one_oldest_read():
+    """The count exception is capped; every other stock keeps the one-count budget."""
     from config.batch_census import COLLECTIONS
 
     for entry in ENTRIES:
@@ -470,7 +625,14 @@ def test_every_stock_costs_one_count_and_at_most_one_oldest_read():
         sample_entry(client, entry, now=1_000.0, timeout=1.0)
         counts = [call for call in client.calls if call[0] == 'count']
         streams = [call for call in client.calls if call[0] == 'stream']
-        assert len(counts) == 1, entry.key
+        expected_counts = (
+            batch_census_export.COUNT_PARTITION_CAP if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS else 1
+        )
+        assert len(counts) == expected_counts, entry.key
+        if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS:
+            assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts), entry.key
+        else:
+            assert counts[0][5] is batch_census_export._NO_COUNT_RETRY, entry.key
         assert len(streams) <= 1, entry.key
 
 
@@ -517,6 +679,16 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
         '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
     )
     assert rule['data'][1]['model']['expression'] == '$A > 900'
+    assert rule['for'] == '0s' and rule['isPaused'] is False
+    assert rule['labels']['severity'] == 'warning'
+    assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+    assert rule['labels']['owner'] == 'goal-pipeline'
+    assert rule['notification_settings']['receiver'] == module.CENSUS_INFO_RECEIVER
+    assert rule['notification_settings']['group_wait'] == '30s'
+    assert rule['notification_settings']['group_interval'] == '1h'
+    assert rule['notification_settings']['repeat_interval'] == '24h'
+    assert rule['notification_settings']['mute_time_intervals'] == []
+    assert 'paging_target' not in rule['labels']
 
 
 def test_queue_rules_retire_the_blanket_age_alarms():
@@ -529,15 +701,93 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        if rule['labels']['component'] == 'queue-flow':
+        if rule['uid'] == module.SNAPSHOT_BLIND_UID:
+            receiver = module.CENSUS_INFO_RECEIVER
+        elif rule['labels']['component'] == 'queue-flow':
             receiver = (
-                'Omi - Queue flow phone wake'
-                if rule['labels']['severity'] == 'critical'
-                else 'Omi - Goal Pipeline (Telegram)'
+                'Omi - Goal Pipeline (Telegram)'
+                if rule['uid'] in module.QUEUE_SILENT_UIDS
+                else (
+                    'Omi - Queue flow phone wake'
+                    if rule['labels']['severity'] == 'critical'
+                    else 'Omi - Goal Pipeline (Telegram)'
+                )
             )
         else:
             receiver = 'Omi - Services Alerting (Telegram)'
         assert rule['notification_settings']['receiver'] == receiver
+
+
+def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
+    from datetime import datetime, timezone
+
+    from paging.publisher import QUEUE_ROUTES, QUEUE_PUBLISHER, parse_events
+    from paging.queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PAGE_RECEIVER, QUEUE_SILENT_UIDS
+
+    module = _rendered_rules()
+    by_uid = {rule['uid']: rule for rule in module.rules()}
+    expected = {
+        'omi-flow-no-drain-1-page',
+        'omi-flow-no-drain-6-page',
+        'omi-erasure-account-deadline',
+        'omi-staged-transcript-deadline',
+        'omi-flow-cap-paid-hold-age',
+    }
+    assert QUEUE_SILENT_UIDS == expected
+    assert set(QUEUE_PAGE_INSTANCES) == expected
+    now = datetime.now(timezone.utc)
+
+    for uid in expected:
+        rule = by_uid[uid]
+        labels = rule['labels']
+        settings = rule['notification_settings']
+        assert rule['isPaused'] is False
+        assert labels['owner'] == 'goal-pipeline'
+        assert labels['tier'] == labels['audience'] == 'agent'
+        assert labels['severity'] == 'warning'
+        assert 'paging_target' not in labels
+        assert settings['receiver'] == 'Omi - Goal Pipeline (Telegram)'
+        assert settings['mute_time_intervals'] == ['omi-tier-silent']
+        assert rule['annotations']['owner'] == 'Pipeline'
+        assert rule['annotations']['review_by'] == module.QUEUE_SILENT_REVIEW_BY
+        assert rule['uid'] not in {route_uid for route_uid, _ in QUEUE_ROUTES}
+        assert settings['receiver'] != QUEUE_PAGE_RECEIVER
+        for queue in QUEUE_PAGE_INSTANCES[uid]:
+            payload = {
+                'alerts': [
+                    {
+                        'labels': {'alert_identity': uid, 'paging_target': 'prod-queue-flow', 'queue': queue},
+                        'status': 'firing',
+                        'startsAt': now.isoformat(),
+                        'fingerprint': '0123456789abcdef',
+                    }
+                ],
+                'truncatedAlerts': 0,
+            }
+            with pytest.raises(KeyError):
+                parse_events(payload, now, publisher=QUEUE_PUBLISHER)
+
+    blind = by_uid[module.SNAPSHOT_BLIND_UID]
+    assert blind['notification_settings']['receiver'] != QUEUE_PAGE_RECEIVER
+    assert 'paging_target' not in blind['labels']
+    assert module.SNAPSHOT_BLIND_UID not in {route_uid for route_uid, _ in QUEUE_ROUTES}
+    blind_payload = {
+        'alerts': [
+            {
+                'labels': {
+                    'alert_identity': module.SNAPSHOT_BLIND_UID,
+                    'paging_target': 'prod-queue-flow',
+                    'queue': 'batch_backlog_release',
+                },
+                'status': 'firing',
+                'startsAt': now.isoformat(),
+                'fingerprint': '0123456789abcdef',
+            }
+        ],
+        'truncatedAlerts': 0,
+    }
+    with pytest.raises(KeyError):
+        parse_events(blind_payload, now, publisher=QUEUE_PUBLISHER)
 
 
 def test_erasure_deadline_reads_age_and_freshness_from_the_same_newest_source():
@@ -573,6 +823,7 @@ def test_deadline_clocks_stay_in_custody_not_in_the_age_reading():
 
 def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     import yaml
+    from utils.sync import batch_census as sweep
 
     document = yaml.safe_load(SCHEDULER.read_text())
     jobs = document['environments']['prod']['jobs']
@@ -581,6 +832,47 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     assert census['schedule'] == '*/10 * * * *'
     assert census['state'] == 'ENABLED'
     assert census['owner'] == 'backend/docs/runbooks/batch-stuck-census.md'
+    assert census['attempt_deadline'] == '1800s'
+
+    endpoint_timeout = DEFAULT_SYNC_JOBS_RUN_TIMEOUT_SECONDS
+
+    count_requests = (
+        len(ENTRIES)
+        - len(batch_census_export.PARTITIONED_COUNT_STOCKS)
+        + (len(batch_census_export.PARTITIONED_COUNT_STOCKS) * batch_census_export.COUNT_PARTITION_CAP)
+    )
+    assert count_requests == 70
+    worker_seconds = sum(
+        (
+            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
+            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
+        )
+        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
+        for entry in ENTRIES
+    )
+    max_stock_seconds = max(
+        (
+            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
+            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
+        )
+        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
+        for entry in ENTRIES
+    )
+    schedule_bound = (
+        worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
+    )
+    assert worker_seconds == 6_645
+    assert schedule_bound == pytest.approx(1_236.6666666667)
+    assert sweep.SNAPSHOT_CONCURRENCY == 6
+    assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
+    assert schedule_bound < endpoint_timeout
+    assert endpoint_timeout - schedule_bound == pytest.approx(263.3333333333)
+    assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
+    assert schedule_bound < int(census['attempt_deadline'][:-1])
 
 
 def test_dashboard_reads_the_census_series_and_is_not_empty():

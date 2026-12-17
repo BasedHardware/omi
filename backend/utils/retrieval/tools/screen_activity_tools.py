@@ -26,6 +26,7 @@ from utils.user_clock import clock_for_config
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 from langchain_core.runnables import RunnableConfig
 
+from config.llm_spend import pinecone_enabled
 import database.screen_activity as screen_activity_db
 import database.vector_db as vector_db
 from database._client import db as firestore_db
@@ -722,7 +723,8 @@ def search_screen_activity_tool(
     fallback_enabled = _env_flag_enabled('SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED', default=True)
     reason = None
     matches = []
-    if _screen_vectors_disabled(uid):
+    # Pinecone Exit: no Gemini query embedding; the keyword scan below answers.
+    if not pinecone_enabled() or _screen_vectors_disabled(uid):
         reason = 'dispatch_disabled'
     else:
         try:
