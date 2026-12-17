@@ -214,8 +214,9 @@ those chunks to the Soniox file API first, which answers in about half the time;
 Soniox failure the rest of that pass uses the default provider.
 
 For a native explicit Finish (`v3_native_manual_stop`), the provisional writer is deliberately skipped:
-notes require the canonical whole-record ledger proof. The same fast-finish mode and Soniox owner bucket
-instead select canonical Soniox provider jobs, split into five-minute units at retained-audio admission.
+notes require the canonical whole-record ledger proof. For `config.server_batch.UNSUPPORTED` languages only
+(Parakeet and auto languages keep the GPU lane unless `BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED=false`), the
+same mode and Soniox owner bucket select canonical Soniox jobs, split into five-minute units at admission.
 The ordinary provider-STT outbox, consent/funding checks, privacy fences, ordered merge and all-sibling
 completion still own the transcript and readiness proof. This replaces GPU transcription rather than
 paying for a duplicate provisional pass. Automatic and partial captures keep their existing route.
@@ -223,7 +224,7 @@ The long-owner canary and three-hour ceiling apply; canonical paid attempts use 
 vendor caps rather than the provisional duplicate-audio daily budget. Failures follow the canonical
 provider attempt ledger and configured vendor failover/held redrive, never the provisional pass retry.
 The provisional CHUNKED switch does not affect this canonical native route.
-Setting the Soniox percent to zero restores GPU routing for new native admissions; admitted jobs keep
+Setting the Soniox percent to zero restores GPU routing for new unsupported-language native admissions; admitted jobs keep
 their immutable provider route. The provider-stt queue is served by backend-integration, so its image
 must contain this change. Measure End to the persisted notes, not the outline's one-line preview.
 
