@@ -31,7 +31,8 @@ from uuid import NAMESPACE_URL, uuid5
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
-from config import reliability_experiments
+from config import historical_tier, reliability_experiments
+from utils.conversations.historical_minimum import stamp_batch
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
@@ -826,7 +827,9 @@ async def _outlines_by_lines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
-        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+        if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
+            group, recordings, quarantine_anchor
+        ):
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
             evidence.visited(False)
             continue
@@ -992,7 +995,9 @@ async def _reconcile_outlines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
-        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+        if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
+            group, recordings, quarantine_anchor
+        ):
             outlines.append([dict(PLACEHOLDER_OUTLINE)])
             evidence.visited(False)
             continue
@@ -1648,6 +1653,18 @@ async def _plan_projection(
                 # queue never pick up historical notes.
                 row['v3_process_pending'] = False
                 row['v3_backfill_process_pending'] = True
+            if historical_tier.is_historical(prior) or any(
+                historical_tier.is_historical(recordings.get(rid)) for rid in row['v3_recording_ids']
+            ):
+                stamp_batch(row)
+                row.update(
+                    v3_process_pending=False,
+                    v3_memory_pending=False,
+                    v3_created_pending=False,
+                    v3_backfill_process_pending=False,
+                )
+                if ended and not waiting and not transcription_failed:
+                    row.update(status='completed', tile_state='done')
             if quarantined_row:
                 pre_pairing_quarantine.stamp_quarantine(row, now=now, existing=prior)
                 for key_name in (
@@ -2043,6 +2060,10 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
+        # Both outline policies must skip paid work before building prompts or consulting a paid cache.
+        for group in groups:
+            if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
+                group['_v3_historical'] = True
         outlines, cache = await _reconcile_outlines(
             uid,
             key,

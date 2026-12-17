@@ -1467,3 +1467,13 @@ refills read only missing slots, capped at 64 extra raw rows per request.
 orphan sweep also covers rows whose durable job is terminal, rechecking the job
 and admission timestamp transactionally. Legacy unstamped rows first receive a
 server admission timestamp and wait the existing orphan age bound.
+
+### Historical batch projection
+
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
+release as historical regardless of its clock. It also applies the historical age rule to trusted
+batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
+A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
+and cards containing that speech retain the tier. Existing notes remain readable. The owner can
+request missing notes through the capped historical summary endpoint. Disable the switch only after
+closing release. It stops new stamping and leaves stored tiers intact.
