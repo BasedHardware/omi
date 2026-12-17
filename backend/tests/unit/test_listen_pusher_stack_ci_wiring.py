@@ -362,6 +362,38 @@ def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     assert workflow.count(f'until {_REDIS_APT_UPDATE}') == 2
 
 
+def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
+    """A workspace mirror serves its previous index while it rsyncs.
+
+    apt reconciles that index against the size and hash the release file
+    published, so it exits 100 with "File has unexpected size ... Mirror sync in
+    progress?" (run 49860701902) before the install runs. Acquire::Retries cannot
+    recover it - the retry refetches the same pre-sync file - so every workflow
+    that generates its own signed Ubuntu source list has to re-run the refresh.
+    Derive the set from that source list instead of naming files, so a workflow
+    that adopts the pattern cannot re-introduce a bare single call.
+    """
+
+    offenders = []
+    self_sourced = []
+    for path in sorted((_REPO_ROOT / '.github' / 'workflows').glob('*.yml')):
+        text = path.read_text(encoding='utf-8')
+        if 'ubuntu-archive-keyring.gpg' not in text:
+            continue
+        self_sourced.append(path.name)
+        for number, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if 'apt-get' not in stripped or ' update' not in stripped:
+                continue
+            # Either the refresh sits directly in an enclosing `until`, or the
+            # step hands it to its own bounded retry helper (`recycle_download`).
+            if not stripped.startswith('until ') and not stripped.startswith('recycle_download '):
+                offenders.append(f'{path.name}:{number}: {stripped}')
+
+    assert self_sourced == ['backend-emulator-proofs.yml', 'backend-hermetic-e2e.yml', 'backend-unit-tests.yml']
+    assert not offenders, 'apt index refresh must retry a mirror sync:\n' + '\n'.join(offenders)
+
+
 def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> None:
     import socket
 
