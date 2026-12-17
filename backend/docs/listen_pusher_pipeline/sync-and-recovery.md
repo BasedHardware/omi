@@ -1483,4 +1483,4 @@ attempt checks the current tier inside its existing lease transaction, before de
 This costs one masked read per distinct source in that group per attempted route. A missing or
 historical source invalidates the pass. A pass already authorized before the append can finish
 only on its earlier speech. The projection commit rejects a changed tier. A known historical
-group skips admission entirely.
+group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
