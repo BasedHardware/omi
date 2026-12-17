@@ -16,7 +16,12 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, workerd_endpoint
-from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable, read_workerd_receipt
+from utils.batch_pipeline.go_transport import (
+    AdmissionFailure,
+    GoAdmissionRefused,
+    GoAdmissionUnavailable,
+    read_workerd_receipt,
+)
 
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
@@ -173,6 +178,27 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
+def _submit_failure(status, phase, error):
+    """Classify the edge failure independently of the workerd rejection tag."""
+    if status not in (0, 200):
+        return {
+            401: AdmissionFailure.UNAUTHORIZED,
+            403: AdmissionFailure.FORBIDDEN,
+            404: AdmissionFailure.MISSING,
+            410: AdmissionFailure.GONE,
+            422: AdmissionFailure.INVALID,
+        }.get(status, AdmissionFailure.HTTP)
+    if phase == 'identity':
+        return AdmissionFailure.IDENTITY
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return AdmissionFailure.CONNECT
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        return AdmissionFailure.TIMEOUT
+    if status == 200 and not isinstance(error, httpx.TransportError):
+        return AdmissionFailure.RECEIPT_BODY
+    return AdmissionFailure.TRANSPORT
+
+
 def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -233,6 +259,7 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
+        failure = _submit_failure(status, reason, error)
         if path == ADMISSION_PATH:
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
@@ -241,8 +268,8 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
         if status in {401, 403, 422}:
-            raise GoAdmissionRefused('session workerd refused the request') from None
-        raise GoAdmissionUnavailable('session workerd request unavailable') from None
+            raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
+        raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
 def require_ready_transport(uid):
@@ -268,7 +295,10 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
         or reply.get('upload_id') != handle
     ):
         _warn(200 if reply is not None else 0, 'receipt_mismatch')
-        raise GoAdmissionUnavailable('session admission has no accepted receipt')
+        failure = AdmissionFailure.RECEIPT_MISMATCH
+        if reply and reply.get('disposition') == 'staged':
+            failure = AdmissionFailure.STAGED
+        raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
 
 
