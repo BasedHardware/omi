@@ -49,6 +49,7 @@ import '../../../integration_test/perf/heavy_fixture.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/capture/virtual_capture_time.dart';
+import '../../support/live_preview_fakes.dart';
 import '../support/counting_io.dart';
 
 const lockedMinuteOwner = 'locked-minute-owner';
@@ -80,7 +81,7 @@ class LockedMinuteRun {
 /// pendant streaming at [packetsPerSecond], the live conversation route open;
 /// a foreground warm-up of [foreground], then the app paused for [locked].
 ///
-/// With [standardBatch] the server grants Standard batch on connect and answers
+/// With [standardBatch] the server grants local preview on connect and answers
 /// every client lease renewal, as backend `routers/listen/receiver.py` does, and
 /// the buffer is wired as `capture_composition.dart` wires it: its budget counts
 /// batch audio the index holds unacknowledged, and sealed files publish into the
@@ -237,6 +238,7 @@ Future<LockedMinuteRun> _run(
           now: world.clock.now,
         );
   world.controller.installMobileStandardBatch(batch);
+  if (standardBatch) world.controller.installLivePreview(fakeLocalPreview());
   final sync = SyncProvider(walService: world.wal, startBackgroundSync: false);
   // The live conversation route stays on top while the phone is locked.
   final detail = LiveConversationRefresher(
@@ -284,13 +286,14 @@ Future<LockedMinuteRun> _run(
     }
 
     if (standardBatch) {
-      // Ordinary WAL support is established before the grant, as in locked_park_standard_batch_test.dart: a
-      // grant that lands before the first frame leaves the park blocked (walUnsupported) for the whole lock.
+      // Keep the same five seconds of ordinary WAL traffic before admitting local preview.
       const beforeGrant = Duration(seconds: 5);
       await stream(beforeGrant, (_) {});
+      expect(world.localPreviewRequests.last, isTrue, reason: 'The batch socket must request local preview');
       world.socket!.emitServerMessage(_batchGrant);
       await world.settle();
       await batch.pendingInitialization;
+      expect(batch.eligible, isTrue, reason: 'The local preview grant must authorize the batch journal');
       await world.settle();
       await stream(foreground - beforeGrant, (_) {});
     } else {
@@ -357,9 +360,11 @@ void _seedStaleBatchBuffer(Directory documents) {
   }
 }
 
-/// The server's Standard batch grant: on connect, and as its reply to each client lease renewal.
-const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
-const _batchAdmission = '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true}';
+// Like receiver.py, grant local preview on both ready and renewal. The legacy batch bit alone
+// cannot authorize the journal after #27139.
+const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}';
+const _batchAdmission =
+    '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true,"local_preview":true}';
 
 /// Answers every `mobile_batch_capability_v1` client state the app sent since the last call.
 class _BatchGrants {
