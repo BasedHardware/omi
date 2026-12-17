@@ -5,6 +5,7 @@ Cloud Monitoring exporter and the Prometheus scrape configuration.
 """
 
 from pathlib import Path
+import copy
 import json
 import os
 import subprocess
@@ -13,6 +14,8 @@ import sys
 import pytest
 
 import yaml
+
+from scripts import sync_exporter_census as census
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/gcp_cloud_run_metrics_egress.yml'
@@ -31,10 +34,17 @@ def _run_scripts(workflow: dict) -> str:
     return '\n'.join(str(step.get('run', '')) for step in steps)
 
 
+NO_SYNC = " && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''"
 MAIN_DEPLOY_CONDITION = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    " && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true"
+    " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))"
+)
+ALERT_CONDITION = (
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     " && inputs.pager_only != true && inputs.environment == 'prod'"
     " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
+    " && github.event.inputs.import_grafana != 'false'" + NO_SYNC
 )
 
 
@@ -154,7 +164,7 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
     step = next(
         step for step in workflow['jobs']['deploy']['steps'] if step['name'] == 'Verify production GMP query path'
     )
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == "github.event.inputs.environment == 'prod' && inputs.scope == 'all'"
     assert 'provision_monitoring_alerts.py --probe-datasources' in step['run']
     assert '--context gke_based-hardware_us-central1_prod-omi-gke' in step['run']
     assert step['env']['MONITOR_GRAFANA_TOKEN'] == '${{ secrets.MONITOR_GRAFANA_TOKEN }}'
@@ -188,7 +198,7 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
     assert 'Import allowlisted live-STT Grafana alerts' not in deploy_names
     assert 'Verify imported live-STT Grafana alert coverage' not in deploy_names
 
-    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+    assert provision['if'] == ALERT_CONDITION
     assert provision['environment'] == deploy['environment']
     assert provision['permissions'] == {'contents': 'read'}
     assert 'needs' not in provision
@@ -234,14 +244,12 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     jobs = workflow['jobs']
     assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt', 'prometheus-adapter'}
     assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
-    assert jobs['provision-live-alerts']['if'] == (
-        f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
-    )
+    assert jobs['provision-live-alerts']['if'] == ALERT_CONDITION
     pager = jobs['batch-pager-receipt']
     assert pager['if'] == (
         "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
         " && inputs.pager_only && inputs.environment == 'prod'"
-        " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
+        " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''" + NO_SYNC
     )
     assert pager['environment'] == 'prod'
     assert pager['permissions'] == {'contents': 'read'}
@@ -278,7 +286,7 @@ def test_deadman_is_prod_only_and_cannot_block_the_helm_rollout() -> None:
     validate = steps[names.index('Validate prod dead-man notification channels')]
     ensure = steps[names.index('Ensure external prod Grafana dead-man')]
     for step in (validate, ensure):
-        assert step['if'] == "github.event.inputs.environment == 'prod'"
+        assert step['if'] == "github.event.inputs.environment == 'prod' && inputs.scope == 'all'"
         assert step['env']['ALERT_CHANNELS'] == '${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}'
     assert 'exit 1' in validate['run']
     assert 'must be created' in validate['run']
@@ -301,7 +309,7 @@ def test_production_verifies_operator_created_replicas_before_egress_success() -
         < names.index('Verify deployed egress resources')
     )
     step = steps[names.index(name)]
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == "github.event.inputs.environment == 'prod' && inputs.scope == 'all'"
     script = step['run']
     assert script.index("wait --for=jsonpath='{.spec.replicas}'=2") < script.index('rollout status')
     assert 'gke_based-hardware_us-central1_prod-omi-gke' in script
@@ -333,7 +341,7 @@ def test_adapter_inputs_default_to_the_existing_behavior() -> None:
 def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
     jobs = _workflow()['jobs']
     adapter = jobs['prometheus-adapter']
-    assert adapter['if'] == ADAPTER_CONDITION
+    assert adapter['if'] == ADAPTER_CONDITION + NO_SYNC
     assert adapter['environment'] == 'prod'
     assert adapter['permissions'] == {'contents': 'read', 'id-token': 'write'}
     assert 'needs' not in adapter
@@ -343,8 +351,14 @@ def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
         'ADAPTER_VALUES': 'backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml',
         'MONITORING_NAMESPACE': 'prod-omi-monitoring',
         'PROD_CONTEXT': 'gke_based-hardware_us-central1_prod-omi-gke',
+        'LB_EXPORTER_RELEASE': 'prod-omi-prometheus-stackdriver-exporter',
+        'LB_EXPORTER_CHART_VERSION': '4.13.0',
+        'LB_EXPORTER_VALUES': (
+            'backend/charts/monitoring/prometheus-stackdriver-exporter/prod_omi_stackdriver_exporter.yaml'
+        ),
     }
     assert (ROOT / adapter['env']['ADAPTER_VALUES']).is_file()
+    assert (ROOT / adapter['env']['LB_EXPORTER_VALUES']).is_file()
     # Every other job skips whenever an adapter input is set.
     for name in ('deploy', 'provision-live-alerts', 'batch-pager-receipt'):
         assert "inputs.adapter_only != true && inputs.adapter_rollback_revision == ''" in jobs[name]['if'], name
@@ -354,10 +368,13 @@ def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
     assert auth['workload_identity_provider'].endswith('/workloadIdentityPools/omi-gha-deploy-prod/providers/github')
     checkout = steps['Checkout reviewed adapter configuration']
     assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': 'false'}
-    # The adapter job never touches the other releases or Grafana.
+    # The adapter job touches only the adapter and, for an upgrade, the LB request
+    # exporter that feeds its Listen rule (SCA-8856); never the other releases or Grafana.
     scripts = '\n'.join(step.get('run', '') for step in steps.values())
-    for other in ('kube-prometheus-stack', 'stackdriver-exporter', 'MONITOR_GRAFANA', 'helm upgrade --install'):
+    for other in ('kube-prometheus-stack', 'cloud-run', 'MONITOR_GRAFANA', 'helm upgrade --install'):
         assert other not in scripts
+    exporter_steps = [name for name, step in steps.items() if 'stackdriver-exporter' in step.get('run', '')]
+    assert exporter_steps == ['Gate the LB exporter upgrade on its live render', 'Upgrade the LB request exporter']
 
 
 def _run_validate(tmp_path, pager='false', adapter='false', revision=''):
@@ -421,11 +438,13 @@ def test_adapter_gates_run_before_any_cluster_write() -> None:
         'Google Auth (prod WIF)',
         'Capture live adapter state and the deployed revision',
         'Gate the upgrade on the rollback manifest and the candidate render',
+        'Gate the LB exporter upgrade on its live render',
         'Gate the rollback on the requested revision',
         'Record the prior revision and rollback command',
+        'Upgrade the LB request exporter',
         'Upgrade the production adapter',
         'Roll back the production adapter',
-        'Verify adapter readiness and the Listen HPA metric',
+        'Verify adapter readiness and live HPA metrics',
     ]
     assert [name for name in names if name in order] == order
 
@@ -435,7 +454,13 @@ def test_adapter_gates_run_before_any_cluster_write() -> None:
         return '\n'.join(line for line in lines if not line.strip().startswith('echo '))
 
     writes = [name for name in names if any(w in executed(name) for w in WRITE_VERBS)]
-    assert writes == ['Upgrade the production adapter', 'Roll back the production adapter']
+    assert writes == [
+        'Upgrade the LB request exporter',
+        'Upgrade the production adapter',
+        'Roll back the production adapter',
+    ]
+    for name in ('Gate the LB exporter upgrade on its live render', 'Upgrade the LB request exporter'):
+        assert by_name[name]['if'] == "env.ADAPTER_MODE == 'upgrade'"
     assert by_name['Gate the upgrade on the rollback manifest and the candidate render']['if'] == (
         "env.ADAPTER_MODE == 'upgrade'"
     )
@@ -474,6 +499,12 @@ def test_upgrade_and_rollback_commands_are_pinned() -> None:
         ' --version "$ADAPTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" --values "$ADAPTER_VALUES"'
         ' --atomic --wait --timeout 10m'
     ) in upgrade
+    exporter = ' '.join(steps['Upgrade the LB request exporter']['run'].replace('\\\n', ' ').split())
+    assert (
+        'helm upgrade "$LB_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter'
+        ' --kube-context "$PROD_CONTEXT" --version "$LB_EXPORTER_CHART_VERSION"'
+        ' --namespace "$MONITORING_NAMESPACE" --values "$LB_EXPORTER_VALUES" --atomic --wait --timeout 10m'
+    ) in exporter
     rollback = ' '.join(steps['Roll back the production adapter']['run'].replace('\\\n', ' ').split())
     assert (
         'helm rollback "$ADAPTER_RELEASE" "$ADAPTER_ROLLBACK_REVISION" --kube-context "$PROD_CONTEXT"'
@@ -484,11 +515,16 @@ def test_upgrade_and_rollback_commands_are_pinned() -> None:
     assert '$ADAPTER_PRIOR_REVISION' in summary
     assert '$ADAPTER_CHART_VERSION' in summary
     assert 'helm rollback $ADAPTER_RELEASE $ADAPTER_PRIOR_REVISION' in summary
-    verify = steps['Verify adapter readiness and the Listen HPA metric']['run']
+    verify = steps['Verify adapter readiness and live HPA metrics']['run']
     assert 'rollout status "deployment/$ADAPTER_RELEASE"' in verify
     assert 'backend_listen_requests_per_pod' in verify
     assert 'hpa prod-omi-backend-listen' in verify
     assert '--for=condition=Available' in verify
+    # The readback covers every adapter-served metric a live HPA consumes.
+    assert '--hpa-reads --hpas "$ADAPTER_REVIEW_DIR/hpas.json"' in verify
+    assert '--configmap "$ADAPTER_REVIEW_DIR/configmap.yaml"' in verify
+    assert 'get --raw "$metric_path"' in verify
+    assert 'test -s "$RUNNER_TEMP/hpa-metric-paths.txt"' in verify
 
 
 def _rules_config(*names):
@@ -589,7 +625,22 @@ def test_capture_holds_without_exactly_one_deployed_revision(tmp_path, deployed)
     assert 'ADAPTER_PRIOR_REVISION' not in _env_file(env)
 
 
-def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST):
+def _hpa(name, *metrics):
+    return {'metadata': {'namespace': 'prod-omi-backend', 'name': name}, 'spec': {'metrics': list(metrics)}}
+
+
+def _external(name):
+    return {'type': 'External', 'external': {'metric': {'name': name}}}
+
+
+def _pods(name):
+    return {'type': 'Pods', 'pods': {'metric': {'name': name}}}
+
+
+DEFAULT_HPAS = {'items': [_hpa('prod-omi-backend-listen', _external('backend_listen_requests_per_pod'))]}
+
+
+def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST, hpas=DEFAULT_HPAS):
     history = [
         {'revision': 6, 'status': 'superseded', 'chart': 'prometheus-adapter-4.14.2'},
         {'revision': 7, 'status': 'deployed', 'chart': 'prometheus-adapter-4.14.2'},
@@ -603,6 +654,7 @@ def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST):
     (review / 'configmap.yaml').write_text(yaml.safe_dump(live[0]))
     (review / 'deployment.yaml').write_text(yaml.safe_dump(live[1]))
     (review / 'apiservices.yaml').write_text(yaml.safe_dump({'items': live[2:]}))
+    (review / 'hpas.json').write_text(json.dumps(hpas))
     env.update(ADAPTER_REVIEW_DIR=str(review), ADAPTER_PRIOR_REVISION='7', ADAPTER_ROLLBACK_REVISION=target)
     script = _adapter_steps()['Gate the rollback on the requested revision']['run']
     return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
@@ -615,17 +667,504 @@ def test_rollback_gate_accepts_a_complete_earlier_revision(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    'target, manifest',
+    'target, manifest, hpas',
     [
-        ('7', ADAPTER_MANIFEST),  # already deployed
-        ('5', ADAPTER_MANIFEST),  # not in history
-        ('6', _adapter_manifest(apis=('custom',))),  # external APIService missing
-        ('6', _adapter_manifest().split('---', 1)[1]),  # rules ConfigMap missing
-        ('6', _adapter_manifest(rules=LIVE_RULES[:1])),  # drops a live rule an HPA reads
-        ('6', _adapter_manifest(args=('--b',))),  # Deployment arguments differ
+        ('7', ADAPTER_MANIFEST, DEFAULT_HPAS),  # already deployed
+        ('5', ADAPTER_MANIFEST, DEFAULT_HPAS),  # not in history
+        ('6', _adapter_manifest(apis=('custom',)), DEFAULT_HPAS),  # external APIService missing
+        ('6', _adapter_manifest().split('---', 1)[1], DEFAULT_HPAS),  # rules ConfigMap missing
+        ('6', _adapter_manifest(rules=LIVE_RULES[:1]), DEFAULT_HPAS),  # drops a live rule an HPA reads
+        ('6', _adapter_manifest(args=('--b',)), DEFAULT_HPAS),  # Deployment arguments differ
+        # The claimable rule is a removable reviewed addition, but a live HPA
+        # consumes it: dropping it must HOLD anyway.
+        (
+            '6',
+            _adapter_manifest(),
+            {'items': [_hpa('prod-omi-batch-pipeline', _external('omi_batch_pipeline_claimable_ready_units'))]},
+        ),
+        # A Pods-typed HPA metric is also a consumed adapter rule.
+        (
+            '6',
+            _adapter_manifest(),
+            {'items': [_hpa('prod-omi-batch-pipeline', _pods('omi_batch_pipeline_claimable_ready_units'))]},
+        ),
     ],
 )
-def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest) -> None:
-    result = _run_rollback_gate(tmp_path, target, manifest)
+def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest, hpas) -> None:
+    result = _run_rollback_gate(tmp_path, target, manifest, hpas)
     assert result.returncode != 0
     assert 'HOLD' in result.stderr + result.stdout
+
+
+def test_rollback_gate_ignores_a_consumed_rule_the_adapter_never_served(tmp_path) -> None:
+    # HPAs may reference a reviewed held-back rule before its rollout lands it;
+    # a metric the live adapter does not serve cannot gate the rollback.
+    hpas = {'items': [_hpa('record-seal-worker', _external('omi_record_seal_backlog'))]}
+    result = _run_rollback_gate(tmp_path, '6', hpas=hpas)
+    assert result.returncode == 0, result.stderr + result.stdout
+
+
+def _adapter_verify_env(tmp_path, hpas, unserved=()):
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    # The verify step reads the live rules ConfigMap for the Listen rule check.
+    (tmp_path / 'live-config.yaml').write_text(
+        yaml.safe_dump({'externalRules': [{'name': {'as': 'backend_listen_requests_per_pod'}}]})
+    )
+    names = ' '.join(f'"{name}"' for name in unserved) or '"__none__"'
+    (bin_dir / 'kubectl').write_text(
+        '#!/usr/bin/env bash\n'
+        f'echo "$*" >> {tmp_path}/kubectl.log\n'
+        'case "$*" in\n'
+        '  *"get --raw"*)\n'
+        f'    for name in {names}; do\n'
+        '      case "$*" in *"$name"*) echo \'{"items": []}\'; exit 0;; esac\n'
+        '    done\n'
+        '    echo \'{"items": [{"metricName": "x", "value": "1"}]}\'\n'
+        '    ;;\n'
+        f'  *"get configmap"*) cat {tmp_path}/live-config.yaml;;\n'
+        '  *"get hpa"*) echo "prod-omi-backend-listen Deployment/prod-omi-backend-listen 1/10";;\n'
+        '  *describe*) printf "Metrics:\\nEvents:\\n";;\n'
+        '  *) echo ok;;\n'
+        'esac\n'
+    )
+    (bin_dir / 'helm').write_text('#!/usr/bin/env bash\nexit 0\n')
+    (bin_dir / 'sleep').write_text('#!/usr/bin/env bash\nexit 0\n')
+    for tool in ('kubectl', 'helm', 'sleep'):
+        (bin_dir / tool).chmod(0o755)
+    tools = tmp_path / 'runner' / 'adapter-tools' / 'bin'
+    tools.mkdir(parents=True)
+    (tools / 'python').write_text(f'#!/usr/bin/env bash\nexec {sys.executable} "$@"\n')
+    (tools / 'python').chmod(0o755)
+    review = tmp_path / 'review'
+    review.mkdir()
+    (review / 'hpas.json').write_text(json.dumps(hpas))
+    # The pre-change adapter rules capture: what the live adapter serves.
+    served = yaml.safe_dump(
+        {
+            'externalRules': [
+                {'name': {'as': 'backend_listen_requests_per_pod'}},
+                {'name': {'as': 'diarizer_request_latency_p99'}},
+            ],
+            'rules': [{'name': {'as': 'omi_diarization_v2_queue_depth'}}],
+        }
+    )
+    (review / 'configmap.yaml').write_text(yaml.safe_dump({'data': {'config.yaml': served}}))
+    return {
+        **os.environ,
+        'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+        'RUNNER_TEMP': str(tmp_path / 'runner'),
+        'ADAPTER_REVIEW_DIR': str(review),
+        **_workflow()['jobs']['prometheus-adapter']['env'],
+    }
+
+
+LIVE_HPAS = {
+    'items': [
+        _hpa('prod-omi-backend-listen', _external('backend_listen_requests_per_pod')),
+        _hpa(
+            'prod-omi-diarizer',
+            _external('diarizer_request_latency_p99'),
+            _pods('omi_diarization_v2_queue_depth'),
+            # Referenced but never served by the adapter: no read path.
+            _external('omi_record_seal_backlog'),
+            {
+                'type': 'Resource',
+                'resource': {'name': 'cpu', 'target': {'type': 'Utilization', 'averageUtilization': 80}},
+            },
+        ),
+    ]
+}
+
+
+def _run_adapter_verify(tmp_path, hpas=LIVE_HPAS, unserved=()):
+    env = _adapter_verify_env(tmp_path, hpas, unserved)
+    script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
+    return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+
+
+def test_adapter_verify_requires_every_consumed_metric_served(tmp_path) -> None:
+    result = _run_adapter_verify(tmp_path)
+    assert result.returncode == 0, result.stderr
+    log = (tmp_path / 'kubectl.log').read_text()
+    assert '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/diarizer_request_latency_p99' in log
+    assert (
+        '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth' in log
+    )
+    assert 'omi_record_seal_backlog' not in log
+    assert 'metrics.k8s.io' not in '\n'.join(line for line in log.splitlines() if 'cpu' in line)
+
+
+def test_adapter_verify_fails_when_a_consumed_metric_is_dropped(tmp_path) -> None:
+    # F2 trigger: a rollback to a revision older than a live HPA rule leaves the
+    # metric unserved; the job must not go green on the Listen metric alone.
+    result = _run_adapter_verify(tmp_path, unserved=('diarizer_request_latency_p99',))
+    assert result.returncode != 0
+    assert 'HOLD' in result.stderr + result.stdout
+    assert 'diarizer_request_latency_p99' in (tmp_path / 'kubectl.log').read_text()
+
+
+def test_sync_scope_excludes_every_other_reconciliation():
+    workflow = _workflow()
+    inputs = workflow['on']['workflow_dispatch']['inputs']
+    assert inputs['scope']['default'] == 'all'
+    assert inputs['scope']['options'] == ['all', 'sync-exporter']
+    assert inputs['sync_mode']['default'] == 'preflight'
+    jobs = workflow['jobs']
+    assert all(job['if'].endswith(NO_SYNC) for name, job in jobs.items() if name != 'deploy')
+    steps = jobs['deploy']['steps']
+    assert [s['name'] for s in steps if "inputs.scope == 'all'" not in s.get('if', '')] == [
+        'Checkout reviewed monitoring configuration',
+        'Validate sync exporter dispatch',
+        'Install Helm',
+        'Google Auth (prod WIF)',
+        'Google Auth',
+        'Get GKE credentials',
+        'Compare and reconcile only the sync exporter census prefix',
+    ]
+    scoped = next(s for s in steps if 'sync_exporter_census.py' in s.get('run', ''))
+    assert scoped['if'] == "inputs.scope == 'sync-exporter'"
+    assert 'sha256sum --check' in scoped['run']
+
+
+@pytest.mark.parametrize(
+    'changes,ok',
+    [
+        ({'SCOPE': 'all', 'REVIEWED_SHA': ''}, True),
+        ({}, True),
+        ({'MODE': 'apply', 'BASELINE': '11'}, True),
+        ({'MODE': 'rollback', 'BASELINE': '11'}, True),
+        ({'MODE': 'apply'}, False),
+        ({'MODE': 'rollback', 'BASELINE': '0'}, False),
+        ({'ADAPTER_ONLY': 'true'}, False),
+        ({'ADAPTER_REVISION': '2'}, False),
+        ({'PAGER_ONLY': 'true'}, False),
+        ({'ENV_SLUG': 'dev'}, False),
+        ({'REVIEWED_SHA': ''}, False),
+        ({'GITHUB_WORKFLOW_SHA': 'b' * 40}, False),
+        ({'GITHUB_SHA': 'b' * 40}, False),
+        ({'SCOPE': 'all'}, False),
+    ],
+)
+def test_sync_dispatch_inputs(changes, ok):
+    env = dict(
+        SCOPE='sync-exporter',
+        ENV_SLUG='prod',
+        MODE='preflight',
+        BASELINE='',
+        REVIEWED_SHA='a' * 40,
+        GITHUB_SHA='a' * 40,
+        GITHUB_WORKFLOW_SHA='a' * 40,
+        PAGER_ONLY='false',
+        ADAPTER_ONLY='false',
+        ADAPTER_REVISION='',
+    )
+    script = _workflow()['jobs']['deploy']['steps'][1]['run']
+    assert (subprocess.run(['bash', '-c', script], env=env | changes).returncode == 0) is ok
+
+
+@pytest.fixture
+def live_service_annotations():
+    return {}
+
+
+@pytest.fixture
+def sync_release(monkeypatch, tmp_path, live_service_annotations):
+    # The live release has neither the census nor the allowance-held family declared in git.
+    name = census.RELEASE
+    prefix = 'prometheus.googleapis.com/omi_batch_timeliness_'
+    values = {'stackdriver': {'metrics': {'prefixes': [prefix], 'interval': '10m'}}, 'replicaCount': 1}
+    container = {
+        'name': 'prometheus-stackdriver-exporter',
+        'image': 'pinned',
+        'command': ['stackdriver_exporter'],
+        'args': [census.PREFIX + prefix, '--other'],
+    }
+    docs = [
+        {'kind': 'Deployment', 'metadata': {'name': name}, 'spec': {'template': {'spec': {'containers': [container]}}}},
+        {'kind': 'Service', 'metadata': {'name': name}, 'spec': {'ports': [{'port': 9255}]}},
+    ]
+    snapshots = {11: (values, docs)}
+    rows = [dict(revision=11, status='deployed', chart=census.CHART)]
+    writes = []
+
+    def render(config):
+        result = copy.deepcopy(docs)
+        census.exporter(result)['args'] = [census.PREFIX + x for x in census.prefixes(config)] + ['--other']
+        return result
+
+    def fake_helm(cmd, *args, stdin=None):
+        if cmd == 'history':
+            return json.dumps(rows[-2:])
+        if cmd == 'get':
+            v, m = snapshots[int(args[args.index('--revision') + 1])]
+            return json.dumps(v) if args[0] == 'values' else yaml.safe_dump_all(m)
+        if cmd == 'template':
+            return yaml.safe_dump_all(render(json.loads(stdin)))
+        assert args[0] == name and '--no-hooks' in args
+        writes.append(cmd)
+        if cmd == 'upgrade':
+            assert '--reuse-values' in args and '--install' not in args
+            key, data = args[args.index('--set-json') + 1].split('=', 1)
+            assert key == 'stackdriver.metrics.prefixes'
+            new = copy.deepcopy(values)
+            census.prefixes(new)[:] = json.loads(data)
+            snapshots[12] = (new, render(new))
+            description = args[args.index('--description') + 1]
+        else:
+            assert cmd == 'rollback' and args[1] == '11'
+            snapshots[13] = snapshots[11]
+            description = 'rollback'
+        rows[-1]['status'] = 'superseded'
+        rows.append(dict(revision=max(snapshots), status='deployed', chart=census.CHART, description=description))
+
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setattr(census, 'helm', fake_helm)
+
+    def fake_kubectl(cmd, *args, stdin=None):
+        if cmd == 'rollout':
+            return ''
+        if cmd == 'get':
+            obj = copy.deepcopy(next(d for d in snapshots[max(snapshots)][1] if d['kind'] == args[0]))
+            meta = obj['metadata']
+            meta['resourceVersion'] = '123'
+            meta['annotations'] = {
+                'meta.helm.sh/release-name': name,
+                'meta.helm.sh/release-namespace': census.NAMESPACE,
+            }
+            if obj['kind'] == 'Service':
+                obj['spec'].update(clusterIP='10.0.0.1', clusterIPs=['10.0.0.1'])
+                meta['annotations'].update(live_service_annotations)
+            else:
+                meta['annotations']['deployment.kubernetes.io/revision'] = '7'
+        else:
+            assert cmd == 'replace' and args == ('--dry-run=server', '-f', '-', '-o', 'json')
+            obj = json.loads(stdin)
+            assert obj['metadata']['resourceVersion'] == '123'
+        if obj['kind'] == 'Deployment':
+            obj['spec'].setdefault('replicas', 1)
+        return json.dumps(obj)
+
+    monkeypatch.setattr(census, 'kubectl', fake_kubectl)
+    return snapshots, rows, writes
+
+
+@pytest.mark.parametrize('neg', [None, '{"ingress":true}'])
+def test_sync_round_trip_uses_only_stored_helm_revision(sync_release, monkeypatch, live_service_annotations, neg):
+    snapshots, _, writes = sync_release
+    if neg is not None:
+        live_service_annotations['cloud.google.com/neg'] = neg
+    census.reconcile('preflight', '')
+    assert writes == []
+    census.reconcile('apply', '11')
+    assert snapshots[12] == census.candidate(snapshots[11])
+    assert census.prefixes(snapshots[12][0]) == census.prefixes(snapshots[11][0]) + [census.CENSUS]
+    assert snapshots[12][1][1] == snapshots[11][1][1]
+    monkeypatch.delenv('RUNNER_TEMP')
+    census.reconcile('rollback', '11')
+    assert writes == ['upgrade', 'rollback'] and snapshots[13] == snapshots[11]
+
+
+def test_sync_explicit_neg_requires_exact_match(sync_release, live_service_annotations):
+    snapshots, _, writes = sync_release
+    configured = {'cloud.google.com/neg': '{"ingress":false}'}
+    snapshots[11][1][1]['metadata']['annotations'] = configured
+    live_service_annotations.update(configured)
+    census.reconcile('preflight', '')
+    live_service_annotations['cloud.google.com/neg'] = '{"ingress":true}'
+    with pytest.raises(SystemExit, match='Service annotations drift'):
+        census.reconcile('apply', '11')
+    assert writes == []
+
+
+@pytest.mark.parametrize('mode', ['apply', 'rollback'])
+@pytest.mark.parametrize(
+    'annotations',
+    [
+        {'cloud.google.com/neg': '{"ingress":false}'},
+        {'cloud.google.com/neg': '{"ingress":true,"exposed_ports":{}}'},
+        {'cloud.google.com/neg': 'invalid'},
+        {'cloud.google.com/neg': '{"ingress":true}', 'extra': 'changed'},
+    ],
+)
+def test_sync_service_annotation_drift_holds_before_write(sync_release, live_service_annotations, mode, annotations):
+    _, _, writes = sync_release
+    if mode == 'rollback':
+        census.reconcile('apply', '11')
+        writes.clear()
+    live_service_annotations.update(annotations)
+    with pytest.raises(SystemExit, match='Service annotations drift'):
+        census.reconcile(mode, '11')
+    assert writes == []
+
+
+@pytest.mark.parametrize('drift', ['stale', 'values', 'service', 'history', 'args'])
+def test_sync_rollback_refuses_unrelated_changes(sync_release, drift):
+    snapshots, rows, writes = sync_release
+    census.reconcile('apply', '11')
+    if drift == 'values':
+        snapshots[12][0]['replicaCount'] = 2
+    if drift == 'service':
+        snapshots[12][1][1]['metadata']['name'] = 'other'
+    if drift == 'history':
+        rows.pop(0)
+    if drift == 'args':
+        census.exporter(snapshots[12][1])['args'].append('--unexpected')
+    with pytest.raises(SystemExit):
+        census.reconcile('rollback', '10' if drift == 'stale' else '11')
+    assert writes == ['upgrade']
+
+
+@pytest.mark.parametrize('drift', ['chart', 'stale', 'prefix', 'args', 'duplicate', 'render'])
+def test_sync_forward_fails_before_writes(sync_release, drift):
+    snapshots, rows, writes = sync_release
+    values, docs = snapshots[11]
+    if drift == 'chart':
+        rows[0]['chart'] = 'other'
+    if drift == 'prefix':
+        census.prefixes(values).append(census.CENSUS)
+    if drift == 'args':
+        census.exporter(docs)['args'].append(census.PREFIX + 'other')
+    if drift == 'duplicate':
+        census.prefixes(values).append(census.prefixes(values)[0])
+    if drift == 'render':
+        census.exporter(docs)['args'][-1] = '--different'
+    with pytest.raises(SystemExit):
+        census.reconcile('apply', '10' if drift == 'stale' else '11')
+    assert writes == []
+
+
+@pytest.mark.parametrize('mode', ['preflight', 'apply', 'rollback'])
+@pytest.mark.parametrize('drift', ['replicas', 'env', 'annotation', 'service'])
+def test_sync_live_drift_holds_before_write(sync_release, monkeypatch, mode, drift):
+    _, _, writes = sync_release
+    if mode == 'rollback':
+        census.reconcile('apply', '11')
+        writes.clear()
+    clean = census.kubectl
+
+    def drifted(cmd, *args, stdin=None):
+        result = clean(cmd, *args, stdin=stdin)
+        if cmd != 'get':
+            return result
+        obj = json.loads(result)
+        if obj['kind'] == 'Deployment':
+            if drift == 'replicas':
+                obj['spec']['replicas'] = 2
+            if drift == 'env':
+                census.exporter([obj])['env'] = [{'name': 'OTHER', 'value': '1'}]
+            if drift == 'annotation':
+                obj['metadata']['annotations']['extra'] = 'changed'
+        elif drift == 'service':
+            obj['spec']['ports'][0]['port'] = 1234
+        return json.dumps(obj)
+
+    monkeypatch.setattr(census, 'kubectl', drifted)
+    with pytest.raises(SystemExit, match='drift'):
+        census.reconcile(mode, '' if mode == 'preflight' else '11')
+    assert writes == []
+
+
+LIVE_EXPORTER_ARGS = [
+    '--monitoring.metrics-prefixes=loadbalancing.googleapis.com/https/backend_request_count',
+    '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x='
+    '"custom-domains-api-omi-me-listend-49a4-be"',
+    '--web.listen-address=:9255',
+]
+
+
+def _exporter_deployment(args, image='stackdriver-exporter:v0.19.0', chart='prometheus-stackdriver-exporter-4.13.0'):
+    return {
+        'kind': 'Deployment',
+        'metadata': {'labels': {'helm.sh/chart': chart}},
+        'spec': {'template': {'spec': {'containers': [{'image': image, 'args': list(args)}]}}},
+    }
+
+
+def _run_exporter_gate(tmp_path, rendered, live):
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (tmp_path / 'rendered.yaml').write_text(yaml.safe_dump_all([{'kind': 'Service'}, rendered]))
+    (tmp_path / 'live.yaml').write_text(yaml.safe_dump(live))
+    (bin_dir / 'helm').write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> {tmp_path}/helm.log\ncat {tmp_path}/rendered.yaml\n'
+    )
+    (bin_dir / 'kubectl').write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> {tmp_path}/kubectl.log\ncat {tmp_path}/live.yaml\n'
+    )
+    for tool in ('helm', 'kubectl'):
+        (bin_dir / tool).chmod(0o755)
+    tools = tmp_path / 'runner' / 'adapter-tools' / 'bin'
+    tools.mkdir(parents=True)
+    (tools / 'python').write_text(f'#!/usr/bin/env bash\nexec {sys.executable} "$@"\n')
+    (tools / 'python').chmod(0o755)
+    review = tmp_path / 'review'
+    review.mkdir()
+    env = {
+        **os.environ,
+        'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+        'RUNNER_TEMP': str(tmp_path / 'runner'),
+        'ADAPTER_REVIEW_DIR': str(review),
+        **_workflow()['jobs']['prometheus-adapter']['env'],
+    }
+    script = _adapter_steps()['Gate the LB exporter upgrade on its live render']['run']
+    return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+
+
+def test_exporter_gate_accepts_a_filter_only_change(tmp_path) -> None:
+    new_filter = (
+        '--monitoring.filters=loadbalancing.googleapis.com/https/backend_request_count:resource.labels.x='
+        'one_of("a","custom-domains-api-omi-me-listend-49a4-be")'
+    )
+    rendered = _exporter_deployment([*LIVE_EXPORTER_ARGS[:1], new_filter, *LIVE_EXPORTER_ARGS[2:]])
+    result = _run_exporter_gate(tmp_path, rendered, _exporter_deployment(LIVE_EXPORTER_ARGS))
+    assert result.returncode == 0, result.stderr
+    assert 'one_of' in result.stdout
+    helm_log = (tmp_path / 'helm.log').read_text()
+    assert 'template prod-omi-prometheus-stackdriver-exporter' in helm_log
+    assert '--version 4.13.0' in helm_log
+
+
+@pytest.mark.parametrize(
+    'rendered, live',
+    [
+        (_exporter_deployment([*LIVE_EXPORTER_ARGS, '--extra']), _exporter_deployment(LIVE_EXPORTER_ARGS)),
+        (_exporter_deployment(LIVE_EXPORTER_ARGS, image='other'), _exporter_deployment(LIVE_EXPORTER_ARGS)),
+        (
+            _exporter_deployment(LIVE_EXPORTER_ARGS),
+            _exporter_deployment(LIVE_EXPORTER_ARGS, chart='prometheus-stackdriver-exporter-4.8.3'),
+        ),
+        (
+            _exporter_deployment([a for a in LIVE_EXPORTER_ARGS if not a.startswith('--monitoring.filters=')]),
+            _exporter_deployment(LIVE_EXPORTER_ARGS),
+        ),
+    ],
+    ids=('extra-arg', 'image', 'chart', 'no-listend-filter'),
+)
+def test_exporter_gate_holds_on_unreviewed_drift(tmp_path, rendered, live) -> None:
+    result = _run_exporter_gate(tmp_path, rendered, live)
+    assert result.returncode != 0
+    assert 'HOLD' in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize('value, ok', [('14500m', True), ('1', True), ('132m', False), ('0', False)])
+def test_adapter_upgrade_verify_requires_listend_samples(tmp_path, value, ok) -> None:
+    env = _adapter_verify_env(tmp_path, LIVE_HPAS, ())
+    env['ADAPTER_MODE'] = 'upgrade'
+    kubectl = Path(env['PATH'].split(os.pathsep)[0]) / 'kubectl'
+    kubectl.write_text(kubectl.read_text().replace('"value": "1"', f'"value": "{value}"'))
+    script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert (result.returncode == 0) is ok, result.stderr
+    if not ok:
+        assert 'listend samples are missing' in result.stderr
+
+
+def test_adapter_rollback_verify_skips_the_listend_value_check(tmp_path) -> None:
+    env = _adapter_verify_env(tmp_path, LIVE_HPAS, ())
+    env['ADAPTER_MODE'] = 'rollback'
+    kubectl = Path(env['PATH'].split(os.pathsep)[0]) / 'kubectl'
+    kubectl.write_text(kubectl.read_text().replace('"value": "1"', '"value": "0"'))
+    script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert result.returncode == 0, result.stderr

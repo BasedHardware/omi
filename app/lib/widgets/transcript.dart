@@ -1154,6 +1154,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final startsTurn = previous == null ||
         previous.isUser ||
         previous.speakerId != data.speakerId ||
+        previous.isUnplacedSpeech != data.isUnplacedSpeech ||
         previous.personId != data.personId ||
         previous.speakerLabelSource != data.speakerLabelSource;
     final confirm = widget.onConfirmSpeakerLabel;
@@ -1392,6 +1393,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final startsTurn = previous == null ||
         previous.isUser != data.isUser ||
         previous.speakerId != data.speakerId ||
+        previous.isUnplacedSpeech != data.isUnplacedSpeech ||
         previous.personId != data.personId ||
         (data.speakerId == omiSpeakerId && !data.isUser);
     final selected = widget.selectedSegmentIds;

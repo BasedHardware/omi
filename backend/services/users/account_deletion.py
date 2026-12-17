@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from config import directory_routing
+from config.llm_spend import pinecone_enabled
 from database.directory.wipe import purge_owner_planes
 
 from database.messaging import MessagingStore
@@ -70,6 +71,7 @@ from utils.retrieval.frame_request_storage import (
 )
 from utils.twilio_service import delete_user_caller_ids_strict as delete_user_caller_ids
 from utils.integration_telemetry import emit_posthog_event
+from services.users import account_deletion_recheck
 from services.users.agent_vm_account_cleanup import delete_agent_vm_for_account
 from services.users.go_queue_erase import go_queue_erase_required, require_committed_erase
 from config.account_deletion_grace import (
@@ -146,25 +148,36 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
             raise RuntimeError(f'{operation} only deleted {deleted}/{expected} records')
 
     def require_vector_index(operation: str):
-        if vector_db.index is None:
+        if vector_db.ensure_account_purge_index() is None:
             raise RuntimeError(f'Pinecone index not initialized for {operation}')
 
+    # Pinecone Exit: OMI_PINECONE_ENABLED off stops every ordinary vector write,
+    # read and delete, but the account wipe still purges this user's pre-flip
+    # vectors (bypass_kill_switch) until PR 2 drops the index. Off with Pinecone
+    # unconfigured, there is no index to purge, so the wipe skips it.
+    purge_vectors = pinecone_enabled() or vector_db.pinecone_configured()
+    if not purge_vectors:
+        logger.warning('delete_account vector purge skipped: OMI_PINECONE_ENABLED is off and Pinecone is unconfigured')
+
     try:
-        conversation_ids = get_conversation_ids(uid)
+        conversation_ids = get_conversation_ids(uid) if purge_vectors else []
         if conversation_ids:
             require_vector_index('conversation_vectors')
-            delete_conversation_vectors_batch(uid, conversation_ids)
+            delete_conversation_vectors_batch(uid, conversation_ids, bypass_kill_switch=True)
             result['vectors_deleted'] += len(conversation_ids)
     except Exception as e:
         record_failure('required_failures', 'conversation_vectors', e)
         logger.error(f'delete_account purge conversation vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        conversation_ids = get_conversation_ids(uid)
+        conversation_ids = get_conversation_ids(uid) if purge_vectors else []
         if conversation_ids:
             require_vector_index('transcript_chunk_vectors')
             result['vectors_deleted'] += (
-                delete_transcript_chunk_vectors_batch(uid, conversation_ids, raise_on_failure=True) or 0
+                delete_transcript_chunk_vectors_batch(
+                    uid, conversation_ids, raise_on_failure=True, bypass_kill_switch=True
+                )
+                or 0
             )
     except Exception as e:
         record_failure('required_failures', 'transcript_chunk_vectors', e)
@@ -175,10 +188,10 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         # provider identities are purged by the canonical derived-data closure
         # below, while the recursive Firestore wipe removes items, overrides,
         # evidence, journals, and task sidecars under users/{uid}.
-        memory_ids = _historical_memory_ids(uid)
+        memory_ids = _historical_memory_ids(uid) if purge_vectors else []
         if memory_ids:
             require_vector_index('memory_vectors')
-            deleted = delete_memory_vectors_batch(uid, memory_ids)
+            deleted = delete_memory_vectors_batch(uid, memory_ids, bypass_kill_switch=True)
             require_deleted_count('memory_vectors', len(memory_ids), deleted)
             result['vectors_deleted'] += deleted or 0
     except Exception as e:
@@ -186,27 +199,28 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge memory vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        action_item_ids = get_action_item_ids(uid)
+        action_item_ids = get_action_item_ids(uid) if purge_vectors else []
         if action_item_ids:
             require_vector_index('action_item_vectors')
-            delete_action_item_vectors_batch(uid, action_item_ids)
+            delete_action_item_vectors_batch(uid, action_item_ids, bypass_kill_switch=True)
             result['vectors_deleted'] += len(action_item_ids)
     except Exception as e:
         record_failure('required_failures', 'action_item_vectors', e)
         logger.error(f'delete_account purge action item vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        screen_activity_ids = get_screen_activity_ids(uid)
+        screen_activity_ids = get_screen_activity_ids(uid) if purge_vectors else []
         if screen_activity_ids:
             require_vector_index('screen_activity_vectors')
-            delete_screen_activity_vectors(uid, screen_activity_ids)
+            delete_screen_activity_vectors(uid, screen_activity_ids, bypass_kill_switch=True)
             result['vectors_deleted'] += len(screen_activity_ids)
     except Exception as e:
         record_failure('required_failures', 'screen_activity_vectors', e)
         logger.error(f'delete_account purge screen activity vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        vector_db.delete_all_user_vector_copies(uid)
+        if purge_vectors:
+            vector_db.delete_all_user_vector_copies(uid, bypass_kill_switch=True)
     except Exception as e:
         record_failure('required_failures', 'all_vector_copies', e)
         logger.error(f'delete_account purge all vector copies failed for {uid}: {sanitize(str(e))}')
@@ -685,6 +699,7 @@ def background_wipe_user_data(
                 'failed_operations': [failure['operation'] for failure in required_failures + best_effort_failures],
             },
         )
+        account_deletion_recheck.run_t0_check(uid)
         return True
     finally:
         wipe_gate_scope.close()
@@ -742,17 +757,23 @@ def _retry_firestore_write(
 
 
 def _cancel_stripe_for_account_deletion(uid: str) -> None:
-    subscription_id = None
     try:
         sub = users_db.get_existing_user_subscription(uid)
-        app_subscription_ids = stripe_utils.find_billable_app_subscription_ids(uid)
-        for subscription_id in app_subscription_ids:
-            stripe_utils.cancel_subscription_for_account_deletion(subscription_id)
-        subscription_id = getattr(sub, 'stripe_subscription_id', None) if sub else None
-        if subscription_id and subscription_id not in app_subscription_ids:
-            stripe_utils.cancel_subscription_for_account_deletion(subscription_id)
+        billable_ids = list(stripe_utils.find_billable_subscription_ids(uid))
+        stored_id = getattr(sub, 'stripe_subscription_id', None) if sub else None
+        if stored_id and stored_id not in billable_ids:
+            billable_ids.append(stored_id)
     except Exception as error:
-        raise DeletionBillingError(subscription_id, error) from error
+        raise DeletionBillingError(None, error) from error
+    first_failure: tuple[str, Exception] | None = None
+    for candidate_id in billable_ids:
+        try:
+            stripe_utils.cancel_subscription_for_account_deletion(candidate_id)
+        except Exception as error:
+            if first_failure is None:
+                first_failure = (candidate_id, error)
+    if first_failure is not None:
+        raise DeletionBillingError(first_failure[0], first_failure[1]) from first_failure[1]
 
 
 def _cancel_subscription_for_account_deletion(uid: str) -> None:
@@ -1103,21 +1124,24 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     metrics and one ``event=scan_loop_pass`` line.
     """
     try:
-        pending = users_db.get_pending_deletion_wipes(limit=limit)
-    except Exception as e:
-        logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
-        return {'requeued': 0, 'skipped': 0, 'error': 1}
+        try:
+            pending = users_db.get_pending_deletion_wipes(limit=limit)
+        except Exception as e:
+            logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
+            return {'requeued': 0, 'skipped': 0, 'error': 1}
 
-    tally: Tally = Tally()
-    # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
-    scan = DELETION_RECONCILE_SCAN.run_rows(
-        pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
-    )
-    requeued = tally['requeued']
-    skipped = tally['skipped'] + scan.error
-    if requeued:
-        logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
-    summary = {'requeued': requeued, 'skipped': skipped}
-    if scan.error:
-        summary['row_errors'] = scan.error
-    return summary
+        tally: Tally = Tally()
+        # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
+        scan = DELETION_RECONCILE_SCAN.run_rows(
+            pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
+        )
+        requeued = tally['requeued']
+        skipped = tally['skipped'] + scan.error
+        if requeued:
+            logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
+        summary = {'requeued': requeued, 'skipped': skipped}
+        if scan.error:
+            summary['row_errors'] = scan.error
+        return summary
+    finally:
+        account_deletion_recheck.run_monitoring_pass()

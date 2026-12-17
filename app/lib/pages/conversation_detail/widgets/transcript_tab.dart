@@ -19,6 +19,8 @@ import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart'
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
+import 'package:omi/pages/conversation_detail/widgets.dart'
+    show ProcessingSurface, conversationProgressLabel, transcriptProcessingSurface, transcriptStillProcessing;
 import 'package:omi/pages/conversation_detail/page.dart' show detailFloatingBarBottom, detailFloatingBarHeight;
 import 'package:omi/pages/conversation_detail/widgets/earlier_voice_matches_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
@@ -326,18 +328,28 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return null;
     final l10n = context.l10n;
     final Widget state;
-    if (provider.detailLoad == ConversationDetailLoad.loading) {
-      state = OmiLoadingState(key: const Key('transcript_loading'), label: l10n.loadingTranscript);
-    } else if (provider.detailLoad == ConversationDetailLoad.failed) {
+    final surface = transcriptProcessingSurface(provider);
+    if (surface == ProcessingSurface.paused) {
+      // The strip's "Still working on it" with Try Again is the one surface; nothing spins here.
+      return const SizedBox.shrink(key: Key('transcript_processing_paused'));
+    } else if (surface == ProcessingSurface.loader) {
+      // The page's one progress surface while the transcript is not here yet: it names the step the
+      // server is on, as the Summary tab does, and the activity strip above the tabs stays out.
+      if (transcriptStillProcessing(provider, conversation)) {
+        final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
+        state = OmiLoadingState(
+          key: const Key('transcript_processing'),
+          label: conversationProgressLabel(l10n, conversation, v3: v3) ?? l10n.processingConversationProgress,
+        );
+      } else {
+        state = OmiLoadingState(key: const Key('transcript_loading'), label: l10n.loadingTranscript);
+      }
+    } else if (surface == ProcessingSurface.readFailed) {
       state = OmiErrorState(
         key: const Key('transcript_load_failed'),
         message: l10n.transcriptLoadFailed,
         onRetry: () => provider.refreshConversation(trackLoad: true),
       );
-    } else if (conversation.status == ConversationStatus.processing ||
-        conversation.status == ConversationStatus.in_progress ||
-        provider.isReprocessingOpenConversation) {
-      state = OmiLoadingState(key: const Key('transcript_processing'), label: l10n.processingConversationProgress);
     } else if (conversation.status == ConversationStatus.failed) {
       state = OmiErrorState(
         key: const Key('transcript_processing_failed'),
@@ -390,16 +402,21 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     speakerId = provider.sourceSpeakerId(segmentId, speakerId);
     if (!_readyForTranscriptEdit(provider)) return;
     final conversation = provider.conversation;
+    TranscriptSegment? tapped() =>
+        provider.conversation.transcriptSegments.where((line) => line.id == segmentId).firstOrNull;
+    // The line can be placed with a voice while the sheet is open, so what was tapped is read now.
+    final lineOnly = tapped()?.isUnplacedSpeech ?? false;
     // The speaker's clips play on this conversation's saved audio: not while it is still being
     // captured, and only lines on its own clock (not a capture's other recordings).
     final canPlayClips = widget.playbackController != null &&
         conversation.hasAudio() &&
         conversation.v3?.tileState != ConversationTileState.live;
+    final voiceLines = provider.voiceSegmentsFor(segmentId, speakerId);
     showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
-      segments: provider.voiceSegmentsFor(segmentId, speakerId),
+      segments: voiceLines,
       wholeRecording: true,
       recordingCoverageComplete: () =>
           provider.recordingCoverageComplete && provider.recordingVoiceFor(segmentId) != null,
@@ -410,7 +427,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
       clipPlayback: canPlayClips ? widget.playbackController : null,
       playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
-      defaultApplyToSpeaker: false,
+      // An unnamed line whose voice no one else is named on starts on the whole voice.
+      defaultApplyToSpeaker: wholeVoiceByDefault(voiceLines, segmentId),
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         return _startSpeakerAssignment(
           provider,
@@ -420,11 +438,13 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           personName,
           segmentIds,
           applyToSpeaker,
+          tappedSegmentId: segmentId,
         );
       },
       onSpeakerRejected: (kind) async {
-        final segment = provider.conversation.transcriptSegments.where((s) => s.id == segmentId).firstOrNull;
-        return segment != null && await provider.rejectSpeakerLabel(segment, kind);
+        final segment = tapped();
+        if (segment == null || (lineOnly && !segment.isUnplacedSpeech)) return false;
+        return provider.rejectSpeakerLabel(segment, kind);
       },
     );
   }
@@ -482,8 +502,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     String personId,
     String personName,
     List<String> segmentIds,
-    bool applyToSpeaker,
-  ) {
+    bool applyToSpeaker, {
+    String? tappedSegmentId,
+  }) {
     final peopleProvider = context.read<PeopleProvider>();
     if (provider.conversationOrNull?.id != conversationId) return false;
     // Every label joins a labeling pass, so the summary updates once at Done, not after each pause.
@@ -501,6 +522,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       temporaryId ?? personId,
       speakerId: applyToSpeaker ? speakerId : null,
       expectedConversationId: conversationId,
+      tappedSegmentId: tappedSegmentId,
       createPerson: newPerson ? () async => (await peopleProvider.createPersonProvider(personName))?.id : null,
       onReconciled: (id) {
         resolvedId = id;
@@ -533,6 +555,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             personName,
             segmentIds,
             applyToSpeaker,
+            tappedSegmentId: tappedSegmentId,
           ),
         );
       },
@@ -705,7 +728,6 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
               'transcript-heading',
               _TranscriptHeading(
                 conversation: conversation,
-                segments: segments,
                 holdHint: experimental,
                 onSelect: provider.speakerLabelingSessionActive || _selection != null
                     ? null
@@ -788,22 +810,24 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
 /// "Transcript · 2 speakers" over the lines (Omi v8 transcript heading): how many voices took part,
 /// counting the owner once. The length is in the header's date chip, so it is not repeated here.
 class _TranscriptHeading extends StatelessWidget {
-  const _TranscriptHeading({required this.conversation, this.segments, this.onSelect, this.holdHint = false});
+  const _TranscriptHeading({required this.conversation, this.onSelect, this.holdHint = false});
 
   /// Experimental design: no heading chip and no Select button (the tab already says Transcript, and
   /// holding a line offers Select); a line of text says how to name speakers instead.
   final bool holdHint;
 
   final ServerConversation conversation;
-  final List<TranscriptSegment>? segments;
 
   /// "Select": choose several lines and name their speaker at once. Null hides it (already labeling).
   final VoidCallback? onSelect;
 
   /// Missing or uncountable resolution omits the count, matching the header chip's uncounted
   /// "others" rule.
-  static int? _speakerCount(
-      ServerConversation conversation, List<Person> people, String you, List<TranscriptSegment> segments) {
+  ///
+  /// Counts this conversation's own lines, as the header chip does: the resolution names their ids,
+  /// while the lines on screen are renumbered once the whole recording loads.
+  static int? _speakerCount(ServerConversation conversation, List<Person> people, String you) {
+    final segments = conversation.transcriptSegments;
     if (segments.any((s) => s.sttProvider?.startsWith('on_device:') == true)) return null;
     final participants = ConversationDetailMeta.participants(segments,
         you: you, personName: (id) => personById(people, id)?.name, speakers: conversation.speakerResolution);
@@ -839,7 +863,7 @@ class _TranscriptHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final people = context.watch<PeopleProvider?>()?.people ?? SharedPreferencesUtil().cachedPeople;
-    final count = _speakerCount(conversation, people, l10n.you, segments ?? conversation.transcriptSegments);
+    final count = _speakerCount(conversation, people, l10n.you);
     final label = [l10n.transcript, if (count != null) l10n.transcriptSpeakerCount(count)].join(' · ');
     if (holdHint) {
       final note = OmiType.footnote.copyWith(color: OmiColors.textSecondary);

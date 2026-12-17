@@ -1,13 +1,16 @@
 """Project Home visibility from classification, wearer evidence, and validated Finish intent."""
 
 import logging
+import math
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-from config.conversations_v3 import home_lists_short
+from config.conversations_v3 import home_lists_short, junk_loop_guards_enabled
 from config.refactor_modes import default_on
 
-from utils.conversations.admission import user_curated
+from utils.conversations.admission import fragment_title, user_curated
+from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS
 
 logger = logging.getLogger(__name__)
@@ -16,6 +19,9 @@ logger = logging.getLogger(__name__)
 SHORT_BESIDE_REACH = timedelta(minutes=5)
 UNCERTAIN_FRAGMENT_WORDS = 20
 HOME_FRAGMENT_FILTER_ENV = 'CONVERSATIONS_V3_HOME_FRAGMENT_FILTER'
+# A titled card that ended longer ago than this keeps its place on Home when its window is rebuilt (keep_settled).
+SETTLED_AGE = timedelta(days=1)
+KEEP_SETTLED_ENV = 'CONVERSATIONS_V3_KEEP_SETTLED_CARDS'
 
 
 def fragment_filter_enabled():
@@ -156,6 +162,49 @@ def _owner_speech(segment):
     return segment.get('is_user') is True or segment.get('speaker_identity_status') == 'user'
 
 
+def _fragment_words(row):
+    """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``); the transcript keeps
+    every word, only Home's count changes. A one- or two-word loop (``pre_filter.SHORT_REPEAT_MIN_RUN``+ copies)
+    counts once only where ``pre_filter`` collapses it: speakers positively proved not the owner
+    (``pre_filter.positively_not_owner``). An unresolved loop may be the wearer and counts in full; a long one
+    ("Takk." forty times over eleven minutes) leaves Home as a hollow envelope (``admission.home_hide_reason``).
+    Then a card with no recognised or hand-labelled owner speech, labelled with a spaced language (never
+    ``multi`` or none), whose unspaced-script letters come slower than ``pre_filter.ISLAND_MAX_RATE`` a second over
+    the card, counts only its other words. That is the sparse script a recognizer writes over near-silence
+    (``pre_filter``'s islands), here also when speaker resolution abstained. Real speech in that script is denser."""
+    from utils.conversations.v3 import pre_filter, quality_guards
+    from utils.conversations.v3.word_floor import text_word_count
+
+    if not junk_loop_guards_enabled():
+        return _words(row)
+    segments = [s for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
+
+    def unowned(segment):
+        return not (
+            pre_filter.default_is_owner(segment)
+            or segment.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
+        )
+
+    owner_compared = quality_guards.compared_owner(row.get('speaker_resolution'))
+
+    def proven(segment):  # the transcript projection's collapse test, never wider
+        return pre_filter.positively_not_owner(segment, pre_filter.default_is_owner, owner_compared)
+
+    counted, _ = pre_filter.collapse_short_runs(segments, proven)
+    texts = [pre_filter.collapse_text(str(s.get('text') or ''), short=proven(s))[0] for s in counted]
+    words = sum(text_word_count(text) for text in texts)
+    span = _span(row)
+    language = str(row.get('language') or '').lower().replace('_', '-').split('-')[0]
+    if span is None or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES} or not all(map(unowned, segments)):
+        return words
+    split = [pre_filter.script_split(text) for text in texts]
+    script = sum(letters for letters, _ in split)
+    seconds = (span[1] - span[0]).total_seconds()
+    if not script or seconds <= 0 or script / seconds >= pre_filter.ISLAND_MAX_RATE:
+        return words
+    return sum(text_word_count(rest) for _, rest in split)
+
+
 def _title_key(row):
     structured = row.get('structured') or {}
     title = structured.get('title') if isinstance(structured, dict) else None
@@ -164,7 +213,7 @@ def _title_key(row):
 
 def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
     """Hide a listed automatic short conversation of this pass that is a fragment by itself: under
-    ``UNCERTAIN_FRAGMENT_WORDS`` own words (the floor the uncertain-background rule already applies), or with no
+    ``UNCERTAIN_FRAGMENT_WORDS`` own words (``_fragment_words``; the uncertain-background floor), or with no
     owner speech and the title of a media conversation within ``reach`` (the same audio, split off). A manual end
     and a card carrying an action item stay listed. The row keeps its reason. Returns the ids it hid."""
     planned = {row.get('id') for row in rows}
@@ -182,7 +231,7 @@ def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
             continue
         start, end = span
         key = _title_key(row)
-        if _words(row) < UNCERTAIN_FRAGMENT_WORDS or (
+        if _fragment_words(row) < UNCERTAIN_FRAGMENT_WORDS or (
             key
             and not any(_owner_speech(s) for s in row.get('transcript_segments') or [])
             and any(other == key and m[0] - reach < end and start < m[1] + reach for other, m in media)
@@ -238,8 +287,164 @@ def with_short_beside_hidden(rows, existing):
     return rows
 
 
-def neighbour_patches(rows, existing, *, exclude=()):
-    """Only Home bits for already-loaded, unplanned shorts beside a completed full card of this pass."""
+def _timestamp(value):
+    """Parse a timezone-aware ``datetime`` or positive finite epoch seconds into UTC ``datetime``, else ``None``."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+        return datetime.fromtimestamp(value, timezone.utc)
+    return None
+
+
+def _settled_on_home(card, now):
+    """Whether the stored ``card`` is a completed automatic conversation that Home has listed under a real title
+    for more than ``SETTLED_AGE``. Checks wall-clock settlement age on every present stamp
+    (``summary_completed_at``, ``v3_first_title_at``, ``terminal_family_at``) so offline-sync and backfilled cards
+    written minutes ago from older audio are still judged fresh; unstamped backfilled rows count as fresh, and older
+    non-backfilled rows lacking all three stamps fall back to ``finished_at``. Missing, naive, malformed or reversed
+    times: False."""
+    from database.conversations import is_visible_conversation
+
+    if not card or not default_on(KEEP_SETTLED_ENV) or (span := _span(card)) is None:
+        return False
+    start, end = span
+    if not isinstance(now, datetime) or now.tzinfo is None or start.tzinfo is None or end.tzinfo is None:
+        return False
+    if start > end or now - end <= SETTLED_AGE:
+        return False
+    stamped = False
+    for stamp_field in ('summary_completed_at', 'v3_first_title_at', 'terminal_family_at'):
+        if (raw := card.get(stamp_field)) is not None:
+            stamped = True
+            settled_at = _timestamp(raw)
+            if settled_at is None or now - settled_at <= SETTLED_AGE:
+                return False
+    if not stamped and card.get('backfilled'):
+        return False
+    structured = card.get('structured') if isinstance(card.get('structured'), dict) else {}
+    title = str(card.get('user_title') or '').strip() or str(structured.get('title') or '').strip()
+    return (
+        bool(card.get('v3_derived'))
+        and card.get('home_hidden') is False
+        and card.get('status') == 'completed'
+        and not card.get('v3_process_pending')
+        and not card.get('v3_backfill_process_pending')
+        and card.get('data_protection_level') not in {'private', 'e2ee'}
+        and not card.get('v3_unlocked')
+        and not card.get('manual_end')
+        and not card.get('sync_merged_into')
+        and not is_relevance_discarded(card)
+        and is_visible_conversation(card, presentation=True, hide_home=True)
+        and bool(title)
+        and not fragment_title(title)
+    )
+
+
+def _timed(card):
+    """The card's segments on the recorded clock (epoch seconds)."""
+    origin = card['started_at'].timestamp()
+    for s in card.get('transcript_segments') or []:
+        if isinstance(s, dict) and s.get('text'):
+            try:
+                start = float(s.get('start') or 0)
+                end = max(start, float(s.get('end') or start))
+            except (TypeError, ValueError):
+                continue
+            yield {**s, 'start': origin + start, 'end': origin + end}
+
+
+def _shown_by_others(card, others):
+    """Whether most of ``card``'s words are on other listed cards at the same recorded time: its speech
+    moved there, or a fuller copy of it landed there. Same line (``planner.present_in``), or the same run of words
+    under other line breaks (``sync_repeats.hide``). A card without words or valid bounds shows nothing: True."""
+    from utils.conversations.v3 import planner, sync_repeats
+
+    card_span = _span(card)
+    if card_span is None or card_span[0].tzinfo is None or card_span[1].tzinfo is None:
+        return True
+    own = list(_timed(card))
+    start, end = card_span
+    near = [
+        o
+        for o in others
+        if (span := _span(o)) is not None
+        and span[0].tzinfo is not None
+        and span[1].tzinfo is not None
+        and span[0] < end
+        and start < span[1]
+    ]
+    lines = [line for other in near for line in _timed(other)]
+    if own and not lines:
+        return False
+
+    def at(seconds):
+        return datetime.fromtimestamp(seconds, timezone.utc)
+
+    present = planner.present_in(lines)
+    left = [
+        {'start': at(s['start']), 'end': at(s['end']), 'text': s['text'], 'segment': {'speaker_id_scope': 'sync:'}}
+        for s in own
+        if not present(s)
+    ]
+    covers = [sync_repeats.Cover(at(s['start']), at(s['end']), s['text']) for s in lines]
+    return 2 * planner.word_count(sync_repeats.hide(left, covers)) <= planner.word_count(own)
+
+
+def keep_settled(rows, existing, now):
+    """The last word on Home for a builder pass: a rebuilt card that was settled on Home (``_settled_on_home``) and
+    that this pass would hide gets its stored Home fields back, so late audio never takes a card away that the
+    person has seen for more than a day. Nothing else on the row changes, and a card stored hidden stays hidden.
+
+    It still leaves Home when it has no words left or other listed cards show most of them (``_shown_by_others``).
+    Two settled copies of one talk are decided in turn, wordiest first, so one of them always stays. A continuation
+    (``planner.HOME_OWNER_FIELD``) keeps showing as its owner does."""
+    from database.conversations import is_visible_conversation
+    from utils.conversations.v3 import planner
+
+    kept, planned = {}, {row.get('id') for row in rows}
+    stored = [row for cid, row in existing.items() if cid not in planned]
+    hidden = [
+        row
+        for row in rows
+        if row.get('home_hidden')
+        and row.get('home_hidden_reason') != 'source_unavailable'
+        and not is_pre_pairing_quarantined(row)
+        and not row.get('deleted')
+        and not row.get('discarded')
+        and not row.get('sync_merged_into')
+        and row.get('data_protection_level') not in {'private', 'e2ee'}
+        and _settled_on_home(existing.get(row.get('id')), now)
+    ]
+    for row in sorted(hidden, key=lambda row: (-_words(row), str(row.get('id')))):
+        listed = (
+            other
+            for other in [*rows, *stored]
+            if other is not row and is_visible_conversation(other, presentation=True, hide_home=True)
+        )
+        prior = existing[row['id']]
+        if not _words(row) or _shown_by_others(row, listed):
+            continue
+        row.update({field: prior.get(field) for field in ('home_hidden', 'home_hidden_reason', 'kind')})
+        kept[row['id']] = row
+    for row in rows:
+        if (
+            (owner := kept.get(row.get(planner.HOME_OWNER_FIELD))) is not None
+            and row.get('home_hidden_reason') != 'source_unavailable'
+            and not is_pre_pairing_quarantined(row)
+            and not row.get('deleted')
+            and not row.get('discarded')
+            and not row.get('sync_merged_into')
+            and row.get('data_protection_level') not in {'private', 'e2ee'}
+        ):
+            row.update({field: owner.get(field) for field in ('home_hidden', 'home_hidden_reason')})
+    if kept:
+        logger.info('event=v3_settled_card_kept path=rebuild rows=%d', len(kept))
+    return rows
+
+
+def neighbour_patches(rows, existing, now, *, exclude=()):
+    """Only Home bits for already-loaded, unplanned shorts beside a completed full card of this pass. A settled card
+    (``keep_settled``) stays unless the cards this pass lists show most of its words."""
     from config.record_wal_duplicate import has_retained_custody
     from database import home_visibility_index
     from database.conversations import is_visible_conversation
@@ -254,6 +459,7 @@ def neighbour_patches(rows, existing, *, exclude=()):
         if cid not in occupied
         and not row.get('v3_home_owner')
         and 'v3_home_owner_cut' not in row
+        and not is_pre_pairing_quarantined(row)
         and row.get('v3_derived')
         and row.get('status') == 'completed'
         and row.get('home_hidden_reason') in BELOW_MINIMUM_REASONS
@@ -271,7 +477,9 @@ def neighbour_patches(rows, existing, *, exclude=()):
     ]
     if not full:
         return {}
-    return {
-        cid: home_visibility_index.stamp({'home_hidden': True}, existing[cid])
-        for cid in _hide_near(shorts, full, SHORT_BESIDE_REACH)
-    }
+    hidden = _hide_near(shorts, full, SHORT_BESIDE_REACH)
+    listed = [r for r in rows if is_visible_conversation(r, presentation=True, hide_home=True)]
+    kept = {c for c in hidden if _settled_on_home(existing[c], now) and not _shown_by_others(existing[c], listed)}
+    if kept:
+        logger.info('event=v3_settled_card_kept path=neighbour rows=%d', len(kept))
+    return {cid: home_visibility_index.stamp({'home_hidden': True}, existing[cid]) for cid in hidden if cid not in kept}

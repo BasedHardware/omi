@@ -292,7 +292,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Bu işlem $count konuşmayı birleştirecek. Tüm içerik birleştirilecek ve yeniden oluşturulacak.';
+    return 'Bu işlem $count konuşmayı birleştirecek. Orijinal konuşmalar silinecek ve geri yüklenemeyecek.';
   }
 
   @override
@@ -972,10 +972,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get showShortConversationsDesc => 'Eşik değerinden kısa konuşmaları göster';
 
   @override
-  String get showDiscardedConversations => 'Atılan Konuşmaları Göster';
+  String get showDiscardedConversations => 'Filtrelenen Konuşmaları Göster';
 
   @override
-  String get showDiscardedConversationsDesc => 'Atılanmış olarak işaretlenmiş konuşmaları dahil et';
+  String get showDiscardedConversationsDesc =>
+      'Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran\'a dahil et';
 
   @override
   String get shortConversationThreshold => 'Kısa Konuşma Eşiği';
@@ -7649,6 +7650,9 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Bu bağlantı için yeniden giriş yapmak gerekiyor.';
+
+  @override
   String get mcpConnectionFailed => 'MCP sunucusuna bağlanılamadı';
 
   @override
@@ -12582,7 +12586,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Henüz tur yok';
 
   @override
-  String get dreamReportEmptyBody => 'Dream, hesabında nelerin değiştiğine yaklaşık saatte bir bakar.';
+  String get dreamReportEmptyBody =>
+      'Yeni etkinlik biriktiğinde ya da Şimdi Çalıştır\'a her dokunduğunuzda Dream arka planda bir tur gerçekleştirir.';
 
   @override
   String get dreamReportScheduled => 'Zamanlanmış';
@@ -15443,6 +15448,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Sunucuda bekleyen yüklemeler';
 
   @override
+  String get syncSectionUploaded => 'Yüklendi';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Sesiniz cihazınızda veya telefonunuzda güvende';
 
   @override
@@ -15954,7 +15962,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi şu anda bir konuşma kaydediyor. Önce kaydı bitirin, ardından Omi\'ye sesinizi öğretmek için geri dönün.';
+      'Omi şu anda bir konuşma kaydediyor. Ana Sayfa\'nın en üstünde konuşmayı açın ve “Konuşmayı Sonlandır” düğmesine dokunun, ardından Omi\'ye sesinizi öğretmek için geri dönün.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16415,6 +16423,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Konuşmayı Bitir ve Öğret';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi cihazınız duraklatıldı. Omi\'ye sesinizi öğretmek için kaydı sürdürün.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Kayıt sürdürülemedi. Tekrar deneyin.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Konuşma bitirilemedi. Tekrar deneyin.';
@@ -17231,6 +17245,28 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt hesabınızla eşleştirilemiyor',
+      one: '1 kayıt hesabınızla eşleştirilemiyor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bu telefonda kullanılan başka bir hesaba ait olabilirler.',
+      one: 'Bu telefonda kullanılan başka bir hesaba ait olabilir.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Tümünü indir';
 
   @override
@@ -17475,6 +17511,91 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proje';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Yükleme bekleniyor';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Yalnızca cihazda';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream hesabınızı arka planda düzenler. Konuşmalarınızdaki yazım hatalarını ve yanlış duyulan isimleri düzeltir, kopyaları birleştirir ve konuştuğunuz konuları anılara ve önerilen görevlere dönüştürür.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Her çalıştırma bir turdur: bir öncekinden bu yana hesabınızda değişenler üzerinde tek bir kontrol. Dream\'in yaptığı herhangi bir değişikliği Son Değişiklikler\'den geri alabilirsiniz.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Görevleriniz Google Tasks hesabınıza senkronize edilir. Google Tasks son teslim tarihini tutar ancak saati tutmaz; bu nedenle Omi\'nin kendi hatırlatıcıları belirlediğiniz saatte sizi uyarmaya devam eder.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Cihazdaki kayıtlar';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Bulutta yazıya dökülecek kayıtları seçin. Onaylayana kadar hiçbir şey gönderilmez.';
+
+  @override
+  String get phoneRecordingsSearch => 'Güne veya saate göre ara';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi\'den';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt seçildi',
+      one: '1 kayıt seçildi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Buluta $duration gönder';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt buluta gönderilsin mi?',
+      one: '1 kayıt buluta gönderilsin mi?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Kaydedilen konuşma yedekleri';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Konuşmalarınız zaten kaydedilmiş durumda. Bu telefon kopyalarını silmek alan açar, ancak cihazdaki transkripsiyonun kaçırdığı kısa bölümler geri alınamaz.';
+
+  @override
+  String get storageDeleteBackups => 'Bu telefondaki yedekleri sil';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration konuşma yedeği silinsin mi?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Kaydedilen konuşmalarınız güvende kalır. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra bu kopyalardan geri alınamaz. Silme işlemi sırasında senkronizasyon duraklatılır.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Ayrıca kaydedilmiş konuşma yedeklerinin $duration kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
 
   @override
   String get beeAudioKeyTitle => 'Bee ses anahtarı';

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Prevents pre-pairing factory or transit ring buffer audio with unset RTC (0x80000000) from uploading when pairing a new Omi pendant (3.0.24+)."
+}

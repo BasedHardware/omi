@@ -10,6 +10,8 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
 import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
 
 import 'package:omi/services/wals/periodic_recording_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -62,6 +64,19 @@ List<SyncedConversationPointer> sortSyncedConversationPointers(Iterable<SyncedCo
   return sorted;
 }
 
+/// Offline Sync's older history per provider. Held outside the class so stand-ins
+/// that implement [SyncProvider] need no new members: they simply have none.
+final _syncedHistory = Expando<SyncedHistoryPager>('syncedHistory');
+
+extension SyncedHistoryAccess on SyncProvider {
+  /// Pages of history that live only in wal_index.sqlite; null for stand-ins.
+  SyncedHistoryPager? get syncedHistory => _syncedHistory[this];
+
+  /// Lets a stand-in provider show cold history in widget and render tests.
+  @visibleForTesting
+  set syncedHistory(SyncedHistoryPager? pager) => _syncedHistory[this] = pager;
+}
+
 class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSyncProgressListener {
   /// Machine-readable error state consumed by sync surfaces, which own the
   /// localized copy. Providers must not embed user-facing English in state.
@@ -100,6 +115,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // WAL management
   List<Wal> _allWals = [];
   List<Wal> get allWals => _allWals;
+  bool _disposedForHistory = false;
   WalDerivedViews? _derived;
   List<Wal>? _derivedSource;
   int _derivedLength = -1;
@@ -128,8 +144,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   bool get hasPhoneOnlyPending => derivedWals.hasPhoneOnlyPending;
   bool get canReviewPhoneRecordings => derivedWals.hasReviewCandidates && _phoneLedger.canReviewPhoneRecordings;
 
-  PhoneRecordingReview? reviewPhoneRecordings() =>
-      canReviewPhoneRecordings ? _phoneLedger.reviewPhoneRecordings() : null;
+  /// Recordings the user may pick, one by one, for cloud transcription. Nothing is selected for them.
+  List<Wal> get phoneReviewCandidates => canReviewPhoneRecordings ? _phoneLedger.phoneReviewCandidates : const [];
+
+  Wal? phoneReviewCandidate(String id) => canReviewPhoneRecordings ? _phoneLedger.phoneReviewCandidate(id) : null;
+
+  PhoneRecordingReview? reviewPhoneRecordings(Iterable<Wal> selected) =>
+      canReviewPhoneRecordings ? _phoneLedger.reviewPhoneRecordings(selected) : null;
 
   Future<bool> confirmPhoneRecordings(PhoneRecordingReview review) async {
     final generation = _sessionGeneration;
@@ -189,6 +210,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// A publication withheld in the background, delivered once on return to the foreground.
   bool _notifyDeferred = false;
+  bool _walViewsDeferred = false; // A locked refresh skipped the views; resume rebuilds them once.
 
   @visibleForTesting
   bool get hasDeferredNotification => _notifyDeferred;
@@ -211,7 +233,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   void _onForegroundChanged() {
     if (_isDisposed || !_foreground) return;
     _backlogPacing.end();
-    if (_walUpdateTimer != null && _walUpdatePending) {
+    if (_walViewsDeferred) _walUpdatePending = true;
+    if (_walUpdatePending) {
       // A background-length debounce must not hold the first visible frame.
       _walUpdateTimer?.cancel();
       _walUpdateTimer = null;
@@ -548,6 +571,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _stallSnapshotBuilder.clear();
     _totalWalsToProcess = 0;
     _walsProcessedCount = 0;
+    // The signed-out account's history pages: gone now, and a page still loading is dropped.
+    syncedHistory?.observe(null);
     notifyListeners();
   }
 
@@ -601,6 +626,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
           SharedPreferencesUtil().autoSyncOfflineRecordings &&
           (!SharedPreferencesUtil().useCustomStt || SharedPreferencesUtil().onDeviceSttSelected),
       independentDrainAllowed: independentDrainAllowed,
+      foregroundState: _foregroundState,
       onDurableChunk: coordinator.wakeForRingChunk,
     );
   }
@@ -640,7 +666,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // strand on disk until the next network flap. Refused (4xx) WALs keep
       // their persisted refusal clock and are untouched by the reset.
       await phone.resetExhaustedAutoRetries();
-      RecordingTransferCoordinator.instance.configure(
+      final coordinator = RecordingTransferCoordinator.instance;
+      coordinator.configure(
         reconcile: _reconcileAdmittedWals,
         discover: _discoverPendingWals,
         refreshPending: () => _refreshWals(_admittedWorkGeneration),
@@ -651,7 +678,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         connectivityChanges: ConnectivityService().onConnectionChange,
         initiallyConnected: ConnectivityService().isConnected,
         onTransferAdmitted: () => _admittedWorkGeneration = _isDisposed ? -1 : _sessionGeneration,
-        acquireTransferLease: _keepAlive.acquireScoped,
+        acquireTransferLease: () {
+          final admitted = _admittedWorkGeneration;
+          return _acquireUploadLease(admitted, () {
+            coordinator.cancelUnprotectedPass();
+            if (_admittedWorkGeneration == admitted) _admittedWorkGeneration = -1;
+          });
+        },
         onConnectivityRestored: () async {
           _captureWedgeMonitor.noteConnectivityRestored();
           if (_isCurrent(_admittedWorkGeneration)) await phone.resetExhaustedAutoRetries();
@@ -691,6 +724,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
           : CaptureRecoveryObservedTrigger.other,
     ));
   }
+
+  Future<Future<void> Function()> _acquireUploadLease(int generation, VoidCallback onLost) =>
+      _keepAlive.acquireForTransfer(
+        foreground: _foregroundState,
+        onBackgroundLeaseLost: () {
+          if (!_isCurrent(generation)) return;
+          onLost();
+          _cancelUploadPass();
+          if (_syncState.isProcessing) _updateSyncState(_syncState.toIdle(), generation);
+        },
+      );
 
   Future<void> _reconcileAdmittedWals() async {
     final generation = _admittedWorkGeneration;
@@ -846,7 +890,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final wals = await _walService.getSyncs().getAllWals();
       if (!_isCurrent(generation)) return;
       _allWals = wals;
+      _observeColdHistory();
       if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
+      // Locked: skip the display and stall views (the drain reads [_allWals]); resume rebuilds them (SCA-9445).
+      if (!_foreground) {
+        _walViewsDeferred = true;
+        _isLoadingWals = false;
+        _publishSyncedCompletions(generation);
+        notifyListeners();
+        return;
+      }
+      _walViewsDeferred = false;
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${missingWals.length} missing)');
       // Upload-stall attention counts recordings, not WAL fragments: capture
       // writes ~1-minute fragments and other UI paths collapse them with
@@ -970,8 +1024,34 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
   }
 
-  /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets.
-  StorageAmounts get storageAmounts => StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds);
+  int get _storageNowSeconds =>
+      _deviceSyncs?.phone.currentEpochSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets,
+  /// cold history included (it is cleared too).
+  StorageAmounts get storageAmounts {
+    final warm = StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds, nowSeconds: _storageNowSeconds);
+    final cold = syncedHistory?.summary?.amounts;
+    return cold == null ? warm : warm.plus(cold);
+  }
+
+  /// The phone ledger's cold history, when it has one (SCA-6336).
+  LocalWalSyncImpl? get _coldLedger {
+    try {
+      final phone = _walService.getSyncs().phone;
+      return phone is LocalWalSyncImpl ? phone : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _observeColdHistory() {
+    final ledger = _coldLedger;
+    final pager = _syncedHistory[this] ??= SyncedHistoryPager(() {
+      if (!_disposedForHistory) notifyListeners();
+    });
+    pager.observe(ledger is WalColdHistory ? ledger : null);
+  }
 
   bool _clearRunning = false;
 
@@ -999,11 +1079,15 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
     _clearRunning = true;
     final syncs = _deviceSyncs;
+    final nowSeconds = _storageNowSeconds;
     final holdTransfers = scope != StorageClearScope.uploaded;
     void Function()? releaseHold;
     var failed = false;
     var targets = <Wal>[];
+    final coldLedger = _coldLedger;
     try {
+      // Cold history the clear targets joins the ledger for its targets, deletes and read-back.
+      await coldLedger?.prepareStorageClear(scope);
       if (holdTransfers) {
         onProgress?.call(const StorageClearProgress(StorageClearPhase.stopping));
         if (syncs != null) {
@@ -1030,9 +1114,14 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             DebugLogManager.logWarning('Storage clear: a transfer did not stop in time', {'scope': scope.name});
             if (!_isCurrent(generation)) return _abandonedClear(started);
             await _refreshWals(generation);
-            final pending = storageClearTargets(_allWals, scope);
+            final pending = storageClearTargets(_allWals, scope, nowSeconds: nowSeconds);
             return verifyStorageClear(
-                targets: pending, current: _allWals, elapsed: DateTime.now().difference(started), failed: true);
+              targets: pending,
+              current: _allWals,
+              elapsed: DateTime.now().difference(started),
+              failed: true,
+              nowSeconds: nowSeconds,
+            );
           }
         }
         if (!_isCurrent(generation)) return _abandonedClear(started);
@@ -1043,7 +1132,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         await _refreshWals(generation);
       }
       if (!_isCurrent(generation)) return _abandonedClear(started);
-      targets = storageClearTargets(_allWals, scope);
+      targets = storageClearTargets(_allWals, scope, nowSeconds: nowSeconds);
       final total = targets.length;
       onProgress?.call(StorageClearProgress(StorageClearPhase.deleting, total: total));
       var base = 0;
@@ -1064,34 +1153,39 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
 
       final dynamic stores = _walService.getSyncs();
-      final uploadedCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.uploaded).length;
-      final pendingCount = targets.where((w) => storageClearScopeOf(w)?.isNotUploaded ?? false).length;
+      final uploadedCount =
+          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds) == StorageClearScope.uploaded).length;
+      final pendingCount =
+          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds)?.isPending ?? false).length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
             // Free up space removes phone copies only. The store-wide synced
             // delete also reaches device stores, which this scope never touches.
             'synced' => scope == StorageClearScope.uploaded
-                ? syncs.phone.deleteAllSyncedWals(onProgress: progress)
-                : syncs.deleteAllSyncedWals(onProgress: progress),
+                ? syncs.phone.deleteAllSyncedWals(onProgress: progress, nowSeconds: nowSeconds)
+                : syncs.deleteAllSyncedWals(onProgress: progress, includeUnconfirmed: true, nowSeconds: nowSeconds),
             'pending' => syncs.deleteAllPendingWals(
                 onProgress: progress,
                 includeAccepted: false,
                 phone: scope != StorageClearScope.notUploadedOmi,
-                device: scope != StorageClearScope.notUploadedPhone,
+                device: scope == StorageClearScope.notUploadedOmi || scope == StorageClearScope.all,
+                phoneWhere: scope.phonePendingFilter,
               ),
             _ => syncs.deleteAllCorruptedWals(onProgress: progress),
           };
         }
         return switch (kind) {
           'synced' => stores.deleteAllSyncedWals() as Future<void>,
-          'pending' => stores.deleteAllPendingWals() as Future<void>,
+          'pending' => scope == StorageClearScope.savedBackups
+              ? Future<void>.error(UnsupportedError('scoped pending delete needs WalSyncs'))
+              : stores.deleteAllPendingWals() as Future<void>,
           _ => stores.deleteAllCorruptedWals() as Future<void>,
         };
       }
 
-      if (!scope.isNotUploaded) await step((p) => run('synced', p), uploadedCount);
-      if (scope != StorageClearScope.uploaded) await step((p) => run('pending', p), pendingCount);
+      if (scope.deletesUploaded) await step((p) => run('synced', p), uploadedCount);
+      if (scope.deletesPending) await step((p) => run('pending', p), pendingCount);
       if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
 
       onProgress?.call(StorageClearProgress(StorageClearPhase.verifying, done: total, total: total));
@@ -1107,6 +1201,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         current: _allWals,
         elapsed: DateTime.now().difference(started),
         failed: failed,
+        nowSeconds: nowSeconds,
       );
     } catch (error) {
       Logger.debug('Storage clear (${scope.name}) failed: ${error.runtimeType}');
@@ -1116,9 +1211,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         current: _isCurrent(generation) ? _allWals : targets,
         elapsed: DateTime.now().difference(started),
         failed: true,
+        nowSeconds: nowSeconds,
       );
     } finally {
       _clearRunning = false;
+      // What the clear read in and kept goes back to SQLite only.
+      if (_isCurrent(generation)) coldLedger?.evictColdHistory();
       releaseHold?.call();
       if (holdTransfers && _isCurrent(generation)) {
         // Resume exactly what the user's settings allow; a non-BLE wake also
@@ -1248,13 +1346,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (!_isCurrent(generation)) return null;
     _admittedWorkGeneration = generation;
     _uploadedWalIdsAtSyncStart = uploadedWals.map((w) => w.id).toSet();
-    final release = await _keepAlive.acquireScoped();
-    if (!_isCurrent(generation) || cancelled?.call() == true) {
-      await release();
-      return null;
-    }
+    Future<void> Function()? release;
+    var leaseLost = false;
     final work = _syncWorkToken = lagWork.begin(LagWork.sync);
     try {
+      release = await _acquireUploadLease(generation, () => leaseLost = true);
+      if (!_isCurrent(generation) || leaseLost || cancelled?.call() == true) return null;
       _updateSyncState(_syncState.toSyncing(), generation);
 
       // Check for SD card WALs - if present, log two-phase sync
@@ -1270,6 +1367,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       });
 
       final result = await operation();
+      if (leaseLost) return null;
       if (!_isCurrent(generation)) return result;
 
       // If sync was cancelled while awaiting, don't override the cancel state.
@@ -1340,7 +1438,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return result;
     } catch (e) {
-      if (!_isCurrent(generation) || cancelled?.call() == true) {
+      if (!_isCurrent(generation) || leaseLost || cancelled?.call() == true) {
         if (rethrowOnError) rethrow;
         return null;
       }
@@ -1367,7 +1465,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       lagWork.end(work);
       if (_syncWorkToken == work) _syncWorkToken = 0;
       if (_phaseWorkGeneration == generation) _endPhaseWork();
-      await release();
+      await release?.call();
       // Use the admitted token, never a fresh `_sessionGeneration` read: a
       // finally refresh that recaptured would load this session's WAL list
       // into the account that replaced it, and `_recordNewlyAcceptedUploads`
@@ -1726,24 +1824,35 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     final syncs = _deviceSyncs;
     if (syncs != null && syncs.usesIndependentRingDrain && wal.storage == WalStorage.sdcard && wal.fileNum == -1) {
       final cancellation = syncs.ringCancellation;
-      final release = await _keepAlive.acquireScoped();
+      var leaseLost = false;
+      final release = await _keepAlive.acquireForTransfer(
+        foreground: _foregroundState,
+        onBackgroundLeaseLost: () {
+          leaseLost = true;
+          if (_isCurrent(generation) && cancellation == syncs.ringCancellation) syncs.ring.cancelSync();
+        },
+      );
       try {
-        if (!_isCurrent(generation) || cancellation != syncs.ringCancellation) {
+        if (!_isCurrent(generation) || leaseLost || cancellation != syncs.ringCancellation) {
           throw StateError('Ring transfer cancelled');
         }
         await syncs.syncWal(wal: wal);
+        if (leaseLost) throw const SyncTransferLeaseUnavailable(cancelled: true);
       } finally {
         await release();
       }
       return;
     }
 
-    _admittedWorkGeneration = generation;
-    _updateSyncState(_syncState.toSyncing(), generation);
-
-    final release = await _keepAlive.acquireScoped();
+    var leaseLost = false;
+    final release = await _acquireUploadLease(generation, () => leaseLost = true);
     try {
+      if (!_isCurrent(generation)) return;
+      if (leaseLost) throw const SyncTransferLeaseUnavailable(cancelled: true);
+      _admittedWorkGeneration = generation;
+      _updateSyncState(_syncState.toSyncing(), generation);
       await _walService.getSyncs().syncWal(wal: wal, progress: this);
+      if (leaseLost) throw const SyncTransferLeaseUnavailable(cancelled: true);
       await _refreshWals(generation);
       _updateSyncState(_syncState.toIdle(), generation);
     } catch (e) {
@@ -1780,6 +1889,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   @override
   void dispose() {
+    _disposedForHistory = true;
     _foregroundState.removeListener(_onForegroundChanged);
     _endPhaseWork();
     _derived?.dispose();

@@ -1,8 +1,11 @@
 """Read-only, privacy-fenced references for enrichment's batch final pass."""
 
 import hashlib
+import time
 from datetime import datetime, timezone
 from typing import NoReturn
+
+from google.api_core.exceptions import InternalServerError, ResourceExhausted, ServiceUnavailable
 
 from config.batch_conversation_speakers import v3_sources_enabled
 from config.policy import ProjectionPolicy
@@ -11,6 +14,7 @@ from utils.batch_pipeline.contracts import WorkItem, ProjectionBinding
 from utils.conversations.final_pass_errors import REFERENCE_REASONS
 
 SOURCE_FENCE_FIELDS = ('claims', 'deleted_spans', 'deleted', 'is_locked')
+SOURCE_FENCE_RETRY_SECONDS = 0.1
 
 
 def source_recording_fence(uid, recording_id, *, firestore_client=None, transaction=None):
@@ -20,6 +24,31 @@ def source_recording_fence(uid, recording_id, *, firestore_client=None, transact
     ref = client.collection('users').document(uid).collection('conversations').document(recording_id)
     snapshot = ref.get(field_paths=list(SOURCE_FENCE_FIELDS), transaction=transaction)
     return (snapshot.to_dict() or {}) if snapshot.exists else None
+
+
+def source_recording_fences(uid, recording_ids, *, timeout, firestore_client=None) -> dict:
+    """``source_recording_fence`` of several recordings in one bounded read. A recording that is gone has no entry.
+
+    One passing server error is read again inside the same ``timeout``. The SDK's own retry is off: it also retries
+    a spent timeout, for up to minutes, which would outlast the caller's limit.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    recordings = client.collection('users').document(uid).collection('conversations')
+    refs = [recordings.document(recording_id) for recording_id in recording_ids]
+    started = time.monotonic()
+
+    def read(seconds):
+        snapshots = client.get_all(refs, field_paths=list(SOURCE_FENCE_FIELDS), timeout=seconds, retry=None)
+        return {snapshot.id: snapshot.to_dict() or {} for snapshot in snapshots if snapshot.exists}
+
+    try:
+        return read(timeout)
+    except (InternalServerError, ResourceExhausted, ServiceUnavailable):
+        left = timeout - (time.monotonic() - started) - SOURCE_FENCE_RETRY_SECONDS
+        if left <= 0:
+            raise
+    time.sleep(SOURCE_FENCE_RETRY_SECONDS)
+    return read(left)
 
 
 class ReferenceUnavailable(ValueError):

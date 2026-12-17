@@ -170,12 +170,12 @@ class TestListenCanaryCloud(TestCase):
             'digest': incumbent_digest,
             'candidate_digest': candidate_digest,
         }
-        for share, replicas, stalls in ((10, 4, False), (25, 10, False), (50, 20, False), (50, 20, True)):
+        for share, replicas, stalls in ((10, 4, False), (10, 4, True)):
             with self.subTest(share=share, stalls=stalls), ExitStack() as stack:
                 cloud = Cloud(image, '42', 'test-token', [])
                 live = snapshot()
                 previous = 0
-                for stage in (10, 25, 50):
+                for stage in (10,):
                     live.update(plan(live, INCUMBENT, previous, stage))
                     if stage == share:
                         break
@@ -288,6 +288,77 @@ class TestListenCanaryCloud(TestCase):
             recover(entry, 'test-token', 2_000)
         drain.assert_called_once_with(journal, 900)
         rollback.assert_not_called()
+
+    def test_incumbent_drain_scales_to_zero_and_lets_pod_prestop_trickle_sockets(self):
+        cloud = Cloud('gcr.io/based-hardware/backend@sha256:' + 'b' * 64, '42', 'test-token', [])
+        journal = {
+            'incumbent': INCUMBENT,
+            'candidate': SECOND_SLOT,
+            'run_id': '42',
+            'candidate_digest': 'sha256:' + 'b' * 64,
+        }
+        clock = [0.0]
+        remaining = [[{'metadata': {'name': 'old-pod'}}]] * 9 + [[]]
+
+        def wait(seconds):
+            clock[0] += seconds
+
+        with (
+            patch(
+                'scripts.listen_canary_cloud.compute', return_value={'connectionDraining': {'drainingTimeoutSec': 300}}
+            ),
+            patch.object(cloud, 'deployment', return_value={'spec': {'replicas': 30}}),
+            patch.object(cloud, 'pods', side_effect=remaining),
+            patch.object(cloud, '_drain') as passive,
+            patch('scripts.listen_canary_cloud.kube') as kube,
+            patch('scripts.listen_canary_cloud.monotonic', side_effect=lambda: clock[0]),
+            patch('scripts.listen_canary_cloud.sleep', side_effect=wait),
+        ):
+            cloud.drain_incumbent(journal, float('inf'))
+        passive.assert_not_called()
+        self.assertEqual(
+            [call.args for call in kube.call_args_list][:2],
+            [
+                ('delete', f'hpa/{RELEASES[INCUMBENT]}', '--ignore-not-found'),
+                ('scale', f'deployment/{RELEASES[INCUMBENT]}', '--replicas=0'),
+            ],
+        )
+        # Bounded by the pod grace, not by when the last client happens to hang up.
+        self.assertLessEqual(clock[0], 360 + 60)
+        self.assertEqual(cloud.terminal_receipt[0], 'promoted')
+
+    def test_incumbent_drain_is_bounded_and_waits_passively_without_lb_draining(self):
+        cloud = Cloud('gcr.io/based-hardware/backend@sha256:' + 'b' * 64, '42', 'test-token', [])
+        clock = [0.0]
+
+        def wait(seconds):
+            clock[0] += seconds
+
+        with (
+            patch(
+                'scripts.listen_canary_cloud.compute', return_value={'connectionDraining': {'drainingTimeoutSec': 300}}
+            ),
+            patch.object(cloud, 'deployment', return_value={'spec': {'replicas': 30}}),
+            patch.object(cloud, 'pods', return_value=[{'metadata': {'name': 'stuck-pod'}}]),
+            patch('scripts.listen_canary_cloud.kube'),
+            patch('scripts.listen_canary_cloud.monotonic', side_effect=lambda: clock[0]),
+            patch('scripts.listen_canary_cloud.sleep', side_effect=wait),
+            self.assertRaisesRegex(RuntimeError, 'a drain incomplete'),
+        ):
+            cloud._active_drain(INCUMBENT, float('inf'))
+        self.assertEqual(clock[0], 360 + 60)
+
+        # The live Listen backend has drainingTimeoutSec 0 (read 2026-12-14): the LB would cut
+        # every socket when the endpoint leaves the NEG, so keep the old passive wait.
+        with (
+            patch(
+                'scripts.listen_canary_cloud.compute', return_value={'connectionDraining': {'drainingTimeoutSec': 0}}
+            ),
+            patch('scripts.listen_canary_cloud.kube') as kube,
+            patch('builtins.print'),
+        ):
+            self.assertFalse(cloud._active_drain(INCUMBENT, float('inf')))
+        kube.assert_not_called()
 
     def test_drain_waits_for_socket_reading_and_for_terminating_pods(self):
         cloud = Cloud('gcr.io/based-hardware/backend@sha256:' + 'b' * 64, '42', 'test-token', [])

@@ -295,7 +295,9 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
             triggers.changed(user.id, source.id, source='manual_end', manual_end=True)
             assert 'conversations/live' in confirmed_paths
             assert source.get().to_dict()['v3_manual_end'] is True
-            assert names[2].startswith(names[0] + '-end-')
+            assert names[2].startswith(
+                names[0].replace('/queues/conversations-v3/', '/queues/conversations-v3-user/', 1) + '-end-'
+            )
         finally:
             leases.release(user.id, 'builder', token, firestore_client=client)
 
@@ -458,7 +460,8 @@ def test_noop_stages_no_conversation_writes_and_reads_the_same_documents(owner, 
         monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
         projection_pass(owner, rows, [])
         assert staged.count(path) == 1
-        assert len(enabled_reads) == len(reads) == 8
+        # Includes the transactional account_deletions/{uid} fence read batched in leases.acquire.
+        assert len(enabled_reads) == len(reads) == 9
         assert enabled_reads == reads
 
 

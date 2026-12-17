@@ -1,13 +1,19 @@
 """Committed original-audio content and bounds for server batch capture."""
 
-from config import listen_reconnect
-
 import math
 from datetime import datetime, timezone
+from typing import Literal
 
 from google.cloud import firestore
 
-from config.server_batch import MARKER, PREVIEW_CUSTODY_MARKER, language_compatible, owned as server_batch_owned
+from config import listen_reconnect
+from config.server_batch import (
+    MARKER,
+    PREVIEW_CUSTODY_MARKER,
+    has_retained_audio,
+    language_compatible,
+    owned as server_batch_owned,
+)
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.home_feed_writer import note_stored_conversation
@@ -21,11 +27,12 @@ def note_server_batch_audio(
     *,
     firestore_client=None,
     producer_token: str | None = None
-) -> bool:
+) -> bool | Literal['finalized']:
     """Retain audio-only content after a committed original-audio window.
 
     Window/reconnect bounds merge monotonically in the same transaction that
-    fences empty cleanup. No per-frame reads or transcript fields are added.
+    fences empty cleanup. Only the owning producer can distinguish a bound
+    finalization from a refusal, using that same transaction snapshot.
     """
     if not (math.isfinite(start) and math.isfinite(end) and start < end):
         raise ValueError('desktop batch requires a nonempty finite capture span')
@@ -40,10 +47,6 @@ def note_server_batch_audio(
         if (
             not snapshot.exists
             or not server_batch_owned(row)
-            or (
-                listen_reconnect.producer(row)
-                and (row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'))
-            )
             or not listen_reconnect.write_owned(row, producer_token)
             or not row.get('private_cloud_sync_enabled')
             or row.get('uses_custom_stt')
@@ -51,6 +54,20 @@ def note_server_batch_audio(
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         ):
             return False
+        if producer_token:
+            if not listen_reconnect.producer(row):
+                return False
+            job_id = row.get('finalization_job_id')
+            if (
+                row.get('status') in {'processing', 'completed'}
+                and isinstance(job_id, str)
+                and job_id
+                and has_retained_audio(row)
+            ):
+                # The job owns the sealed window. Never move its bounds or reopen the row.
+                return 'finalized'
+            if row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'):
+                return False
         first = min(start, row.get('server_batch_audio_start', start))
         last = max(end, row.get('server_batch_audio_end', end))
         transaction.update(

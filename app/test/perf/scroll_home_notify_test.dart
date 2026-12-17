@@ -434,6 +434,22 @@ void main() {
     AnalyticsManager.resetForTesting();
     VisibilityDetectorController.instance.updateInterval = const Duration(milliseconds: 500);
   });
+  testWidgets('a Home rebuild builds the rows on screen, not all 300', (tester) async {
+    ConversationsPage.rowWidgetBuilds = 0;
+    final home = await _pumpHome(tester);
+    home.conversations.ping();
+    await tester.pump();
+    final onScreen = tester.widgetList(find.byType(ConversationListItem)).length;
+    debugPrint('HOME_ROW_BUILDS rows=300 on_screen=$onScreen built=${ConversationsPage.rowWidgetBuilds}');
+    expect(ConversationsPage.rowWidgetBuilds, lessThan(150), reason: 'on screen: $onScreen of 300, over every pump');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    home.capture.dispose();
+    home.conversations.dispose();
+    home.episodes.dispose();
+    home.sync.dispose();
+  });
+
   testWidgets('handoff: 300-row Home capture and sync fling census', (tester) async {
     final home = await _pumpHome(tester);
     // This is an already-active capture. Avoid first-line metadata/location

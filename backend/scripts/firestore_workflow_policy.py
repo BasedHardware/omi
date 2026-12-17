@@ -15,7 +15,8 @@ _YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 RECONCILE_SCRIPT = 'reconcile_firestore_indexes.py'
 FIELD_EXEMPTION_SCRIPT = 'reconcile_firestore_field_exemptions.py'
-FIRESTORE_SCHEMA_SCRIPTS = frozenset({RECONCILE_SCRIPT, FIELD_EXEMPTION_SCRIPT})
+COMPOSITE_PRUNE_SCRIPT = 'prune_firestore_composite_indexes.py'
+FIRESTORE_SCHEMA_SCRIPTS = frozenset({RECONCILE_SCRIPT, FIELD_EXEMPTION_SCRIPT, COMPOSITE_PRUNE_SCRIPT})
 FIRESTORE_MUTATION_VERBS = frozenset({'create', 'delete', 'update'})
 
 
@@ -56,7 +57,7 @@ class ReconciliationInvocation:
 
     @property
     def mutates_schema(self) -> bool:
-        if any(token.endswith(FIELD_EXEMPTION_SCRIPT) for token in self.tokens):
+        if any(token.endswith((FIELD_EXEMPTION_SCRIPT, COMPOSITE_PRUNE_SCRIPT)) for token in self.tokens):
             return '--apply' in self.tokens
         return (
             '--check-only' not in self.tokens
@@ -250,13 +251,11 @@ _CUTOVER = re.compile(r'sync_ledger_fence_cutover\.py\s+(?:stage|activate)')
 _CUTOVER_WORKFLOW = 'sync_ledger_fence_cutover.yml'
 _LISTEN_REPLAY = re.compile(r'BACKEND_LISTEN_IMAGE_TAG|\brollback\b')
 _LISTEN_MUTATION_RUN = re.compile(
-    r'deploy-backend-config\.sh|deploy-backend-secrets\.sh|listen_overlay_evidence\.py apply-image-only'
-    r'|\bhelm\s+(?:[^\s]+\s+){0,4}(?:upgrade|rollback)\b'
+    r'deploy-backend-config\.sh|deploy-backend-secrets\.sh' r'|\bhelm\s+(?:[^\s]+\s+){0,4}(?:upgrade|rollback)\b'
 )
 _LISTEN_SELECT_STEP = 'Resolve backend-listen image tag'
 _LISTEN_DEPLOY_IF = {
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}",
-    "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'image-only' }}",
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}",
 }
 _DOCKER_PUSH = re.compile(r'\b(?:docker|podman)\s+push\s+([^\s;&|]+)')
@@ -738,17 +737,25 @@ def _step_shipments(
     return shipments, unregistered, published
 
 
-def _environment_ok(environment) -> bool:
+_PUSHER_IMAGE_ONLY_ENVIRONMENT = "${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}"
+_PUSHER_IMAGE_ONLY_AUTO_SOURCE = (
+    "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.branch }}"
+)
+
+
+def _environment_ok(environment, *, is_pusher_image_only: bool = False) -> bool:
     if isinstance(environment, dict):
         environment = environment.get('name', '')
+    if is_pusher_image_only and environment == _PUSHER_IMAGE_ONLY_ENVIRONMENT:
+        return True
     value = str(environment).strip()
     return value in {'prod', 'development'} or bool(DEPLOY_ENVIRONMENT.fullmatch(value))
 
 
-def runtime_database_input(environment) -> str:
+def runtime_database_input(environment, *, is_pusher_image_only: bool = False) -> str:
     if isinstance(environment, dict):
         environment = environment.get('name', '')
-    if environment == 'prod':
+    if environment == 'prod' or (is_pusher_image_only and environment == _PUSHER_IMAGE_ONLY_ENVIRONMENT):
         return PROD_DATABASE_INPUT
     if environment == 'development':
         return DEV_DATABASE_INPUT
@@ -798,6 +805,8 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
         errors.append('env.BACKEND_LISTEN_SOURCE_SHA gating is only valid in gcp_backend_listen_helm.yml')
     is_notifications_image_only = pathlib.Path(name).name == 'gcp_notifications_job.yml' and job_id == 'image-only'
     is_pusher_image_only = pathlib.Path(name).name == 'gcp_backend_pusher.yml' and job_id == 'pusher-image-only'
+    with_block = step.get('with') or {}
+    source_sha = str(with_block.get('source_sha', ''))
     if is_notifications_image_only:
         if gate_key != frozenset({_NOTIFICATIONS_FORWARD_ATOM}):
             errors.append('notifications image-only readiness must gate validate and apply while allowing rollback')
@@ -808,14 +817,15 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     if is_pusher_image_only:
         if gate_key != frozenset({_PUSHER_IMAGE_ONLY_FORWARD_ATOM}):
             errors.append('pusher image-only readiness must gate forward operations while allowing rollback')
-        if (step.get('with') or {}).get('source_sha') != '${{ inputs.branch }}':
-            errors.append('pusher image-only readiness must use inputs.branch')
-    elif gate_key and _PUSHER_IMAGE_ONLY_FORWARD_ATOM in gate_key:
-        errors.append('pusher image-only forward gating is only valid in the pusher-image-only job')
+        if source_sha not in {'${{ inputs.branch }}', _PUSHER_IMAGE_ONLY_AUTO_SOURCE}:
+            errors.append('pusher image-only readiness must use inputs.branch or the qualified workflow_run source')
+    else:
+        if gate_key and _PUSHER_IMAGE_ONLY_FORWARD_ATOM in gate_key:
+            errors.append('pusher image-only forward gating is only valid in the pusher-image-only job')
+        if source_sha == _PUSHER_IMAGE_ONLY_AUTO_SOURCE:
+            errors.append('pusher image-only workflow_run source is only valid in the pusher-image-only job')
     if is_listen and gate_key != frozenset({_LISTEN_SOURCE_ATOM}):
         errors.append('listen readiness gate must be conditioned on env.BACKEND_LISTEN_SOURCE_SHA != \'\'')
-    with_block = step.get('with') or {}
-    source_sha = str(with_block.get('source_sha', ''))
     if not source_sha:
         errors.append('readiness gate requires a source_sha input')
     elif 'github.workflow_sha' in source_sha:
@@ -836,7 +846,7 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     project = str(with_block.get('project_id', ''))
     database = str(with_block.get('database', ''))
     if project == RUNTIME_PROJECT_INPUT:
-        expected_database = runtime_database_input(job.get('environment'))
+        expected_database = runtime_database_input(job.get('environment'), is_pusher_image_only=is_pusher_image_only)
         if database != expected_database:
             errors.append(f'readiness gate on the runtime project must use the runtime database {expected_database}')
     elif project == QA_PROJECT_INPUT:
@@ -846,7 +856,7 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
         errors.append('readiness gate project_id must be vars.RUNTIME_GCP_PROJECT_ID or env.QA_PROJECT')
     if is_listen and source_sha != '${{ env.BACKEND_LISTEN_SOURCE_SHA }}':
         errors.append('listen readiness gate source_sha must be env.BACKEND_LISTEN_SOURCE_SHA')
-    if not _environment_ok(job.get('environment')):
+    if not _environment_ok(job.get('environment'), is_pusher_image_only=is_pusher_image_only):
         errors.append('readiness gate must run inside a prod/development deployment environment')
 
     control_index = -1

@@ -290,7 +290,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'פעולה זו תשלב $count שיחות לאחת. כל התוכן יוזג ויוחדש.';
+    return 'פעולה זו תשלב $count שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.';
   }
 
   @override
@@ -966,10 +966,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get showShortConversationsDesc => 'הצג שיחות קצרות מהסף';
 
   @override
-  String get showDiscardedConversations => 'הצג שיחות מושלכות';
+  String get showDiscardedConversations => 'הצג שיחות מסוננות';
 
   @override
-  String get showDiscardedConversationsDesc => 'כלול שיחות המסומנות כמושלכות';
+  String get showDiscardedConversationsDesc => 'הכללת שיחות מסוננות ושיחות רעש ברקע במסך הבית';
 
   @override
   String get shortConversationThreshold => 'סף שיחה קצרה';
@@ -7581,6 +7581,9 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'החיבור הזה דורש התחברות מחדש.';
+
+  @override
   String get mcpConnectionFailed => 'חיבור לשרת MCP נכשל';
 
   @override
@@ -12479,7 +12482,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'עדיין אין הרצות';
 
   @override
-  String get dreamReportEmptyBody => 'Dream בודק מה השתנה בחשבון שלך בערך פעם בשעה.';
+  String get dreamReportEmptyBody =>
+      'Dream מבצע מעבר ברקע ברגע שמצטברת פעילות חדשה, או בכל פעם שמקישים על \"הפעל עכשיו\".';
 
   @override
   String get dreamReportScheduled => 'מתוזמן';
@@ -15319,6 +15323,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'העלאות שממתינות בשרת';
 
   @override
+  String get syncSectionUploaded => 'הועלו';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'האודיו שלך נשמר בבטחה במכשיר או בטלפון שלך';
 
   @override
@@ -15823,7 +15830,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.';
+      'Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16281,6 +16288,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'סיום השיחה ולימוד';
+
+  @override
+  String get voiceProfileOmiPaused => 'ה-Omi שלך מושהה. המשך בהקלטה כדי ללמד את Omi את קולך.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'לא ניתן להמשיך בהקלטה. נסו שוב.';
 
   @override
   String get voiceProfileCouldNotEnd => 'לא ניתן לסיים את השיחה. נסו שוב.';
@@ -17084,6 +17097,28 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לא ניתן לשייך $count הקלטות לחשבון שלך',
+      one: 'לא ניתן לשייך הקלטה אחת לחשבון שלך',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.',
+      one: 'ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'הורד הכול';
 
   @override
@@ -17325,6 +17360,90 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'פרויקט';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'ממתין להעלאה';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'במכשיר בלבד';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream מסדר את החשבון שלך ברקע. הוא מתקן שגיאות הקלדה ושמות שנשמעו בטעות בשיחות שלך, ממזג כפילויות והופך את נושאי השיחות שלך לזיכרונות ולמשימות מוצעות.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'כל ריצה היא מעבר אחד: בדיקה אחת של מה שהשתנה בחשבון שלך מאז הקודם. אפשר לבטל כל שינוי ש-Dream מבצע ב\"שינויים אחרונים\".';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'הקלטות במכשיר';
+
+  @override
+  String get phoneRecordingsPickerHint => 'בחר את ההקלטות לתמלול בענן. לא יישלח דבר עד שתאשר.';
+
+  @override
+  String get phoneRecordingsSearch => 'חיפוש לפי יום או שעה';
+
+  @override
+  String get phoneRecordingFromOmi => 'מ-Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'נבחרו $count הקלטות',
+      one: 'נבחרה הקלטה אחת',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'שליחת $duration לענן';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לשלוח $count הקלטות לענן?',
+      one: 'לשלוח הקלטה אחת לענן?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'גיבויים של שיחות שנשמרו';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'השיחות שלך כבר נשמרו. מחיקת העותקים האלה מהטלפון תפנה מקום, אבל רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור.';
+
+  @override
+  String get storageDeleteBackups => 'מחיקת הגיבויים מהטלפון הזה';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'למחוק גיבויי שיחות באורך $duration?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'השיחות שנשמרו נשארות. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור מהעותקים האלה לאחר מכן. הסנכרון מושהה בזמן המחיקה.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'פעולה זו מוחקת גם גיבויי שיחות שנשמרו באורך $duration. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור לאחר מכן.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'היסטוריית חיבורים אינה זמינה';
 
   @override
   String get beeAudioKeyTitle => 'מפתח שמע של Bee';

@@ -268,22 +268,7 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 		if !listed {
 			note("%s: policy first stated in Go (no entry in %s)", key, manifestPath)
 		}
-		// Python describes the HTTP entry point. Go verifies the unsubscribe
-		// token before admission and charges telemetry by UID inside the unit.
-		// Require both representations on these routes, including the stricter
-		// Go auth class and the unit-owned limiter (no second shell charge).
-		switch key {
-		case "POST /email/unsubscribe":
-			if !slices.Equal(entry.mechanisms, []string{"public"}) || !slices.Equal(route.Policy.Auth, []apix.AuthClass{apix.AuthSignedToken}) {
-				problems = append(problems, key+": expected a public link with signed-token admission")
-			}
-			entry.mechanisms = []string{"lifecycle_email_token"}
-		case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet":
-			if entry.rateSubject != "uid" {
-				problems = append(problems, key+": expected UID accounting")
-			}
-			entry.rateSubject = string(apix.SubjectCustom)
-		}
+		problems = append(problems, departures(key, route, &entry)...)
 		for _, difference := range differences(route.Policy, entry) {
 			problems = append(problems, key+": "+difference)
 		}
@@ -299,6 +284,39 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 			problems = append(problems, fmt.Sprintf("%s: rate policy %q is %d per %s, Python's is %d per %s",
 				key, limit.Name, limit.Max, limit.Window, python.max, python.window))
 		}
+	}
+	return problems
+}
+
+// departures checks the routes whose Go policy deliberately departs from the manifest and
+// rewrites entry to the Go representation, so differences compares the rest.
+func departures(key string, route apix.Route, entry *manifestPolicy) []string {
+	var problems []string
+	// Python describes the HTTP entry point. Go verifies the unsubscribe
+	// token before admission and charges telemetry, the sync receipt wait
+	// (after its flag check, as Python does) and the sync status poll (after
+	// its handle check) by UID inside the unit.
+	// Require both representations on these routes, including the stricter
+	// Go auth class and the unit-owned limiter (no second shell charge).
+	switch key {
+	case "POST /email/unsubscribe":
+		if !slices.Equal(entry.mechanisms, []string{"public"}) || !slices.Equal(route.Policy.Auth, []apix.AuthClass{apix.AuthSignedToken}) {
+			problems = append(problems, key+": expected a public link with signed-token admission")
+		}
+		entry.mechanisms = []string{"lifecycle_email_token"}
+	case "GET /v1/users/deletion-status":
+		// apix opens the deletion gate only on DataDomain auth; Python files this
+		// recovery route under user_profile. Require both, and only with the open gate.
+		if entry.dataDomain != string(apix.DomainUserProfile) || route.Policy.Deletion != apix.GateOpen {
+			problems = append(problems, key+": expected user_profile in Python and GateOpen in Go")
+		}
+		entry.dataDomain = string(apix.DomainAuth)
+	case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet", "POST /v2/sync-local-files/receipts/wait",
+		"GET /v2/sync-local-files/{job_id}":
+		if entry.rateSubject != "uid" {
+			problems = append(problems, key+": expected UID accounting")
+		}
+		entry.rateSubject = string(apix.SubjectCustom)
 	}
 	return problems
 }

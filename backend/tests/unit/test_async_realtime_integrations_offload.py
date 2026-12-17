@@ -53,6 +53,7 @@ _utils_stubs = [
     "utils.conversations",
     "utils.conversations.factory",
     "utils.conversations.render",
+    "utils.conversations.search",
     "utils.llm",
     "utils.llm.clients",
     "utils.llm.proactive_notification",
@@ -201,6 +202,7 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
 

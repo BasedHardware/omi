@@ -7,15 +7,17 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func purgeExternalStaging(ctx context.Context, tx pgx.Tx, remove func(context.Context, string, string) error) (bool, error) {
-	var uid, content, chunk string
-	var epoch int64
-	err := tx.QueryRow(ctx, `SELECT p.uid,p.content_id,p.epoch,p.chunk_key FROM session_external_parts p
+const externalStagingSQL = `SELECT p.uid,p.content_id,p.epoch,p.chunk_key FROM session_external_parts p
 		JOIN session_external_receipts r USING(uid,content_id,epoch)
 		WHERE r.cancelled OR p.created_at<=statement_timestamp()-interval '7 days'
 		OR EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=p.uid AND e.sealed_through>=p.epoch)
 		OR EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=p.uid AND o.purge_staging)
-		ORDER BY p.created_at,p.uid,p.content_id,p.chunk_key LIMIT 1`).Scan(&uid, &content, &epoch, &chunk)
+		ORDER BY p.created_at,p.uid,p.content_id,p.chunk_key LIMIT 1`
+
+func purgeExternalStaging(ctx context.Context, tx pgx.Tx, remove func(context.Context, string, string) error) (bool, error) {
+	var uid, content, chunk string
+	var epoch int64
+	err := tx.QueryRow(ctx, externalStagingSQL).Scan(&uid, &content, &epoch, &chunk)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

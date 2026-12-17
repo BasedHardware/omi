@@ -553,7 +553,13 @@ final class OmiBleManager: NSObject {
         nativeBackgroundPacketsConsumed[uuid, default: 0] += 1
     }
 
+    func enterLockedPark(_ config: [String: Any]) -> Bool {
+        audioBatches.flushAll()
+        return OmiBatchAudioWriter.shared.enterLockedPark(config)
+    }
+
     func setFlutterApi(_ api: BleFlutterApi) {
+        if OmiBatchAudioWriter.shared.lockedParkActive { _ = OmiBatchAudioWriter.shared.exitLockedPark() }
         audioBatches.flushAll()
         flutterApi = api
     }
@@ -1839,11 +1845,12 @@ final class OmiBleManager: NSObject {
         guard let now = CheckedIntegerConversion.int64(Date().timeIntervalSince1970 * 1000) else { return }
         rehydrateBatteryBaselineIfNeeded(uuid: uuid)
         let charging = chargingState[uuid]
-        guard lastPersistedBatteryCharging[uuid] != charging || OmiBleEnergyPolicy.shouldPersistBatteryReading(
+        guard OmiBleEnergyPolicy.shouldPersistBatteryReading(
             previousLevel: lastPersistedBatteryLevel[uuid],
             previousTimestampMs: lastPersistedBatteryTimestampMs[uuid],
             level: level,
-            nowMs: now
+            nowMs: now,
+            chargingChanged: lastPersistedBatteryCharging[uuid] != charging
         ) else { return }
 
         let defaults = UserDefaults.standard

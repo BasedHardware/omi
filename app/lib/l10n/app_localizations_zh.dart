@@ -289,7 +289,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '这将把 $count 个对话合并为一个。所有内容将被合并并重新生成。';
+    return '这将把 $count 个对话合并为一个。原始对话将被删除且无法恢复。';
   }
 
   @override
@@ -959,10 +959,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showShortConversationsDesc => '显示短于阈值的对话';
 
   @override
-  String get showDiscardedConversations => '显示已丢弃对话';
+  String get showDiscardedConversations => '显示已过滤的对话';
 
   @override
-  String get showDiscardedConversationsDesc => '包含标记为已丢弃的对话';
+  String get showDiscardedConversationsDesc => '在首页包含已过滤和背景噪音的对话';
 
   @override
   String get shortConversationThreshold => '简短对话阈值';
@@ -7521,6 +7521,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => '此连接需要重新登录。';
+
+  @override
   String get mcpConnectionFailed => '连接 MCP 服务器失败';
 
   @override
@@ -12368,7 +12371,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dreamReportEmptyTitle => '还没有运行记录';
 
   @override
-  String get dreamReportEmptyBody => 'Dream 大约每小时查看一次你账户中的更改。';
+  String get dreamReportEmptyBody => '当新活动累积到一定程度，或您点击“立即运行”时，Dream 就会在后台运行一轮。';
 
   @override
   String get dreamReportScheduled => '定时';
@@ -15182,6 +15185,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '上传内容正在等待服务器处理';
 
   @override
+  String get syncSectionUploaded => '已上传';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '您的音频安全保存在您的设备或手机上';
 
   @override
@@ -15679,7 +15685,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。';
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16132,6 +16138,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => '结束对话并教学';
+
+  @override
+  String get voiceProfileOmiPaused => '你的 Omi 已暂停。请继续录音以教 Omi 认识你的声音。';
+
+  @override
+  String get voiceProfileCouldNotResume => '无法继续录音。请重试。';
 
   @override
   String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';
@@ -16932,6 +16944,28 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '有 $count 条录音无法与你的账号匹配',
+      one: '有 1 条录音无法与你的账号匹配',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们可能来自这台手机上用过的其他账号。',
+      one: '它可能来自这台手机上用过的其他账号。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => '下载全部';
 
   @override
@@ -17173,6 +17207,86 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => '项目';
+
+  @override
+  String get syncDetailsWaitingToUpload => '等待上传';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '仅在设备上';
+
+  @override
+  String get dreamReportExplainer => 'Dream 会在后台整理您的账户。它会修正对话中的错别字和听错的名字，合并重复项，并将您谈论的内容转化为记忆和建议的任务。';
+
+  @override
+  String get dreamReportPassExplainer => '每次运行就是一轮：对自上一轮以来您账户中发生的变化进行一次检查。您可以在“最近更改”中撤销 Dream 所做的任何更改。';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      '您的任务会同步到您的 Google Tasks 账户。Google Tasks 只保留截止日期而不保留时间，因此 Omi 自身的提醒仍会在您设定的时间提醒您。';
+
+  @override
+  String get phoneRecordingsPickerTitle => '设备上的录音';
+
+  @override
+  String get phoneRecordingsPickerHint => '选择要在云端转写的录音。确认前不会发送任何内容。';
+
+  @override
+  String get phoneRecordingsSearch => '按日期或时间搜索';
+
+  @override
+  String get phoneRecordingFromOmi => '来自 Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已选择 $count 条录音',
+      one: '已选择 1 条录音',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '将 $duration 发送到云端';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '将 $count 条录音发送到云端？',
+      one: '将 1 条录音发送到云端？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '已保存对话的备份';
+
+  @override
+  String get storageSavedBackupsSubtitle => '您的对话已保存。删除这些手机副本可释放空间，但设备端转写遗漏的短暂片段将无法恢复。';
+
+  @override
+  String get storageDeleteBackups => '删除此手机上的备份';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '删除 $duration 的对话备份？';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage => '您已保存的对话不会受影响。设备端转写遗漏的短暂片段此后将无法从这些副本恢复。删除期间同步将暂停。';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '同时删除 $duration 的已保存对话备份。设备端转写遗漏的短暂片段此后将无法恢复。';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '连接历史不可用';
 
   @override
   String get beeAudioKeyTitle => 'Bee 音频密钥';

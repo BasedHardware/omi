@@ -480,7 +480,11 @@ def test_receipt_sources_are_the_rows_own_v3_recordings():
 
 
 def _recordings(monkeypatch, rows):
-    monkeypatch.setattr(batch, 'source_recording_fence', lambda uid, rid: deepcopy(rows.get(rid)))
+    monkeypatch.setattr(
+        batch,
+        'source_recording_fences',
+        lambda uid, rids, *, timeout: {rid: deepcopy(rows[rid]) for rid in rids if rid in rows},
+    )
 
 
 def _at(seconds):
@@ -520,7 +524,13 @@ def test_only_own_speech_reaches_the_diarizer():
     assert batch.clip_turns(turns, spans) == [{'start': 1.75, 'end': 6.25, 'speaker': 'A'}]
 
 
-@pytest.mark.parametrize('row', [None, {'deleted': True, 'claims': []}, {'is_locked': True}, {'claims': []}])
+OWN_CLAIM = {'conversation_id': 'mine', 'start': _at(1010), 'end': _at(1020)}
+
+
+@pytest.mark.parametrize(
+    'row',
+    [None, {'deleted': True, 'claims': [OWN_CLAIM]}, {'is_locked': True, 'claims': [OWN_CLAIM]}, {'claims': []}],
+)
 def test_v3_source_recording_gone_locked_or_unclaimed_refuses(monkeypatch, row):
     _recordings(monkeypatch, {'R': row} if row is not None else {})
     with pytest.raises(references.ReferenceUnavailable, match='skipped_merged'):

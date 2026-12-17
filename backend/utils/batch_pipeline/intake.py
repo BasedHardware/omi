@@ -36,6 +36,7 @@ from config.firestore_read_levers import lever_enabled
 from config.go_batch import session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
+from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
@@ -56,7 +57,7 @@ from database.sync_ledger import (
     is_valid_partial_sync_content_result,
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
-from utils.batch_pipeline.audio import with_context
+from utils.batch_pipeline.audio import AudioUnit, with_context
 from utils.batch_pipeline import frame_outcomes
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
@@ -74,7 +75,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.sync.source_reuse_decode import decode_for_intake
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
@@ -85,6 +86,12 @@ from utils.batch_pipeline.intake_support import (
     start_response as start_response,
     upload_capture_trust,
     upload_decoder,
+)
+from utils.batch_pipeline.intake_silence import (
+    MAX_VAD_SCAN_SECONDS,
+    inspect_intake_audio,
+    intake_silence_drop_enabled,
+    silence_duration,
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
@@ -105,9 +112,14 @@ from utils.batch_pipeline.retention import batch_artifact_authorize
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
+from utils.observability import batch_rollout
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
-from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
+from utils.sync.admission_responses import (
+    owner_cancelled_response,
+    privacy_blocked_response,
+    sync_content_in_progress_response,
+)
 from utils.sync.stage import current_stage
 from utils.sync.capture import chunk_identity
 from utils.sync.deleted_conversation import (
@@ -141,9 +153,11 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
             raise ValueError('speech sample requires 16kHz mono PCM16')
         pcm = source.readframes(SAMPLE_SCAN_SECONDS * 16000)
-    speech = b''.join(
-        pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in offline_pcm_speech_segments(pcm)
-    )
+    return _pack_speech_windows(pcm, offline_pcm_speech_segments(pcm))
+
+
+def _pack_speech_windows(pcm, spans):
+    speech = b''.join(pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in spans)
     if not speech:
         return None
     step = 30 * 32000
@@ -500,17 +514,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             'poll_after_ms': 0 if completed or failed else 3000,
         }
         if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
-            # Read-only projection of rows this read already holds: the upload waits for the
-            # monthly allowance. The phone shows when (retry_after, seconds to the next UTC month
-            # reset, when the hold controller re-offers it at the latest) and how (upgrade). A
-            # grant or plan change can release it sooner; nothing here writes job or hold state.
-            from utils.sync.held_audio_summary import next_utc_month_start
-
-            answer.update(
-                reason_code=ALLOWANCE_HELD_REASON_CODE,
-                retry_after=max(0, next_utc_month_start() - int(time.time())),
-                poll_after_ms=300000,
-            )
+            # A new month restores allowance, but held work still needs an explicit release.
+            answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
         return answer
 
     status = store.run(read)
@@ -577,7 +582,8 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        policy.stt_route == 'parakeet'
+        not cloud_admission_enabled()
+        and policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}
         and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)
@@ -871,8 +877,6 @@ async def accept_upload(
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             return refused
         if previous.get('status') == 'owner_cancelled':
-            from utils.sync.admission_responses import owner_cancelled_response
-
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
         if previous.get('dispatch_protocol') == 'batch_v1':
@@ -896,12 +900,12 @@ async def accept_upload(
         if pin is None:
             try:
                 pin = await go_session_intake.admission_pin(uid, store)
-            except go_session_intake.GoAdmissionUnavailable:
-                return sync_unavailable_response()
+            except go_session_intake.GoAdmissionUnavailable as error:
+                return go_session_intake.pin_unavailable_response(error)
         if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
             # A journal claim completes only on its own fenced batch receipt, which Go
             # cannot issue: keep the original in journal custody and retry later.
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_intake_ineligible')
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
         adopt = None
@@ -975,7 +979,7 @@ async def accept_upload(
             )
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
-                return sync_unavailable_response()
+                return sync_unavailable_response('go_byok')
             phase = 'go_session_admit'
             return await admit_session_upload(
                 uid,
@@ -994,7 +998,8 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                unsupported=bool(repair_job_id or _coalescing_group is not None or target.get('record_lane_owner')),
+                record_owned=bool(target.get('record_lane_owner')),
+                unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,
             )
@@ -1212,11 +1217,10 @@ async def accept_upload(
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
-        # language to the self gate, so no admitted unit meets the worker's language barrier or
-        # sends later speech in another language to Parakeet. Strict-silent units skip per-unit LID
-        # probes and record unavailable (preserving the barrier for any speech the worker VAD
-        # finds); no unit inherits another's language.
-        queue, decisions = [], {}
+        # language to the self gate. Units settled as strict silence need no language probe.
+        drop_silence = intake_silence_drop_enabled()
+        queue, decisions, sampled_silence = [], {}, {}
+        silent_results: dict[str, WorkResult] = {}
         if sampled:
 
             def set_sample_phase(value):
@@ -1224,17 +1228,113 @@ async def accept_upload(
                 phase = value
 
             sample = await _sample_language_units(
-                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase, memo
+                iterator,
+                unit_item,
+                store,
+                input_language,
+                uid,
+                target,
+                user,
+                evidence,
+                set_sample_phase,
+                memo,
+                drop_silence=drop_silence,
             )
             if sample is None:
                 future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
                 return None
-            queue, decisions = sample
+            queue, decisions, sampled_silence = sample
         # A missing-input repair replays these exact decisions; it never probes again.
         repair_languages: dict[str, dict] = {}
         unit_routes: dict[str, SttRoute] = {}
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
         phase = 'decode'
+
+        async def stage_unit(unit: AudioUnit, item: WorkItem, index: int) -> WorkItem:
+            nonlocal phase
+            silent_seconds = sampled_silence.get(index)
+            if drop_silence and not sampled:
+                phase = 'strict_vad'
+                silent_seconds = await silence_duration(item, unit.wav)
+
+            async def classify():
+                nonlocal phase
+                if index in decisions:
+                    language_decision = decisions[index]
+                else:
+                    phase = 'language_probe'
+                    language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
+                proof = _frozen_language_proof(input_language, language_decision)
+                await _route_guarded_unit(
+                    unit_routes,
+                    item.segment_id,
+                    proof['stt_language'],
+                    uid,
+                    policy,
+                    vendor_table and mode is not LegacySyncMode.ON,
+                    route_guarded_units,
+                )
+                repair_languages[item.segment_id] = proof
+                packing.note(item.segment_id, unit, proof)
+                return proof
+
+            proof = await classify() if silent_seconds is None else {}
+            phase = 'freeze_audio'
+            frozen = await run_blocking(
+                sync_executor,
+                with_context,
+                unit.wav,
+                {
+                    **(intake_context or {}),
+                    'owner_id': uid,
+                    'job_id': public_job_id,
+                    'content_id': content_id,
+                    'segment_id': item.segment_id,
+                    'capture_at': item.capture_at,
+                    'source': source,
+                    'should_lock': should_lock,
+                    'client_device_id': client_device_id,
+                    'client_platform': client_platform,
+                    'conversation_id': conversation_id,
+                    'capture_coverage_runs': list(getattr(unit, 'coverage_runs', ())),
+                    **proof,
+                },
+            )
+            phase = 'stage_audio'
+            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
+            staged = replace(
+                item,
+                audio_uri=uri,
+                requires_compute_admission=(
+                    silent_seconds is None and not provider and item.segment_id not in unit_routes
+                ),
+            )
+            if silent_seconds is not None:
+                phase = 'stage_silence'
+                try:
+                    result_uri = await run_blocking(
+                        storage_executor,
+                        artifacts.stage_intake_silence,
+                        staged,
+                        silent_seconds,
+                        record_origin=record_origin,
+                    )
+                except Exception:
+                    record_fallback(
+                        component='sync_dispatch',
+                        from_mode='strict_vad',
+                        to_mode='normal_admission',
+                        reason='enqueue_failed',
+                        outcome='degraded',
+                    )
+                    await classify()
+                    staged = replace(
+                        staged, requires_compute_admission=not provider and item.segment_id not in unit_routes
+                    )
+                else:
+                    silent_results[item.segment_id] = WorkResult(item.segment_id, result_uri, 'silence')
+            return staged
+
         while unit := (
             queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, next_unit, iterator)
         ):
@@ -1269,53 +1369,7 @@ async def accept_upload(
                     source_aliases[item.segment_id] = proposal
                     packing.note_alias(item.segment_id)
                     continue
-            if len(items) in decisions:
-                # This unit was classified above under fresh authority (silent units on their own audio).
-                language_decision = decisions[len(items)]
-            else:
-                phase = 'language_probe'
-                language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
-            proof = _frozen_language_proof(input_language, language_decision)
-            await _route_guarded_unit(
-                unit_routes,
-                item.segment_id,
-                proof['stt_language'],
-                uid,
-                policy,
-                vendor_table and mode is not LegacySyncMode.ON,
-                route_guarded_units,
-            )
-            repair_languages[item.segment_id] = proof
-            packing.note(item.segment_id, unit, proof)
-            phase = 'freeze_audio'
-            frozen = await run_blocking(
-                sync_executor,
-                with_context,
-                unit.wav,
-                {
-                    **(intake_context or {}),
-                    'owner_id': uid,
-                    'job_id': public_job_id,
-                    'content_id': content_id,
-                    'segment_id': item.segment_id,
-                    'capture_at': item.capture_at,
-                    'source': source,
-                    'should_lock': should_lock,
-                    'client_device_id': client_device_id,
-                    'client_platform': client_platform,
-                    'conversation_id': conversation_id,
-                    'capture_coverage_runs': list(getattr(unit, 'coverage_runs', ())),
-                    **proof,
-                },
-            )
-            phase = 'stage_audio'
-            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
-            # Provider units are funded by the provider stage, not GPU compute admission.
-            items.append(
-                replace(
-                    item, audio_uri=uri, requires_compute_admission=not provider and item.segment_id not in unit_routes
-                )
-            )
+            items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
@@ -1337,8 +1391,11 @@ async def accept_upload(
         )
         wakes: dict[str, str] = {}
         phase = 'admit'
+        enqueue_provider = provider and len(silent_results) < len(items)
         outbox = (
-            await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider or unit_routes else None
+            await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT)
+            if enqueue_provider or unit_routes
+            else None
         )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
@@ -1381,67 +1438,100 @@ async def accept_upload(
             input_language=input_language,
             language=language,
         )
-        outcome = await run_blocking(
-            db_executor,
-            fresh_class.admit_served,
-            partial(go_engine.attempt_python_admission, admit),
-            store,
-            items,
-            binding,
-            accepted_at,
-            namespace=store.namespace,
-            policy=policy,
-            require_artifacts=True,
-            intake={
-                'owner_id': uid,
-                'owner_key': owner_key(uid),
-                'content_id': content_id,
-                'conversation_id': conversation_id,
-                'segment_ids': list(binding.segment_ids),
-                'total_files': len(paths),
-                'total_audio_seconds': sum(item.duration_seconds for item in items),
-                'lane': lane,
-                'raw_capture_paths': list((intake_context or {}).get('raw_capture_paths') or ()),
-                **_end_checkpoint_metadata(intake_context),
-                'repair_lineage': lineage_record(intake_context),
-                'repair_languages': repair_languages,
-                **context_fields(intake_context),
-                # Funded period the owner's choice was made in (cap-hold re-entry); projection
-                # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
-                **({'usage_period': usage_period} if usage_period else {}),
-                # An automatic release (trial or conversion) is backfill the owner did not tap for;
-                # its rows carry the source so hard-3 and the 2h alarm can count it apart.
-                **({'release': release} if release else {}),
-                # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
-                # encrypted staged audio, which the status route cannot read. Off, nothing is added.
-                **frame_outcomes.intake_fields(uid, frame_runs),
-            },
-            enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
-            unit_enqueues={
-                segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
-                for segment_id, unit_route in unit_routes.items()
-            },
-            overflow_language=overflow_language,
-            served=(lane, recording_age_seconds, seed.priority, provider, release, repair_job_id, _coalescing_group),
-            adopt=adopt,
-            coalescing_group=_coalescing_group,
-            source_aliases=source_aliases,
-            packing_observations=packing_observations,
-            **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
-            intake_refusal=intake_refusal,
-            tail_capture_received_at=(
-                tail_capture_received_at
-                if not any(
-                    (provider, record_origin, decode is not None, repair_job_id, _coalescing_group, adopt, release)
-                )
-                else None
-            ),
-        )
+
+        async def admit_prepared():
+            return await run_blocking(
+                db_executor,
+                fresh_class.admit_served,
+                partial(go_engine.attempt_python_admission, admit),
+                store,
+                items,
+                binding,
+                accepted_at,
+                namespace=store.namespace,
+                policy=policy,
+                require_artifacts=True,
+                intake={
+                    'owner_id': uid,
+                    'owner_key': owner_key(uid),
+                    'content_id': content_id,
+                    'conversation_id': conversation_id,
+                    'segment_ids': list(binding.segment_ids),
+                    'total_files': len(paths),
+                    'total_audio_seconds': sum(item.duration_seconds for item in items),
+                    'lane': lane,
+                    'raw_capture_paths': list((intake_context or {}).get('raw_capture_paths') or ()),
+                    **_end_checkpoint_metadata(intake_context),
+                    'repair_lineage': lineage_record(intake_context),
+                    'repair_languages': repair_languages,
+                    **context_fields(intake_context),
+                    # Funded period the owner's choice was made in (cap-hold re-entry); projection
+                    # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
+                    **({'usage_period': usage_period} if usage_period else {}),
+                    # An automatic release (trial or conversion) is backfill the owner did not tap for;
+                    # its rows carry the source so hard-3 and the 2h alarm can count it apart.
+                    **({'release': release} if release else {}),
+                    # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
+                    # encrypted staged audio, which the status route cannot read. Off, nothing is added.
+                    **frame_outcomes.intake_fields(uid, frame_runs),
+                },
+                enqueue=provider_enqueue(route, outbox, wakes) if enqueue_provider else None,
+                silent_results=silent_results,
+                unit_enqueues={
+                    segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
+                    for segment_id, unit_route in unit_routes.items()
+                },
+                overflow_language=overflow_language,
+                served=(
+                    lane,
+                    recording_age_seconds,
+                    seed.priority,
+                    provider or len(silent_results) == len(items),
+                    release,
+                    repair_job_id,
+                    _coalescing_group,
+                ),
+                adopt=adopt,
+                coalescing_group=_coalescing_group,
+                source_aliases=source_aliases,
+                packing_observations=packing_observations,
+                **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
+                intake_refusal=intake_refusal,
+                tail_capture_received_at=(
+                    tail_capture_received_at
+                    if not any(
+                        (provider, record_origin, decode is not None, repair_job_id, _coalescing_group, adopt, release)
+                    )
+                    else None
+                ),
+            )
+
+        outcome = await admit_prepared()
         if isinstance(outcome, EnginePin):
-            await go_session_intake.resume_external_handback(uid, store, outcome)
-            # The pin changed after route selection. Retry with the new owner;
-            # the Python admission transaction rolled back before any receipt.
-            return sync_unavailable_response()
+            # Only a transaction aborted by the owner fence is safe to repeat.
+            # Reuse the staged artifacts and never replay decoding or Go submission.
+            phase = 'go_handback'
+            try:
+                await go_session_intake.resume_external_handback(uid, store, outcome)
+            except go_session_intake.GoAdmissionUnavailable as error:
+                batch_rollout.python_intake_error.inc()
+                return go_session_intake.pin_unavailable_response(error, handback=True)
+            except Exception:
+                batch_rollout.python_intake_error.inc()
+                raise
+            # Handback can have restored this very upload since the receipt read.
+            restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
+            if restored.get('engine') == 'go':
+                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+                if restored.get('status') == 'owner_cancelled':
+                    return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
+                return await go_session_intake.prior_go_response(uid, restored)
+            wakes.clear()
+            phase = 'admission_retry'
+            outcome = await admit_prepared()
+            if isinstance(outcome, EnginePin):
+                batch_rollout.python_intake_error.inc()
+                return sync_unavailable_response('go_pin_changed')
         phase = 'wake'
         await _wake_provider_rows(outbox, wakes)
         if adopt is not None and outcome['outcome'] == 'batch' and outcome.get('job_id') == public_job_id:
@@ -1556,26 +1646,38 @@ async def _classify_unit(memo, store, item, input_language, wav):
 
 
 async def _sample_language_units(
-    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo
-) -> tuple[list, dict] | None:
+    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo, *, drop_silence
+) -> tuple[list, dict, dict] | None:
     """Decide a sampled upload whole before staging, preserving phase and privacy fences."""
     from utils.stt.batch_language import LanguageDecision, self_language_class
 
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
-    speeches = []
+    speeches, silent = [], {}
     while unit := await run_blocking(sync_executor, next_unit, iterator):
         if len(queue) >= 128 or sum(u.duration_seconds for u in queue) + unit.duration_seconds > (SAMPLE_SCAN_SECONDS):
             return _sampled_refusal(target, user, evidence)
+        if drop_silence and unit.duration_seconds <= MAX_VAD_SCAN_SECONDS:
+            inspected = await inspect_intake_audio(unit_item(unit, len(queue)), unit.wav, fallback='legacy')
+            if inspected is None:
+                return _sampled_refusal(target, user, evidence)
+            pcm, duration, spans = inspected
+            speech = await run_blocking(sync_executor, _pack_speech_windows, pcm, spans)
+            if not spans:
+                silent[len(queue)] = duration
+        else:
+            try:
+                speech = await run_blocking(sync_executor, _speech_windows, unit.wav)
+            except Exception:
+                return _sampled_refusal(target, user, evidence)
         queue.append(unit)
-        try:
-            speeches.append(await run_blocking(sync_executor, _speech_windows, unit.wav))
-        except Exception:
-            return _sampled_refusal(target, user, evidence)  # a VAD failure is not silence
-    if all(speech is None for speech in speeches):
+        speeches.append(speech)
+    if not silent and all(speech is None for speech in speeches):
         # No strict-VAD speech to sample: nothing was probed or staged; the upload keeps legacy.
         return _sampled_refusal(target, user, evidence)
     for index, (unit, speech) in enumerate(zip(queue, speeches)):
+        if index in silent:
+            continue
         set_phase('language_probe')
         # Every probe of the upload runs here, so any refusal happens before anything is staged.
         # Authorize each as the exact unit it will replay as (index, derived conversation). A conversation
@@ -1603,9 +1705,9 @@ async def _sample_language_units(
             if capability != 'supported':
                 return _sampled_refusal(target, user, evidence)
         first = first or decision
-    if first is not None:  # always set here: at least one speech unit passed above
+    if first is not None:
         record_route('intake', first.language, 'parakeet')
-    return queue, decisions
+    return queue, decisions, silent
 
 
 async def _coalescing_try_offer(

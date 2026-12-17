@@ -108,8 +108,14 @@ export interface PayoutWithAppInfo {
   apps: PayoutApp[];
 }
 
+export interface SkippedPayoutAccount {
+  account: string;
+  apps: Pick<PayoutApp, "id" | "name">[];
+}
+
 export interface AppPayoutPage {
   payouts: PayoutWithAppInfo[];
   partial: boolean;
   nextCursor: string | null;
+  skippedAccounts?: SkippedPayoutAccount[];
 }

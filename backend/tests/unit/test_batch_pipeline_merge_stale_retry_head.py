@@ -245,7 +245,11 @@ def test_continued_owners_are_lru_capped_and_expire(monkeypatch):
     'age,expected',
     [(300, Priority.FRESH), (2 * 3600, Priority.RECENT), (6 * DAY, Priority.RECENT), (8 * DAY, Priority.DEEP)],
 )
-def test_promoted_priority_drops_by_capture_age_and_keeps_its_admission_identity(age, expected):
+@pytest.mark.parametrize('keep_fresh', [True, False])
+def test_fresh_retry_keeps_its_admission_identity_and_only_ages_on_rollback(age, expected, keep_fresh, monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', str(keep_fresh).lower())
+    if keep_fresh:
+        expected = Priority.FRESH
     capture = NOW - age - 10
     store, queue, leases = admitted({'a': capture, 'b': NOW - 100})
     fail(queue, leases['a'], NOW)

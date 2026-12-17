@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-cancel-import.png",
+      "platform": "mobile-android",
+      "description": "Import history at 430 logical pixels with a processing job and Cancel control; production widget rendered with synthetic jobs and real bundled fonts.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-mobile-android-import-cancelled.png",
+      "platform": "mobile-android",
+      "description": "Confirmed cancelled job retains three imported conversations; production widget render, synthetic server receipt.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "003-mobile-android-import-stopping.png",
+      "platform": "mobile-android",
+      "description": "Accepted cancellation awaiting worker acknowledgement, with last-known counters and manual Refresh; production widget render with synthetic receipts and real bundled fonts.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "004-mobile-android-cancel-read-failed.png",
+      "platform": "mobile-android",
+      "description": "Failed Cancel followed by a failed history read retains the processing import and three saved conversations, with the error banner and Try Again action. Production ImportHistoryPage and OmiFeedback rendered with synthetic failed receipts, real bundled fonts, and Android Roboto in the temporary headless host.",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

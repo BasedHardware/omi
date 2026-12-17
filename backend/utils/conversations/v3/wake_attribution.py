@@ -11,6 +11,12 @@ ordinary wakes, or an ``instant_live_text`` follow-up whose refused task is undi
 the follow-up), and ``coalesced``, a write to owed work whose epoch-and-slot name Cloud Tasks refused (the
 write joined that task; its follow-up, if any, is a ``late_follow_up`` attempt and an ``owed_late`` delivery).
 
+``omi_conversations_v3_late_follow_up_presence_total{decision}`` counts, once per follow-up block entered, what
+the owner's listen presence said (``utils.stt.demand_presence.owner_presence``): ``would_skip`` (every live
+session hides the transcript; the follow-up is still enqueued), ``skipped`` (the same, with suppression on: no
+follow-up), ``visible``, ``unknown``, ``no_entry``, ``stale``, ``error``, ``unconfigured`` (each: enqueued) or
+``disabled`` (measurement switched off: enqueued, nothing read).
+
 ``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
 reconcile route by its delivery class, how the route answered, and which Firestore writes the
 delivery committed: ``0``, ``lease_only`` (only the builder or summary lease claim, renewal or release,
@@ -60,6 +66,8 @@ WAKE_SOURCES = frozenset(
         'sweep',  # the */5 sweep re-wakes an owner or re-creates a summary task
         # The instant_live_text '-late-' follow-up of a refused write-driven wake
         'late_follow_up',
+        # triggers.enqueue_continuation: a delivery that settled a summary, then spent its pass budget
+        'budget_continuation',
     }
 )
 WAKE_RESULTS = ('created', 'deduped', 'error', 'skipped', 'coalesced')
@@ -76,6 +84,31 @@ WAKES = Counter(
 def wake(source, result):
     """Count one create attempt. Never raises; an unlisted source is counted as ``invalid``."""
     safe_metric(lambda: WAKES.labels(source if source in WAKE_SOURCES else 'invalid', result).inc())
+
+
+PRESENCE_DECISIONS = (
+    'would_skip',
+    'skipped',
+    'visible',
+    'unknown',
+    'no_entry',
+    'stale',
+    'error',
+    'unconfigured',
+    'disabled',
+)
+
+LATE_FOLLOW_UP_PRESENCE = Counter(
+    'omi_conversations_v3_late_follow_up_presence_total',
+    'instant_live_text follow-ups of refused write-driven wakes by the owner\'s listen presence: would_skip '
+    '(every live session hides the transcript, still enqueued), skipped (suppressed), or why it was not hidden',
+    ['decision'],
+)
+
+
+def presence(decision):
+    """Count one follow-up's presence decision. Never raises; an unlisted decision is counted as ``invalid``."""
+    safe_metric(lambda: LATE_FOLLOW_UP_PRESENCE.labels(decision if decision in PRESENCE_DECISIONS else 'invalid').inc())
 
 
 # Task-name shapes from triggers.enqueue / enqueue_summary. Cloud Tasks usually sends the short task id in
@@ -96,6 +129,7 @@ NAME_CLASSES = (
     ('owed', re.compile(rf'{_OWNER}-owed-\d+-\d+')),
     ('unvisited', re.compile(rf'{_OWNER}-\d+-unvisited')),
     ('backoff', re.compile(rf'{_OWNER}-backoff-\d+')),
+    ('continue', re.compile(rf'{_OWNER}-continue-{_HEX}')),  # triggers.enqueue_continuation
     ('minute', re.compile(rf'{_OWNER}-\d+')),
     ('stage', re.compile(r'conversations-v3-summary-[0-9a-f]{32}-[0-9a-f]{16}-\d+-\d+-\d+-\d+')),
 )
@@ -127,6 +161,7 @@ DELIVERY_OUTCOMES = frozenset(
         'busy',
         'deferred',
         'budget_yield',
+        'continued',  # a budget yield after a settled summary, answered 200 with the task re-created at once
         'retry',
         'error',
         'other',

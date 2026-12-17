@@ -128,14 +128,16 @@ abstract final class PaywallRouter {
   /// there too, followed by the same close offer. True when it was shown; the opener then does
   /// nothing else. Otherwise the opener shows its trial page as before.
   /// [record] replaces the exposure sink for tests.
+  /// [beforeOpen] lets an automatic opener recheck visibility after the asynchronous decision.
   static Future<bool> openSuperwallInstead(
     BuildContext context, {
     required String source,
+    bool Function()? beforeOpen,
     bool Function(String key, String variant)? record,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!await (superwallForTesting ?? _superwallShows)(context, source)) return false;
-    if (!context.mounted) return false;
+    if (!context.mounted || (beforeOpen != null && !beforeOpen())) return false;
     SuperwallGate.recordExposure(record: record);
     final result = await routeToPage(
       context,

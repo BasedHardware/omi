@@ -59,6 +59,7 @@ from utils.observability.journeys import ClientJourneyAttempt
 from utils.screen_vector_entitlements import resolve_for_uid as _cloud_screen_entitlements
 from utils.metrics import SCREEN_TASK_CLIENT_BYPASS_TOTAL
 from utils.managed_compute import Decision, authorize_managed_compute
+from utils.llm import desktop_ocr_embedding, screen_task_eligibility
 from utils.llm.screen_task_admission import enforce_flagged_screen_task_proxy
 from utils.other.endpoints import get_current_user_uid
 from utils.subscription import RELEASE_PROBE_UID
@@ -1136,6 +1137,7 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.model = model
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
+        desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
         if llm_stub_enabled():
             body_text = body.decode('utf-8', errors='replace')
             telemetry.provider = 'offline_stub'
@@ -1164,6 +1166,17 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
             # credential overrides here instead of silently accepting them.
             _safe_provider_query(dict(request.query_params))
         telemetry.phase = 'reservation'
+        if (
+            not get_byok_key('gemini')
+            and screen_task_eligibility.task_extraction_request(action, body)
+            and not await run_blocking(db_executor, screen_task_eligibility.eligible, uid)
+        ):
+            # Legacy screen-task extraction for an owner who never completed a task: the quiet refusal.
+            telemetry.complete(outcome='screen_task_not_eligible', status_code=200, retryable=False, phase='routing')
+            return refusal_response(
+                streaming=streaming or action == 'streamGenerateContent',
+                headers=_response_headers(telemetry, retryable=False),
+            )
         if model != LUNA_MODEL and await should_refuse(
             model, action, body, request.headers, byok=bool(get_byok_key('gemini')), refresh=_refresh_reservations
         ):
@@ -1398,7 +1411,7 @@ def _plan_gate_detail(decision: Decision) -> dict[str, str]:
     detail = {'error': 'plan_gated', 'plan_type': plan_type, 'reason': decision.reason}
     if decision.reason == 'ladder_pro_required':
         detail.update(trigger='screen_context', upgrade_plan='operator')
-    elif decision.reason == 'usage_budget_exhausted':
+    elif decision.reason == 'cloud_admission_refused':
         detail.update(trigger='usage_budget')
     return detail
 
@@ -1458,6 +1471,10 @@ async def gemini_proxy(request: Request, path: str, uid: str = Depends(get_curre
     if request.headers.get('X-Omi-Screen-Task-Client-Bypass') == 'true':
         SCREEN_TASK_CLIENT_BYPASS_TOTAL.inc()
     enforce_flagged_screen_task_proxy(request.headers)
+    if request.headers.get('X-Omi-Screen-Task-Gate') and not await run_blocking(
+        db_executor, screen_task_eligibility.eligible, uid
+    ):
+        raise screen_task_eligibility.not_eligible_error()
     await _enforce_managed_plan_gate(uid, path, request.headers.get('X-Omi-Local-Embeddings'))
     return await _proxy(request, path, False, uid)
 

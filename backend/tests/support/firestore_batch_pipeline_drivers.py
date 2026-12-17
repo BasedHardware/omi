@@ -51,6 +51,11 @@ def entries():
             },
         ),
         DriverEntry(
+            'database.missing_target_placement_reads.committed_between',
+            domains={'namespace': namespaces},
+            base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
+        ),
+        DriverEntry(
             'database.record_wal_handoff.pending_sample',
             domains={'namespace': namespaces},
         ),
@@ -381,6 +386,23 @@ def entries():
                 'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_empty_asr_candidates',
+            domains={
+                'namespace': namespaces,
+                'after_id': [None, 'held-09'],
+            },
+            neutrals={'limit': (64, 'bounded page size')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_language_candidates',
+            domains={
+                'namespace': namespaces,
+                'owner_id': ['synthetic-owner', None],
+                'after_id': [None, 'held-09'],
+            },
+            neutrals={'limit': (8, 'bounded page size')},
         ),
         DriverEntry(
             'utils.batch_pipeline.parked_sweep.parked_page',

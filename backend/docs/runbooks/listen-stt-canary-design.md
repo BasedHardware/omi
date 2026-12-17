@@ -20,11 +20,10 @@ which total candidate loss trips at the routed ratio. An incumbent at
 
 | Candidate share | Minimum bake | Trip floor at 60% incumbent | Trip floor at 77% incumbent |
 | ---: | ---: | ---: | ---: |
-| 10% | 30 min | 10 | 19 |
-| 25% | 20 min | 12 | 22 |
-| 50% | 20 min | 14 | 29 |
-| 75% | 20 min | 9 | 16 |
-| 90% | 20 min | 4 | 7 |
+| 10% | 10 min | 10 | 19 |
+
+The 25%, 50%, 75% and 90% stages were retired on 2026-12-14. After the 10%
+stage passes, 100% of new sockets go to the candidate.
 
 At the 77% example, the first stage needs 19 sessions in the smaller arm and trips
 only on total candidate failure at that floor. With the measured median
@@ -63,7 +62,8 @@ the snapshot fingerprint and preserves unrelated path matchers.
 The protected Listen workflow's `canary-permissions` mode runs only
 the readback job, with the pinned main SHA and existing prod WIF identity.
 The standalone readback checks the named map, slot A's backend and zonal
-NEGs, and whether the job identity can create a backend in the project.
+NEGs, whether the job identity can create a backend in the project, and
+permission boundaries on `LISTEN_CANARY_DECISION_BUCKET`.
 The first weighted stage brings up slot B with zero route weight and waits
 for its standalone zonal NEGs. If its backend is absent, the job creates it
 with the slot A settings, attaches the four slot B NEGs, and applies and
@@ -74,6 +74,17 @@ and refuses all unresolved results. The release owner can dispatch it
 after workflow review and merge by setting `environment=prod` and
 `expected_sha` to the exact current main SHA. A successful readback only
 establishes the tested permissions.
+
+Before the separately authorized permissions dispatch, Release seeds
+`listen-canary/admission/v1/permission-probe.json` and
+`listen-canary/permission-probe.json` in the decision bucket and records their
+names, generations, sizes, hashes and creation times. After the run Release
+verifies the outside fixture's generation again, posts that evidence with the
+receipt, and removes both fixtures. The job uses only `TestIamPermissions`
+for storage. Its object rows report grants for the named fixtures and leave
+existence to Release's evidence. Its bucket row tests list and create and
+catches unconditional grants. Security uses the reviewed bindings to assess
+object-prefix conditions. Overwrite requires both create and delete.
 
 The zero-replica slot B overlay is
 `backend/deploy/listen-canary-slot-b.values.yaml`. Render the existing chart
@@ -116,9 +127,14 @@ or a timeout restores the recorded incumbent. Rollback makes no request.
 Release checks the final `listen-canary-receipt-RUN_ID-ATTEMPT` artifact for
 the verified serving slot and digest.
 
-The 100% step follows a successful 90% comparison and starts a 20-minute
+The 100% step follows a successful 10% comparison and starts a 5-minute
 watch against the last incumbent reading. After that watch, the promoted
-slot serves and the old slot drains. Both slots must expose the exact
+slot serves and the old slot drains actively. When the old slot's backend
+service keeps removed endpoints for at least 300 s
+(`connectionDraining.drainingTimeoutSec`), the adapter scales the old slot
+to zero. Each pod's preStop then closes its sockets with `1012` over 20 s
+plus 240 s, and the adapter waits at most 420 s. With a shorter LB drain it
+keeps the passive wait for zero sockets. Both slots must expose the exact
 reconnect and stream-error series after the off-peak instrumentation roll
 before peak activation. Release records the 24-hour follow-up reading.
 
@@ -191,9 +207,9 @@ read-only deployment metadata, never customer documents or secret payloads.
 - `gcp_backend_auto_dev.yml` is driven by successful main Release Eligibility
   workflow runs, re-admits the newest eligible main commit and builds that SHA.
   It cannot build #20391's unmerged head.
-- `gcp_backend_listen_helm.yml` checks out main for prod (requested branch for
-  dev), never builds an image, and requires a prod image tag to be an ancestor
-  of main. Its dev branch input is a chart source, not a dev image factory.
+- `gcp_backend_listen_helm.yml` checks out the dispatch commit for prod
+  (requested branch for dev), never builds an image, and requires a prod image
+  tag to be an ancestor of main. Its dev branch input is a chart source, not a dev image factory.
 - The deploy composite builds/smokes/pushes
   `gcr.io/<compute-project>/backend:<git-short=7-sha>`. `cloud-run-only` still
   builds and promotes Cloud Run; `all` also rolls listen. There is no build-only

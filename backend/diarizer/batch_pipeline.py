@@ -20,7 +20,13 @@ from config.prerecorded_language import language_class
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.worker_silence import inspect_worker_silence, inspect_worker_vad
 from utils.batch_pipeline.recovery_disposition import silence_payload
-from diarizer.batch_pipeline_context import LeftContextIndex, capture_stream, starts_in_speech, empty_retry_audio
+from diarizer.batch_pipeline_context import (
+    LeftContextIndex,
+    capture_stream,
+    custody_identity,
+    empty_retry_audio,
+    starts_in_speech,
+)
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
     LONG_SPEECH_HANDOFF_SECONDS,
@@ -41,6 +47,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
+from diarizer.batch_pipeline_phrase_boost import biasing_for
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -60,13 +67,17 @@ from utils.batch_pipeline.diarization_gate import (
 )
 from utils.batch_pipeline.gpu_skip_metrics import record_compacted_unassigned, record_decision, record_unit_diarization
 from utils.batch_pipeline.errors import FatalGpuError
+from utils.batch_pipeline.dispatch_receipts import (
+    ReceiptRefused,
+)
+from utils.batch_pipeline.source_audio import fetch_decode_failure_reason
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason, validate_words
 from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.stage_timings import StageTimings
 from utils.batch_pipeline.worker_io import DecodeBudget, FirstDecode, PendingResults, PreparedFlight
 from utils.batch_pipeline import worker_metrics
 from utils.observability.fallback import record_fallback
-from utils.observability.reasons import WorkerValidationReason, WorkerValidationStage
+from utils.observability.reasons import FetchDecodeFailureReason, WorkerValidationStage
 
 SAMPLE_RATE = 16000
 _GPU_CHAIN_LOCK = threading.Lock()
@@ -117,6 +128,9 @@ class Window:
     start: float
     core_start: float
     core_end: float
+    # SCA-5987 PR B: custody identity of a left-context prefix's predecessor; None without one.
+    context_identity: Any = None
+    has_context: bool = False
 
     @property
     def duration(self):
@@ -346,6 +360,10 @@ def long_speech_handoff(state: dict, reason: str) -> bool:
     )
 
 
+class _DownstreamHeld(Exception):
+    """A carried grant's downstream model call was refused by its fence (SCA-5987 PR C)."""
+
+
 class PipelineWorker:
     def __init__(
         self,
@@ -371,6 +389,7 @@ class PipelineWorker:
         self.config = config or ProviderConfig()
         # Reject unavailable candidates, never silently select another provider.
         self.words = words_providers[self.config.words]
+        self._biasing = biasing_for(self.words)  # SCA-9157 phrase boosting; None keeps today's ASR call.
         self.diarize = diarizers[self.config.diarizer]
         self.decode, self.vad, self.persist = decode, vad, persist
         self.live_words, self.single_speaker = live_words, single_speaker
@@ -554,19 +573,20 @@ class PipelineWorker:
             logger.warning('event=batch_flight_fallback stage=diarization exception_type=%s', type(exc).__name__)
             return {}
 
-    def _diarize_unit(self, samples, evidence, words):
+    def _diarize_unit(self, samples, evidence, words, diarize=None):
         """Diarize retained speech only; any doubt diarizes the full unit.
 
         ``evidence`` is unpadded VAD speech plus every word clock, so no audio
         VAD or ASR marked as speech is ever withheld from the diarizer.
         """
+        diarize = diarize or self.diarize  # SCA-5987 PR C: the worker may fence each model call
         seconds = len(samples) / SAMPLE_RATE
         if not diarize_speech_only_enabled():
             record_decision('full_flag_off', unit_seconds=seconds, diarized_seconds=seconds)
-            return self.diarize(samples)
+            return diarize(samples)
         if not evidence:
             record_decision('full_no_evidence', unit_seconds=seconds, diarized_seconds=seconds)
-            return self.diarize(samples)
+            return diarize(samples)
         compacted = None
         try:
             plan = plan_compaction(evidence, len(samples))
@@ -578,21 +598,21 @@ class PipelineWorker:
                 else None
             )
         except Exception:
-            return self._diarize_full(samples, 'full_compaction_error')
+            return self._diarize_full(samples, 'full_compaction_error', diarize)
         if plan is None or compacted is None:
             # Dense unit: compaction would remove too little audio to matter.
-            return self._diarize_full(samples, 'full_kept_over_80pct')
-        output = self.diarize(compacted)
+            return self._diarize_full(samples, 'full_kept_over_80pct', diarize)
+        output = diarize(compacted)
         try:
             turns = map_back(output['turns'], plan)
             mapped = {**output, 'turns': turns}
             if 'overlaps' in output:
                 mapped['overlaps'] = map_back(output['overlaps'], plan)
         except (KeyError, TypeError, ValueError):
-            return self._diarize_full(samples, 'full_compaction_error')
+            return self._diarize_full(samples, 'full_compaction_error', diarize)
         if words and not turns:
             # Never let compaction alone remove all speaker evidence for words.
-            return self._diarize_full(samples, 'full_compacted_empty')
+            return self._diarize_full(samples, 'full_compacted_empty', diarize)
         diarized = plan.compact_samples / SAMPLE_RATE
         record_decision('compacted', unit_seconds=seconds, diarized_seconds=diarized)
         try:
@@ -602,7 +622,7 @@ class PipelineWorker:
         mapped['speech_compaction'] = {'diarized_seconds': diarized, 'audio_seconds': seconds}
         return mapped
 
-    def _diarize_full(self, samples, decision):
+    def _diarize_full(self, samples, decision, diarize=None):
         seconds = len(samples) / SAMPLE_RATE
         record_decision(decision, unit_seconds=seconds, diarized_seconds=seconds)
         try:
@@ -616,7 +636,7 @@ class PipelineWorker:
             )
         except Exception:
             pass  # Observability cannot change the diarization result.
-        return self.diarize(samples)
+        return (diarize or self.diarize)(samples)
 
     def _with_left_context(self, state, clips):
         """Prefix the first window with the predecessor's speech-run audio.
@@ -633,7 +653,9 @@ class PipelineWorker:
             or not starts_in_speech(state.get('vad_raw') or [])
         ):
             return clips
-        context = self.left_context.lookup(item, len(samples) / SAMPLE_RATE, state.get('stream'))
+        context, identity = self.left_context.lookup_with_identity(
+            item, len(samples) / SAMPLE_RATE, state.get('stream')
+        )
         if context is None:
             return clips
         room = int((self.config.max_padded_seconds - first.duration) * SAMPLE_RATE)
@@ -647,15 +669,21 @@ class PipelineWorker:
             -len(context) / SAMPLE_RATE,
             first.core_start,
             first.core_end,
+            identity,
+            True,
         )
         return [prefixed, *clips[1:]]
 
     def process_batch(
-        self, items: Sequence[WorkItem], *, authorize_dispatch=None
+        self, items: Sequence[WorkItem], *, authorize_dispatch=None, dispatch_receipts=None
     ) -> Sequence[WorkResult | HeldWork | FailedWork | RecoveryWork | ValidationFailureWork]:
-        return self.process_batch_deferred(items, authorize_dispatch=authorize_dispatch).settle()
+        return self.process_batch_deferred(
+            items, authorize_dispatch=authorize_dispatch, dispatch_receipts=dispatch_receipts
+        ).settle()
 
-    def process_batch_deferred(self, items, *, authorize_dispatch=None, prepared=None) -> PendingResults:
+    def process_batch_deferred(
+        self, items, *, authorize_dispatch=None, prepared=None, dispatch_receipts=None
+    ) -> PendingResults:
         if len(items) > 32 or len({i.segment_id for i in items}) != len(items):
             raise ValueError('pull must contain at most 32 distinct conversations')
         if not all(within_unit_ceiling(item.duration_seconds, self.config.max_unit_seconds) for item in items):
@@ -676,6 +704,7 @@ class PipelineWorker:
                                 authorize_dispatch=authorize_dispatch,
                                 prepared=prepared,
                                 prepared_vad=prepared_vad,
+                                dispatch_receipts=dispatch_receipts,
                             )
                         )
                         prepared = prepared_vad = None
@@ -684,7 +713,11 @@ class PipelineWorker:
                     seconds += item.duration_seconds
                 pending.append(
                     self._process(
-                        group, authorize_dispatch=authorize_dispatch, prepared=prepared, prepared_vad=prepared_vad
+                        group,
+                        authorize_dispatch=authorize_dispatch,
+                        prepared=prepared,
+                        prepared_vad=prepared_vad,
+                        dispatch_receipts=dispatch_receipts,
                     )
                 )
             except BaseException:
@@ -703,7 +736,9 @@ class PipelineWorker:
                 [future for receipt in pending for future in receipt.futures],
             )
 
-    def _process(self, items, *, authorize_dispatch=None, prepared=None, prepared_vad=None) -> PendingResults:
+    def _process(
+        self, items, *, authorize_dispatch=None, prepared=None, prepared_vad=None, dispatch_receipts=None
+    ) -> PendingResults:
         states: dict[str, dict[str, Any]] = {}
         windows, failed, results = [], set(), []
         failure_records = []
@@ -740,6 +775,48 @@ class PipelineWorker:
             except Exception:
                 return {segment_id: '' for segment_id in required}
 
+        receipts = dispatch_receipts
+
+        def receipt_rows(batch, required):
+            """SCA-5987 PR C: split required segments into grant-backed rows and synchronous ones.
+
+            Each segment-check counts once. After a refusal the flight is synchronous: an
+            unused grant or a missing one counts as ``fallback``.
+            """
+            if receipts is None:
+                return set(required), {}
+            sync, backed = set(), {}
+            for segment_id in sorted(required):
+                outcome, sent_at = receipts.answer(segment_id)
+                if not receipts.enabled and outcome in {'allowed', 'missing'}:
+                    outcome = 'fallback'
+                elif outcome == 'allowed':
+                    identity = custody_identity(states[segment_id]['item'])
+                    age = None if sent_at is None else receipts.age(sent_at)
+                    if any(
+                        w.segment_id == segment_id and w.has_context and w.context_identity != identity for w in batch
+                    ):
+                        # A prefix whose provenance differs or is unknown is never grant-covered.
+                        outcome = 'left_context_sync'
+                    elif age is not None and 0 <= age <= receipts.max_age:
+                        backed[segment_id] = sent_at
+                        receipts.assembly('used', age)
+                        continue
+                    else:
+                        outcome = 'expired'  # already past the bound when assembled
+                    if age is not None:
+                        receipts.assembly(outcome, age)
+                receipts.count(outcome)
+                sync.add(segment_id)
+            return sync, backed
+
+        def hold(decisions):
+            for segment_id, reason in decisions.items():
+                if reason is None:
+                    continue
+                held.add(segment_id)
+                held_reasons[segment_id] = reason
+
         def accepted(segment_id, seconds):
             record_audio('sync', 'accepted', self.config.words, seconds)
             state = states[segment_id]
@@ -753,19 +830,15 @@ class PipelineWorker:
             if item.segment_id not in failed:
                 failed.add(item.segment_id)
                 self.counts['failed'] += 1
-                reason = exc.reason if isinstance(exc, BatchValidationError) else 'unclassified'
-                staged_audio_invalid = (
-                    stage == WorkerValidationStage.FETCH_DECODE.value
-                    and isinstance(exc, ValueError)
-                    and str(exc)
-                    in {
-                        'staging requires 16kHz mono PCM16 WAV',
-                        'invalid staged audio length',
-                        'truncated staged WAV',
-                    }
-                )
-                if staged_audio_invalid:
-                    reason = WorkerValidationReason.STAGED_AUDIO_INVALID.value
+                if isinstance(exc, BatchValidationError):
+                    reason = exc.reason
+                    staged_audio_invalid = False
+                elif stage == WorkerValidationStage.FETCH_DECODE.value:
+                    reason = fetch_decode_failure_reason(exc)
+                    staged_audio_invalid = reason == FetchDecodeFailureReason.STAGED_AUDIO_INVALID.value
+                else:
+                    reason = 'unclassified'
+                    staged_audio_invalid = False
                 state = states.get(item.segment_id, {})
                 measured_vad = state.get('speech_seconds', strict_measurements.get(item.segment_id))
                 receipt = (
@@ -1064,30 +1137,106 @@ class PipelineWorker:
                     self.counts['left_context'] - attached,
                 )
 
-            for batch in pack_windows(windows, self.config):
-                batch = [w for w in batch if w.segment_id not in failed and w.segment_id not in held]
-                required = {
+            batches = list(pack_windows(windows, self.config))
+
+            def required_of(batch):
+                return {
                     w.segment_id
                     for w in batch
                     if not states[w.segment_id]['item'].shadow
                     and cap_dispatch_enabled(states[w.segment_id]['item'].owner_id, 'batch')
                 }
+
+            for index, batch in enumerate(batches):
+                batch = [w for w in batch if w.segment_id not in failed and w.segment_id not in held]
+                required = required_of(batch)
+                backed: dict[str, float] = {}
                 if required:
                     # Authorization belongs immediately before ASR, after potentially
                     # slow decode/VAD and between successive microbatches. Missing
-                    # policy authority is a hold, never provider permission.
-                    decisions = admission(required)
-                    for segment_id, reason in decisions.items():
-                        if reason is None:
-                            continue
-                        held.add(segment_id)
-                        held_reasons[segment_id] = reason
+                    # policy authority is a hold, never provider permission. A row may
+                    # instead launch on a fresh lease-time grant (SCA-5987 PR C).
+                    sync, backed = receipt_rows(batch, required)
+                    if sync:
+                        hold(admission(sync))
                     batch = [w for w in batch if w.segment_id not in held]
+                    backed = {segment_id: at for segment_id, at in backed.items() if segment_id not in held}
                 if not batch:
                     continue
+
+                handed: dict[str, float] = {}
+
+                def gate(backed=backed, handed=handed):
+                    # The worker's handoff to the model, read from one monotonic sample: every
+                    # grant-backed row still leased and at most receipts.max_age old, inclusive.
+                    # Nothing else runs between this sample and the model call: telemetry waits.
+                    assert receipts is not None
+                    now = receipts.clock()
+                    lost = [segment_id for segment_id in backed if receipts.is_lost(segment_id)]
+                    late = [segment_id for segment_id, at in backed.items() if not 0 <= now - at <= receipts.max_age]
+                    if lost or late:
+                        raise ReceiptRefused(late, lost=lost)
+                    handed.update({segment_id: now - at for segment_id, at in backed.items()})
+
+                def account_handoff(handed=handed):
+                    # After the attempt, pass or raise: the accepted sample, never a later reading.
+                    assert receipts is not None
+                    for segment_id in handed:
+                        receipts.used.add(segment_id)
+                        receipts.count('used')
+                    handed.clear()
+
                 try:
-                    with asr_spend.windows('primary', (spend_cohort(w.segment_id) for w in batch)) as dispatch_outcomes:
-                        hypotheses = self.timings.call('asr', self.words.transcribe_batch, [w.samples for w in batch])
+                    hypotheses = None
+                    dispatch_outcomes: list[str] = []
+                    while batch:
+                        launch: dict[str, Any] = {'before_launch': gate} if backed else {}
+                        if self._biasing is not None:  # One vocabulary (or None) per row of this batch.
+                            launch['biasing'] = self._biasing([states[w.segment_id]['item'].owner_id for w in batch])
+                        try:
+                            try:
+                                with asr_spend.windows(
+                                    'primary', (spend_cohort(w.segment_id) for w in batch)
+                                ) as dispatch_outcomes:
+                                    hypotheses = self.timings.call(
+                                        'asr', self.words.transcribe_batch, [w.samples for w in batch], **launch
+                                    )
+                            finally:
+                                if handed:
+                                    account_handoff()
+                            break
+                        except ReceiptRefused as refused:
+                            # First refusal: no launch happened. Every receipt-backed row
+                            # takes one synchronous recheck, and the rest of the flight is
+                            # synchronous, so the retry cannot be refused again.
+                            assert receipts is not None
+                            receipts.disable()
+                            lost = set(refused.lost)
+                            expired = (set(refused.segments) & backed.keys()) - lost
+                            receipts.count('lost_at_launch', len(lost))
+                            receipts.count('expired', len(expired))
+                            receipts.count('converted', len(backed.keys() - expired - lost))
+
+                            # A lost lease never retries, receipt-backed or not: before the
+                            # conversion call and again after it, since loss can land during it.
+                            def drop_lost():
+                                assert receipts is not None
+                                for window in batch:
+                                    if window.segment_id in lost or receipts.is_lost(window.segment_id):
+                                        held.add(window.segment_id)
+                                        held_reasons.setdefault(window.segment_id, '')
+
+                            drop_lost()
+                            batch = [w for w in batch if w.segment_id not in held]
+                            # Every row about to retry is rechecked, the synchronously
+                            # admitted ones too: the conversion call aged their admission.
+                            if batch:
+                                hold(admission(required_of(batch)))
+                                drop_lost()
+                            batch = [w for w in batch if w.segment_id not in held]
+                            backed = {}
+                    if hypotheses is None:
+                        continue
                     for window in batch:
                         if not states[window.segment_id]['item'].shadow and cap_dispatch_enabled(
                             states[window.segment_id]['item'].owner_id, 'batch'
@@ -1099,9 +1248,9 @@ class PipelineWorker:
                     for window in batch:
                         fail(states[window.segment_id]['item'], exc, 'asr')
                     continue
-                for index, (window, hypothesis) in enumerate(zip(batch, hypotheses)):
-                    if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[index] == 'words':
-                        primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, index))
+                for position, (window, hypothesis) in enumerate(zip(batch, hypotheses)):
+                    if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[position] == 'words':
+                        primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, position))
                     try:
                         checked_words = bounded_window_words(hypothesis, window.duration)
                         for word in checked_words:
@@ -1118,6 +1267,43 @@ class PipelineWorker:
                     except Exception as exc:
                         fail(states[window.segment_id]['item'], exc, 'word_clocks')
 
+            # SCA-5987 PR C: units whose downstream GPU work still rides a lease-time grant.
+            carried: set[str] = set()
+
+            def fence(segments):
+                """Before a downstream GPU launch: a carried grant past its window, unknown or lost
+                takes one synchronous check; a lost lease is held without one. A checked unit is synchronously admitted and leaves ``carried``. A blocking
+                check ages the others, so the remaining carried rows are resampled until none is late."""
+                assert receipts is not None
+                segments = set(segments)
+                while True:
+                    late = receipts.downstream(segments)
+                    carried.difference_update(late)
+                    segments -= late
+                    late -= failed | held
+                    if not late:
+                        return
+                    gone = {segment_id for segment_id in late if receipts.is_lost(segment_id)}
+                    hold({segment_id: '' for segment_id in gone})
+                    if late - gone:
+                        hold(admission(late - gone))
+
+            def carried_fence(segments):
+                if receipts is not None and (segments := set(segments) & carried):
+                    fence(segments)
+
+            if receipts is not None:
+                # Every unit whose ASR launched on a grant is fenced after ASR and before any
+                # downstream GPU work (single_speaker, serial diarization and its retries), even
+                # when a later refusal disabled grants: a grant past its window, unknown or lost
+                # takes one synchronous check; one still inside it is carried and fenced again
+                # before each downstream launch (SCA-5987 PR C).
+                post = {segment_id for segment_id in receipts.used if segment_id in states}
+                receipts.used.difference_update(post)
+                post -= failed | held
+                if post:
+                    carried.update(post)
+                    fence(post)
             phase.mark('chain_asr_phase')
             prepared = []
             for state in states.values():
@@ -1179,6 +1365,8 @@ class PipelineWorker:
                                     reason = admission({item.segment_id}).get(item.segment_id)
                                     dispatch_hold.clear()
                                     dispatch_hold.append(reason)
+                                    if reason is None:
+                                        carried.discard(item.segment_id)  # synchronously admitted now
                                     return reason is None
 
                                 with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
@@ -1274,6 +1462,11 @@ class PipelineWorker:
                             if shapes[item.segment_id]['asr_words']
                             else ValidationReason.EMPTY_ASR
                         )
+                    if self.single_speaker and words:
+                        carried_fence({item.segment_id})
+                        if item.segment_id in held:
+                            results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
+                            continue
                     # The triage adapter must return existing calibrated resolution.
                     resolution = (
                         self.single_speaker(item, state['samples'], words) if self.single_speaker and words else None
@@ -1291,8 +1484,14 @@ class PipelineWorker:
             phase.mark('chain_assemble_phase')
             # Speaker labels never pool across units: packing shares only model
             # forwards. Missing outcomes take the serial diarize call below.
+            # The packed pass runs one model call per unit with no fence between them: carried
+            # units take the serial path, whose every model call is fenced (SCA-5987 PR C).
             flight_diarized = self._flight_diarize(
-                [state for _, state, _, _, _, single, _ in prepared if not state['silence'] and not single]
+                [
+                    state
+                    for _, state, _, _, _, single, _ in prepared
+                    if not state['silence'] and not single and state['item'].segment_id not in carried
+                ]
             )
             for item, state, words, silence, duration, single, evidence in prepared:
                 # The admitted pull bounds pending payloads/receipts to 32;
@@ -1314,9 +1513,26 @@ class PipelineWorker:
                         if isinstance(diarization, BaseException):
                             raise diarization
                         if diarization is None:
-                            diarization = self.timings.call(
-                                'diarize', self._diarize_unit, state['samples'], evidence, words
-                            )
+                            # Serial diarization can call the model twice (compacted, then full
+                            # audio): a carried unit is fenced before each actual call.
+                            def fenced(audio, segment_id=item.segment_id):
+                                carried_fence({segment_id})
+                                if segment_id in held:
+                                    raise _DownstreamHeld()
+                                return self.diarize(audio)
+
+                            try:
+                                diarization = self.timings.call(
+                                    'diarize',
+                                    self._diarize_unit,
+                                    state['samples'],
+                                    evidence,
+                                    words,
+                                    **({'diarize': fenced} if item.segment_id in carried else {}),
+                                )
+                            except _DownstreamHeld:
+                                results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
+                                continue
                     payload = {
                         'words': words,
                         'diarization': diarization,

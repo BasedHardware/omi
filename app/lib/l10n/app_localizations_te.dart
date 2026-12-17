@@ -292,7 +292,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.';
+    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.';
   }
 
   @override
@@ -972,10 +972,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get showShortConversationsDesc => 'థ్రెషోల్డ్‌కు కంటే చిన్న సంభాషణలను ప్రదర్శించండి';
 
   @override
-  String get showDiscardedConversations => 'విస్మరించిన సంభాషణలను చూపండి';
+  String get showDiscardedConversations => 'ఫిల్టర్ చేసిన సంభాషణలను చూపించండి';
 
   @override
-  String get showDiscardedConversationsDesc => 'విస్మరించిన సంభాషణలను చేర్చండి';
+  String get showDiscardedConversationsDesc => 'హోమ్‌లో ఫిల్టర్ చేసిన మరియు నేపథ్య శబ్ద సంభాషణలను చేర్చుతుంది';
 
   @override
   String get shortConversationThreshold => 'చిన్న సంభాషణ థ్రెషోల్డ్';
@@ -7682,6 +7682,9 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.';
+
+  @override
   String get mcpConnectionFailed => 'MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది';
 
   @override
@@ -12620,7 +12623,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'ఇంకా పాస్‌లు లేవు';
 
   @override
-  String get dreamReportEmptyBody => 'మీ ఖాతాలో ఏమి మారిందో Dream సుమారు గంటకు ఒకసారి చూస్తుంది.';
+  String get dreamReportEmptyBody =>
+      'కొత్త యాక్టివిటీ పేరుకుపోయినప్పుడు లేదా మీరు “ఇప్పుడే రన్ చేయండి” నొక్కినప్పుడు, Dream నేపథ్యంలో ఒక పాస్‌ను అమలు చేస్తుంది.';
 
   @override
   String get dreamReportScheduled => 'షెడ్యూల్ చేసినది';
@@ -15490,6 +15494,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'అప్‌లోడ్‌లు సర్వర్‌పై వేచి ఉన్నాయి';
 
   @override
+  String get syncSectionUploaded => 'అప్‌లోడ్ అయ్యాయి';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'మీ ఆడియో మీ డివైస్ లేదా ఫోన్‌లో సురక్షితంగా ఉంది';
 
   @override
@@ -16005,7 +16012,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.';
+      'Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16467,6 +16474,13 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'సంభాషణను ముగించి Omiకి నేర్పండి';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'మీ Omi పాజ్ చేయబడింది. Omiకి మీ స్వరాన్ని నేర్పించడానికి రికార్డింగ్‌ను కొనసాగించండి.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'రికార్డింగ్‌ను మళ్లీ ప్రారంభించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
 
   @override
   String get voiceProfileCouldNotEnd => 'సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
@@ -17280,6 +17294,28 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+      one: '1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.',
+      one: 'ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'అన్నింటినీ డౌన్‌లోడ్ చేయండి';
 
   @override
@@ -17528,6 +17564,91 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'డివైస్‌లో మాత్రమే';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream మీ ఖాతాను నేపథ్యంలో శుభ్రంగా ఉంచుతుంది. ఇది మీ సంభాషణల్లోని టైపోలను మరియు తప్పుగా విన్న పేర్లను సరిచేస్తుంది, నకిలీలను విలీనం చేస్తుంది, మరియు మీరు మాట్లాడే విషయాలను జ్ఞాపకాలు మరియు సూచించిన పనులుగా మారుస్తుంది.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'ప్రతి రన్ అనేది ఒక పాస్: గత పాస్ తర్వాత మీ ఖాతాలో మారిన వాటిపై ఒక తనిఖీ. Dream చేసిన ఏదైనా మార్పును మీరు ఇటీవలి మార్పుల్లో అన్‌డూ చేయవచ్చు.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'మీ పనులు మీ Google Tasks ఖాతాలోకి సమకాలీకరించబడతాయి. Google Tasks గడువు తేదీని మాత్రమే ఉంచుతుంది, సమయాన్ని కాదు; అందుకే మీరు సెట్ చేసిన సమయంలోనే Omi స్వంత రిమైండర్‌లు మిమ్మల్ని ఇప్పటికీ గుర్తు చేస్తాయి.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'ఫోన్‌లోని రికార్డింగ్‌లు';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'క్లౌడ్‌లో ట్రాన్స్‌క్రైబ్ చేయడానికి రికార్డింగ్‌లను ఎంచుకోండి. మీరు నిర్ధారించే వరకు ఏమీ పంపబడదు.';
+
+  @override
+  String get phoneRecordingsSearch => 'రోజు లేదా సమయం ప్రకారం శోధించండి';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi నుండి';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లు ఎంచుకోబడ్డాయి',
+      one: '1 రికార్డింగ్ ఎంచుకోబడింది',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration క్లౌడ్‌కు పంపు';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లను క్లౌడ్‌కు పంపాలా?',
+      one: '1 రికార్డింగ్‌ను క్లౌడ్‌కు పంపాలా?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'సేవ్ చేసిన సంభాషణ బ్యాకప్‌లు';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'మీ సంభాషణలు ఇప్పటికే సేవ్ చేయబడ్డాయి. ఈ ఫోన్ కాపీలను తొలగించడం వల్ల స్థలం ఖాళీ అవుతుంది, కానీ ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తిరిగి పొందలేము.';
+
+  @override
+  String get storageDeleteBackups => 'ఈ ఫోన్‌లోని బ్యాకప్‌లను తొలగించు';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration సంభాషణ బ్యాకప్‌లను తొలగించాలా?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'మీ సేవ్ చేసిన సంభాషణలు అలాగే ఉంటాయి. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత ఈ కాపీల నుండి తిరిగి పొందలేము. అవి తొలగించబడుతున్న సమయంలో సింకింగ్ ఆగిపోతుంది.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'సేవ్ చేసిన $duration సంభాషణ బ్యాకప్‌లను కూడా తొలగిస్తుంది. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత తిరిగి పొందలేము.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'కనెక్షన్ చరిత్ర అందుబాటులో లేదు';
 
   @override
   String get beeAudioKeyTitle => 'Bee ఆడియో కీ';

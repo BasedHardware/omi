@@ -56,7 +56,7 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
 
   @override
   void initState() {
-    searchController = TextEditingController();
+    searchController = TextEditingController(text: context.read<AppProvider>().searchQuery);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<AddAppProvider>().init();
     });
@@ -80,6 +80,7 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
 
   @override
   void dispose() {
+    debouncer.cancel();
     searchController.dispose();
     super.dispose();
   }
@@ -485,6 +486,7 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                                           color: OmiColors.textSecondary,
                                                           label: context.l10n.clearSearch,
                                                           onPressed: () {
+                                                            debouncer.cancel();
                                                             searchController.clear();
                                                             context.read<AppProvider>().searchApps('');
                                                           },

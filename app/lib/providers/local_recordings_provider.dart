@@ -304,10 +304,13 @@ class LocalRecordingsProvider extends ChangeNotifier {
   /// on this phone (David's 2026-12-08 decision, REQ-004), as WAV files in one share sheet. Reads
   /// only: nothing is adopted, uploaded or deleted. A file that cannot be decoded is skipped and
   /// counted in the result; [onProgress] reports files built of the total. Orphan reclaim is held off
-  /// for the whole export.
+  /// for the whole export. Files no record matches to the signed-in account may be another
+  /// account's, so [confirmUnmatched] is asked first with how many there are; when it declines,
+  /// nothing is built and the result reads as a closed share sheet.
   /// Throws when there is nothing to save, and [AudioExportNoSpace] when the phone lacks room.
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
-      {void Function(int done, int total)? onProgress}) async {
+      {required Future<bool> Function(int count) confirmUnmatched,
+      void Function(int done, int total)? onProgress}) async {
     final wals = [
       for (final r in recordings)
         if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
@@ -316,6 +319,10 @@ class LocalRecordingsProvider extends ChangeNotifier {
     return _ledger.holdingReclaimForExport(() async {
       final orphans = await _readOwnerUnknownAudio();
       if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
+      final unmatched = orphans.where((f) => !f.matchesAccount).length;
+      if (unmatched > 0 && !await confirmUnmatched(unmatched)) {
+        return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
+      }
       return _audio.shareLocalAudio(wals, orphans, onProgress: onProgress);
     });
   }

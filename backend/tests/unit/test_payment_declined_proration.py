@@ -74,6 +74,7 @@ def _install_stub_modules() -> None:
         "utils.overage",
         "utils.executors",
         "utils.log_sanitizer",
+        "utils.superwall_revenue",
     ]:
         sys.modules[mod_name] = types.ModuleType(mod_name)
 
@@ -180,6 +181,11 @@ def _install_stub_modules() -> None:
 
     sanitizer_mod = sys.modules["utils.log_sanitizer"]
     sanitizer_mod.sanitize = lambda x: x
+
+    # Nothing here is Superwall-sold.
+    superwall_mod = sys.modules["utils.superwall_revenue"]
+    superwall_mod.checkout_metadata = lambda uid, platform, superwall_paywall: {}
+    superwall_mod.wants = lambda event: False
 
     users_db_mod = sys.modules["database.users"]
     users_db_mod.get_stripe_connect_account_id = _shared_mock()

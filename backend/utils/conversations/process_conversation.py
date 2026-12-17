@@ -16,6 +16,7 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
+from contextlib import AbstractContextManager, nullcontext
 import re
 import sys
 import uuid
@@ -70,6 +71,7 @@ from database.vector_db import (
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
 from database.vector_db import upsert_vector2, update_vector_metadata
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
 from models.memories import MemoryCaptureContext, MemoryDB, Memory, MemoryCategory, SubjectAttribution
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
@@ -79,19 +81,12 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
-from models.conversation import (
-    AppResult,
-    Conversation,
-    CreateConversation,
-    ExternalIntegrationCreateConversation,
-)
-from models.conversation_enums import (
-    ConversationSource,
-    ConversationStatus,
-    ExternalIntegrationConversationSource,
-)
+from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
+from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
+from config.llm_spend import pinecone_enabled
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
+from config.background_llm_switches import auto_folder_enabled, goals_background_llm_enabled
 from utils.conversations.empty_structure_minimum import (
     apply_empty_structure_minimum,
     recovery_minimum_would_drop_metadata,
@@ -243,6 +238,7 @@ from utils.conversations.notes_task_context import fetch_dedup_candidates_for_qu
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context, spelling_context_run
 from utils.conversations.processing_steps import Steps, blocking_step, inline_steps, run_inline
+from utils.llm.margin_attribution import SummaryCapReached
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
 from utils.llm.conversation_folder import assign_conversation_to_folder
 from utils.analytics import record_usage
@@ -271,6 +267,7 @@ from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import (
+    FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
     call_from_segments_enrichment,
     future_result_within_request_deadline,
@@ -279,7 +276,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
-from utils.conversations.task_export_age import conversation_ended_at, skip_old_export
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
@@ -489,7 +486,7 @@ def _get_structured_steps(
             if not full_v3_notes and (conversation.kind in {'media', 'background'} or words < MIN_TASK_WORDS):
                 return conversation.structured, True
             if words < MIN_HOME_WORDS and not full_v3_notes:
-                return v3_service.models.short_tasks(uid, conversation), False
+                return v3_service.models.short_tasks(uid, conversation, tz=tz), False
             covers = getattr(conversation, 'summary_covers_through', None)
             if (
                 not v3_service.models.foreground()
@@ -832,9 +829,11 @@ def _get_structured_steps(
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
         RequestDeadlineExceeded,
+        FromSegmentsEnrichmentSaturated,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
+        SummaryCapReached,
     ):
         raise
     except Exception as e:
@@ -889,7 +888,9 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
-    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
+    structured.title = quality_levers.synthesized_title(
+        conversation, structured.title, proposed_title, overview=structured.overview
+    )
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -1195,7 +1196,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if skip_goal_call(conversation):
+    if skip_goal_call(conversation) or not goals_background_llm_enabled():
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -1295,10 +1296,15 @@ def extract_memories(
     conversation: Conversation,
     *,
     effect_source: ConversationEffectSource | None = None,
+    raise_when_extractor_unavailable: bool = False,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
     Finalization workers and legacy async callers share this admission boundary.
+    Inline finalization keeps going when the extractor fails. A caller that
+    holds a durable retry obligation (the v3 memory stage) passes
+    ``raise_when_extractor_unavailable`` so that failure stays retryable
+    instead of reading as "extracted, nothing to remember".
     """
     if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
@@ -1362,6 +1368,9 @@ def extract_memories(
         )
     finally:
         parity_capture.persist()
+    if raise_when_extractor_unavailable and result is not None and result.extractor_error is not None:
+        # Chain the provider fault so the stage route classifies it as retryable.
+        raise MemoryExtractionError("canonical_memory_extraction") from result.extractor_error
     if result is not None and result.count > 0:
         emit_conversation_memories_extracted(
             uid, conversation.id, result, source_platform=getattr(conversation, 'client_platform', None) or 'unknown'
@@ -1745,7 +1754,7 @@ def _canonical_extraction_unavailable(
         outcome='degraded',
     )
     record_finalization_failure(FinalizationFailureReason.provider)
-    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
+    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL, extractor_error=exc)
 
 
 def _rejected_memory_examples_for_l1(uid: str, *, db_client: Any) -> Tuple[str, ...]:
@@ -1795,6 +1804,7 @@ def _extract_memories_canonical(
     source_captured_at = getattr(conversation, "started_at", None) or getattr(conversation, "created_at", None)
     capture_candidates: List[Tuple[Memory, List[str], str, List[str], bool]] = []
     capture_decisions_by_memory_object: Dict[int, Tuple[str, bool]] = {}
+    gate_user_name: Optional[str] = None
 
     # Relative dates in delayed external content must resolve against capture
     # time, not the worker's current wall clock.  Keep this date grounding on
@@ -1822,6 +1832,7 @@ def _extract_memories_canonical(
                 external_kwargs = {'user_name': prompt_name, 'memories_str': prompt_memories}
                 content_date = content_date or current_date_for_uid(uid)
             known_spellings = conversation_known_spellings(uid)
+            gate_user_name = get_user_name(uid)
             if dedupe_enabled():
                 l1_digest, matched = llm_input_dedupe.l1_input(
                     uid,
@@ -1857,6 +1868,7 @@ def _extract_memories_canonical(
     else:
         raw_user_name = get_user_name(uid)
         user_name = raw_user_name.strip() if isinstance(raw_user_name, str) and raw_user_name.strip() else "the user"
+        gate_user_name = user_name
         prompt_prefix: Optional[ConversationPromptPrefix] = None
         if conversation.started_at or conversation.created_at:
             person_ids = conversation.get_person_ids()
@@ -2062,7 +2074,17 @@ def _extract_memories_canonical(
         if (
             not norm
             or proposition_key in seen_norm
-            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+            or memory_gate.drop(
+                memory,
+                candidate_attribution,
+                candidate_subject_entity_id,
+                user_name=gate_user_name,
+                evidence_segments=(
+                    _l1_quote_matched_segments(evidence_quotes, conversation.transcript_segments)
+                    if has_candidate_subject
+                    else None
+                ),
+            )
         ):
             continue
         seen_norm.add(proposition_key)
@@ -2284,6 +2306,9 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
+    # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
+    if skip_old_creation(conversation, trigger, action_items_data):
+        return
 
     if preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
         return
@@ -2475,6 +2500,12 @@ def _save_action_items(
 
 
 def save_structured_vector(uid: str, conversation: Conversation, update_only: bool = False) -> bool:
+    if is_pre_pairing_quarantined(conversation):
+        return False
+    # Pinecone Exit: no summary embedding and no ns1 metadata (chat_extraction) LLM call.
+    if not pinecone_enabled():
+        OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_pinecone_disabled').inc()
+        return True
     if v3_policy.flag(conversation, 'recording'):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_recording').inc()
         return True
@@ -2778,10 +2809,10 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
         mapped = _meeting_context_from_redis_mapping(uid, conversation)
         if mapped is not None:
             return mapped
-        return _meeting_context_from_time_overlap(uid, started_at, finished_at)
+        return _meeting_context_from_time_overlap(uid, started_at, finished_at, conversation)
 
     def _calendar() -> Optional[CalendarMeetingContext]:
-        linked = asyncio.run(get_overlapping_calendar_event(uid, started_at, finished_at))
+        linked = asyncio.run(get_overlapping_calendar_event(uid, started_at, finished_at, conversation=conversation))
         return context_from_calendar_link(linked) if linked else None
 
     def _screen() -> Optional[CalendarMeetingContext]:
@@ -2919,6 +2950,7 @@ def _process_conversation_steps(
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
+    memory_flex: Callable[[], AbstractContextManager[Any]] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -2935,7 +2967,9 @@ def _process_conversation_steps(
     # context and floors) but is historical: like silent backfill it takes no derived effects.
     historical_tier = historical_minimum.historical_tier.is_historical(conversation)
     v3_backfilled = v3_policy.flag(conversation, 'v3_derived') and v3_policy.flag(conversation, 'backfilled')
-    historical = silent_backfill or historical_tier or v3_backfilled
+    held_summary = historical_minimum.held_summary(conversation, trigger)  # first-party, summary-only seam
+    first_party_only = first_party_only or held_summary
+    historical = silent_backfill or historical_tier or v3_backfilled or held_summary
     backlog_authorized = trigger in {
         ProcessingTrigger.BACKLOG_CHOICE,
         ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
@@ -3403,7 +3437,8 @@ def _process_conversation_steps(
                 if not user_folders:
                     user_folders = folders_db.initialize_system_folders(uid)
 
-                if user_folders and conversation.structured:
+                # Folder seeding stays (the developer API relies on it); only the LLM pick is switched.
+                if user_folders and conversation.structured and auto_folder_enabled():
                     cat = conversation.structured.category.value if conversation.structured.category else 'other'
                     with track_usage(uid, Features.CONVERSATION_FOLDER):
                         folder_id, confidence, reasoning = assign_conversation_to_folder(
@@ -3528,7 +3563,9 @@ def _process_conversation_steps(
                 # unobserved future while reporting finalization as successful.
                 yield
                 try:
-                    _extract_memories(uid, conversation, **effect_kwargs)
+                    # A durable background caller may let inline memory extraction try Flex first.
+                    with memory_flex() if memory_flex is not None else nullcontext():
+                        _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
@@ -3620,7 +3657,13 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
     with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
         uid, conversation
     ), idle_dispatch_scope(uid, conversation):
-        return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        try:
+            return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        except SummaryCapReached:
+            if not v3_service.models.active() or v3_service.models.foreground():
+                raise
+            # The summary lease owner settles failed results under its revision fence.
+            return conversation.model_copy(update={'status': ConversationStatus.failed})
 
 
 @v3_service.recording_short_path

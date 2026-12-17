@@ -1,0 +1,3 @@
+{"key": "63c620312098cd97e84f3b21", "memory": "Return to Dr. Achterberg's office for follow-up labs", "about": "Walter Brzezinski", "claim": "Go back to Dr. Achterberg for lab work", "asserts_claim": true, "judge": "claude-cli:sonnet"}
+{"key": "285360b54ed280c77393b990", "memory": "Take the week of Ingrid's hip surgery off work", "about": "Maya Lindqvist", "claim": "Request time off for the week of December 9", "asserts_claim": true, "judge": "claude-cli:sonnet"}
+{"key": "b5f68eecae0f7b84b59efe24", "memory": "Return to the clinic for diabetes follow-up labs", "about": "Walter Brzezinski", "claim": "Go back to Dr. Achterberg for lab work", "asserts_claim": true, "judge": "claude-cli:sonnet"}

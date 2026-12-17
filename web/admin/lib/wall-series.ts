@@ -83,8 +83,10 @@ import {
   usableLedger,
   ledgerAllInByDay,
   ledgerFixedCloudByDay,
+  ledgerSoftwareProfitByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
+  memoProdSaasUsd,
   tvCostSource,
 } from "./wall-ledger";
 import { settledLedgerPlans, planRevenue } from "./wall-ledger-plans";
@@ -1498,11 +1500,26 @@ function ledgerMarginFrames(
 ): Row[] {
   const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const settled = settledLedgerPlans(ledger, allInByDay);
+  const dayLines = new Map<string, LedgerHistory["lines"]>();
+  for (const l of ledger?.lines ?? [])
+    dayLines.set(l.day, [...(dayLines.get(l.day) ?? []), l]);
   return Array.from(settled.entries()).map(([day, plans]) => {
-    const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
+    // Real Prod COGS adds memo Product SaaS and PostHog on top of all-in, spread by
+    // each segment's share of all-in. Dollars already inside all-in stay put.
+    const extra = memoProdSaasUsd(dayLines.get(day) ?? []);
+    const allInCents = Array.from(plans.values()).reduce(
+      (sum, p) => sum + p.allIn,
+      0
+    );
+    const withCogs = (cents: number) =>
+      cents / 100 + (allInCents > 0 ? (extra * cents) / allInCents : 0);
+    const row: Row = {
+      date: ts(day),
+      allInTotal: round((allInByDay.get(day) ?? 0) + extra),
+    };
     for (const plan of MARGIN_PLANS) {
       const allocation = plans.get(plan);
-      const cost = (allocation?.allIn ?? 0) / 100;
+      const cost = withCogs(allocation?.allIn ?? 0);
       const revenue = planRevenue(allocation?.mrr ?? 0);
       row[`${plan}Revenue`] = round(revenue);
       row[`${plan}Cost`] = cost;
@@ -1513,11 +1530,13 @@ function ledgerMarginFrames(
     }
     const system = plans.get("system");
     if (system) {
-      row.systemCost = system.allIn / 100;
+      row.systemCost = withCogs(system.allIn);
       row.systemVariableCost = system.variable / 100;
     }
     const other = Array.from(plans).filter(([plan]) => !known.has(plan));
-    row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;
+    row.unattributedCost = withCogs(
+      other.reduce((sum, [, p]) => sum + p.allIn, 0)
+    );
     row.unattributedVariableCost =
       other.reduce((sum, [, p]) => sum + p.variable, 0) / 100;
     row.unattributedRevenue = round(
@@ -1605,7 +1624,7 @@ export const DELTA_STRIPS: Record<string, string[]> = {
   activation: ["activation", "capture"],
   retention: ["retained", "established"],
   revenue: ["mrr", "arpmau", "hardware"],
-  health: ["fixedCloud", "costPerMau"],
+  health: ["softwareProfit", "costPerMau"],
 };
 const RATE_KEYS = new Set(["activation", "capture", "retained", "established"]);
 const UP_IS_BAD = new Set(["netCost", "fixedCloud", "costPerMau"]);
@@ -1626,10 +1645,14 @@ export function headlineDelta(key: string, rows: Row[]) {
       ? null
       : (100 * (current - prior)) / Math.abs(prior);
   const shown = delta == null ? null : Math.round(delta * 10) / 10;
+  // Software profit up is good. Legacy mode reuses the field for all-in/day, where up is bad.
+  const upIsBad =
+    UP_IS_BAD.has(key) ||
+    (key === "softwareProfit" && tvCostSource() === "legacy");
   const tone =
     shown == null || shown === 0
       ? null
-      : shown > 0 !== UP_IS_BAD.has(key)
+      : shown > 0 !== upIsBad
       ? "good"
       : "bad";
   const missing = rows.length === 0 || rows.at(-1)?.value == null;
@@ -1702,10 +1725,26 @@ export function headlineFrames(
           { date: lastFc, value: fixedCloud.get(lastFc)! }
         )
       : [];
+    const softwareProfit = ledgerSoftwareProfitByDay(legs.ledger);
+    const lastProfit = Array.from(softwareProfit.keys()).sort().at(-1);
+    const priorProfitDay =
+      lastProfit && isoDay(shiftDay(new Date(ts(lastProfit)), -1));
+    frames.softwareProfit = lastProfit
+      ? pair(
+          priorProfitDay && softwareProfit.has(priorProfitDay)
+            ? {
+                date: priorProfitDay,
+                value: softwareProfit.get(priorProfitDay)!,
+              }
+            : undefined,
+          { date: lastProfit, value: softwareProfit.get(lastProfit)! }
+        )
+      : [];
   } else {
     // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
     // and delta strip from netCost so rollback retains the legacy All-in/day figure.
     frames.fixedCloud = frames.netCost ?? [];
+    frames.softwareProfit = frames.netCost ?? [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.
@@ -2222,6 +2261,10 @@ async function startLeg(
         // Not mine any more: drop the local flight and re-read the shared doc.
         local.set(name, { doc: state.doc, readAt: 0 });
       }
+      const dark =
+        name === "vendorBalance"
+          ? (result.value as VendorBalanceHistory | undefined)?.dark
+          : undefined;
       log("wall_series_leg", holder, {
         leg: name,
         outcome:
@@ -2230,11 +2273,13 @@ async function startLeg(
               ? "store_unavailable"
               : "lease_lost"
             : result.complete
-            ? "ok"
+            ? dark
+              ? "dark"
+              : "ok"
             : result.value !== undefined && rowCount(result.value) > 0
             ? `partial:${legOutcome(result.reason, false)}`
             : legOutcome(result.reason, false),
-        error_class: result.reason ?? null,
+        error_class: result.reason ?? dark ?? null,
         duration_ms: Date.now() - started,
         rows: rowCount(result.value),
         served_stale: next.value !== undefined && next.day !== day,
