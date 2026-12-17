@@ -168,6 +168,45 @@ class TestGoalsToHTML(unittest.TestCase):
             "active",
         )
 
+    def test_real_goal_response_lifecycle(self):
+        qualitative = {
+            "id": "g-qual",
+            "title": "Read nightly",
+            "status": "background",
+            "goal_type": "scale",
+            "metric": None,
+            "target_value": 0.0,
+            "current_value": 0.0,
+            "min_value": 0.0,
+            "max_value": 10.0,
+            "is_active": True,
+        }
+        self.assertEqual(g2html.derive_status(qualitative), "active")
+        self.assertEqual(g2html.calc_progress(qualitative), (0.0, "0.0%", False))
+
+        achieved = {
+            "id": "g-ach",
+            "title": "Ship it",
+            "status": "achieved",
+            "goal_type": "numeric",
+            "metric": {"type": "numeric", "target": 10, "current": 4, "min": 0, "max": 10},
+            "target_value": 10,
+            "current_value": 4,
+            "is_active": False,
+        }
+        self.assertEqual(g2html.derive_status(achieved), "completed")
+        _, _, done = g2html.calc_progress(achieved)
+        self.assertTrue(done)
+
+        paused = dict(qualitative, id="g-paused", status="paused")
+        self.assertEqual(g2html.derive_status(paused), "inactive")
+        abandoned = dict(qualitative, id="g-abd", status="abandoned", is_active=False)
+        self.assertEqual(g2html.derive_status(abandoned), "inactive")
+
+        html = g2html.generate_html_dashboard({"g-paused": paused})
+        self.assertIn("badge-inactive", html)
+        self.assertIn(">inactive<", html)
+
     def test_parse_float_overflow(self):
         # Massive integer string outside float range must return None rather than raising OverflowError
         massive_str = "9" * 400

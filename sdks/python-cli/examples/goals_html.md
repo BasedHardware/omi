@@ -5,6 +5,8 @@ It converts one or more `goal list` JSON exports into a single standalone HTML r
 KPI metrics grid (total goals, active goals, completed goals, and overall average progress), color-coded progress bars,
 status badges (`active`, `completed`, `inactive`), and structured metric ranges with unit labels.
 
+The badge comes from the export's `status`, not from `is_active`. `achieved` shows the `completed` badge (even when `is_active` is false and current is still below the target). `paused` and `abandoned` show the `inactive` badge. `background` and `focused` show the `active` badge. A goal with `metric: null` — the API shape for a qualitative goal, with `goal_type` `scale` and target, current, and min of 0 — displays 0% and stays `active` until its status is `achieved`.
+
 The dashboard is 100% self-contained: it makes no network requests, embeds all necessary responsive CSS styling
 (with automatic light and dark mode support), and contains no external scripts or images.
 
