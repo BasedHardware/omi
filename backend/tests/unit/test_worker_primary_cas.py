@@ -167,11 +167,17 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'Deployment' and doc['metadata']['name'].startswith(carrier.PRIMARY)
         ]
-        assert len(workers) == 2
+        # Primary, T4 fallback and the SCA-9157 phrase-boost canary (outside the carrier's targets, it
+        # copies the live primary) all carry the live reference.
+        assert sorted(doc['metadata']['name'] for doc in workers) == [
+            carrier.PRIMARY,
+            carrier.PRIMARY + '-pb',
+            carrier.PRIMARY + '-t4',
+        ]
         for doc in workers:
             assert doc['metadata']['annotations']['omi.ai/worker-allowlist-binding-kind'] == 'reference'
-            env = carrier.target_container(doc)[1]['env']
-            assert [entry for entry in env if entry['name'] == carrier.ALLOWLIST] == [ALLOWLIST_REF]
+            [container] = [c for c in doc['spec']['template']['spec']['containers'] if c['name'] == 'worker']
+            assert [entry for entry in container['env'] if entry['name'] == carrier.ALLOWLIST] == [ALLOWLIST_REF]
 
     literal = render(kubeconfig, '--set-string', f'worker.uidAllowlist.value={SYNTHETIC_UID}')
     assert literal.returncode != 0

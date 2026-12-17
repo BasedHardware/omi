@@ -99,6 +99,18 @@ t4Fallback:
     - BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
+# SCA-9157 phrase-boost canary (David approved HUMAN_GATE pre-live 2026-12-17T06:11Z,
+# SCA-9157 01a282a0): one worker with BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED=true
+# (alpha 0.8) beside flag-off control workers on the same image and pool. The primary
+# HPA becomes min 5 / max 11, so the fleet stays at min 6 / max 12 L4 workers, within
+# the batch-pipeline-pool node maximum of 12 (no extra GPU spend). Requires #28939
+# serving on backend-integration and this worker image. Stop on any reallocation or
+# leakage, failed vocabulary loads above 5%, projected Firestore reads above 3M/day,
+# GPU seconds per audio second above 1.06x control, or a rise in failures or empty_asr.
+# Rollback: enabled: false (removes <release>-pb, restores the HPA to 6 / 12).
+phraseBoostCanary:
+  enabled: true
+  replicas: 1
 tolerations:
   - key: omi.ai/batch-pipeline
     operator: Equal

@@ -48,8 +48,10 @@
 {{- $liveSource := $current }}
 {{- if .instance.liveEnvFrom }}
 {{- $liveSource = include "batch-pipeline-worker.liveDeployment" (dict "namespace" .Release.Namespace "name" .instance.liveEnvFrom) | fromYaml }}
-{{- if not $liveSource }}
-{{- fail (printf "cpuCanary copies the live env of Deployment %s, which does not exist: install the primary first" .instance.liveEnvFrom) }}
+{{- /* SCA-9157: the phrase-boost canary instead renders exactly as the primary does without a live
+     Deployment (chart values), so offline renders of the production values keep working. */}}
+{{- if and (not $liveSource) (not .instance.liveEnvOptional) }}
+{{- fail (printf "%s copies the live env of Deployment %s, which does not exist: install the primary first" .instance.name .instance.liveEnvFrom) }}
 {{- end }}
 {{- end }}
 {{- if not $liveSource }}
@@ -398,6 +400,13 @@ spec:
             {{- with $liveEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- end }}
+            {{- /* SCA-9157: the phrase-boost canary's one difference from the primary's env. */}}
+            {{- range .instance.env }}
+            {{- if has .name $preserveLiveEnv }}
+            {{- fail (printf "%s sets %s, which is also preserved from the live Deployment" $.instance.name .name) }}
+            {{- end }}
+            - {name: {{ .name }}, value: {{ .value | quote }}}
             {{- end }}
           startupProbe:
             httpGet: {path: /ready, port: http}

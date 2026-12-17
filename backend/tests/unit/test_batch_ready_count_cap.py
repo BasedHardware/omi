@@ -393,7 +393,13 @@ def test_rendered_cap_keeps_every_rendered_hpa_at_the_same_replicas(arguments, n
         target = int(ready['target']['averageValue'])
         low, high = hpa['minReplicas'], hpa['maxReplicas']
         assert_replica_parity(cap, low=low, high=high, target=target)
-        required_caps.append(2 * high * target)
+        # SCA-9157: a fixed phrase-boost sibling takes its workers out of this HPA's ceiling; the cap
+        # stays at the fleet ceiling so the primary's pod template never changes when it turns on or off.
+        boosted = next(
+            (d['spec']['replicas'] for d in workers if d['metadata']['name'] == hpa['scaleTargetRef']['name'] + '-pb'),
+            0,
+        )
+        required_caps.append(2 * (high + boosted) * target)
     assert cap == max(required_caps)
 
 

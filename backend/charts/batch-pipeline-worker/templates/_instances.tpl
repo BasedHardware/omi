@@ -108,6 +108,43 @@ replica count, an extra pod label and its selector (its own instance name). */ -
     "liveEnvFrom" $primary.name
     "preserveLiveEnv" ($primary.preserveLiveEnv | default list)) -}}
 {{- end -}}
+{{- /* SCA-9157: a fixed-size sibling of the primary that differs only in phrase boosting on, its
+replica count, an extra pod label and its selector. Its workers come out of the primary's floor and
+ceiling, so the fleet's GPU count never grows: the canary runs on a node the primary gave up. */ -}}
+{{- $boost := .Values.phraseBoostCanary | default dict -}}
+{{- if $boost.enabled -}}
+{{- if or .Values.autoscaling.balancedPools.enabled $canary.enabled -}}
+{{- fail "phraseBoostCanary needs a single primary instance and no cpuCanary" -}}
+{{- end -}}
+{{- $boosted := int $boost.replicas -}}
+{{- if lt $boosted 1 -}}{{- fail "phraseBoostCanary.replicas must be >= 1; turn the canary off with enabled false" -}}{{- end -}}
+{{- $primary := index $instances 0 -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- if lt (sub (int $primary.minReplicas) $boosted) 1 -}}
+{{- fail "phraseBoostCanary.replicas must leave the primary a floor of >= 1 (autoscaling.minReplicas - replicas)" -}}
+{{- end -}}
+{{- /* The ready-count HPA cap stays at the fleet ceiling: the primary's pod template is unchanged. */ -}}
+{{- $_ := set $primary "hpaCapMaxReplicas" $primary.maxReplicas -}}
+{{- $_ := set $primary "minReplicas" (sub (int $primary.minReplicas) $boosted) -}}
+{{- $_ := set $primary "maxReplicas" (sub (int $primary.maxReplicas) $boosted) -}}
+{{- $_ := set $primary "baselineReplicas" $primary.minReplicas -}}
+{{- else -}}
+{{- if lt (sub (int .Values.replicaCount) $boosted) 1 -}}
+{{- fail "phraseBoostCanary.replicas must leave the primary >= 1 worker (replicaCount - replicas)" -}}
+{{- end -}}
+{{- $_ := set $primary "baselineReplicas" (sub (int .Values.replicaCount) $boosted) -}}
+{{- end -}}
+{{- $instances = append $instances (dict
+    "name" (printf "%s-pb" .Release.Name)
+    "nodeSelector" $primary.nodeSelector
+    "fixedReplicas" $boosted
+    "pinnedReplicas" true
+    "podLabels" (dict "canary" "phrase-boost")
+    "env" (list (dict "name" "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" "value" "true"))
+    "liveEnvFrom" $primary.name
+    "liveEnvOptional" true
+    "preserveLiveEnv" ($primary.preserveLiveEnv | default list)) -}}
+{{- end -}}
 {{- toYaml $instances -}}
 {{- end -}}
 
@@ -123,7 +160,7 @@ the HPA instances serves them all. Empty (uncapped) when autoscaling is off. */}
 {{- $cap := 0 -}}
 {{- range (include "batch-pipeline-worker.instances" . | fromYamlArray) -}}
 {{- if not (hasKey . "fixedReplicas") -}}
-{{- $cap = max $cap (mul 2 (int .maxReplicas) (int .capacityTarget)) -}}
+{{- $cap = max $cap (mul 2 (int (.hpaCapMaxReplicas | default .maxReplicas)) (int .capacityTarget)) -}}
 {{- end -}}
 {{- end -}}
 {{- if gt (int $cap) 0 }}{{ $cap }}{{ end -}}

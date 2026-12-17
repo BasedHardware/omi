@@ -268,18 +268,20 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     if environment == 'prod':
         # Borrowing stays off in prod so Parakeet's freed L4s go back to GCE; the
         # T4 sibling ships at zero replicas next to the CPU record-seal worker.
+        # SCA-9157: the one-replica phrase-boost canary takes one of those workers.
         assert sorted(d['metadata']['name'] for d in deployments) == [
             'record-seal-worker',
             'synthetic-worker',
+            'synthetic-worker-pb',
             'synthetic-worker-t4',
         ]
-        assert deployment['spec']['replicas'] == 6  # Preserve the approved live floor for HPA.
+        assert deployment['spec']['replicas'] == 5  # The approved live floor of 6, less the canary.
         hpa = next(
             doc['spec']
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'HorizontalPodAutoscaler' and doc['metadata']['name'] == 'synthetic-worker'
         )
-        assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
+        assert hpa['minReplicas'] == 5 and hpa['maxReplicas'] == 11
         assert 'omi.ai/required-companion-deployment' not in deployment['metadata'].get('annotations', {})
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
@@ -535,8 +537,12 @@ def test_production_cutover_preserves_single_od_hpa_min6_max12():
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     hpas = by_name(docs, 'HorizontalPodAutoscaler')
-    assert hpas['synthetic-worker']['spec']['minReplicas'] == 6
-    assert hpas['synthetic-worker']['spec']['maxReplicas'] == 12
+    # SCA-9157: the fixed phrase-boost canary takes one worker from both bounds, so the L4 fleet stays
+    # at a floor of 6 and a ceiling of 12, the batch-pipeline-pool node maximum.
+    canary = by_name(docs, 'Deployment')['synthetic-worker-pb']['spec']['replicas']
+    assert canary == 1 and 'synthetic-worker-pb' not in hpas
+    assert hpas['synthetic-worker']['spec']['minReplicas'] + canary == 6
+    assert hpas['synthetic-worker']['spec']['maxReplicas'] + canary == 12
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
     assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
@@ -723,7 +729,12 @@ def test_borrowing_off_renders_exactly_the_od_worker():
     assert result.returncode == 0, result.stderr
     off = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     assert not [d for d in off if d['kind'] == 'PriorityClass']
-    assert set(by_name(off, 'Deployment')) == {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker'}
+    assert set(by_name(off, 'Deployment')) == {
+        'synthetic-worker',
+        'synthetic-worker-pb',
+        'synthetic-worker-t4',
+        'record-seal-worker',
+    }
     assert set(by_name(off, 'HorizontalPodAutoscaler')) == {'synthetic-worker', 'record-seal-worker'}
     assert by_name(off, 'Deployment')['synthetic-worker'] == by_name(on, 'Deployment')['synthetic-worker']
 
@@ -840,7 +851,7 @@ def test_production_worker_policy_binding_matches_accepted_identity():
         doc['kind']: doc
         for doc in yaml.safe_load_all(result.stdout)
         if doc
-        and not doc['metadata']['name'].endswith(('-borrow', '-t4'))
+        and not doc['metadata']['name'].endswith(('-borrow', '-t4', '-pb'))
         and doc['metadata']['name'] != 'record-seal-worker'
     }
     env = {e['name']: e.get('value') for e in docs['Deployment']['spec']['template']['spec']['containers'][0]['env']}
@@ -848,9 +859,10 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
     assert env['BATCH_PIPELINE_API_URL'] == config['worker']['apiUrl'] == config['worker']['audience']
     assert env['BATCH_PIPELINE_WORKER_AUDIENCE'] == config['worker']['audience']
-    assert docs['Deployment']['spec']['replicas'] == 6  # Keep the HPA floor through Helm upgrades.
+    # Keep the HPA floor through Helm upgrades; the SCA-9157 canary holds the sixth worker.
+    assert docs['Deployment']['spec']['replicas'] == 5
     hpa = docs['HorizontalPodAutoscaler']['spec']
-    assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
+    assert hpa['minReplicas'] == 5 and hpa['maxReplicas'] == 11
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -1289,7 +1301,12 @@ def test_worker_rolls_never_surge_and_reject_unbounded_unavailability():
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     workers = {name: d for name, d in by_name(docs, 'Deployment').items() if name.startswith('synthetic-worker')}
-    assert sorted(workers) == ['synthetic-worker', 'synthetic-worker-borrow', 'synthetic-worker-t4']
+    assert sorted(workers) == [
+        'synthetic-worker',
+        'synthetic-worker-borrow',
+        'synthetic-worker-pb',
+        'synthetic-worker-t4',
+    ]
     for d in workers.values():
         assert d['spec']['strategy'] == PROD_ONE_AT_A_TIME_ROLL
     # An integer pod count renders as an integer: Kubernetes rejects a quoted '1' as an invalid percent.
@@ -1370,7 +1387,12 @@ def test_t4_fallback_refuses_three_processes():
 
 
 # SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
-CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=5')
+# The two canaries never run together; these tests turn the SCA-9157 phrase-boost canary off.
+PHRASE_BOOST_OFF = ('--set', 'phraseBoostCanary.enabled=false')
+CPU_CANARY_ON = (
+    '--set',
+    'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=5,phraseBoostCanary.enabled=false',
+)
 PROD_PRESERVED = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['worker'][
     'preserveLiveEnv'
 ]
@@ -1522,7 +1544,7 @@ def test_cpu_canary_refuses_to_copy_a_literal_live_allowlist(tmp_path):
 
 
 def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector(tmp_path):
-    off = render_prod()
+    off = render_prod(*PHRASE_BOOST_OFF)
     on = render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary())
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     docs = [doc for doc in yaml.safe_load_all(on.stdout) if doc]
@@ -1571,7 +1593,7 @@ def test_cpu_canary_is_the_primary_pod_with_three_cores_and_its_own_selector(tmp
 
 
 def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else(tmp_path):
-    off, on = render_prod(), render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary())
+    off, on = render_prod(*PHRASE_BOOST_OFF), render_with_live(tmp_path, *CPU_CANARY_ON, primary=live_primary())
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     primary_off = document_text(off, 'Deployment', 'synthetic-worker')
     primary_on = document_text(on, 'Deployment', 'synthetic-worker')
@@ -1597,7 +1619,7 @@ def test_cpu_canary_without_autoscaling_sets_the_primary_count(tmp_path):
         tmp_path,
         '--set',
         'autoscaling.enabled=false,borrowedNodePools.enabled=false,replicaCount=4,cpuCanary.enabled=true,'
-        'cpuCanary.mainReplicasWhenEnabled=3,cpuCanary.replicas=2',
+        'cpuCanary.mainReplicasWhenEnabled=3,cpuCanary.replicas=2,phraseBoostCanary.enabled=false',
         primary=live_primary(),
     )
     assert result.returncode == 0, result.stderr
@@ -1618,7 +1640,7 @@ def test_cpu_canary_without_autoscaling_sets_the_primary_count(tmp_path):
     ],
 )
 def test_cpu_canary_refuses_unsafe_shapes(tmp_path, setting, message):
-    result = render_with_live(tmp_path, '--set', setting, primary=live_primary())
+    result = render_with_live(tmp_path, '--set', setting, *PHRASE_BOOST_OFF, primary=live_primary())
     assert result.returncode != 0 and message in result.stderr, result.stderr
 
 
@@ -1631,6 +1653,156 @@ def test_cpu_canary_refuses_balanced_pools():
         *CPU_CANARY_ON,
     )
     assert result.returncode != 0 and 'balancedPools off' in result.stderr
+
+
+# SCA-9157: one fixed-size phrase-boost sibling of the primary, on in prod only.
+PHRASE_BOOST_ENV = {'name': 'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED', 'value': 'true'}
+
+
+def test_phrase_boost_canary_is_one_prod_replica_and_off_elsewhere():
+    assert yaml.safe_load((CHART / 'values.yaml').read_text())['phraseBoostCanary'] == {
+        'enabled': False,
+        'replicas': 1,
+    }
+    for path in CHART.glob('*_values.yaml'):
+        expected = {'enabled': True, 'replicas': 1} if path.name.startswith('prod_omi_batch') else None
+        assert yaml.safe_load(path.read_text()).get('phraseBoostCanary') == expected, path.name
+
+
+@pytest.mark.parametrize('environment', ['prod', 'dev', 'staging'])
+def test_phrase_boost_canary_off_renders_exactly_the_chart_without_it(environment):
+    # The rollback (enabled false) is byte-identical to the chart with no canary: no canary objects, no
+    # boost env anywhere, and the primary Deployment, HPA and PodMonitoring as before. (The PR also
+    # records a byte diff against the pre-change chart.)
+    arguments = [
+        '-f',
+        str(CHART / f'{environment}_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'b' * 64,
+    ]
+    off = render(*arguments, *PHRASE_BOOST_OFF)
+    absent = render(*arguments, '--set', 'phraseBoostCanary=null')
+    assert off.returncode == absent.returncode == 0, off.stderr + absent.stderr
+    assert off.stdout == absent.stdout
+    assert '-pb' not in off.stdout and 'phrase-boost' not in off.stdout
+    assert PHRASE_BOOST_ENV['name'] not in off.stdout
+
+
+def test_phrase_boost_canary_is_the_live_primary_pod_with_boosting_on(tmp_path):
+    on = render_with_live(tmp_path, primary=live_primary())
+    assert on.returncode == 0, on.stderr
+    docs = [doc for doc in yaml.safe_load_all(on.stdout) if doc]
+    deployments = by_name(docs, 'Deployment')
+    primary, canary = deployments['synthetic-worker'], deployments['synthetic-worker-pb']
+    assert canary['spec']['replicas'] == 1
+    assert 'synthetic-worker-pb' not in by_name(docs, 'HorizontalPodAutoscaler')
+    monitor = by_name(docs, 'PodMonitoring')['synthetic-worker-pb']
+    assert monitor['spec']['selector']['matchLabels'] == canary['spec']['selector']['matchLabels']
+    assert monitor['spec']['endpoints'] == by_name(docs, 'PodMonitoring')['synthetic-worker']['spec']['endpoints']
+    labels = canary['spec']['template']['metadata']['labels']
+    assert labels['canary'] == 'phrase-boost'
+    assert not set(primary['spec']['selector']['matchLabels'].items()) <= set(labels.items())
+    assert not set(canary['spec']['selector']['matchLabels'].items()) <= set(
+        primary['spec']['template']['metadata']['labels'].items()
+    )
+    # Only the primary's live env plus the one switch; the primary itself never sets it.
+    canary_env, live_env = env_by_name(canary), env_by_name(live_primary())
+    assert canary_env.pop(PHRASE_BOOST_ENV['name']) == PHRASE_BOOST_ENV
+    assert canary_env == live_env
+    assert PHRASE_BOOST_ENV['name'] not in env_by_name(primary)
+    assert canary['metadata']['annotations']['omi.ai/worker-allowlist-binding-kind'] == 'reference'
+
+    def without_identity(deployment):
+        spec = json.loads(json.dumps(deployment['spec']))
+        spec.pop('replicas')
+        spec.pop('selector')
+        spec['template']['metadata']['labels'].pop('app.kubernetes.io/instance')
+        spec['template']['metadata']['labels'].pop('canary', None)
+        pod = spec['template']['spec']['containers'][0]
+        pod['env'] = sorted(
+            (e for e in pod['env'] if e['name'] != PHRASE_BOOST_ENV['name']), key=lambda entry: entry['name']
+        )
+        return spec
+
+    # Same image, GPU, memory, CPU, pool, tolerations, probes and volumes as the live primary.
+    assert without_identity(canary) == without_identity(live_primary())
+
+
+def test_phrase_boost_canary_takes_one_worker_from_the_primary_and_never_rolls_it(tmp_path):
+    off = render_with_live(tmp_path / 'off', *PHRASE_BOOST_OFF, primary=live_primary())
+    on = render_with_live(tmp_path / 'on', primary=live_primary())
+    assert off.returncode == 0 and on.returncode == 0, off.stderr + on.stderr
+    primary_off = yaml.safe_load(document_text(off, 'Deployment', 'synthetic-worker'))
+    primary_on = yaml.safe_load(document_text(on, 'Deployment', 'synthetic-worker'))
+    # The pod template, and so the primary's running workers, never changes: the ready-count HPA cap
+    # stays at the fleet ceiling. Offline renders size the primary by its new floor; a live upgrade
+    # keeps the live count and the HPA clamps it to the new ceiling.
+    assert primary_on['spec']['template'] == primary_off['spec']['template']
+    assert (primary_off['spec']['replicas'], primary_on['spec']['replicas']) == (6, 5)
+    hpa_off = yaml.safe_load(document_text(off, 'HorizontalPodAutoscaler', 'synthetic-worker'))
+    hpa_on = yaml.safe_load(document_text(on, 'HorizontalPodAutoscaler', 'synthetic-worker'))
+    assert (hpa_on['spec']['minReplicas'], hpa_on['spec']['maxReplicas']) == (5, 11)
+    hpa_on['spec'].update(minReplicas=6, maxReplicas=12)
+    assert hpa_on == hpa_off
+    # Every other object renders byte for byte as before.
+    rest_off = [t for t in documents(off) if 'HorizontalPodAutoscaler' not in t and 'name: synthetic-worker\n' not in t]
+    rest_on = [
+        t
+        for t in documents(on)
+        if 'HorizontalPodAutoscaler' not in t and 'name: synthetic-worker\n' not in t and 'synthetic-worker-pb' not in t
+    ]
+    assert rest_on == rest_off
+
+
+def test_phrase_boost_canary_without_a_live_primary_renders_as_the_primary_does():
+    # Offline renders (CI, rehearsals) and a fresh install have no live primary: the canary then renders
+    # the same chart values as the primary, plus the switch.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'Deployment')
+    canary_env, primary_env = env_by_name(deployments['synthetic-worker-pb']), env_by_name(
+        deployments['synthetic-worker']
+    )
+    assert canary_env.pop(PHRASE_BOOST_ENV['name']) == PHRASE_BOOST_ENV
+    assert canary_env == primary_env
+
+
+def test_phrase_boost_canary_without_autoscaling_sets_the_primary_count(tmp_path):
+    result = render_with_live(
+        tmp_path,
+        '--set',
+        'autoscaling.enabled=false,borrowedNodePools.enabled=false,replicaCount=4,phraseBoostCanary.replicas=2',
+        primary=live_primary(),
+    )
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
+    assert deployments['synthetic-worker']['spec']['replicas'] == 2
+    assert deployments['synthetic-worker-pb']['spec']['replicas'] == 2
+
+
+@pytest.mark.parametrize(
+    'setting,message',
+    [
+        ('phraseBoostCanary.replicas=0', 'replicas must be >= 1'),
+        ('phraseBoostCanary.replicas=6', 'leave the primary a floor of >= 1'),
+        ('cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=5', 'no cpuCanary'),
+    ],
+)
+def test_phrase_boost_canary_refuses_unsafe_shapes(tmp_path, setting, message):
+    result = render_with_live(tmp_path, '--set', setting, primary=live_primary())
+    assert result.returncode != 0 and message in result.stderr, result.stderr
+
+
+def test_phrase_boost_canary_refuses_a_preserved_switch(tmp_path):
+    result = render_with_live(
+        tmp_path / 't4', '--set', f't4Fallback.preserveLiveEnv={{{PHRASE_BOOST_ENV["name"]}}}', primary=live_primary()
+    )
+    assert result.returncode == 0, result.stderr  # The T4 sibling's own list never reaches the canary.
+    preserved = ','.join([*PROD_PRESERVED, PHRASE_BOOST_ENV['name']])
+    result = render_with_live(
+        tmp_path / 'worker', '--set', f'worker.preserveLiveEnv={{{preserved}}}', primary=live_primary()
+    )
+    assert result.returncode != 0 and 'also preserved from the live Deployment' in result.stderr, result.stderr
 
 
 def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
