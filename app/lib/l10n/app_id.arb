@@ -5276,5 +5276,13 @@
     "storageDeleteBackupsTitle": "Hapus {duration} cadangan percakapan?",
     "storageDeleteBackupsMessage": "Percakapan yang tersimpan tetap ada. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan dari salinan ini setelahnya. Sinkronisasi dijeda selama penghapusan berlangsung.",
     "storageDeleteAllBackupsNote": "Juga menghapus {duration} cadangan percakapan yang disimpan. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan setelahnya.",
-    "diagnosticsHistoryUnavailable": "Riwayat koneksi tidak tersedia"
+    "diagnosticsHistoryUnavailable": "Riwayat koneksi tidak tersedia",
+    "restoreNoPlanHint": "Tidak ditemukan paket aktif. Apakah pembelian Anda menyertakan Pro? Periksa email pesanan Anda untuk tautan atau kode.",
+    "restoreEnterCode": "Masukkan kode",
+    "shopifyClaimUsed": "Penawaran ini sudah diklaim.",
+    "shopifyClaimHasPlan": "Anda sudah memiliki paket aktif.",
+    "shopifyClaimRevoked": "Penawaran ini tidak lagi tersedia.",
+    "shopifyClaimInvalid": "Tautan ini tidak valid. Periksa tautan asli di email pesanan Anda.",
+    "shopifyClaimFailed": "Gagal mengklaim Omi Pro. Silakan coba lagi.",
+    "shopifyClaimSuccess": "Omi Pro aktif hingga {date}."
 }

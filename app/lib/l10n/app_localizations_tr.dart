@@ -17596,4 +17596,31 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktif plan bulunamadı. Satın alımınız Pro içeriyor mu? Bağlantı veya kod için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get restoreEnterCode => 'Kod girin';
+
+  @override
+  String get shopifyClaimUsed => 'Bu teklif zaten kullanıldı.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Zaten aktif bir planınız var.';
+
+  @override
+  String get shopifyClaimRevoked => 'Bu teklif artık mevcut değil.';
+
+  @override
+  String get shopifyClaimInvalid => 'Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date tarihine kadar aktif.';
+  }
 }

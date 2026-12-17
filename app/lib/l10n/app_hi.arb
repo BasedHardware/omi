@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "बातचीत के बैकअप का {duration} हटाएं?",
     "storageDeleteBackupsMessage": "आपकी सहेजी गई बातचीत बनी रहेगी। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में इन कॉपियों से वापस नहीं मिल सकेंगे। हटाने के दौरान सिंक रुक जाएगा।",
     "storageDeleteAllBackupsNote": "सहेजी गई बातचीत के बैकअप का {duration} भी हट जाएगा। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में वापस नहीं मिल सकेंगे।",
-    "diagnosticsHistoryUnavailable": "कनेक्शन इतिहास उपलब्ध नहीं है"
+    "diagnosticsHistoryUnavailable": "कनेक्शन इतिहास उपलब्ध नहीं है",
+    "restoreNoPlanHint": "कोई सक्रिय प्लान नहीं मिला। क्या आपकी खरीद में Pro शामिल था? लिंक या कोड के लिए अपना ऑर्डर ईमेल देखें।",
+    "restoreEnterCode": "कोड दर्ज करें",
+    "shopifyClaimUsed": "यह ऑफ़र पहले ही क्लेम किया जा चुका है।",
+    "shopifyClaimHasPlan": "आपके पास पहले से एक सक्रिय प्लान है।",
+    "shopifyClaimRevoked": "यह ऑफ़र अब उपलब्ध नहीं है।",
+    "shopifyClaimInvalid": "यह लिंक अमान्य है। मूल लिंक के लिए अपना ऑर्डर ईमेल देखें।",
+    "shopifyClaimFailed": "Omi Pro को क्लेम नहीं किया जा सका। कृपया पुनः प्रयास करें।",
+    "shopifyClaimSuccess": "Omi Pro {date} तक सक्रिय है।"
 }

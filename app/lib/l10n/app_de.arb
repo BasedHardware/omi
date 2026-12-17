@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "{duration} an Unterhaltungs-Backups löschen?",
     "storageDeleteBackupsMessage": "Ihre gespeicherten Unterhaltungen bleiben erhalten. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht mehr aus diesen Kopien wiederherstellen. Die Synchronisierung wird beim Löschen angehalten.",
     "storageDeleteAllBackupsNote": "Löscht auch {duration} an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.",
-    "diagnosticsHistoryUnavailable": "Verbindungsverlauf nicht verfügbar"
+    "diagnosticsHistoryUnavailable": "Verbindungsverlauf nicht verfügbar",
+    "restoreNoPlanHint": "Kein aktiver Plan gefunden. Enthält Ihr Kauf Pro? Prüfen Sie Ihre Bestell-E-Mail auf einen Link oder Code.",
+    "restoreEnterCode": "Code eingeben",
+    "shopifyClaimUsed": "Dieses Angebot wurde bereits eingelöst.",
+    "shopifyClaimHasPlan": "Sie haben bereits einen aktiven Plan.",
+    "shopifyClaimRevoked": "Dieses Angebot ist nicht mehr verfügbar.",
+    "shopifyClaimInvalid": "Dieser Link ist ungültig. Prüfen Sie Ihre Bestell-E-Mail auf den ursprünglichen Link.",
+    "shopifyClaimFailed": "Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.",
+    "shopifyClaimSuccess": "Omi Pro ist bis {date} aktiv."
 }

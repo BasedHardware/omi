@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "¿Eliminar {duration} de copias de seguridad de conversaciones?",
     "storageDeleteBackupsMessage": "Tus conversaciones guardadas se conservan. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar de estas copias más adelante. La sincronización se pausa mientras se eliminan.",
     "storageDeleteAllBackupsNote": "También elimina {duration} de copias de seguridad de conversaciones guardadas. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar más adelante.",
-    "diagnosticsHistoryUnavailable": "Historial de conexión no disponible"
+    "diagnosticsHistoryUnavailable": "Historial de conexión no disponible",
+    "restoreNoPlanHint": "No se encontró ningún plan activo. ¿Tu compra incluía Pro? Revisa el correo de tu pedido para encontrar un enlace o código.",
+    "restoreEnterCode": "Ingresar código",
+    "shopifyClaimUsed": "Esta oferta ya se ha canjeado.",
+    "shopifyClaimHasPlan": "Ya tienes un plan activo.",
+    "shopifyClaimRevoked": "Esta oferta ya no está disponible.",
+    "shopifyClaimInvalid": "Este enlace no es válido. Revisa el correo de tu pedido para encontrar el enlace original.",
+    "shopifyClaimFailed": "No se pudo canjear Omi Pro. Inténtalo de nuevo.",
+    "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}."
 }

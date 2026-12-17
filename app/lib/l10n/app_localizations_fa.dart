@@ -17574,4 +17574,31 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'سابقه اتصال در دسترس نیست';
+
+  @override
+  String get restoreNoPlanHint =>
+      'هیچ طرح فعالی یافت نشد. آیا خرید شما شامل Pro بود؟ برای دریافت لینک یا کد، ایمیل سفارش خود را بررسی کنید.';
+
+  @override
+  String get restoreEnterCode => 'وارد کردن کد';
+
+  @override
+  String get shopifyClaimUsed => 'این پیشنهاد قبلاً دریافت شده است.';
+
+  @override
+  String get shopifyClaimHasPlan => 'شما قبلاً یک طرح فعال دارید.';
+
+  @override
+  String get shopifyClaimRevoked => 'این پیشنهاد دیگر در دسترس نیست.';
+
+  @override
+  String get shopifyClaimInvalid => 'این لینک نامعتبر است. برای یافتن لینک اصلی، ایمیل سفارش خود را بررسی کنید.';
+
+  @override
+  String get shopifyClaimFailed => 'دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro تا $date فعال است.';
+  }
 }

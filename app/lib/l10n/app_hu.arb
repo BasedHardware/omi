@@ -5334,5 +5334,13 @@
     "storageDeleteBackupsTitle": "Töröljük a beszélgetések biztonsági mentéseit ({duration})?",
     "storageDeleteBackupsMessage": "A mentett beszélgetések megmaradnak. Az eszközön készült átirat által kihagyott rövid kimaradt részek ezután nem lesznek helyreállíthatók ezekből a másolatokból. A szinkronizálás szünetel a törlés alatt.",
     "storageDeleteAllBackupsNote": "Emellett a mentett beszélgetések biztonsági mentéseit is törli ({duration}). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók.",
-    "diagnosticsHistoryUnavailable": "A kapcsolatelőzmények nem érhetők el"
+    "diagnosticsHistoryUnavailable": "A kapcsolatelőzmények nem érhetők el",
+    "restoreNoPlanHint": "Nem található aktív csomag. A vásárlásod tartalmazta a Pro-t? A rendelésed e-mailjében keresd meg a linket vagy a kódot.",
+    "restoreEnterCode": "Kód megadása",
+    "shopifyClaimUsed": "Ezt az ajánlatot már igénybe vették.",
+    "shopifyClaimHasPlan": "Már van aktív csomagod.",
+    "shopifyClaimRevoked": "Ez az ajánlat már nem érhető el.",
+    "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
+    "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
+    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}."
 }

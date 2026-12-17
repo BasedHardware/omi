@@ -5283,5 +5283,13 @@
     "storageDeleteBackupsTitle": "Slet {duration} sikkerhedskopier af samtaler?",
     "storageDeleteBackupsMessage": "Dine gemte samtaler forsvinder ikke. Korte huller, som transskription på enheden missede, kan ikke gendannes fra disse kopier bagefter. Synkroniseringen sættes på pause, mens de slettes.",
     "storageDeleteAllBackupsNote": "Sletter også {duration} sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.",
-    "diagnosticsHistoryUnavailable": "Forbindelseshistorik er ikke tilgængelig"
+    "diagnosticsHistoryUnavailable": "Forbindelseshistorik er ikke tilgængelig",
+    "restoreNoPlanHint": "Ingen aktiv plan fundet. Indeholder dit køb Pro? Tjek din ordremail for et link eller en kode.",
+    "restoreEnterCode": "Indtast kode",
+    "shopifyClaimUsed": "Dette tilbud er allerede indløst.",
+    "shopifyClaimHasPlan": "Du har allerede en aktiv plan.",
+    "shopifyClaimRevoked": "Dette tilbud er ikke længere tilgængeligt.",
+    "shopifyClaimInvalid": "Dette link er ugyldigt. Tjek din ordremail for det oprindelige link.",
+    "shopifyClaimFailed": "Kunne ikke indløse Omi Pro. Prøv venligst igen.",
+    "shopifyClaimSuccess": "Omi Pro er aktivt indtil {date}."
 }

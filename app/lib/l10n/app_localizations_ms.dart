@@ -17626,4 +17626,31 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Sejarah Sambungan Tidak Tersedia';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Tiada pelan aktif ditemui. Adakah pembelian anda termasuk Pro? Semak e-mel pesanan anda untuk pautan atau kod.';
+
+  @override
+  String get restoreEnterCode => 'Masukkan kod';
+
+  @override
+  String get shopifyClaimUsed => 'Tawaran ini telah pun dituntut.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Anda sudah mempunyai pelan aktif.';
+
+  @override
+  String get shopifyClaimRevoked => 'Tawaran ini tidak lagi tersedia.';
+
+  @override
+  String get shopifyClaimInvalid => 'Pautan ini tidak sah. Semak e-mel pesanan anda untuk pautan asal.';
+
+  @override
+  String get shopifyClaimFailed => 'Gagal menuntut Omi Pro. Sila cuba lagi.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro aktif sehingga $date.';
+  }
 }

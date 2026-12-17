@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Eliminare {duration} di backup delle conversazioni?",
     "storageDeleteBackupsMessage": "Le conversazioni salvate restano disponibili. Gli eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno più essere recuperati da queste copie. La sincronizzazione va in pausa durante l'eliminazione.",
     "storageDeleteAllBackupsNote": "Elimina anche {duration} di backup delle conversazioni salvate. Gli eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno più essere recuperati.",
-    "diagnosticsHistoryUnavailable": "Cronologia delle connessioni non disponibile"
+    "diagnosticsHistoryUnavailable": "Cronologia delle connessioni non disponibile",
+    "restoreNoPlanHint": "Nessun piano attivo trovato. Il tuo acquisto include Pro? Controlla l'email dell'ordine per un link o un codice.",
+    "restoreEnterCode": "Inserisci codice",
+    "shopifyClaimUsed": "Questa offerta è già stata riscattata.",
+    "shopifyClaimHasPlan": "Hai già un piano attivo.",
+    "shopifyClaimRevoked": "Questa offerta non è più disponibile.",
+    "shopifyClaimInvalid": "Questo link non è valido. Controlla l'email dell'ordine per il link originale.",
+    "shopifyClaimFailed": "Impossibile riscattare Omi Pro. Riprova.",
+    "shopifyClaimSuccess": "Omi Pro è attivo fino al {date}."
 }

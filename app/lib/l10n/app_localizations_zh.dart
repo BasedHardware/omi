@@ -17287,4 +17287,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => '连接历史不可用';
+
+  @override
+  String get restoreNoPlanHint => '未找到有效套餐。您的购买是否包含 Pro？请查看订单邮件，获取链接或兑换码。';
+
+  @override
+  String get restoreEnterCode => '输入兑换码';
+
+  @override
+  String get shopifyClaimUsed => '该优惠已被领取。';
+
+  @override
+  String get shopifyClaimHasPlan => '您已有生效中的套餐。';
+
+  @override
+  String get shopifyClaimRevoked => '该优惠已失效。';
+
+  @override
+  String get shopifyClaimInvalid => '该链接无效。请在订单邮件中查看原始链接。';
+
+  @override
+  String get shopifyClaimFailed => '无法领取 Omi Pro。请重试。';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro 有效期至 $date。';
+  }
 }

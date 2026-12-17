@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Suprimir {duration} de còpies de seguretat de converses?",
     "storageDeleteBackupsMessage": "Les converses desades es conserven. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar d'aquestes còpies més endavant. La sincronització s'atura mentre se suprimeixen.",
     "storageDeleteAllBackupsNote": "També suprimeix {duration} de còpies de seguretat de converses desades. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar més endavant.",
-    "diagnosticsHistoryUnavailable": "L'historial de connexions no està disponible"
+    "diagnosticsHistoryUnavailable": "L'historial de connexions no està disponible",
+    "restoreNoPlanHint": "No s'ha trobat cap pla actiu. La vostra compra inclou Pro? Consulteu el correu de la comanda per obtenir un enllaç o un codi.",
+    "restoreEnterCode": "Introduir el codi",
+    "shopifyClaimUsed": "Aquesta oferta ja s'ha bescanviat.",
+    "shopifyClaimHasPlan": "Ja teniu un pla actiu.",
+    "shopifyClaimRevoked": "Aquesta oferta ja no està disponible.",
+    "shopifyClaimInvalid": "Aquest enllaç no és vàlid. Consulteu el correu de la comanda per obtenir l'enllaç original.",
+    "shopifyClaimFailed": "No s'ha pogut obtenir Omi Pro. Torneu-ho a provar.",
+    "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}."
 }

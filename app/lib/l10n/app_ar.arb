@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "حذف {duration} من النسخ الاحتياطية للمحادثات؟",
     "storageDeleteBackupsMessage": "تبقى محادثاتك المحفوظة كما هي. لن يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز من هذه النسخ بعد ذلك. تتوقف المزامنة مؤقتًا أثناء حذفها.",
     "storageDeleteAllBackupsNote": "يؤدي هذا أيضًا إلى حذف {duration} من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.",
-    "diagnosticsHistoryUnavailable": "سجل الاتصال غير متاح"
+    "diagnosticsHistoryUnavailable": "سجل الاتصال غير متاح",
+    "restoreNoPlanHint": "لم يتم العثور على خطة نشطة. هل تتضمن عملية شرائك Pro؟ تحقق من البريد الإلكتروني لطلبك للحصول على رابط أو رمز.",
+    "restoreEnterCode": "أدخل الرمز",
+    "shopifyClaimUsed": "تم الاستفادة من هذا العرض بالفعل.",
+    "shopifyClaimHasPlan": "لديك بالفعل خطة نشطة.",
+    "shopifyClaimRevoked": "لم يعد هذا العرض متاحًا.",
+    "shopifyClaimInvalid": "هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.",
+    "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
+    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}."
 }

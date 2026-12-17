@@ -605,6 +605,31 @@ _add(
     )
 )
 _add(DriverEntry('database.play_subscriptions.purchase_keys_for_uid', base={'uid': UID}))
+# SCA-9589 Shopify prepaid grants: single-field equality lookups only (no composite index).
+_add(
+    DriverEntry(
+        'database.shopify_prepaid_grants.grants_for_order', base={'order_id': '5550001'}, neutrals={'limit': _LIMIT}
+    )
+)
+_add(
+    DriverEntry(
+        'database.shopify_prepaid_grants.grants_for_email_hash',
+        base={'email_hash': 'a' * 64},
+        neutrals={'limit': (5, 'auto-claim bound; fixed small positive, not filter-affecting')},
+    )
+)
+_add(DriverEntry('database.shopify_prepaid_grants.grant_for_token_hash', base={'token_hash': 'b' * 64}))
+_add(
+    CoveredByEntry(
+        'database.shopify_prepaid_grants._query',
+        (
+            'database.shopify_prepaid_grants.grants_for_order',
+            'database.shopify_prepaid_grants.grants_for_email_hash',
+            'database.shopify_prepaid_grants.grant_for_token_hash',
+        ),
+        'Private single-field equality query behind the three public lookups.',
+    )
+)
 # The pager's separate operations database uses a built-in next_at index.
 _add(DriverEntry('paging.store.due_deliveries', base={'now': T0}))
 # Sealed owner groups use an existing single-field uid index on obligations.

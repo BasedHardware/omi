@@ -17728,4 +17728,31 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Hindi available ang kasaysayan ng koneksyon';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Walang nakitang aktibong plano. Kasama ba ang Pro sa iyong purchase? Tingnan ang iyong order email para sa link o code.';
+
+  @override
+  String get restoreEnterCode => 'Ilagay ang code';
+
+  @override
+  String get shopifyClaimUsed => 'Na-claim na ang offer na ito.';
+
+  @override
+  String get shopifyClaimHasPlan => 'May aktibong plano ka na.';
+
+  @override
+  String get shopifyClaimRevoked => 'Hindi na available ang offer na ito.';
+
+  @override
+  String get shopifyClaimInvalid => 'Invalid ang link na ito. Tingnan ang iyong order email para sa original na link.';
+
+  @override
+  String get shopifyClaimFailed => 'Hindi ma-claim ang Omi Pro. Subukan ulit.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Aktibo ang Omi Pro hanggang $date.';
+  }
 }

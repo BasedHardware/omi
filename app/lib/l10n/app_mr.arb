@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "{duration} चे संभाषण बॅकअप हटवू?",
     "storageDeleteBackupsMessage": "तुमची सेव्ह केलेली संभाषणे तशीच राहतील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर या कॉपींमधून पुन्हा मिळवता येणार नाहीत. हे हटवताना सिंक थांबते.",
     "storageDeleteAllBackupsNote": "सेव्ह केलेल्या संभाषण बॅकअपचे {duration} देखील हटवले जातील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर पुन्हा मिळवता येणार नाहीत.",
-    "diagnosticsHistoryUnavailable": "कनेक्शन इतिहास उपलब्ध नाही"
+    "diagnosticsHistoryUnavailable": "कनेक्शन इतिहास उपलब्ध नाही",
+    "restoreNoPlanHint": "कोणतीही सक्रिय योजना आढळली नाही. तुमच्या खरेदीत Pro समाविष्ट आहे का? लिंक किंवा कोडसाठी तुमचा ऑर्डर ईमेल तपासा.",
+    "restoreEnterCode": "कोड प्रविष्ट करा",
+    "shopifyClaimUsed": "ही ऑफर आधीच वापरली गेली आहे.",
+    "shopifyClaimHasPlan": "तुमच्याकडे आधीच सक्रिय योजना आहे.",
+    "shopifyClaimRevoked": "ही ऑफर आता उपलब्ध नाही.",
+    "shopifyClaimInvalid": "हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.",
+    "shopifyClaimFailed": "Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.",
+    "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे."
 }

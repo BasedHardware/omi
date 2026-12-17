@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "{duration} aan gespreksback-ups verwijderen?",
     "storageDeleteBackupsMessage": "Je opgeslagen gesprekken blijven behouden. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer uit deze kopieën worden hersteld. Tijdens het verwijderen wordt synchronisatie gepauzeerd.",
     "storageDeleteAllBackupsNote": "Hiermee worden ook {duration} aan back-ups van opgeslagen gesprekken verwijderd. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer worden hersteld.",
-    "diagnosticsHistoryUnavailable": "Verbindingsgeschiedenis niet beschikbaar"
+    "diagnosticsHistoryUnavailable": "Verbindingsgeschiedenis niet beschikbaar",
+    "restoreNoPlanHint": "Geen actief plan gevonden. Bevat je aankoop Pro? Kijk in je bestel-e-mail voor een link of code.",
+    "restoreEnterCode": "Code invoeren",
+    "shopifyClaimUsed": "Dit aanbod is al ingewisseld.",
+    "shopifyClaimHasPlan": "Je hebt al een actief plan.",
+    "shopifyClaimRevoked": "Dit aanbod is niet meer beschikbaar.",
+    "shopifyClaimInvalid": "Deze link is ongeldig. Kijk in je bestel-e-mail voor de originele link.",
+    "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
+    "shopifyClaimSuccess": "Omi Pro is actief tot {date}."
 }

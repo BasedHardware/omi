@@ -17566,4 +17566,31 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'সংযোগের ইতিহাস উপলব্ধ নয়';
+
+  @override
+  String get restoreNoPlanHint =>
+      'কোনো সক্রিয় প্ল্যান পাওয়া যায়নি। আপনার ক্রয়ে কি Pro অন্তর্ভুক্ত ছিল? লিংক বা কোডের জন্য আপনার অর্ডার ইমেল দেখুন।';
+
+  @override
+  String get restoreEnterCode => 'কোড লিখুন';
+
+  @override
+  String get shopifyClaimUsed => 'এই অফারটি ইতিমধ্যে ব্যবহার করা হয়েছে।';
+
+  @override
+  String get shopifyClaimHasPlan => 'আপনার ইতিমধ্যে একটি সক্রিয় প্ল্যান আছে।';
+
+  @override
+  String get shopifyClaimRevoked => 'এই অফারটি আর উপলব্ধ নেই।';
+
+  @override
+  String get shopifyClaimInvalid => 'এই লিংকটি অবৈধ। মূল লিংকের জন্য আপনার অর্ডার ইমেল দেখুন।';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro সক্রিয় করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date পর্যন্ত সক্রিয়।';
+  }
 }

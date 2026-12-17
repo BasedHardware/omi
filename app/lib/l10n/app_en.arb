@@ -21897,5 +21897,42 @@
     "diagnosticsHistoryUnavailable": "Connection history unavailable",
     "@diagnosticsHistoryUnavailable": {
         "description": "Device Diagnostics when connection history cannot be read or collection is disabled"
+    },
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "@restoreNoPlanHint": {
+        "description": "Restore Purchases empty result on the paywall."
+    },
+    "restoreEnterCode": "Enter code",
+    "@restoreEnterCode": {
+        "description": "Restore Purchases empty result on the paywall."
+    },
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "@shopifyClaimUsed": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "@shopifyClaimHasPlan": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "@shopifyClaimRevoked": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "@shopifyClaimInvalid": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "@shopifyClaimFailed": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimSuccess": "Omi Pro is active until {date}.",
+    "@shopifyClaimSuccess": {
+        "description": "Confirmation after claiming Pro from an order email.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

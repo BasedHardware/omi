@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Dzēst {duration} sarunu dublējumu?",
     "storageDeleteBackupsMessage": "Saglabātās sarunas paliek. Īsos posmus, ko izlaida ierīces transkribēšana, pēc tam no šīm kopijām atjaunot nevarēs. Kamēr tie tiek dzēsti, sinhronizācija tiek apturēta.",
     "storageDeleteAllBackupsNote": "Tiek izdzēsti arī {duration} saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs.",
-    "diagnosticsHistoryUnavailable": "Savienojumu vēsture nav pieejama"
+    "diagnosticsHistoryUnavailable": "Savienojumu vēsture nav pieejama",
+    "restoreNoPlanHint": "Aktīvs plāns nav atrasts. Vai jūsu pirkums ietver Pro? Pārbaudiet pasūtījuma e-pastu, lai atrastu saiti vai kodu.",
+    "restoreEnterCode": "Ievadīt kodu",
+    "shopifyClaimUsed": "Šis piedāvājums jau ir izmantots.",
+    "shopifyClaimHasPlan": "Jums jau ir aktīvs plāns.",
+    "shopifyClaimRevoked": "Šis piedāvājums vairs nav pieejams.",
+    "shopifyClaimInvalid": "Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.",
+    "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
+    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}."
 }

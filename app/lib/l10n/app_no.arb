@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Slette {duration} med samtalekopier?",
     "storageDeleteBackupsMessage": "De lagrede samtalene dine forblir. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes fra disse kopiene etterpå. Synkroniseringen pauser mens de slettes.",
     "storageDeleteAllBackupsNote": "Sletter også {duration} med lagrede samtalekopier. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes etterpå.",
-    "diagnosticsHistoryUnavailable": "Tilkoblingshistorikk er ikke tilgjengelig"
+    "diagnosticsHistoryUnavailable": "Tilkoblingshistorikk er ikke tilgjengelig",
+    "restoreNoPlanHint": "Ingen aktiv plan funnet. Inkluderte kjøpet ditt Pro? Sjekk e-posten med ordren din for en lenke eller kode.",
+    "restoreEnterCode": "Skriv inn kode",
+    "shopifyClaimUsed": "Dette tilbudet er allerede innløst.",
+    "shopifyClaimHasPlan": "Du har allerede en aktiv plan.",
+    "shopifyClaimRevoked": "Dette tilbudet er ikke lenger tilgjengelig.",
+    "shopifyClaimInvalid": "Denne lenken er ugyldig. Sjekk e-posten med ordren din for den opprinnelige lenken.",
+    "shopifyClaimFailed": "Kunne ikke innløse Omi Pro. Prøv igjen.",
+    "shopifyClaimSuccess": "Omi Pro er aktiv til {date}."
 }

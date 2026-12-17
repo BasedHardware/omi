@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Ta bort säkerhetskopior av konversationer ({duration})?",
     "storageDeleteBackupsMessage": "Dina sparade konversationer finns kvar. Korta avbrott som transkriptionen på enheten missade kan inte återställas från dessa kopior efteråt. Synkroniseringen pausar medan de raderas.",
     "storageDeleteAllBackupsNote": "Raderar även säkerhetskopior av sparade konversationer ({duration}). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.",
-    "diagnosticsHistoryUnavailable": "Anslutningshistorik är inte tillgänglig"
+    "diagnosticsHistoryUnavailable": "Anslutningshistorik är inte tillgänglig",
+    "restoreNoPlanHint": "Ingen aktiv plan hittades. Ingår Pro i ditt köp? Du hittar en länk eller en kod i e-posten med din order.",
+    "restoreEnterCode": "Ange kod",
+    "shopifyClaimUsed": "Detta erbjudande har redan utnyttjats.",
+    "shopifyClaimHasPlan": "Du har redan en aktiv plan.",
+    "shopifyClaimRevoked": "Detta erbjudande är inte längre tillgängligt.",
+    "shopifyClaimInvalid": "Denna länk är ogiltig. Du hittar den ursprungliga länken i e-posten med din order.",
+    "shopifyClaimFailed": "Det gick inte att aktivera Omi Pro. Försök igen.",
+    "shopifyClaimSuccess": "Omi Pro är aktivt till {date}."
 }

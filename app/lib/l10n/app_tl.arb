@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "Tanggalin ang {duration} na backup ng pag-uusap?",
     "storageDeleteBackupsMessage": "Mananatili ang mga naka-save mong pag-uusap. Hindi na maibabalik mula sa mga kopyang ito ang mga maikling bahaging hindi nahuli ng on-device transcription. Hihinto muna ang pag-sync habang tinatanggal ang mga ito.",
     "storageDeleteAllBackupsNote": "Tatanggalin din nito ang {duration} na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.",
-    "diagnosticsHistoryUnavailable": "Hindi available ang kasaysayan ng koneksyon"
+    "diagnosticsHistoryUnavailable": "Hindi available ang kasaysayan ng koneksyon",
+    "restoreNoPlanHint": "Walang nakitang aktibong plano. Kasama ba ang Pro sa iyong purchase? Tingnan ang iyong order email para sa link o code.",
+    "restoreEnterCode": "Ilagay ang code",
+    "shopifyClaimUsed": "Na-claim na ang offer na ito.",
+    "shopifyClaimHasPlan": "May aktibong plano ka na.",
+    "shopifyClaimRevoked": "Hindi na available ang offer na ito.",
+    "shopifyClaimInvalid": "Invalid ang link na ito. Tingnan ang iyong order email para sa original na link.",
+    "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
+    "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}."
 }

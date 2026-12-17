@@ -17632,4 +17632,31 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'История подключений недоступна';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Активный план не найден. Ваша покупка включает Pro? Ссылку или код можно найти в письме с заказом.';
+
+  @override
+  String get restoreEnterCode => 'Введите код';
+
+  @override
+  String get shopifyClaimUsed => 'Это предложение уже использовано.';
+
+  @override
+  String get shopifyClaimHasPlan => 'У вас уже есть активный план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Это предложение больше недоступно.';
+
+  @override
+  String get shopifyClaimInvalid => 'Эта ссылка недействительна. Оригинальную ссылку можно найти в письме с заказом.';
+
+  @override
+  String get shopifyClaimFailed => 'Не удалось активировать Omi Pro. Пожалуйста, попробуйте снова.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro активен до $date.';
+  }
 }

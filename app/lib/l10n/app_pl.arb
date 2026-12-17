@@ -5276,5 +5276,13 @@
     "storageDeleteBackupsTitle": "Usunąć kopie rozmów ({duration})?",
     "storageDeleteBackupsMessage": "Twoje zapisane rozmowy pozostaną. Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać z tych kopii. Synchronizacja jest wstrzymywana na czas usuwania.",
     "storageDeleteAllBackupsNote": "Spowoduje to również usunięcie zapisanych kopii rozmów ({duration}). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.",
-    "diagnosticsHistoryUnavailable": "Historia połączeń jest niedostępna"
+    "diagnosticsHistoryUnavailable": "Historia połączeń jest niedostępna",
+    "restoreNoPlanHint": "Nie znaleziono aktywnego planu. Czy zakup obejmował Pro? Sprawdź e-mail z zamówieniem, aby znaleźć link lub kod.",
+    "restoreEnterCode": "Wprowadź kod",
+    "shopifyClaimUsed": "Ta oferta została już wykorzystana.",
+    "shopifyClaimHasPlan": "Masz już aktywny plan.",
+    "shopifyClaimRevoked": "Ta oferta nie jest już dostępna.",
+    "shopifyClaimInvalid": "Ten link jest nieprawidłowy. Oryginalny link znajdziesz w e-mailu z zamówieniem.",
+    "shopifyClaimFailed": "Nie udało się odebrać Omi Pro. Spróbuj ponownie.",
+    "shopifyClaimSuccess": "Omi Pro jest aktywny do {date}."
 }

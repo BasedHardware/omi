@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Odstrániť zálohy konverzácií ({duration})?",
     "storageDeleteBackupsMessage": "Uložené konverzácie zostanú. Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné z týchto kópií obnoviť. Počas odstraňovania sa synchronizácia pozastaví.",
     "storageDeleteAllBackupsNote": "Tým sa tiež odstránia uložené zálohy konverzácií ({duration}). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.",
-    "diagnosticsHistoryUnavailable": "História pripojení nie je k dispozícii"
+    "diagnosticsHistoryUnavailable": "História pripojení nie je k dispozícii",
+    "restoreNoPlanHint": "Nenašiel sa žiadny aktívny plán. Zahŕňa váš nákup Pro? Odkaz alebo kód nájdete v e-maile s objednávkou.",
+    "restoreEnterCode": "Zadajte kód",
+    "shopifyClaimUsed": "Táto ponuka už bola využitá.",
+    "shopifyClaimHasPlan": "Už máte aktívny plán.",
+    "shopifyClaimRevoked": "Táto ponuka už nie je dostupná.",
+    "shopifyClaimInvalid": "Tento odkaz je neplatný. Pôvodný odkaz nájdete v e-maile s objednávkou.",
+    "shopifyClaimFailed": "Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.",
+    "shopifyClaimSuccess": "Omi Pro je aktívny do {date}."
 }

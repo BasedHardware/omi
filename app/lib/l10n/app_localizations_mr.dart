@@ -17581,4 +17581,31 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'कनेक्शन इतिहास उपलब्ध नाही';
+
+  @override
+  String get restoreNoPlanHint =>
+      'कोणतीही सक्रिय योजना आढळली नाही. तुमच्या खरेदीत Pro समाविष्ट आहे का? लिंक किंवा कोडसाठी तुमचा ऑर्डर ईमेल तपासा.';
+
+  @override
+  String get restoreEnterCode => 'कोड प्रविष्ट करा';
+
+  @override
+  String get shopifyClaimUsed => 'ही ऑफर आधीच वापरली गेली आहे.';
+
+  @override
+  String get shopifyClaimHasPlan => 'तुमच्याकडे आधीच सक्रिय योजना आहे.';
+
+  @override
+  String get shopifyClaimRevoked => 'ही ऑफर आता उपलब्ध नाही.';
+
+  @override
+  String get shopifyClaimInvalid => 'हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date पर्यंत सक्रिय आहे.';
+  }
 }

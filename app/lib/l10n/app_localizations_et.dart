@@ -17577,4 +17577,31 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Ühenduse ajalugu pole saadaval';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktiivset plaani ei leitud. Kas teie ostu hulka kuulus Pro? Vaadake oma tellimuse e-kirjast linki või koodi.';
+
+  @override
+  String get restoreEnterCode => 'Sisesta kood';
+
+  @override
+  String get shopifyClaimUsed => 'See pakkumine on juba kasutatud.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Teil on juba aktiivne plaan.';
+
+  @override
+  String get shopifyClaimRevoked => 'See pakkumine ei ole enam saadaval.';
+
+  @override
+  String get shopifyClaimInvalid => 'See link ei ole kehtiv. Vaadake oma tellimuse e-kirjast algset linki.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro kehtib kuni $date.';
+  }
 }

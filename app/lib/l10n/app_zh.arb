@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "删除 {duration} 的对话备份？",
     "storageDeleteBackupsMessage": "您已保存的对话不会受影响。设备端转写遗漏的短暂片段此后将无法从这些副本恢复。删除期间同步将暂停。",
     "storageDeleteAllBackupsNote": "同时删除 {duration} 的已保存对话备份。设备端转写遗漏的短暂片段此后将无法恢复。",
-    "diagnosticsHistoryUnavailable": "连接历史不可用"
+    "diagnosticsHistoryUnavailable": "连接历史不可用",
+    "restoreNoPlanHint": "未找到有效套餐。您的购买是否包含 Pro？请查看订单邮件，获取链接或兑换码。",
+    "restoreEnterCode": "输入兑换码",
+    "shopifyClaimUsed": "该优惠已被领取。",
+    "shopifyClaimHasPlan": "您已有生效中的套餐。",
+    "shopifyClaimRevoked": "该优惠已失效。",
+    "shopifyClaimInvalid": "该链接无效。请在订单邮件中查看原始链接。",
+    "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
+    "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。"
 }
