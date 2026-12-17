@@ -61,6 +61,8 @@ PROD_WORKER_RETAINED_LEVERS = {
     'usage_month_total': 0,
     'bpp_decision_cache': 0,
     'privacy_checks_shadow': 0,
+    # SCA-3508 D5: the integration-only negative-cache comparison never reaches the worker.
+    'privacy_negative_lookup_cache': 0,
     'bpp_owner_memo_enforce': 0,
     # SCA-6348: the worker runs no late-sweep reconciler or purge consumer; it stays closed.
     'bpp_late_erasure_execute': 0,

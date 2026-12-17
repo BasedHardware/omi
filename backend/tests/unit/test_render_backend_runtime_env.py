@@ -1661,6 +1661,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
             if name in {'cloud_run/backend', 'cloud_run/backend-integration'}:
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
                 wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
+            if name == 'cloud_run/backend-integration':
+                # SCA-3508 D5 step 1: integration-only atomic negative-cache comparison (no enforcement).
+                wanted.update(privacy_negative_lookup_cache=100, privacy_checks_shadow=100)
         if environment == 'prod' and (enabled or name == 'gke/backend-listen'):
             assert env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS']['value'] == 'account_deleted', name
         assert json.loads(literal['value']) == wanted, name

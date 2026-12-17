@@ -127,6 +127,8 @@ STAGING_RETAINED_PRIVACY = {
     'bpp_owner_memo_enforce': 0,
     'privacy_checks_shadow': 10,
     'bpp_decision_cache': 100,
+    # SCA-3508 D5: prod integration's negative-cache comparison is not mirrored to staging.
+    'privacy_negative_lookup_cache': 0,
 }
 STAGING_PRIVACY_SERVICES = frozenset({'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'})
 

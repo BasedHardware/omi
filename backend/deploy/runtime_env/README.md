@@ -203,9 +203,14 @@ Cloud Run roles, and backfill is back to enforcement 0/shadow 10/decision cache 
 with its two partial-value expiry records renewed through 2026-12-19.
 The prod worker remains at enforcement 0/shadow 0/decision cache 0. Staging retains its prior enforcement 0/shadow 10/decision cache 100
 on all four Cloud Run services. Its explicit maps preserve that independent
-scope; `staging-mirrors-prod` checks those exact three retained values and strict
-parity of every other JSON key. No worker roll or staging privacy activation is
-requested. `privacy_ttl60` remains 0 everywhere.
+scope; `staging-mirrors-prod` checks those exact retained values (plus
+`privacy_negative_lookup_cache:0`) and strict parity of every other JSON key. No
+worker roll or staging privacy activation is requested. `privacy_ttl60` remains 0 everywhere.
+SCA-3508 D5 step 1 (ruling: R-20261215-01): prod `backend-integration` alone carries
+`privacy_negative_lookup_cache:100` + `privacy_checks_shadow:100` atomically, a pure
+comparison window with no enforced negative hits. While it is set, integration serves
+generation/owner memo and certificate decisions live. Rollback is both keys back to 0 on
+integration. The worker and the other roles stay at 0/0 (worker retained in the generator).
 Prod worker and the three API services still pin `batch_timeliness_leader:100`
 and `lifecycle_record_pending_head:100`; backfill retains its separate row-3
 pins. Backend, sync and integration keep both monthly-reader levers at 100;

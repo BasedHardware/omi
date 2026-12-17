@@ -4051,9 +4051,11 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
         usage_month_total=0,
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
+        privacy_negative_lookup_cache=0,
         bpp_owner_memo_enforce=0,
     )
     assert prod_worker['effective']['bpp_decision_cache'] == 0
+    assert prod_worker['effective']['privacy_negative_lookup_cache'] == 0
     assert prod_worker['effective']['privacy_checks_shadow'] == 0
     assert prod_worker['effective']['batch_timeliness_leader'] == 100
     for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
