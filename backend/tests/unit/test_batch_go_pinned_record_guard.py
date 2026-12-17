@@ -187,6 +187,19 @@ def test_go_pinned_ordinary_upload_still_reaches_go_admission(client, monkeypatc
     assert len(calls) == 1 and calls[0]['routing_pin'] == EnginePin('go', 1)
 
 
+@pytest.mark.parametrize('raw', [None, 'false', 'off', 'invalid', 'true', '1', 'on'])
+def test_external_replay_requires_explicit_opt_in_even_in_serve_mode(monkeypatch, raw):
+    key = 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    if raw is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, raw)
+    assert go_session_intake.external_record_enabled(OWNER, POLICY) is (raw in ('true', '1', 'on'))
+
+
 def _enable_external(monkeypatch):
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
     monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)

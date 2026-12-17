@@ -1468,7 +1468,7 @@ async def sync_local_files_v2(
         if (
             session_pin
             and owner
-            and (repair_identity is not None or not go_session_intake.external_record_enabled(uid))
+            and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if repair_identity is not None or (session_pin and not owner):

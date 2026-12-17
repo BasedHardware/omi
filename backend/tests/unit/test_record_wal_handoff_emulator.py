@@ -42,6 +42,7 @@ def world(monkeypatch):
     assert project.startswith('demo-'), 'emulator proofs require a demo project'
     client = firestore.Client(project=project, credentials=AnonymousCredentials())
     uid, cid = 'synthetic-wal-' + uuid4().hex, 'record'
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     namespace = 'batch_pipeline_dev'
     user = client.collection('users').document(uid)
     conversation = user.collection('conversations').document(cid)
@@ -191,7 +192,6 @@ def test_privacy_generation_change_cannot_commit_and_erasure_finds_all_receipts(
 @pytest.mark.parametrize('erasure', ['account', 'conversation', 'resumable'])
 async def test_registered_handoff_status_restart_and_actual_original_erasure(world, monkeypatch, tmp_path, erasure):
     client, namespace, uid, cid, conversation, files, begin, originals = world
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-wal-combined-emulator-secret')
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'synthetic-wal-private')
     monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
@@ -388,7 +388,6 @@ def duplicate_world(world, monkeypatch):
     from config.record_wal_duplicate import SOURCE_FIELD
     from database import record_wal_duplicate as duplicate
 
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     client, namespace, uid, cid, conversation, files, _, _ = world
     store = FirestoreStore(namespace, firestore_client=client)
     conversation.update({'status': 'completed', 'finished_at': datetime.now(timezone.utc)})

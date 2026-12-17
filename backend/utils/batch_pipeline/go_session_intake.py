@@ -4,7 +4,6 @@ from dataclasses import replace
 from functools import partial
 import hashlib
 import logging
-import os
 import time
 
 from prometheus_client import Counter
@@ -19,6 +18,7 @@ from config.go_batch import (
     session_log_configured,
     step0_session_cohort_contains,
 )
+from config.policy import BatchUnitPolicy, kill_switch
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import (
     EnginePin,
@@ -74,9 +74,9 @@ for _owner in _RECORD_OWNERS:
     RECORD_REFUSALS.labels(_owner)
 
 
-def external_record_enabled(uid):
+def external_record_enabled(uid: str, policy: BatchUnitPolicy) -> bool:
     return (
-        os.getenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', '').lower() in ('true', '1', 'on')
+        kill_switch('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', policy_id=policy.policy_id)
         and not step0_session_cohort_contains(uid)
         and external_session_cohort_contains(uid)
     )

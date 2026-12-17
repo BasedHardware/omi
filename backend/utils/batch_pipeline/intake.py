@@ -803,7 +803,7 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
-async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligible, replay):
+async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligible, replay, policy):
     if (
         not previous
         or not pin
@@ -811,7 +811,7 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         or not eligible
         or previous.get('status') == 'owner_cancelled'
         or not (conversation_id or previous.get('record_content_id'))
-        or not go_session_intake.external_record_enabled(uid)
+        or not go_session_intake.external_record_enabled(uid, policy)
     ):
         return None
     target = {}
@@ -900,7 +900,7 @@ async def accept_upload(
             value is None for value in (decode, repair_job_id, _coalescing_group, release, admission_store)
         )
         early = await _prior_record_replay(
-            store, uid, conversation_id, previous, routing_pin, replay_eligible, replay_record
+            store, uid, conversation_id, previous, routing_pin, replay_eligible, replay_record, policy
         )
         if early is not None:
             return early
@@ -1033,7 +1033,7 @@ async def accept_upload(
                 return sync_unavailable_response('go_byok')
             record_owner = target.get('record_lane_owner')
             if record_owner:
-                if replay_eligible and go_session_intake.external_record_enabled(uid):
+                if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
                     return await replay_record(pin, target)
                 go_session_intake.count_record_refusal(record_owner)
             phase = 'go_session_admit'
