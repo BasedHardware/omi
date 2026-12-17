@@ -239,9 +239,9 @@ class Pump:
         relaying = asyncio.create_task(relay())
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        background = [relaying]
+        maintaining = []
         if self._local is not None:
-            background.append(create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN))
+            maintaining.append(create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN))
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
         lanes = [
@@ -258,7 +258,7 @@ class Pump:
             halt.set()
             outcomes = await asyncio.gather(*lanes, return_exceptions=True)
             relaying.cancel()
-            await asyncio.gather(*background, return_exceptions=True)
+            await asyncio.gather(relaying, *maintaining, return_exceptions=True)
             await self._wait_timers.close()
         errors = [v for v in outcomes if isinstance(v, BaseException)]
         for error in errors:
