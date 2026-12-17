@@ -310,21 +310,10 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
 
 
 def _get_valid_conversation_by_id(
-    uid: str,
-    conversation_id: str,
-    *,
-    follow_sync_bridge: bool = False,
-    allow_recording: bool = False,
-    display_only: bool = False,
-    fill_cache: bool = False,
+    uid: str, conversation_id: str, *, follow_sync_bridge: bool = False, allow_recording: bool = False
 ) -> dict:
-    """``display_only``: a read-only GET that writes nothing from this row, so it may be served from the
-    short-lived conversation read cache (Margin 50 W2D, ``database.conversation_read_cache``). Never for a check
-    before a write, a status poll or a wait for a change. ``fill_cache``: read Firestore, then leave the row there
-    for the display GETs that follow (the detail open)."""
-    cache = {'cache': True} if display_only else {'cache': 'fill'} if fill_cache else {}
     conversation = conversations_db.get_conversation(
-        uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID, **cache
+        uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
     )
     if conversation is None or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -1905,11 +1894,7 @@ def get_conversation_by_id(
         if pending_card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card
-    polling = request is not None and request.query_params.get('status_poll') == '1'
-    explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
-    # The detail may enrich or hand off recovery from this row, so it always reads Firestore; an open (not a status
-    # poll) leaves the row for the photos, transcripts, recording and analytics GETs the app sends next.
-    conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True, fill_cache=not polling)
+    conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
     if source is not None:
         if source != 'omi':
             raise HTTPException(
@@ -1918,6 +1903,8 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
+    polling = request is not None and request.query_params.get('status_poll') == '1'
+    explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
@@ -2198,7 +2185,7 @@ def patch_conversation_segment_text(
 def get_conversation_photos(
     conversation_id: str, uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "frame_requests:read"))
 ):
-    _get_valid_conversation_by_id(uid, conversation_id, display_only=True)
+    _get_valid_conversation_by_id(uid, conversation_id)
     return conversations_db.get_conversation_photos(uid, conversation_id)
 
 
@@ -2208,7 +2195,7 @@ def get_conversation_photos(
     tags=['conversations'],
 )
 def get_conversation_transcripts_by_models(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    _get_valid_conversation_by_id(uid, conversation_id, display_only=True)
+    _get_valid_conversation_by_id(uid, conversation_id)
     return conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
 
 
@@ -2649,7 +2636,7 @@ def _delete_conversation_under_gate(
     tags=['conversations'],
 )
 def conversation_has_audio_recording(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True, display_only=True)
+    _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
     return {'has_recording': get_conversation_recording_if_exists(uid, conversation_id) is not None}
 
 
@@ -3042,7 +3029,7 @@ class SendShareEmailResponse(BaseModel):
 )
 def get_conversation_share_recipients(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Who the meeting summary could be sent to: calendar-detected participants minus the owner."""
-    conversation = _get_valid_conversation_by_id(uid, conversation_id, display_only=True)
+    conversation = _get_valid_conversation_by_id(uid, conversation_id)
     recipients = share_email.get_share_recipients(uid, conversation)
     return {'recipients': recipients}
 
@@ -3611,7 +3598,7 @@ def get_conversation_analytics(conversation_id: str, uid: str = Depends(auth.get
     conversation totals. Speakers are the account owner ("You"), identified people
     (resolved to their name), and any remaining diarization speakers.
     """
-    conversation_data = _get_valid_conversation_by_id(uid, conversation_id, display_only=True)
+    conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
     conversation = deserialize_conversation(conversation_data)
     person_ids = conversation.get_person_ids()
     people = users_db.get_people_by_ids(uid, person_ids) if person_ids else []

@@ -133,7 +133,6 @@ from .firestore_read_origin import read_origin
 from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read, with_photos
 from .people_stats_cache import invalidate_people_stats_cache
-from . import conversation_read_cache
 from .read_boundary import parse_payload_strict
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from utils.other.list_budget import (
@@ -2520,22 +2519,7 @@ def get_conversation(
     include_transcript_decode_status: bool | Callable[[dict], bool] = False,
     source_snapshot: 'firestore.DocumentSnapshot | None' = None,
     defer_home_title: bool = False,
-    cache: bool | Literal['fill'] = False,
 ):
-    """``cache=True``: a display-only read that may be served from ``database.conversation_read_cache`` (a deep
-    copy, at most a few seconds old, fenced by this process's writes). Never pass it for a read that guards a write.
-    ``cache='fill'``: always read Firestore, then refresh the cached entry for the display reads that follow."""
-    token = None
-    if (
-        cache
-        and firestore_client is None
-        and source_snapshot is None
-        and include_transcript_decode_status is False
-        and not defer_home_title
-    ):
-        cached, token = conversation_read_cache.begin(uid, conversation_id, consume=cache is True)
-        if cached is not None:
-            return cached
     data = _get_conversation_with_photos(
         uid,
         conversation_id,
@@ -2544,9 +2528,7 @@ def get_conversation(
         include_transcript_decode_status=include_transcript_decode_status,
         source_snapshot=source_snapshot,
     )
-    prepared = prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
-    conversation_read_cache.store(uid, conversation_id, token, prepared)
-    return prepared
+    return prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
 
 
 @with_photos(get_conversation_photos)

@@ -247,11 +247,7 @@ def test_redirect_during_deferred_admission_reapplies_source_constraint(monkeypa
             )
 
     assert error.value.status_code == 404
-    # The open fills the display read cache (Margin 50 W2D); the post-admission re-read never touches it.
-    assert [call.kwargs for call in read.call_args_list] == [
-        {'follow_sync_bridge': True, 'fill_cache': True},
-        {'follow_sync_bridge': True},
-    ]
+    assert [call.kwargs for call in read.call_args_list] == [{'follow_sync_bridge': True}] * 2
 
 
 @pytest.mark.parametrize('polling', [False, True])

@@ -60,7 +60,6 @@ from threading import Lock
 
 from prometheus_client import Counter
 
-from database import conversation_read_cache
 from database.firestore_document_probe import call_site, collection_pattern
 from database.firestore_read_origin import current_read_origin
 from database.firestore_workload import Workload, current_workload
@@ -519,15 +518,11 @@ def _wrap(original: Any, *, partial: bool) -> Any:
         @functools.wraps(original)
         async def async_call(client: Any, request: Any = None, *args: Any, **kwargs: Any) -> Any:
             writes = _request_writes(request, kwargs)
-            # Margin 50 W2D: fence the conversation read cache before the RPC and again once it returns or raises.
-            conversation_read_cache.fence_writes(writes)
             try:
                 response = await original(client, request, *args, **kwargs)
             except BaseException as error:
-                conversation_read_cache.fence_writes(writes)
                 _record_ambiguous(writes, error)
                 raise
-            conversation_read_cache.fence_writes(writes)
             _after(writes, response, partial)
             return response
 
@@ -536,14 +531,11 @@ def _wrap(original: Any, *, partial: bool) -> Any:
     @functools.wraps(original)
     def call(client: Any, request: Any = None, *args: Any, **kwargs: Any) -> Any:
         writes = _request_writes(request, kwargs)
-        conversation_read_cache.fence_writes(writes)
         try:
             response = original(client, request, *args, **kwargs)
         except BaseException as error:
-            conversation_read_cache.fence_writes(writes)
             _record_ambiguous(writes, error)
             raise
-        conversation_read_cache.fence_writes(writes)
         _after(writes, response, partial)
         return response
 
