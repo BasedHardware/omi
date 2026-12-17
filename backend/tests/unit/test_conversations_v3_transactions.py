@@ -1731,6 +1731,7 @@ async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(stri
         async def ainvoke(self, *_args, **_kwargs):
             calls.append('dispatch')
 
+    monkeypatch.setenv('OMI_OUTLINE_CACHE_PREFIX', 'off')  # a bare group: keep the legacy prompt path
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(store, 'outline_attempt', promote_after_claim)
     monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)
