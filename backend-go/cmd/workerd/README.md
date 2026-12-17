@@ -203,6 +203,18 @@ not prove a transcript reached a conversation.
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
+## Paid-plan release
+
+`POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
+proof. Python calls it after it stores a newly paid plan. The handler runs
+`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
+unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
+and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
+
+| Rule | Test |
+| --- | --- |
+| Unpaid answers `unpaid`; paid releases once; a retried key releases nothing; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+
 ## Native recording sessions
 
 `GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.

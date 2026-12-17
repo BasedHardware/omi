@@ -482,6 +482,13 @@ _add(
         },
     )
 )
+# Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.go_paid_release.due',
+        neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',

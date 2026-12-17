@@ -69,6 +69,7 @@ from utils.billing_flags import (
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
+from utils.batch_pipeline import go_paid_release
 from utils.notifications import send_subscription_paid_personalized_notification
 from utils.notification_dispatch import (
     NotificationIntent,
@@ -1163,6 +1164,12 @@ def _store_modified_subscription(
     if new_subscription:
         users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
         set_credits_invalidation_signal(uid)
+        go_paid_release.after_paid_save(
+            uid,
+            f'plan-change:{new_subscription.stripe_subscription_id}:{price_id}:{new_subscription.current_period_end}',
+            current_subscription,
+            new_subscription,
+        )
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
             memories_db.unlock_all_memories(uid)
@@ -2167,6 +2174,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             # A stored paid label with a missing, zero, or past period is Basic
             # on get_user_valid_subscription. Unlock only an open paid period.
             subscription = await run_blocking(db_executor, users_db.get_user_valid_subscription, uid)
+            await run_blocking(
+                db_executor,
+                go_paid_release.after_paid_save,
+                uid,
+                f'checkout:{session.get("id")}',
+                existing_subscription,
+                subscription,
+            )
             period_open = subscription is not None and _paid_period_still_open(
                 subscription.current_period_end, datetime.fromtimestamp(time.time(), tz=timezone.utc)
             )
@@ -2309,6 +2324,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 # after the authoritative write so stale deletion is not churn.
                 billing_owner_confirmed = False
                 previous_paid_id = None
+                previous_subscription = None
                 try:
                     owner = await run_blocking(db_executor, users_db.get_user_profile, uid)
                     if owner:
@@ -2489,6 +2505,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             ),
                         )
                     await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+                    await run_blocking(
+                        db_executor,
+                        go_paid_release.after_paid_save,
+                        uid,
+                        f'subscription:{event.get("id")}',
+                        previous_subscription,
+                        new_subscription,
+                    )
                     if 'clear_fair_use' in decision.effects:
                         await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
                     if funded_processing_enabled(uid) and not adopted_active_paid:

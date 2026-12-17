@@ -8,6 +8,13 @@
       "why": "AI profile refresh (2026-11-16), at most MAX_CONCURRENT_AUTOMATIC per process: a daily, idempotent rewrite of a derived summary; losing it at SIGKILL only leaves the profile stale until the next trigger once its hourly cooldown expires"
     },
     {
+      "path": "utils/batch_pipeline/go_paid_release.py",
+      "function": "after_paid_save",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "F6 paid release of parked Go chunks (2026-12-17): the go_paid_releases intent is written inside the request before this first workerd attempt, so losing the attempt at SIGKILL leaves the intent to the Go notice reconciler, which retries it about two minutes later; workerd's keyed ProcessHeld makes the repeat release nothing twice"
+    },
+    {
       "path": "utils/conversations/v3/end_priority.py",
       "function": "_withdraw_unawaited",
       "kind": "submit_with_context",

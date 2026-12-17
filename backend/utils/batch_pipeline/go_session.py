@@ -199,7 +199,11 @@ def _submit_failure(status, phase, error):
     return AdmissionFailure.TRANSPORT
 
 
-def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
+PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
+
+
+def _call(method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -241,11 +245,12 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
             },
-            timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
+            timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
         ) as response:
             status = response.status_code
-            if status in {404, 410} and path != ADMISSION_PATH:
+            # A paid release must not read a workerd without the route as done: only 410 is final there.
+            if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
             if status != 200:
                 tag = response.headers.get('X-Omi-Session-Rejection')
@@ -270,6 +275,24 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+def release_paid_held(uid, key, *, timeout):
+    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+
+    None when workerd has erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
+    """
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes({'key': key}), timeout=timeout)
+    if reply is None:
+        return None
+    if (
+        reply.get('version') != 1
+        or reply.get('state') not in PAID_RELEASE_STATES
+        or type(reply.get('chunks')) is not int
+        or not isinstance(reply.get('seconds'), (int, float))
+    ):
+        raise GoAdmissionUnavailable('paid release receipt mismatch')
+    return reply
 
 
 def require_ready_transport(uid):

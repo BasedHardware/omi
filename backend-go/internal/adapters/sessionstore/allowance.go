@@ -146,12 +146,27 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 // ProcessHeld only releases the authenticated owner's currently funded rows.
 // Never clear a tenant-wide entitlement or grant permission for future uploads.
 func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan) (userstail.Backlog, error) {
+	out, _, err := s.processHeld(ctx, a, key, plan, 0)
+	return out, err
+}
+
+// released is what one ProcessHeld statement unparked.
+type released struct {
+	Chunks  int64
+	Seconds float64
+}
+
+// processHeld is ProcessHeld with an optional pace. A positive rate makes the
+// released rows claimable oldest first, rate seconds of audio per wall-clock
+// second; zero makes every released row claimable now.
+func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, rate float64) (userstail.Backlog, released, error) {
 	var out userstail.Backlog
+	var done released
 	if err := a.Err(); err != nil {
-		return out, err
+		return out, done, err
 	}
-	if key == "" || plan.Now.IsZero() {
-		return out, session.ErrInvalid
+	if key == "" || plan.Now.IsZero() || rate < 0 {
+		return out, done, session.ErrInvalid
 	}
 	uid := a.Tenant()
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
@@ -171,19 +186,22 @@ func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, 
 		var seconds float64
 		err = tx.QueryRow(ctx, `WITH held AS (
  SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
- sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds
+ sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
+ sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
  WHERE c.uid=$1 AND `+heldChunk+` AND `+visibleSession+`
  ), chosen AS (
- UPDATE session_chunks c SET ready_at=statement_timestamp(),allowance_deadline=NULL,
+ UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
+ allowance_deadline=NULL,
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint) ELSE c.metadata END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
  AND ($2 OR h.seconds<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
- SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0) FROM chosen`,
-			uid, plan.paid(), remaining, plan.PaidUntil).Scan(&waiting, &seconds)
+ SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`,
+			uid, plan.paid(), remaining, plan.PaidUntil, rate).Scan(&waiting, &seconds, &done.Chunks)
 		if err != nil {
 			return err
 		}
+		done.Seconds = seconds
 		switch {
 		case seconds > 0:
 			out.State = "processing"
@@ -198,5 +216,5 @@ func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, 
 		return reserve(ctx, tx, uid, digest, plan.period(), out.State, seconds)
 	})
 	out.Exhausted = out.State == "capped"
-	return out, err
+	return out, done, err
 }

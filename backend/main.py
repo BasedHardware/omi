@@ -72,6 +72,7 @@ from utils.executors import (
     erasure_executor,
 )
 from utils.executors import start_background_task
+from utils.batch_pipeline import go_paid_release
 from utils.batch_pipeline.realtime_webhooks import drain_batch_realtime_webhooks
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
 from utils.cloud_tasks import (
@@ -429,6 +430,11 @@ def _reconcile_batch_erasure():
         reconcile()
     except Exception as error:
         logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
+    # The same owner-notice retry to workerd: paid-plan releases of parked Go chunks.
+    try:
+        go_paid_release.reconcile()
+    except Exception as error:
+        logger.warning("Go paid release reconciliation failed (%s)", type(error).__name__)
     return result
 
 
