@@ -41,12 +41,12 @@ func TestAgedTurnClaimsEveryLowerClassUnderFreshArrivals(t *testing.T) {
 		insert(route, "foreground-backlog", false, false)
 		insert(route, "late-backlog", true, false)
 	}
-	// Expected aged picks per agedClasses rotation; the late fresh stream
+	// Expected aged picks per aged-class rotation; the late fresh stream
 	// is never empty, and the fourth aged turn finds foreground backlog drained.
 	aged := []string{"foreground-backlog", "late-fresh-1", "late-backlog", "fresh"}
-	lags := map[session.Route]int{}
+	lags := make([]int, len(routes))
 	for turn := 1; turn <= len(aged)*agedTurnEvery; turn++ {
-		for _, route := range routes {
+		for r, route := range routes {
 			insert(route, "fresh-"+strconv.Itoa(turn), false, true)
 			insert(route, "late-fresh-"+strconv.Itoa(turn), true, true)
 			var leases []Lease
@@ -56,9 +56,9 @@ func TestAgedTurnClaimsEveryLowerClassUnderFreshArrivals(t *testing.T) {
 			} else {
 				leases, err = s.Claim(ctx, route, 1, 10, time.Minute)
 			}
-			want := "fresh-" + strconv.Itoa(turn-lags[route])
+			want := "fresh-" + strconv.Itoa(turn-lags[r])
 			if turn%agedTurnEvery == 0 && aged[turn/agedTurnEvery-1] != "fresh" {
-				lags[route]++
+				lags[r]++
 				want = aged[turn/agedTurnEvery-1]
 			}
 			want = string(route) + "-" + want

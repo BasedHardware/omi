@@ -48,7 +48,7 @@ func TestClaimPlan(t *testing.T) {
 		}
 	}
 	// The aged turn runs only with backfill slots and the idle-only order.
-	for aged := 1; aged <= len(agedClasses); aged++ {
+	for aged := 1; aged <= agedClassCount; aged++ {
 		checkClaimPlan(t, s, false, 1, aged)
 	}
 	// Two ambient chunks now share a session. Only one backfill slot

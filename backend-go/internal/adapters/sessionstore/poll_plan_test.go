@@ -68,11 +68,11 @@ func TestSessionPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "claim", claimSQL(false, 1, 0), session.GPU, 4, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "freshOnly", claimSQL(false, 0, 0), session.GPU, 4, 10.0, time.Minute.Microseconds(), 0, 3)
 	pgtest.CheckPlan(t, s.pool, "lane", claimSQL(true, 1, 0), session.GPU, 4, 10.0, time.Minute.Microseconds(), 1, 3)
-	for aged := 1; aged <= len(agedClasses); aged++ {
+	for aged := 1; aged <= agedClassCount; aged++ {
 		pgtest.CheckPlan(t, s.pool, "aged"+strconv.Itoa(aged), claimSQL(false, 1, aged), session.GPU, 4, 10.0, time.Minute.Microseconds(), 1, 3)
 	}
 	pgtest.CheckPlan(t, s.pool, "vendor", claimSQL(false, 1, 0), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
-	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, len(agedClasses)), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
+	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, agedClassCount), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.

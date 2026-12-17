@@ -65,16 +65,21 @@ const expireClaims = `WITH expired_lease AS (
 
 // agedTurnEvery gives one seed in this many claims with backfill slots, per
 // route, to a class below fresh foreground work. Aged turns rotate through
-// agedClasses, so a steady stream in one class cannot starve another. The
+// the agedClassCount lower classes, so a steady stream in one class cannot starve another. The
 // other turns keep the fresh-first order, and an empty aged turn falls back
 // to it.
 const agedTurnEvery = 4
 
-// agedClasses are the (foreground, fresh) priority keys below fresh
-// foreground work, in index order.
-var agedClasses = [...][2]string{{"TRUE", "FALSE"}, {"FALSE", "TRUE"}, {"FALSE", "FALSE"}}
+// agedClassCount is the number of priority classes below fresh foreground work.
+const agedClassCount = 3
 
-// agedClass returns the 1-based agedClasses entry for this claim, or 0.
+// agedClassKeys returns the 1-based class's (foreground, fresh) priority
+// keys, in index order.
+func agedClassKeys(aged int) [2]string {
+	return [agedClassCount][2]string{{"TRUE", "FALSE"}, {"FALSE", "TRUE"}, {"FALSE", "FALSE"}}[aged-1]
+}
+
+// agedClass returns the 1-based aged class for this claim, or 0.
 func (s *Store) agedClass(route session.Route, backfill int) int {
 	// The legacy order already mixes capture ages and is the rollback path.
 	if backfill <= 0 || s.DisableAmbientIdleOnly {
@@ -83,14 +88,14 @@ func (s *Store) agedClass(route session.Route, backfill int) int {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.claimTurns == nil {
-		s.claimTurns = map[session.Route]uint64{}
+		s.claimTurns = make(map[session.Route]uint64)
 	}
 	s.claimTurns[route]++
 	turn := s.claimTurns[route]
 	if turn%agedTurnEvery != 0 {
 		return 0
 	}
-	return 1 + int((turn/agedTurnEvery-1)%uint64(len(agedClasses)))
+	return 1 + int((turn/agedTurnEvery-1)%agedClassCount)
 }
 
 // Choose a fixed order before planning. A parameter in the sort key would
@@ -107,7 +112,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
 	} else if aged > 0 {
 		// Both keys must stay index conditions. The planner rewrites
 		// "priority = TRUE" into the AND it wraps, so priority uses IS.
-		class := agedClasses[aged-1]
+		class := agedClassKeys(aged)
 		onlyFresh = " AND " + priority + " IS " + class[0] + " AND " + fresh + " = " + class[1]
 	}
 	// The receipt-order seed can be later than the first capture in its class.
