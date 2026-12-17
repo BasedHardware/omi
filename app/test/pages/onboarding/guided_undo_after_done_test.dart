@@ -14,6 +14,7 @@ import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_ste
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_intro_screen.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/providers/memories_provider.dart';
 
 import '../../helpers/render_shells.dart';
@@ -113,6 +114,7 @@ class _FlowState extends State<_Flow> {
 void main() {
   late MemoriesProvider memories;
   late List<String> deleted;
+  var online = true;
   final flow = GlobalKey<_FlowState>();
 
   setUpAll(loadFonts);
@@ -122,7 +124,9 @@ void main() {
     SharedPreferencesUtil().uid = 'reader';
     SharedPreferencesUtil().givenName = 'Sam';
     deleted = [];
+    online = true;
     memories = MemoriesProvider(deleteMemoryRequest: (id) async {
+      if (!online) return false;
       deleted.add(id);
       return true;
     });
@@ -152,6 +156,8 @@ void main() {
     double homeBar = 0,
     bool onlyOne = false,
     bool tutorial = false,
+    bool deleteBoth = false,
+    bool quick = false,
   }) async {
     tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
@@ -186,10 +192,19 @@ void main() {
     await tester.pump();
     await tap(tester, next);
     await settle(tester);
-    await tap(tester, find.byKey(const ValueKey('guided_first_memory_edit_m1')));
-    await settle(tester);
-    await tester.tap(find.bySemanticsLabel(l10n(tester).deleteMemory));
-    await settle(tester);
+    for (final id in ['m1', if (deleteBoth) 'm2']) {
+      await tap(tester, find.byKey(ValueKey('guided_first_memory_edit_$id')));
+      await settle(tester);
+      await tester.tap(find.bySemanticsLabel(l10n(tester).deleteMemory));
+      if (!quick) await settle(tester);
+    }
+    if (quick) {
+      // Straight to Done, under the closing sheet.
+      await tester.pump(const Duration(milliseconds: 20));
+      flow.currentState!._leaveGuided();
+      await settle(tester);
+      return;
+    }
     expect(find.text(l10n(tester).memoryDeleted), findsOneWidget);
     await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
     await settle(tester);
@@ -198,13 +213,17 @@ void main() {
   Rect bar(WidgetTester tester) => tester
       .getRect(find.ancestor(of: find.text(l10n(tester).memoryDeleted).last, matching: find.byType(Material)).first);
 
-  /// The bar is on screen, whole, and just above [button] (never far from it, never over it).
+  /// The bar is on screen, whole, and clear of [button]: above the whole card where there is room (so
+  /// it covers nothing), otherwise just above the buttons.
   void expectBarAbove(WidgetTester tester, Finder button) {
     final rect = bar(tester);
     final top = tester.getRect(button).top;
     expect(rect.bottom, lessThanOrEqualTo(top), reason: 'the bar covers the button');
-    expect(top - rect.bottom, lessThan(48), reason: 'the bar floats far from the buttons');
-    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.top, greaterThanOrEqualTo(0), reason: 'the bar leaves the screen');
+    final card = find.ancestor(of: button, matching: find.byType(OnboardingCard));
+    final cardTop = card.evaluate().isEmpty ? top : tester.getRect(card).top;
+    final gap = rect.bottom <= cardTop ? cardTop - rect.bottom : top - rect.bottom;
+    expect(gap, lessThan(48), reason: 'the bar floats far from where it belongs');
   }
 
   Future<void> outliveUndo(WidgetTester tester) async {
@@ -282,6 +301,74 @@ void main() {
     }
     expect(find.text(l10n(tester).memoryDeleted), findsNothing, reason: 'the bar outstays its 5 s');
     expect(deleted, ['m1']);
+    await close(tester);
+  });
+
+  for (final answer in ['Google Search', 'Other']) {
+    testWidgets('the last answers are free too: $answer can be picked while Undo is showing', (tester) async {
+      await deleteThenDone(tester);
+      final tile = find.text(answer);
+      expect(bar(tester).overlaps(tester.getRect(tile)), isFalse);
+      await tester.tapAt(tester.getCenter(tile));
+      await tester.pump();
+      final tiles = find.ancestor(
+          of: tile, matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.selected == true));
+      expect(tiles, findsWidgets);
+      expect(find.text(l10n(tester).memoryDeleted), findsOneWidget);
+      await outliveUndo(tester);
+      await close(tester);
+    });
+  }
+
+  testWidgets('a delete that fails says so after Undo, never in its place, and clear of the buttons', (tester) async {
+    online = false;
+    await deleteThenDone(tester, deleteBoth: true);
+    // The first delete was sent when the second took its place, and failed at once.
+    final failed = find.text(l10n(tester).failedToDeleteItems);
+    expect(find.text(l10n(tester).memoryDeleted), findsOneWidget);
+    expect(failed, findsNothing);
+    await tester.tapAt(tester.getCenter(skipButton));
+    await settle(tester);
+    expect(find.text(l10n(tester).memoryDeleted), findsOneWidget, reason: 'the Undo still open is the one showing');
+    expectBarAbove(tester, find.byKey(const Key('ai_tools_none')));
+    var sawFailure = false;
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (failed.evaluate().isEmpty) continue;
+      sawFailure = true;
+      expect(find.text(l10n(tester).memoryDeleted), findsNothing);
+    }
+    expect(sawFailure, isTrue);
+    final error = find.ancestor(of: failed, matching: find.byType(Material)).first;
+    expect(tester.getRect(error).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('ai_tools_none'))).top));
+    await outliveUndo(tester);
+    await outliveUndo(tester);
+    await outliveUndo(tester);
+    expect(find.text(l10n(tester).memoryDeleted), findsNothing, reason: 'a used-up Undo never comes back');
+    await close(tester);
+  });
+
+  testWidgets('Done tapped while the bar is still sliding in: it moves once it is in', (tester) async {
+    await deleteThenDone(tester, quick: true);
+    expectBarAbove(tester, continueButton);
+    await outliveUndo(tester);
+    expect(find.text(l10n(tester).memoryDeleted), findsNothing);
+    expect(deleted, ['m1']);
+    await close(tester);
+  });
+
+  testWidgets('the keyboard is up on the survey when the reader skips: the bar stays by the card', (tester) async {
+    await deleteThenDone(tester, homeBar: 34);
+    await tester.tapAt(tester.getCenter(find.text('Other')));
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300 * 3);
+    tester.view.padding = FakeViewPadding.zero;
+    await tester.pump();
+    await tester.tapAt(tester.getCenter(skipButton));
+    await settle(tester);
+    expect(flow.currentState!.at, _Next.tools);
+    expectBarAbove(tester, find.byKey(const Key('ai_tools_none')));
+    await outliveUndo(tester);
     await close(tester);
   });
 

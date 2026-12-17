@@ -14,7 +14,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// The guided recording after its questions: Saving, then What Omi saved (with Edit), or one of its
 /// calm states. [watcher] is null when nothing was heard (nothing to save).
-class GuidedSaveCard extends StatefulWidget {
+class GuidedSaveCard extends StatelessWidget {
   const GuidedSaveCard({
     super.key,
     required this.watcher,
@@ -47,16 +47,8 @@ class GuidedSaveCard extends StatefulWidget {
   final VoidCallback? onEditOpened;
 
   @override
-  State<GuidedSaveCard> createState() => _GuidedSaveCardState();
-}
-
-class _GuidedSaveCardState extends State<GuidedSaveCard> {
-  /// On Done, so "Memory deleted · Undo" can sit above it ([_footerHeight]).
-  final _doneKey = GlobalKey();
-
-  @override
   Widget build(BuildContext context) {
-    final watcher = widget.watcher;
+    final watcher = this.watcher;
     if (watcher == null) return _card(context, GuidedSaveState.nothingSaved, const []);
     return ListenableBuilder(
       listenable: Listenable.merge([watcher, context.read<MemoriesProvider>()]),
@@ -71,7 +63,6 @@ class _GuidedSaveCardState extends State<GuidedSaveCard> {
 
   Widget _card(BuildContext context, GuidedSaveState state, List<Memory> shown) {
     final l10n = context.l10n;
-    final GuidedSaveCard(:watcher, :accountName, :heard, :helpLabels, :showContinue, :onDone, :onEditOpened) = widget;
     final named = accountName.isNotEmpty;
     final (eyebrow, title, content, footer) = switch (state) {
       GuidedSaveState.saving => (
@@ -101,11 +92,10 @@ class _GuidedSaveCardState extends State<GuidedSaveCard> {
             // Every row deleted: say what happens next instead of showing an empty list.
             _hint(shown.isEmpty ? l10n.guidedFirstMemoryNothingBody : l10n.guidedFirstMemorySavedBody),
             const SizedBox(height: OmiSpacing.md),
-            for (final memory in shown)
-              _MemoryRow(memory: memory, watcher: watcher!, footerHeight: _footerHeight, onOpened: onEditOpened),
+            for (final memory in shown) _MemoryRow(memory: memory, watcher: watcher!, onOpened: onEditOpened),
             if (helpLabels.isNotEmpty) _hint(l10n.guidedFirstMemoryHelpWith(helpLabels.join(', '))),
           ],
-          [KeyedSubtree(key: _doneKey, child: _primary(l10n.done, () => onDone(made: true)))],
+          [_primary(l10n.done, () => onDone(made: true))],
         ),
       GuidedSaveState.stillWriting => (
           l10n.guidedFirstMemoryStillEyebrow,
@@ -174,13 +164,6 @@ class _GuidedSaveCardState extends State<GuidedSaveCard> {
     );
   }
 
-  /// From the top of Done down to the bottom safe area: how far "Memory deleted · Undo" is lifted, so it
-  /// never covers Done.
-  double _footerHeight() {
-    final done = _doneKey.currentContext;
-    return done == null ? 0 : OmiFeedback.clearanceAbove(done);
-  }
-
   String _announcement(BuildContext context, GuidedSaveState state, int count) {
     final l10n = context.l10n;
     return switch (state) {
@@ -213,13 +196,10 @@ class _GuidedSaveCardState extends State<GuidedSaveCard> {
 /// One saved memory in a soft card: its words and Edit (Omi's own edit sheet, with Delete and Undo
 /// inside).
 class _MemoryRow extends StatelessWidget {
-  const _MemoryRow({required this.memory, required this.watcher, required this.footerHeight, this.onOpened});
+  const _MemoryRow({required this.memory, required this.watcher, this.onOpened});
 
   final Memory memory;
   final GuidedSaveWatcher watcher;
-
-  /// How tall the buttons under the list are, so the sheet's toasts clear them.
-  final double Function() footerHeight;
   final VoidCallback? onOpened;
 
   Future<void> _edit(BuildContext context) async {
@@ -227,7 +207,7 @@ class _MemoryRow extends StatelessWidget {
     watcher.stopLooking();
     final provider = context.read<MemoriesProvider>();
     final before = memory.content;
-    await showMemoryQuickEditSheet(context, memory, provider, feedbackClearance: footerHeight());
+    await showMemoryQuickEditSheet(context, memory, provider, feedbackClearance: OmiUndoAbove.clearanceNow);
     // What the reader saved shows at once: Omi's edit changes this row, or saves a new row for it.
     final replacement = provider.editReplacementFor(memory.id);
     final saved = replacement != null || memory.content != before;

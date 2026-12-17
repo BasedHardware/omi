@@ -186,7 +186,8 @@ One policy, and never neither:
   `OmiFeedback.claimBottomClearance`). A pushed page with a pinned bottom action (conversation
   detail's Ask Omi bar) wraps its body in `OmiFeedbackClearance(bottom:)` so toasts float above it.
   A screen that can open while an Undo is still up (onboarding steps) wraps its buttons in
-  `OmiUndoAbove`, which lifts that Undo above them for what is left of its 5 s.
+  `OmiUndoAbove`, which moves that Undo clear of them for what is left of its 5 s. A failure that
+  surfaces meanwhile uses `OmiFeedback.errorAfterUndo`, which waits for the Undo to end.
 - Code without a `BuildContext` uses `AppSnackbar` (same toasts on the global navigator).
 - An informational toast has no "OK" action.
 

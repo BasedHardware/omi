@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
@@ -132,68 +135,78 @@ abstract final class OmiFeedback {
   /// A screen opened meanwhile can lift the toast above its own buttons ([OmiUndoAbove]); it is still
   /// this one Undo, for what is left of its 5 s.
   static Future<bool> undo(BuildContext context, String message, {required VoidCallback onUndo, IconData? icon}) async {
-    final open = _OpenUndo(message: message, icon: icon, onUndo: onUndo, clearance: _extraBottom(context));
-    var controller = _show(
-      context,
-      message,
-      kind: OmiFeedbackKind.undo,
-      duration: OmiFeedbackTiming.undo,
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return false;
+    final open = _OpenUndo(
+      messenger: messenger,
+      message: message,
       actionLabel: context.l10n.undo,
-      onAction: open.use,
       icon: icon,
+      onUndo: onUndo,
+      clearance: _extraBottom(context),
     );
-    if (controller == null) return false;
+    _openUndo = null;
+    messenger.hideCurrentSnackBar();
+    open.show(context, OmiFeedbackTiming.undo);
     _openUndo = open;
-    while (true) {
-      final reason = await controller!.closed;
-      final lifted = open.lifted;
-      if (lifted == null) {
-        if (identical(_openUndo, open)) _openUndo = null;
-        return reason == SnackBarClosedReason.action;
-      }
-      open.lifted = null;
-      controller = lifted;
-    }
+    final reason = await open.closed;
+    if (identical(_openUndo, open)) _openUndo = null;
+    open.waiting.forEach(_afterUndo);
+    return reason == SnackBarClosedReason.action;
   }
 
   static _OpenUndo? _openUndo;
 
-  /// Shows an Undo that is still up again, [clearance] above the safe area; does nothing without one.
-  /// It keeps its own end: callers commit by themselves soon after it (memories after 8 s).
-  static void _liftUndo(BuildContext context, double clearance) {
-    final open = _openUndo;
-    if (open == null || open.used || (open.clearance - clearance).abs() < 1) return;
+  /// Returns a call that shows [message] as an error, for a failure found after the page or sheet that
+  /// caused it may be gone. It waits behind an Undo still open, never taking its place, and then sits
+  /// clear of the buttons of the screen showing by then ([OmiUndoAbove]).
+  static VoidCallback errorAfterUndo(BuildContext context, String message) {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    open.clearance = clearance;
-    messenger.removeCurrentSnackBar();
-    final left = open.end.difference(clock.now());
-    if (left <= Duration.zero) return;
-    open.lifted = messenger.showSnackBar(
-      buildSnackBar(
-        context,
-        open.message,
-        kind: OmiFeedbackKind.undo,
-        duration: left,
-        actionLabel: context.l10n.undo,
-        onAction: open.use,
-        icon: open.icon,
-        clearance: clearance,
-      ),
-    );
+    final own = _extraBottom(context);
+    return () => _afterUndo(() {
+          if (messenger == null || !messenger.mounted) return;
+          messenger.showSnackBar(
+            buildSnackBar(
+              messenger.context,
+              message,
+              kind: OmiFeedbackKind.error,
+              duration: OmiFeedbackTiming.error,
+              showClose: true,
+              clearance: _OmiUndoAboveState.showing?.clearance ?? own,
+            ),
+          );
+        });
+  }
+
+  static void _afterUndo(VoidCallback show) {
+    final open = _openUndo;
+    if (open != null && open.messenger.mounted) {
+      open.waiting.add(show);
+    } else {
+      show();
+    }
   }
 
   /// How far above the safe area a toast must sit to clear the widget at [context] (a page's pinned
   /// buttons), from its place on the page now. 0 before it is laid out.
   static double clearanceAbove(BuildContext context) {
-    final scaffold = Scaffold.maybeOf(context)?.context;
-    final page = scaffold?.findRenderObject();
-    final buttons = context.findRenderObject();
-    if (page is! RenderBox || buttons is! RenderBox || !page.hasSize || !buttons.hasSize) return 0;
+    final page = _pageOf(context);
+    return page == null ? 0 : _heightAbove(context, page).clamp(0, page.size.height / 2).toDouble();
+  }
+
+  static RenderBox? _pageOf(BuildContext context) {
+    final page = Scaffold.maybeOf(context)?.context.findRenderObject();
+    return page is RenderBox && page.hasSize ? page : null;
+  }
+
+  /// From the top of the widget at [context] down to where toasts start: the safe area, or the keyboard.
+  static double _heightAbove(BuildContext context, RenderBox page) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return 0;
     // Measured inside the page, so a page still sliding or zooming in gives its final place.
-    final top = buttons.localToGlobal(Offset.zero, ancestor: page).dy;
-    final below = page.size.height - top - MediaQuery.viewPaddingOf(scaffold!).bottom;
-    return below.clamp(0, page.size.height / 2).toDouble();
+    final top = box.localToGlobal(Offset.zero, ancestor: page).dy;
+    final media = MediaQuery.of(Scaffold.of(context).context);
+    return page.size.height - top - math.max(media.viewPadding.bottom, media.viewInsets.bottom);
   }
 
   /// Hides whatever feedback is showing.
@@ -239,8 +252,10 @@ abstract final class OmiFeedback {
     bool showClose = false,
     IconData? icon,
     double? clearance,
+    VoidCallback? onVisible,
   }) {
     return SnackBar(
+      onVisible: onVisible,
       behavior: SnackBarBehavior.floating,
       margin: EdgeInsets.fromLTRB(16, 0, 16, 12 + (clearance ?? _extraBottom(context))),
       duration: duration,
@@ -310,51 +325,192 @@ class OmiFeedbackClearance extends InheritedWidget {
   bool updateShouldNotify(OmiFeedbackClearance oldWidget) => bottom != oldWidget.bottom;
 }
 
-/// The Undo on screen: what it takes to show it again somewhere else.
+/// The one Undo on screen, whichever toast shows it: a new screen can take the toast down and put it up
+/// again above its own buttons.
 class _OpenUndo {
-  _OpenUndo({required this.message, required this.icon, required VoidCallback onUndo, required this.clearance})
-      : _onUndo = onUndo;
+  _OpenUndo({
+    required this.messenger,
+    required this.message,
+    required this.actionLabel,
+    required this.icon,
+    required this.onUndo,
+    required this.clearance,
+  });
 
+  final ScaffoldMessengerState messenger;
   final String message;
+  final String actionLabel;
   final IconData? icon;
-  final VoidCallback _onUndo;
+  final VoidCallback onUndo;
   double clearance;
 
-  /// When the toast goes, wherever it is.
+  /// When it goes, wherever it is: callers commit by themselves soon after (memories after 8 s).
   final DateTime end = clock.now().add(OmiFeedbackTiming.undo);
 
+  /// Toasts held until this Undo is over.
+  final List<VoidCallback> waiting = [];
+
   /// Undo was tapped: the toast is on its way out and never shows again.
-  bool used = false;
+  bool _used = false;
 
-  /// The toast that took this one's place when a new screen lifted it.
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? lifted;
+  /// The toast finished sliding in. Until then another one may still be leaving in front of it.
+  bool _visible = false;
+  _OmiUndoAboveState? _liftWhenVisible;
 
-  void use() {
-    used = true;
-    _onUndo();
+  final _closed = Completer<SnackBarClosedReason>();
+  int _shown = 0;
+
+  Future<SnackBarClosedReason> get closed => _closed.future;
+
+  void show(BuildContext context, Duration duration) {
+    _visible = false;
+    final turn = ++_shown;
+    final controller = messenger.showSnackBar(
+      OmiFeedback.buildSnackBar(
+        context,
+        message,
+        kind: OmiFeedbackKind.undo,
+        duration: duration,
+        actionLabel: actionLabel,
+        onAction: () {
+          _used = true;
+          onUndo();
+        },
+        icon: icon,
+        clearance: clearance,
+        onVisible: _onVisible,
+      ),
+    );
+    controller.closed.then((reason) {
+      // A toast taken down to be put up elsewhere is not an answer.
+      if (turn == _shown && !_closed.isCompleted) _closed.complete(reason);
+    });
+  }
+
+  void _onVisible() {
+    _visible = true;
+    final screen = _liftWhenVisible;
+    if (screen == null) return;
+    _liftWhenVisible = null;
+    // Not from inside the toast's own animation.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (screen.mounted) liftAbove(screen);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void liftAbove(_OmiUndoAboveState screen) {
+    if (_used || _closed.isCompleted || !messenger.mounted) return;
+    if (!identical(ScaffoldMessenger.maybeOf(screen.context), messenger)) return;
+    if (!_visible) {
+      _liftWhenVisible = screen;
+      return;
+    }
+    final place = screen.clearance;
+    if ((place - clearance).abs() < 1) return;
+    clearance = place;
+    final left = end.difference(clock.now());
+    if (left <= Duration.zero) {
+      messenger.removeCurrentSnackBar();
+      return;
+    }
+    _shown++;
+    messenger.removeCurrentSnackBar();
+    show(screen.context, left);
   }
 }
 
 /// Around a screen's pinned buttons ([child]) when the screen can open while an Undo from the one
-/// before is still showing: lifts that Undo above them, so both can be tapped. Draws nothing itself
+/// before is still showing: moves that Undo clear of them, so both can be tapped. Draws nothing itself
 /// and does nothing when no Undo is showing.
+///
+/// [card], when given, is the bottom card the buttons belong to: with room over it the Undo sits above
+/// the whole card and covers nothing; otherwise just above the buttons.
 class OmiUndoAbove extends StatefulWidget {
-  const OmiUndoAbove({super.key, required this.child});
+  const OmiUndoAbove({super.key, required this.child, this.card});
 
   final Widget child;
+  final BuildContext? card;
+
+  /// Where a toast clears the buttons of the screen showing now, 0 when it wraps none: for a sheet about
+  /// to open over that screen ([OmiFeedbackClearance]).
+  static double get clearanceNow => _OmiUndoAboveState.showing?.clearance ?? 0;
 
   @override
   State<OmiUndoAbove> createState() => _OmiUndoAboveState();
 }
 
-class _OmiUndoAboveState extends State<OmiUndoAbove> {
+class _OmiUndoAboveState extends State<OmiUndoAbove> with WidgetsBindingObserver {
+  static final List<_OmiUndoAboveState> _mounted = [];
+
+  /// The one on the page the reader sees, if any.
+  static _OmiUndoAboveState? get showing {
+    for (final state in _mounted.reversed) {
+      if (ModalRoute.isCurrentOf(state.context) ?? true) return state;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
-    // After layout: where the buttons are is only known then.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) OmiFeedback._liftUndo(context, OmiFeedback.clearanceAbove(context));
-    });
+    _mounted.add(this);
+    WidgetsBinding.instance.addObserver(this);
+    _liftAfterLayout();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keyboardUp ??= View.of(context).viewInsets.bottom > 0;
+  }
+
+  /// Null until the first build.
+  bool? _keyboardUp;
+
+  /// The keyboard raises toasts by its own height: one resting above the whole card would leave the top
+  /// of the screen, so it comes down to the buttons before that happens, and goes back after.
+  @override
+  void didChangeMetrics() {
+    if (!mounted || _keyboardUp == null) return;
+    final up = View.of(context).viewInsets.bottom > 0;
+    if (up == _keyboardUp) return;
+    _keyboardUp = up;
+    if (!identical(showing, this)) return;
+    if (up) {
+      OmiFeedback._openUndo?.liftAbove(this);
+    } else {
+      _liftAfterLayout();
+    }
+  }
+
+  /// Where the buttons are is only known once they are laid out.
+  void _liftAfterLayout() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) OmiFeedback._openUndo?.liftAbove(this);
+      });
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _mounted.remove(this);
+    super.dispose();
+  }
+
+  /// A toast's own height with its margin, at the reader's text size, and a little air.
+  static const double _toastRoom = 84;
+
+  double get clearance {
+    final card = widget.card;
+    final page = OmiFeedback._pageOf(context);
+    if (page == null) return 0;
+    if (card != null && card.mounted && _keyboardUp != true) {
+      final above = OmiFeedback._heightAbove(card, page);
+      final box = card.findRenderObject()! as RenderBox;
+      final room = box.localToGlobal(Offset.zero, ancestor: page).dy - MediaQuery.paddingOf(card).top;
+      final scale = math.max(1, MediaQuery.textScalerOf(card).scale(14) / 14);
+      if (above > 0 && room >= _toastRoom * scale) return above;
+    }
+    return OmiFeedback.clearanceAbove(context);
   }
 
   @override
