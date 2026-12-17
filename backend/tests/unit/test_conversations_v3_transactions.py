@@ -1667,8 +1667,9 @@ def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from utils.conversations.v3 import models
+
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: True)  # a bounded Cloud Tasks pass (outline Flex on)
 
     uid, cid = 'synthetic', 'conversation'
     key = 'summary-' + cid
