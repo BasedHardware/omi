@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -24,14 +25,19 @@ class WalCoverageWaits {
     this._write, {
     Future<String> Function(Map<String, Object?> json)? encode,
     Future<void> Function(String key)? ready,
+    Future<bool>? Function(String key, List<Object?> ops)? append,
   })  : _encode = encode ?? _encodeHere,
-        _ready = ready;
+        _ready = ready,
+        _append = append;
 
   final DateTime Function() _now;
   final String Function(String key) _read;
   final Future<bool> Function(String key, String value) _write;
   final Future<String> Function(Map<String, Object?> json) _encode;
   final Future<void> Function(String key)? _ready;
+  // Appends one save's changed rows (`[kind, key, value]` ops) to a delta log,
+  // or returns null when the store has no log: then the whole index is written.
+  final Future<bool>? Function(String key, List<Object?> ops)? _append;
   // Saves land in call order: an off-isolate encode must never let an older
   // index overwrite a newer one.
   Future<void> _saveChain = Future.value();
@@ -99,11 +105,10 @@ class WalCoverageWaits {
 
   static final _ticketPattern = RegExp(r'^[0-9]{10}\.[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9]{1,10}\.[0-9a-f]{64}$');
 
-  String? _cachedKey;
-  String? _cachedRaw;
-  // What this object last wrote: reading it back keeps the index in memory.
-  String? _writtenRaw;
-  _CoverageIndex? _cachedIndex;
+  // Decoded indexes by owner key. An appended save leaves the stored raw
+  // unchanged, so the in-memory index (which holds the change) stays the
+  // answer, also across an owner switch and back.
+  final _indexes = <String, _CachedIndex>{};
 
   int get _nowMs => _now().millisecondsSinceEpoch;
 
@@ -140,21 +145,22 @@ class WalCoverageWaits {
     if (owner.isEmpty) return _emptyIndex;
     final key = _ownerKey(owner);
     final raw = _read(key);
-    final cached = _cachedIndex;
-    if (_cachedKey == key && cached != null) {
-      if (raw == _cachedRaw) return cached;
+    final cached = _indexes[key];
+    if (cached != null) {
+      if (identical(raw, cached.raw) || raw == cached.raw) return cached.index;
       // Our own save read back: the in-memory index already holds it, so the
       // drain never rebuilds the index (or its name map) after a save.
-      if (raw == _writtenRaw) {
-        _cachedRaw = raw;
-        _writtenRaw = null;
-        return cached;
+      if (raw == cached.written) {
+        cached
+          ..raw = raw
+          ..written = null;
+        return cached.index;
       }
     }
-    _cachedKey = key;
-    _cachedRaw = raw;
-    _writtenRaw = null;
-    return _cachedIndex = _decode(raw);
+    if (_indexes.length >= 8 && cached == null) _indexes.clear();
+    final index = _decode(raw);
+    _indexes[key] = _CachedIndex(raw, index);
+    return index;
   }
 
   /// Stored indexes decoded so far, for tests.
@@ -294,21 +300,29 @@ class WalCoverageWaits {
     final index = _load(owner);
     final now = _nowMs;
     final delay = min(max(1, retrySeconds), maxWait.inSeconds);
+    final ops = <Object?>[];
     for (final claim in claims) {
       final previous = index.waitFor(claim);
       final first = previous?.firstMs ?? now;
       final bound = recoveryAt(claim['name']!, first);
       final proposedDue = now + delay * 1000;
-      index.put(claim, (
+      ops.add(index.put(claim, (
         firstMs: first,
         dueMs: min(proposedDue, bound),
         nextRecoveryMs: previous?.nextRecoveryMs ?? 0,
         retain: previous?.retain ?? false,
-      ));
+      )));
     }
-    index.tickets.removeWhere((_, value) => !validTicket(value));
-    if (ticket != null && validTicket(ticket)) index.tickets[key] = ticket;
-    await _save(owner, index);
+    index.tickets.removeWhere((ticketKey, value) {
+      if (validTicket(value)) return false;
+      ops.add(['t', ticketKey, null]);
+      return true;
+    });
+    if (ticket != null && validTicket(ticket)) {
+      index.tickets[key] = ticket;
+      ops.add(['t', key, ticket]);
+    }
+    await _save(owner, index, ops);
   }
 
   /// Checkpoint before requesting a grant so restart and lost responses cannot
@@ -319,13 +333,13 @@ class WalCoverageWaits {
     final name = claim['name']!;
     final wait = index.waitFor(claim);
     if (owner.isEmpty || wait == null || !recoveryDue(owner, name) || isPaced(owner, name)) return false;
-    index.put(claim, (
+    final op = index.put(claim, (
       firstMs: wait.firstMs,
       dueMs: wait.dueMs,
       nextRecoveryMs: _nowMs + recoveryAfter.inMilliseconds,
       retain: false,
     ));
-    return _save(owner, index);
+    return _save(owner, index, [op]);
   }
 
   Future<void> retainLocally(String owner, Map<String, String> claim) async {
@@ -334,46 +348,61 @@ class WalCoverageWaits {
     final index = _load(owner);
     final wait = index.waitFor(claim);
     if (wait == null) return;
-    index.put(claim, (firstMs: wait.firstMs, dueMs: wait.dueMs, nextRecoveryMs: wait.nextRecoveryMs, retain: true));
-    await _save(owner, index);
+    final op =
+        index.put(claim, (firstMs: wait.firstMs, dueMs: wait.dueMs, nextRecoveryMs: wait.nextRecoveryMs, retain: true));
+    await _save(owner, index, [op]);
   }
 
   Future<void> clear(String owner, List<Map<String, String>> claims, String key) async {
     if (owner.isEmpty || claims.isEmpty) return;
     if (_ready != null) await ready(owner);
     final index = _load(owner);
-    var changed = index.tickets.remove(key) != null;
+    final ops = <Object?>[
+      if (index.tickets.remove(key) != null) ['t', key, null],
+    ];
     for (final claim in claims) {
-      if (index.waitFor(claim) != null) {
-        index.remove(claim['name']!);
-        changed = true;
-      }
+      if (index.waitFor(claim) != null) ops.add(['f', index.remove(claim['name']!), null]);
     }
-    if (changed) await _save(owner, index);
+    if (ops.isNotEmpty) await _save(owner, index, ops);
   }
 
-  /// Snapshots [index] now, then encodes and writes it after every earlier save.
-  /// The returned future completes once this exact snapshot is durable (or failed).
-  Future<bool> _save(String owner, _CoverageIndex index) {
+  /// Stored form of one tracked file, shared by full saves and delta ops.
+  static Map<String, Object?> _row(_TrackedFile file) => {
+        'id': file.id,
+        'first': file.wait.firstMs,
+        'due': file.wait.dueMs,
+        if (file.wait.nextRecoveryMs > 0) 'nextRecovery': file.wait.nextRecoveryMs,
+        if (file.wait.retain) 'retain': true,
+        if (file.name case final name?) 'name': name,
+      };
+
+  /// Full saves encoded so far (each copies the whole index), for tests.
+  @visibleForTesting
+  static int fullSavesForTesting = 0;
+
+  /// Persists [ops], the rows this mutation changed in [index]. A store with a
+  /// delta log appends only those rows; otherwise [index] is snapshotted now,
+  /// then encoded and written after every earlier save. The returned future
+  /// completes once this exact change is durable (or failed).
+  Future<bool> _save(String owner, _CoverageIndex index, List<Object?> ops) {
+    final key = _ownerKey(owner);
+    final append = _append?.call(key, ops);
+    if (append != null) {
+      // The store orders its own appends; keep later full saves behind them.
+      final result = _saveChain.then((_) => append).catchError((Object _) => false);
+      _saveChain = result.then((_) {}, onError: (Object _) {});
+      return result;
+    }
+    fullSavesForTesting++;
     final json = <String, Object?>{
-      'files': {
-        for (final entry in index.files.entries)
-          entry.key: {
-            'id': entry.value.id,
-            'first': entry.value.wait.firstMs,
-            'due': entry.value.wait.dueMs,
-            if (entry.value.wait.nextRecoveryMs > 0) 'nextRecovery': entry.value.wait.nextRecoveryMs,
-            if (entry.value.wait.retain) 'retain': true,
-            if (entry.value.name case final name?) 'name': name,
-          },
-      },
+      'files': {for (final entry in index.files.entries) entry.key: _row(entry.value)},
       'tickets': Map<String, String>.of(index.tickets),
     };
-    final key = _ownerKey(owner);
     final result = _saveChain.then((_) async {
       try {
         final raw = await _encode(json);
-        if (identical(index, _cachedIndex) && _cachedKey == key) _writtenRaw = raw;
+        final cached = _indexes[key];
+        if (cached != null && identical(index, cached.index)) cached.written = raw;
         return await _write(key, raw);
       } catch (_) {
         // Keep the pacing hint in memory if storage is unavailable.
@@ -414,9 +443,15 @@ class WalCoverageTurn {
   }
 }
 
-/// Durable home of [WalCoverageWaits] outside `SharedPreferences`: one JSON
-/// file per owner key under [directory], replaced atomically (temp + rename)
-/// with async I/O, its bytes encoded off the UI isolate. The in-memory copy is
+/// Durable home of [WalCoverageWaits] outside `SharedPreferences`: per owner
+/// key under [directory], a JSON base file plus an append-only NDJSON delta
+/// log. A save appends one flushed line holding only the rows it changed
+/// ([append]); it never copies or encodes the whole index. [ready] replays the
+/// log onto the base (a torn trailing line from a crash is ignored, and every
+/// op is an absolute row, so a replay is idempotent), then compacts: the base
+/// is replaced atomically (temp + rename) before the log is deleted. The log is
+/// also compacted after [maxDeltaLines] appends. Compaction runs on a worker
+/// isolate that reads and writes the files itself. The in-memory index is
 /// authoritative after [ready] loads it, so reads never touch disk or
 /// `NSUserDefaults`. A legacy preferences value is read once, moved into its
 /// file, then removed from preferences.
@@ -438,7 +473,22 @@ class WalCoverageFileStore {
   final _memory = <String, String>{};
   final _loading = <String, Future<void>>{};
   Future<String?>? _resolving;
+  // Set once [_resolve] settles: whether saves can go to the delta log.
+  bool _resolved = false;
+  String? _root;
+  final _deltaLines = <String, int>{};
+  // Keys whose last append failed and may have left a partial line.
+  final _tornLogs = <String>{};
   Future<void> _writes = Future.value();
+
+  /// Delta lines a log may hold before it is compacted into its base file.
+  static const maxDeltaLines = 256;
+
+  /// Delta lines appended and compactions run so far, for tests.
+  @visibleForTesting
+  int appendsForTesting = 0;
+  @visibleForTesting
+  int compactionsForTesting = 0;
 
   /// File loads and preferences reads so far, for tests.
   @visibleForTesting
@@ -452,8 +502,14 @@ class WalCoverageFileStore {
 
   // Never hangs a caller: without a documents directory in time, the waits
   // stay on preferences, their old home.
-  Future<String?> _resolve() => _resolving ??=
-      _directory().timeout(const Duration(seconds: 5)).then<String?>((dir) => dir, onError: (Object _) => null);
+  Future<String?> _resolve() => _resolving ??= _directory()
+          .timeout(const Duration(seconds: 5))
+          .then<String?>((dir) => dir, onError: (Object _) => null)
+          .then((root) {
+        _root = root;
+        _resolved = true;
+        return root;
+      });
 
   /// Loads [key] from its file (or migrates its legacy preferences value).
   /// [WalCoverageWaits] awaits this before every mutation and the drain before
@@ -477,8 +533,15 @@ class WalCoverageFileStore {
     diskReadsForTesting++;
     var raw = '';
     try {
-      final file = File(_pathFor(root, key));
-      if (await file.exists()) raw = await file.readAsString();
+      final path = _pathFor(root, key);
+      if (await File(_deltaPath(path)).exists()) {
+        // Replay and compact on a worker: only the path crosses isolates.
+        compactionsForTesting++;
+        raw = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+      } else {
+        final file = File(path);
+        if (await file.exists()) raw = await file.readAsString();
+      }
     } on FileSystemException {
       // Unreadable: fall back to the legacy copy below, if any.
     } on FormatException {
@@ -508,6 +571,98 @@ class WalCoverageFileStore {
     return _legacyRead(key);
   }
 
+  static String _deltaPath(String path) => '${path.substring(0, path.length - 5)}.jsonl';
+
+  /// [WalCoverageWaits] `append`: durable once the returned future completes
+  /// with true. Null when there is no documents directory (or [key] is not
+  /// loaded): then the caller writes the whole index through [write].
+  Future<bool>? append(String key, List<Object?> ops) {
+    final root = _root;
+    if (!_resolved || root == null || !_memory.containsKey(key)) return null;
+    if (ops.isEmpty) return Future.value(true);
+    // Only the changed rows are encoded: a few hundred bytes, on any isolate.
+    final line = '${jsonEncode(ops)}\n';
+    final result = _writes.then((_) => _appendLine(root, key, line));
+    _writes = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<bool> _appendLine(String root, String key, String line) async {
+    final path = _pathFor(root, key);
+    try {
+      final log = File(_deltaPath(path));
+      await log.parent.create(recursive: true);
+      // After a failed append, end any partial line first so this one parses.
+      final torn = _tornLogs.remove(key);
+      await log.writeAsString(torn ? '\n$line' : line, mode: FileMode.append, flush: true);
+      appendsForTesting++;
+    } on FileSystemException {
+      _tornLogs.add(key);
+      return false;
+    }
+    final lines = _deltaLines[key] = (_deltaLines[key] ?? 0) + 1;
+    if (lines >= maxDeltaLines) {
+      try {
+        compactionsForTesting++;
+        await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
+        _deltaLines[key] = 0;
+      } catch (_) {
+        // The base and log stay valid; the next load replays and compacts.
+      }
+    }
+    return true;
+  }
+
+  /// Folds the delta log at `<path>l` into the base file at [path] and returns
+  /// the merged index. Reads and writes the files itself, so no index crosses
+  /// isolates. Each line is one save; an unreadable line (a torn append) is skipped.
+  static Future<String> _compactFiles(String path) async {
+    final base = File(path), log = File(_deltaPath(path));
+    Map<String, Object?> files = {}, tickets = {};
+    if (await base.exists()) {
+      try {
+        final json = jsonDecode(await base.readAsString());
+        if (json is Map && json['files'] is Map && json['tickets'] is Map) {
+          files = Map<String, Object?>.from(json['files'] as Map);
+          tickets = Map<String, Object?>.from(json['tickets'] as Map);
+        }
+      } on FormatException {
+        // A lost pacing hint leaves the original file in the WAL ledger.
+      }
+    }
+    if (await log.exists()) {
+      for (final line in const LineSplitter().convert(await log.readAsString())) {
+        if (line.isEmpty) continue;
+        final Object? ops;
+        try {
+          ops = jsonDecode(line);
+        } on FormatException {
+          continue; // A torn append: that save never reported durable.
+        }
+        if (ops is! List) continue;
+        for (final op in ops) {
+          if (op case [final String kind, final String key, final value] when kind == 'f' || kind == 't') {
+            final target = kind == 'f' ? files : tickets;
+            if (value == null) {
+              target.remove(key);
+            } else {
+              target[key] = value;
+            }
+          }
+        }
+      }
+    }
+    final raw = jsonEncode({'files': files, 'tickets': tickets});
+    final tmp = File('$path.tmp');
+    await tmp.parent.create(recursive: true);
+    await tmp.writeAsString(raw, flush: true);
+    await tmp.rename(path);
+    // Only after the merged base is in place: a crash before this replays the
+    // same absolute rows onto it, which changes nothing.
+    if (await log.exists()) await log.delete();
+    return raw;
+  }
+
   /// Durable once the returned future completes with true.
   Future<bool> write(String key, String value) {
     _memory[key] = value;
@@ -527,6 +682,10 @@ class WalCoverageFileStore {
       await tmp.parent.create(recursive: true);
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(path);
+      // A whole-index write supersedes any delta log.
+      final log = File(_deltaPath(path));
+      if (await log.exists()) await log.delete();
+      _deltaLines[key] = 0;
     } on FileSystemException {
       return false;
     }
@@ -548,6 +707,14 @@ class WalCoverageFileStore {
     return offUiIsolate(() => jsonEncode(json),
         size: files is Map ? files.length : 0, threshold: 128, debugName: 'wal_coverage_waits_encode');
   }
+}
+
+class _CachedIndex {
+  _CachedIndex(this.raw, this.index);
+
+  String raw;
+  String? written;
+  final _CoverageIndex index;
 }
 
 /// One tracked file, stored under `_nameKey(name)`. [name] is null only for a
@@ -619,19 +786,23 @@ class _CoverageIndex {
     return (wait: state.wait, recoveryAtMs: state.recoveryAtMs!);
   }
 
-  void put(Map<String, String> claim, CoverageWait wait) {
+  /// Returns the delta op that stores this row.
+  List<Object?> put(Map<String, String> claim, CoverageWait wait) {
     final name = claim['name']!;
     final key = _keyByName[name] ?? WalCoverageWaits._nameKey(name);
     if (files[key] case final previous? when previous.name == null) _unnamed--;
-    files[key] = _TrackedFile(WalCoverageWaits._fileKey(claim), wait, name);
+    final file = files[key] = _TrackedFile(WalCoverageWaits._fileKey(claim), wait, name);
     _keyByName[name] = key;
     _pacedUntil = null;
+    return ['f', key, WalCoverageWaits._row(file)];
   }
 
-  void remove(String name) {
+  /// Returns the stored key removed.
+  String remove(String name) {
     final key = _keyByName.remove(name) ?? WalCoverageWaits._nameKey(name);
     if (files.remove(key) case final removed? when removed.name == null) _unnamed--;
     _pacedUntil = null;
+    return key;
   }
 
   CoverageWait? waitFor(Map<String, String> claim) {

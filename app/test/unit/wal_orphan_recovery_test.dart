@@ -648,6 +648,67 @@ void main() {
     expect(sync.orphanRecoveryDueNow, isTrue, reason: 'cancelled census must not consume the 15-min cooldown');
   });
 
+  // iOS lag trace (2026-12-16): a scheduled census statted every Documents file (28.5 s of
+  // File::Stat and 25 s of concurrent GC on its worker in a 75 s window) while David scrolled.
+  test('a touch holds the scheduled census start until the screen is left alone', () async {
+    var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000);
+    var scans = 0;
+    final sync = await ledger(
+      clock: () => clock,
+      reclaimOff: () async => true,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.testNoteUserTouch(const PointerMoveEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(scans, 0, reason: 'no directory walk starts beside a scroll');
+    expect(sync.orphanRecoveryDueNow, isTrue, reason: 'a held start does not spend the 15-minute clock');
+
+    // Hover and other pointer kinds are not a scroll.
+    clock = clock.add(orphanCensusStartQuiet);
+    sync.testNoteUserTouch(const PointerHoverEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    for (var i = 0; i < 200 && scans == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(scans, 1);
+    expect(sync.orphanRecoveryDueNow, isFalse);
+  });
+
+  test('a census worker pauses while held and still stops promptly when cancelled', () async {
+    Future<RecordingOrphanCensus> paced(RecordingCensusCancellation cancellation) => captureRecordingCensus(
+          documents: dir.path,
+          memoryBuckets: {'active': []},
+          phoneSeconds: now,
+          currentOwner: 'owner-a',
+          bounded: true,
+          cancellation: cancellation,
+        );
+
+    final held = RecordingCensusCancellation();
+    held.holdUntil(DateTime.now().add(const Duration(milliseconds: 800)));
+    final watch = Stopwatch()..start();
+    final result = await paced(held);
+    watch.stop();
+    held.dispose();
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(700), reason: 'the worker waited out the hold');
+    expect(result.owner, 'owner-a');
+
+    final cancelled = RecordingCensusCancellation();
+    cancelled.holdUntil(DateTime.now().add(const Duration(minutes: 5)));
+    final stopped = Stopwatch()..start();
+    final pass = paced(cancelled);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    cancelled.cancel();
+    await expectLater(pass, throwsA(isA<RecordingCensusCancelled>()));
+    cancelled.dispose();
+    expect(stopped.elapsed, lessThan(const Duration(seconds: 5)), reason: 'a hold never outlives a cancel');
+  });
+
   final receiptFrames = List.generate(50, (i) => [i]);
 
   Future<void> captureReceiptAudio(

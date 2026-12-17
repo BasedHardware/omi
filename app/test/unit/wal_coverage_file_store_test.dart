@@ -36,12 +36,16 @@ void main() {
         files.write,
         encode: WalCoverageFileStore.encodeOffIsolate,
         ready: files.ready,
+        append: files.append,
       );
 
   List<File> storedFiles() {
     final folder = Directory('${dir.path}/${WalCoverageFileStore.folder}');
     return folder.existsSync() ? folder.listSync().whereType<File>().toList() : [];
   }
+
+  File baseFile() => storedFiles().singleWhere((file) => file.path.endsWith('.json'));
+  File? deltaLog() => storedFiles().where((file) => file.path.endsWith('.jsonl')).firstOrNull;
 
   setUp(() async {
     now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
@@ -94,10 +98,11 @@ void main() {
 
     expect(legacyWrites, 0, reason: 'no NSUserDefaults write');
     expect(legacy, isEmpty);
+    // The save appended its two rows to the owner's delta log.
     final written = storedFiles();
     expect(written, hasLength(1));
-    expect(written.single.path, endsWith('.json'));
-    expect((jsonDecode(written.single.readAsStringSync())['files'] as Map), hasLength(2));
+    expect(written.single.path, endsWith('.jsonl'));
+    expect(jsonDecode(written.single.readAsStringSync().trim()) as List, hasLength(2));
 
     final disk = files.diskReadsForTesting, prefs = files.legacyReadsForTesting;
     for (var i = 0; i < 1000; i++) {
@@ -112,6 +117,9 @@ void main() {
     await restarted.ready(owner);
     expect(restarted.isPaced(owner, 'audio_a.bin'), isTrue);
     expect(restarted.waitFor(owner, b), waits.waitFor(owner, b));
+    // Loading folded the log into the atomic base file.
+    expect(deltaLog(), isNull);
+    expect((jsonDecode(baseFile().readAsStringSync())['files'] as Map), hasLength(2));
   });
 
   test('reserveRecovery is durable on disk before it returns true', () async {
@@ -146,13 +154,13 @@ void main() {
     await waits.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
     expect(legacy.containsKey(legacyKey), isFalse, reason: 'NSUserDefaults no longer carries the blob');
     expect(legacyWrites, 0);
-    final stored = jsonDecode(storedFiles().single.readAsStringSync())['files'] as Map;
-    expect(stored.values.map((row) => row['name']), unorderedEquals(['audio_a.bin', 'audio_b.bin']));
 
     // A later process reads only the file, even if a stale copy reappeared.
     legacy[legacyKey] = old[legacyKey]!;
     final later = waitsOn(store());
     await later.ready(owner);
+    final stored = jsonDecode(baseFile().readAsStringSync())['files'] as Map;
+    expect(stored.values.map((row) => row['name']), unorderedEquals(['audio_a.bin', 'audio_b.bin']));
     expect(later.isPaced(owner, 'audio_b.bin'), isTrue);
     await later.clear(owner, [b], 'unused');
     expect(legacy.containsKey(legacyKey), isFalse);
@@ -183,5 +191,82 @@ void main() {
     expect(legacy.values.single, contains('audio_a.bin'));
     expect(waits.isPaced(owner, 'audio_a.bin'), isTrue);
     expect(storedFiles(), isEmpty);
+  });
+
+  group('delta log', () {
+    final claims = [
+      for (var i = 0; i < 5000; i++) {'name': 'audio_omi_$i.bin', 'sha256': i.toRadixString(16).padLeft(64, '0')},
+    ];
+
+    test('reserveRecovery on a 5,000-file index appends one row, never the index, and survives a crash', () async {
+      final files = store();
+      final waits = waitsOn(files);
+      await waits.remember(owner, claims, WalCoverageWaits.bundleKey(device, url, claims.take(1).toList()), null, 30);
+      // Start from a compacted 5,000-row base, as after a restart.
+      final loaded = waitsOn(store());
+      await loaded.ready(owner);
+      expect(deltaLog(), isNull);
+      final baseBefore = baseFile().readAsStringSync();
+      now = now.add(const Duration(hours: 24));
+
+      final fullSaves = WalCoverageWaits.fullSavesForTesting;
+      final target = claims[1234];
+      expect(await loaded.reserveRecovery(owner, target), isTrue);
+      expect(WalCoverageWaits.fullSavesForTesting, fullSaves, reason: 'no whole-index copy or encode');
+      final lines = deltaLog()!.readAsLinesSync();
+      expect(lines, hasLength(1));
+      final ops = jsonDecode(lines.single) as List;
+      expect(ops, hasLength(1), reason: 'one file row per reserveRecovery, not 5,000');
+      expect(utf8.encode(lines.single).length, lessThan(400));
+      expect(baseFile().readAsStringSync(), baseBefore, reason: 'the base is not rewritten per save');
+
+      // A crash right after: a fresh process replays the log and sees the slot taken.
+      final afterCrash = waitsOn(store());
+      expect(await afterCrash.reserveRecovery(owner, target), isFalse);
+      expect(afterCrash.isPaced(owner, target['name']!), isTrue);
+      expect(await afterCrash.reserveRecovery(owner, claims[77]), isTrue, reason: 'other files keep their slot');
+      expect(deltaLog()!.readAsLinesSync(), hasLength(1), reason: 'the load compacted, then one new row');
+      expect((jsonDecode(baseFile().readAsStringSync())['files'] as Map), hasLength(5000));
+      expect(storedFiles().where((file) => file.path.endsWith('.tmp')), isEmpty);
+    });
+
+    test('a torn trailing append is ignored and earlier rows survive', () async {
+      final waits = waitsOn(store());
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      await waits.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      // A crash in the middle of a third append.
+      deltaLog()!.writeAsStringSync('[["f","${'c' * 64}",{"id":"x","fir', mode: FileMode.append);
+
+      final reloaded = waitsOn(store());
+      await reloaded.ready(owner);
+      expect(reloaded.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(reloaded.isPaced(owner, 'audio_b.bin'), isTrue);
+      expect((jsonDecode(baseFile().readAsStringSync())['files'] as Map), hasLength(2));
+      expect(deltaLog(), isNull);
+      // Clearing is a delta too, and replays.
+      await reloaded.clear(owner, [a], 'unused');
+      final again = waitsOn(store());
+      await again.ready(owner);
+      expect(again.hasTrackedName(owner, 'audio_a.bin'), isFalse);
+      expect(again.hasTrackedName(owner, 'audio_b.bin'), isTrue);
+    });
+
+    test('the log compacts into the base after maxDeltaLines appends', () async {
+      final files = store();
+      final waits = waitsOn(files);
+      for (var i = 0; i < WalCoverageFileStore.maxDeltaLines; i++) {
+        await waits.remember(owner, [claims[i]], 'k$i', null, 120);
+      }
+      expect(files.compactionsForTesting, 1);
+      expect(deltaLog(), isNull);
+      expect(
+          (jsonDecode(baseFile().readAsStringSync())['files'] as Map), hasLength(WalCoverageFileStore.maxDeltaLines));
+      await waits.remember(owner, [a], 'ka', null, 120);
+      expect(deltaLog()!.readAsLinesSync(), hasLength(1));
+      final reloaded = waitsOn(store());
+      await reloaded.ready(owner);
+      expect(reloaded.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(reloaded.isPaced(owner, claims[0]['name']!), isTrue);
+    });
   });
 }

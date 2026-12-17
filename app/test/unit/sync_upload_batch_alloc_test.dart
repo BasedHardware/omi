@@ -403,6 +403,123 @@ void main() {
       expect(wWaiting.status, WalStatus.uploaded);
       expect(gate.isRecordingWaitingCalls, 0);
     });
+
+    // iOS lag trace (2026-12-16): every batch turn re-evaluated every paced WAL (coverage and
+    // recording-group waits) — 28 full scans of thousands of WALs in 75 s of scrolling.
+    group('drain over a paced backlog', () {
+      late DateTime now;
+      late RecordingWaitDeferrals deferrals;
+      late List<String> uploaded;
+      void Function()? onUpload;
+
+      LocalWalSyncImpl newSync() {
+        final gate = _CountingUploadGate(
+          limiter: SyncRateLimiter.instance,
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            uploaded.addAll(files.map((f) => f.uri.pathSegments.last));
+            onUpload?.call();
+            return UploadFilesResult.queued('job-${uploaded.length}');
+          },
+          fairUseStatusLoader: () async => {'stage': 'none'},
+          clock: () => now,
+          recordingWaits: deferrals,
+        );
+        return LocalWalSyncImpl(_NoopListener(), uploadGate: gate, now: () => now);
+      }
+
+      Future<Wal> readyWal(String name, int ts, String conv) async {
+        await File('${tempDir.path}/$name').writeAsBytes(List<int>.filled(32, 1));
+        return makeWal(timerStart: ts, filePath: name, conversationId: conv, recordingSessionId: 's-$conv');
+      }
+
+      List<Wal> pacedWals(int count) => [
+            for (var i = 0; i < count; i++)
+              makeWal(
+                timerStart: 1789000000 + i * 60,
+                filePath: 'audio_paced_$i.bin',
+                conversationId: 'c-paced',
+                recordingSessionId: 's-paced',
+              ),
+          ];
+
+      setUp(() {
+        now = DateTime.utc(2026, 12, 6, 12);
+        deferrals = RecordingWaitDeferrals(() => now);
+        uploaded = [];
+        onUpload = null;
+      });
+
+      test('10 batches over 6,800 paced WALs evaluate the paced backlog once, not per batch', () async {
+        final sync = newSync();
+        final paced = pacedWals(6800);
+        final ready = [for (var i = 0; i < 10; i++) await readyWal('audio_ready_$i.bin', 1790000000 + i * 60, 'c-$i')];
+        sync.testWals = [...paced, ...ready];
+        await deferrals.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(paced.first))!}, 600);
+
+        LocalWalSyncImpl.drainPendingChecksForTesting = 0;
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+        await sync.syncAll();
+
+        expect(uploaded, [for (var i = 0; i < 10; i++) 'audio_ready_$i.bin'], reason: 'batch order is unchanged');
+        expect(paced.every((wal) => wal.status == WalStatus.miss), isTrue);
+        // One scan to start, one to confirm nothing lapsed before the drain ends.
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 2);
+        expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(3 * 6810),
+            reason: 'O(N) once, not 10 x N (was ${10 * 6810}+)');
+      });
+
+      test('a wait that lapses mid-drain still rejoins the same drain', () async {
+        final sync = newSync();
+        final paced = pacedWals(3);
+        final ready = [for (var i = 0; i < 3; i++) await readyWal('audio_ready_$i.bin', 1790000000 + i * 60, 'c-$i')];
+        for (final wal in paced) {
+          await File('${tempDir.path}/${wal.filePath}').writeAsBytes(List<int>.filled(32, 1));
+        }
+        sync.testWals = [...paced, ...ready];
+        await deferrals.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(paced.first))!}, 60);
+        // The first upload takes long enough for the recording wait to lapse.
+        onUpload = () {
+          if (uploaded.length == 1) now = now.add(const Duration(seconds: 90));
+        };
+
+        await sync.syncAll();
+
+        // Once lapsed, the older paced recording is oldest-first again, as before.
+        expect(uploaded, [
+          'audio_ready_0.bin',
+          for (final wal in paced) wal.filePath,
+          'audio_ready_1.bin',
+          'audio_ready_2.bin',
+        ]);
+        expect([...paced, ...ready].every((wal) => wal.status == WalStatus.uploaded), isTrue);
+      });
+
+      test('a WAL captured mid-drain preempts the remaining backlog without a full rescan', () async {
+        final sync = newSync();
+        final paced = pacedWals(500);
+        final ready = [for (var i = 0; i < 3; i++) await readyWal('audio_ready_$i.bin', 1790000000 + i * 60, 'c-$i')];
+        final live = await readyWal('audio_live.bin', 1789000000 - 60, 'c-live');
+        sync.testWals = [...paced, ...ready];
+        await deferrals.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(paced.first))!}, 600);
+        onUpload = () {
+          if (uploaded.length == 1) sync.testWals = [...paced, ...ready, live];
+        };
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+
+        await sync.syncAll();
+
+        expect(uploaded, ['audio_ready_0.bin', 'audio_live.bin', 'audio_ready_1.bin', 'audio_ready_2.bin']);
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 2);
+      });
+    });
   });
 
   group('CaptureStallSnapshotBuilder memoization, parity, and scale', () {
