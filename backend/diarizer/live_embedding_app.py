@@ -15,6 +15,7 @@ startup first), so the supervisor's ``/ready`` probe, and through it the pod's
 Service endpoints, open only once this process can serve.
 """
 
+import logging
 import os
 import re
 from contextlib import asynccontextmanager
@@ -22,7 +23,7 @@ from typing import Dict, List
 
 # FastAPI parses File() uploads with python-multipart. Import it here so a lock
 # without it fails the image's dependency probe instead of the first request.
-import python_multipart  # noqa: F401
+import python_multipart
 import torch  # type: ignore[reportMissingImports]  # GPU runtime dependency
 import uvicorn
 from fastapi import FastAPI, File, UploadFile
@@ -43,6 +44,8 @@ configure_logging('diarizer', access_policy='keep')
 MEMORY_LIMIT_ENV = 'LIVE_EMBEDDING_MEMORY_LIMIT'
 _MEMORY_LIMIT = re.compile(r'^([1-9][0-9]{0,4})([MG])$')
 GRACEFUL_SHUTDOWN_SECONDS = 30
+# Logged at startup; also keeps the dependency import above referenced.
+MULTIPART_VERSION = python_multipart.__version__
 
 
 def memory_limit_bytes(raw: str | None) -> int | None:
@@ -97,6 +100,7 @@ async def metrics():
 
 
 def main() -> None:
+    logging.getLogger(__name__).info('event=live_embedding outcome=starting python_multipart=%s', MULTIPART_VERSION)
     uvicorn.run(
         app,
         host='0.0.0.0',
