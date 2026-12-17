@@ -14120,16 +14120,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Você atingiu o limite deste mês. Suas gravações estão salvas e serão transcritas depois que seu limite for redefinido em $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Novas gravações serão transcritas neste telefone. As gravações em espera serão transcritas depois que seu limite for redefinido em $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Gravação, $time';
   }
@@ -14151,18 +14141,8 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transcreve depois que seu limite for redefinido em $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration aguardando';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transcrito depois que seu limite for redefinido em $date';
   }
 
   @override
@@ -15739,14 +15719,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get batteryRestartToRefresh => 'Reinicie o Omi para atualizar';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Serão processados em $date quando seus minutos renovarem';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ou processe-os imediatamente com um upgrade de plano';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Processa em $date';
   }
@@ -16541,21 +16513,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nada aguardando para processar';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Processamento gratuito após a renovação dos minutos em $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Processamento gratuito após a renovação dos minutos em $date. Processe agora usando os minutos deste mês ou faça upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processamento gratuito após $date, ou faça upgrade para processar agora';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Baixar apenas durante o carregamento';

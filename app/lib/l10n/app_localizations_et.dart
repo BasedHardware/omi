@@ -14090,16 +14090,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Oled jõudnud selle kuu limiidini. Sinu salvestused on alles ja transkribeeritakse pärast limiidi lähtestamist $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Uued salvestused transkribeeritakse selles telefonis. Ootel salvestused transkribeeritakse pärast limiidi lähtestamist $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Salvestus, $time';
   }
@@ -14121,18 +14111,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribeeritakse pärast limiidi lähtestamist $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration ootel';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribeeritakse pärast limiidi lähtestamist $date';
   }
 
   @override
@@ -15706,14 +15686,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get batteryRestartToRefresh => 'Taaskäivitage Omi värskendamiseks';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Töödeldakse $date, kui teie minutid uuenevad';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Või töödelge need kohe plaani täiendusega';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Töödeldakse $date';
   }
@@ -16503,21 +16475,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date. Töötle kohe selle kuu minutite eest või uuenda paketti.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Töödeldakse tasuta pärast $date või uuenda paketti, et töödelda kohe';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Laadi alla ainult laadimise ajal';

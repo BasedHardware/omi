@@ -14120,16 +14120,6 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dosegli ste omejitev za ta mesec. Vaši posnetki so shranjeni in bodo prepisani po ponastavitvi omejitve $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Novi posnetki bodo prepisani na tem telefonu. Čakajoči posnetki bodo prepisani po ponastavitvi omejitve $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Posnetek, $time';
   }
@@ -14151,18 +14141,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Prepis po ponastavitvi omejitve $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration čaka';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Prepisano po ponastavitvi omejitve $date';
   }
 
   @override
@@ -15736,14 +15716,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get batteryRestartToRefresh => 'Ponovno zaženite Omi, da osvežite podatke';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Obdelani bodo $date, ko se obnovijo vaše minute';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ali pa jih obdelajte takoj z nadgradnjo paketa';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Obdelani bodo $date';
   }
@@ -16537,21 +16509,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Brezplačna obdelava po obnovitvi minut $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Brezplačna obdelava po obnovitvi minut $date. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Brezplačna obdelava po $date ali nadgradi paket za takojšnjo obdelavo';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Prenesi samo med polnjenjem';

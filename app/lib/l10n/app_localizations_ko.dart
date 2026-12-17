@@ -13900,16 +13900,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return '이번 달 한도에 도달했습니다. 녹음은 저장되어 있으며 한도가 $date에 초기화된 뒤 받아적습니다.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return '새 녹음은 이 휴대폰에서 받아적습니다. 대기 중인 녹음은 한도가 $date에 초기화된 뒤 받아적습니다.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return '녹음, $time';
   }
@@ -13931,18 +13921,8 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return '한도가 $date에 초기화된 뒤 받아쓰기';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration 대기 중';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return '한도가 $date에 초기화된 뒤 받아쓰기';
   }
 
   @override
@@ -15489,14 +15469,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get batteryRestartToRefresh => '새로고침하려면 Omi를 다시 시작하세요';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return '분이 갱신되는 $date에 처리됩니다';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => '또는 플랜을 업그레이드하여 바로 처리할 수 있습니다';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return '$date에 처리';
   }
@@ -16270,21 +16242,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date에 분량이 갱신된 후 무료로 처리됩니다';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date에 분량이 갱신된 후 무료로 처리됩니다. 이번 달 분량으로 지금 처리하거나 업그레이드하세요.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date 이후 무료로 처리되며, 지금 처리하려면 업그레이드하세요';
-  }
 
   @override
   String get onDeviceChargingOnly => '충전 중에만 다운로드';

@@ -14017,16 +14017,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'لقد بلغت حد هذا الشهر. تسجيلاتك محفوظة وسيتم تفريغها بعد إعادة تعيين حدك في $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'التسجيلات الجديدة ستُفرغ على هذا الهاتف. التسجيلات المنتظرة ستُفرغ بعد إعادة تعيين حدك في $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'تسجيل، $time';
   }
@@ -14048,18 +14038,8 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'تُفرغ بعد إعادة تعيين حدك في $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration في الانتظار';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'تُفرغ بعد إعادة تعيين حدك في $date';
   }
 
   @override
@@ -15625,14 +15605,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get batteryRestartToRefresh => 'أعد تشغيل Omi لتحديث القراءة';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'ستتم المعالجة في $date عندما تتجدد دقائقك';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'أو عالجها فورًا بترقية خطتك';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'تتم المعالجة في $date';
   }
@@ -16412,21 +16384,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'لا شيء بانتظار المعالجة';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date. عالجه الآن باستخدام دقائق هذا الشهر أو رقِّ خطتك.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'ستتم معالجته مجانًا بعد $date، أو رقِّ خطتك لمعالجته الآن';
-  }
 
   @override
   String get onDeviceChargingOnly => 'التنزيل أثناء الشحن فقط';

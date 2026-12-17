@@ -14080,16 +14080,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'You\'ve reached this month\'s limit. Your recordings are saved and will be transcribed after your limit resets on $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'New recordings will transcribe on this phone. Waiting recordings will be transcribed after your limit resets on $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Recording, $time';
   }
@@ -14111,18 +14101,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transcribes after your limit resets on $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration waiting';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transcribed after your limit resets on $date';
   }
 
   @override
@@ -15696,14 +15676,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get batteryRestartToRefresh => 'Restart Omi to refresh';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Will process on $date when your minutes renew';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Or process them right away with a plan upgrade';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Processes $date';
   }
@@ -16489,21 +16461,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nothing is waiting to process';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Download only while charging';

@@ -14166,16 +14166,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Has arribat al límit d\'aquest mes. Les teves gravacions estan desades i es transcriuran després que el límit es restableixi el $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Les gravacions noves es transcriuran en aquest telèfon. Les gravacions en espera es transcriuran després que el límit es restableixi el $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Gravació, $time';
   }
@@ -14197,18 +14187,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Es transcriu després que el límit es restableixi el $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration en espera';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Es transcriu després que el límit es restableixi el $date';
   }
 
   @override
@@ -15790,14 +15770,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Reinicieu Omi per actualitzar el valor';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Es processaran el $date quan es renovin els vostres minuts';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'O processa\'ls de seguida amb una actualització del pla';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Es processaran el $date';
   }
@@ -16590,21 +16562,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Es processarà gratis després que es renovin els teus minuts el $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Es processarà gratis després que es renovin els teus minuts el $date. Processa-ho ara amb els minuts d\'aquest mes o actualitza el pla.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Es processarà gratis després del $date, o actualitza el pla per processar-ho ara';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Baixa només mentre es carrega';

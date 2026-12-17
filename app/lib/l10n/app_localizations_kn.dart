@@ -14139,16 +14139,6 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'ನೀವು ಈ ತಿಂಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ. ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಉಳಿಸಲಾಗಿದೆ ಮತ್ತು ಮಿತಿ $date ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ ಮಾಡಲಾಗುತ್ತದೆ.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಲಿಪ್ಯಂತರ ಮಾಡಲಾಗುತ್ತದೆ. ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಮಿತಿ $date ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ ಮಾಡಲಾಗುತ್ತದೆ.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'ರೆಕಾರ್ಡಿಂಗ್, $time';
   }
@@ -14170,18 +14160,8 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'ಮಿತಿ $date ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration ಕಾಯುತ್ತಿದೆ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'ಮಿತಿ $date ರಂದು ಮರುಹೊಂದಿಸಿದ ನಂತರ ಲಿಪ್ಯಂತರ';
   }
 
   @override
@@ -15762,14 +15742,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get batteryRestartToRefresh => 'ರಿಫ್ರೆಶ್ ಮಾಡಲು Omi ಅನ್ನು ಮರುಪ್ರಾರಂಭ ಮಾಡಿ';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಣವಾಗುವ $date ರಂದು ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'ಅಥವಾ ಪ್ಲಾನ್ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡುವ ಮೂಲಕ ತಕ್ಷಣ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return '$date ರಂದು ಪ್ರಕ್ರಿಯೆ';
   }
@@ -16562,21 +16534,6 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಯಾವುದೂ ಕಾಯುತ್ತಿಲ್ಲ';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ ಅಥವಾ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ, ಅಥವಾ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
-  }
 
   @override
   String get onDeviceChargingOnly => 'ಚಾರ್ಜ್ ಮಾಡುವಾಗ ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';

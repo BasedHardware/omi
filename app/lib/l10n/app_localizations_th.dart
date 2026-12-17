@@ -14028,16 +14028,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'คุณใช้ถึงขีดจำกัดของเดือนนี้แล้ว การบันทึกของคุณถูกเก็บไว้และจะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'การบันทึกใหม่จะถูกถอดความเป็นข้อความบนโทรศัพท์นี้ การบันทึกที่รออยู่จะถูกถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'การบันทึก, $time';
   }
@@ -14059,18 +14049,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration กำลังรอ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'ถอดความหลังจากขีดจำกัดรีเซ็ตในวันที่ $date';
   }
 
   @override
@@ -15641,14 +15621,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get batteryRestartToRefresh => 'รีสตาร์ท Omi เพื่อรีเฟรช';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'จะประมวลผลในวันที่ $date เมื่อจำนวนนาทีของคุณต่ออายุ';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'หรืออัปเกรดแพ็กเกจเพื่อประมวลผลทันที';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'ประมวลผลในวันที่ $date';
   }
@@ -16431,21 +16403,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date ประมวลผลตอนนี้โดยใช้นาทีของเดือนนี้ หรืออัปเกรด';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'ประมวลผลฟรีหลัง $date หรืออัปเกรดเพื่อประมวลผลตอนนี้';
-  }
 
   @override
   String get onDeviceChargingOnly => 'ดาวน์โหลดเฉพาะขณะชาร์จ';

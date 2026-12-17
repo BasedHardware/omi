@@ -14092,16 +14092,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dosiahli ste limit na tento mesiac. Vaše nahrávky sú uložené a budú prepísané po obnovení limitu $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nové nahrávky sa prepíšu v tomto telefóne. Čakajúce nahrávky budú prepísané po obnovení limitu $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Nahrávka, $time';
   }
@@ -14123,18 +14113,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Prepis po obnovení limitu $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration čaká';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Prepísané po obnovení limitu $date';
   }
 
   @override
@@ -15708,14 +15688,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get batteryRestartToRefresh => 'Pre obnovenie údajov reštartujte Omi';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Spracuje sa $date, keď sa obnovia vaše minúty';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Alebo ich spracujte hneď s upgradom plánu';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Spracuje sa $date';
   }
@@ -16508,21 +16480,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nič nečaká na spracovanie';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Bezplatne sa spracuje po obnovení minút $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Bezplatne sa spracuje po obnovení minút $date. Spracujte nahrávku teraz pomocou minút na tento mesiac alebo prejdite na vyšší plán.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Bezplatné spracovanie po $date alebo prejdite na vyšší plán a spracujte to teraz';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Sťahovať iba počas nabíjania';

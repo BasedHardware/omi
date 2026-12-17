@@ -14150,16 +14150,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Elérte a havi keretet. A felvételek mentve vannak, és a keret $date napi visszaállása után kerülnek átírásra.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Az új felvételek ezen a telefonon kerülnek átírásra. A várakozó felvételek a keret $date napi visszaállása után kerülnek átírásra.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Felvétel, $time';
   }
@@ -14181,18 +14171,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Átírás a keret $date napi visszaállása után';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration várakozik';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Átírás a keret $date napi visszaállása után';
   }
 
   @override
@@ -15767,14 +15747,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Feldolgozás: $date, amikor megújulnak a perceid';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Vagy dolgozd fel őket azonnal csomagfrissítéssel';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Feldolgozás: $date';
   }
@@ -16567,21 +16539,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel. Feldolgozhatod most e havi percekkel, vagy magasabb csomagra válthatsz.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Letöltés csak töltés közben';

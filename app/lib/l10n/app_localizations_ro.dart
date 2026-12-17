@@ -14156,16 +14156,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Ai atins limita acestei luni. Înregistrările tale sunt salvate și vor fi transcrise după resetarea limitei pe $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Înregistrările noi vor fi transcrise pe acest telefon. Înregistrările în așteptare vor fi transcrise după resetarea limitei pe $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Înregistrare, $time';
   }
@@ -14187,18 +14177,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Se transcrie după resetarea limitei pe $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration în așteptare';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transcris după resetarea limitei pe $date';
   }
 
   @override
@@ -15776,14 +15756,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get batteryRestartToRefresh => 'Repornește Omi pentru a actualiza valoarea';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Vor fi procesate pe $date când se reînnoiesc minutele tale';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Sau procesează-le imediat cu un upgrade de plan';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Se procesează $date';
   }
@@ -16580,21 +16552,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nu există nimic în așteptare pentru procesare';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Se procesează gratuit după reînnoirea minutelor pe $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Se procesează gratuit după reînnoirea minutelor pe $date. Procesează acum folosind minutele din această lună sau fă upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Procesare gratuită după $date sau fă upgrade pentru a procesa acum';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Descarcă doar în timpul încărcării';

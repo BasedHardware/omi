@@ -14090,16 +14090,6 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'আপনি এই মাসের সীমায় পৌঁছেছেন। আপনার রেকর্ডিং সংরক্ষিত আছে এবং আপনার সীমা $date তারিখে রিসেট হওয়ার পরে লেখা হবে।';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'নতুন রেকর্ডিং এই ফোনে লেখা হবে। অপেক্ষমাণ রেকর্ডিং আপনার সীমা $date তারিখে রিসেট হওয়ার পরে লেখা হবে।';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'রেকর্ডিং, $time';
   }
@@ -14121,18 +14111,8 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'সীমা $date তারিখে রিসেট হওয়ার পরে লেখা হবে';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration অপেক্ষমাণ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'সীমা $date তারিখে রিসেট হওয়ার পরে লেখা হবে';
   }
 
   @override
@@ -15706,14 +15686,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get batteryRestartToRefresh => 'রিফ্রেশ করতে Omi পুনরায় চালু করুন';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'আপনার মিনিট নবায়ন হলে $date তারিখে প্রসেস হবে';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'অথবা প্ল্যান আপগ্রেড করে সেগুলো এখনই প্রসেস করুন';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return '$date তারিখে প্রসেস হবে';
   }
@@ -16499,21 +16471,6 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'প্রসেস করার জন্য কিছু অপেক্ষায় নেই';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে। এই মাসের মিনিট ব্যবহার করে এখনই প্রসেস করুন, অথবা আপগ্রেড করুন।';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date-এর পরে বিনামূল্যে প্রসেস হবে, অথবা এখনই প্রসেস করতে আপগ্রেড করুন';
-  }
 
   @override
   String get onDeviceChargingOnly => 'শুধু চার্জ দেওয়ার সময় ডাউনলোড করুন';

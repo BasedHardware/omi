@@ -53,15 +53,15 @@ class _Connectivity extends ChangeNotifier implements ConnectivityProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Wal _held(DateTime start, int seconds) => Wal(
+Wal _held(DateTime start, int seconds, {DateTime? uploadedAt, DateTime? heldUntil}) => Wal(
       timerStart: start.millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
       seconds: seconds,
       status: WalStatus.uploaded,
-      uploadedAt: _now.millisecondsSinceEpoch ~/ 1000,
+      uploadedAt: (uploadedAt ?? _now).millisecondsSinceEpoch ~/ 1000,
       storage: WalStorage.disk,
       device: 'omi',
-      allowanceHeldUntil: DateTime(2026, 12, 1).millisecondsSinceEpoch ~/ 1000,
+      allowanceHeldUntil: (heldUntil ?? DateTime(2026, 12, 1)).millisecondsSinceEpoch ~/ 1000,
     );
 
 Future<void> _loadFonts() async {
@@ -144,6 +144,43 @@ void main() {
       });
     }
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('after its capture month closes a held upload the server still holds reads Waiting to process',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    // Captured in the last minute of a month and read in the first minute of the next one, while
+    // the server's latest answer still holds it.
+    final next = DateTime.utc(2027, 1, 1, 0, 1);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<SyncProvider>.value(
+            value: _FakeSync([
+          _held(DateTime.utc(2026, 12, 31, 23, 59), 600,
+              uploadedAt: DateTime.utc(2026, 12, 31, 23, 59, 30), heldUntil: next.add(const Duration(hours: 1))),
+        ])),
+        ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
+      ],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        theme: buildOmiTheme(brightness: Brightness.dark),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: OnTheWayPage(multiFileSync: true, clock: () => next),
+      ),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(notice, findsOneWidget);
+    // The notice title plus the recording's row; nothing claims processing.
+    expect(find.text('Waiting to process'), findsNWidgets(2));
+    expect(find.text('Processing'), findsNothing);
+    // The notice still opens the plans, as before the month closed.
+    expect(tester.widget<OmiSettingsRow>(notice).onTap, isNotNull);
   });
 
   testWidgets('a hold that has ended reads Processing, not Transcribing (contract §5)', (tester) async {

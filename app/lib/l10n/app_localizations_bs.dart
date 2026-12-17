@@ -14122,16 +14122,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dostigli ste limit za ovaj mjesec. Vaše snimke su sačuvane i biće transkribovane nakon što se limit resetuje $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nove snimke će se transkribovati na ovom telefonu. Snimke na čekanju biće transkribovane nakon što se limit resetuje $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Snimak, $time';
   }
@@ -14153,18 +14143,8 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribuje se nakon što se limit resetuje $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration na čekanju';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribuje se nakon što se limit resetuje $date';
   }
 
   @override
@@ -15738,14 +15718,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get batteryRestartToRefresh => 'Ponovo pokrenite Omi radi osvježavanja';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Obradit će se $date kada se obnove vaši minuti';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ili ih obradite odmah nadogradnjom plana';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'Obradit će se $date';
   }
@@ -16532,21 +16504,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Ništa ne čeka na obradu';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Biće obrađen besplatno nakon obnove vaših minuta $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Biće obrađen besplatno nakon obnove vaših minuta $date. Obradite ga sada koristeći minute za ovaj mjesec ili nadogradite paket.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Biće obrađen besplatno nakon $date, ili nadogradite paket da ga obradite sada';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Preuzimaj samo tokom punjenja';

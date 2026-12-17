@@ -96,10 +96,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
         final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
-        final work = _PendingWork.collect(p, processing, store.pending, l,
-            nowSeconds: nowSeconds,
-            uploadOff: uploadOff,
-            heldStatus: (capturedAt) => heldRecordingStatus(l, capturedAt, now));
+        final work =
+            _PendingWork.collect(p, processing, store.pending, l, nowSeconds: nowSeconds, uploadOff: uploadOff);
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
@@ -321,9 +319,7 @@ class _PendingWork {
   /// not a row.
   factory _PendingWork.collect(
       SyncProvider p, List<ServerConversation> processing, List<PendingWorkItem> serverWork, AppLocalizations l,
-      {required int nowSeconds,
-      required AutoUploadOff? uploadOff,
-      required String Function(DateTime capturedAt) heldStatus}) {
+      {required int nowSeconds, required AutoUploadOff? uploadOff}) {
     final processingIds = {for (final c in processing) c.id};
     final walRows = p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds);
     // Stalled uploads are listed under Needs attention; their still-processing server
@@ -359,13 +355,9 @@ class _PendingWork {
       } else if (block.wals.every((w) => w.status == WalStatus.uploaded)) {
         // Parked behind the monthly allowance: it waits for minutes, it is not "Transcribing".
         final heldUntil = block.wals.fold(0, (latest, w) => math.max(latest, w.allowanceHeldUntil));
-        final heldStart = recordingDisplayDate(block.representative.timerStart, nowSeconds: nowSeconds);
         item = heldUntil > nowSeconds
             ? _PendingItem.block(block,
-                start: start,
-                label: heldStart == null ? l.heldAudioWaitingStatus : heldStatus(heldStart),
-                step: 2,
-                allowanceHeldUntil: heldUntil)
+                start: start, label: l.heldAudioWaitingStatus, step: 2, allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block,
                 start: start,
                 // A hold that has ended is processing (contract §5), not yet transcribing.

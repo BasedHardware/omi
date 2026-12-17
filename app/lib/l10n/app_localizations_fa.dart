@@ -14093,16 +14093,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'به سقف این ماه رسیده اید. ضبط های شما ذخیره شده و پس از بازنشانی سقف در $date پیاده می شوند.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'ضبط های جدید روی این گوشی پیاده می شوند. ضبط های در انتظار پس از بازنشانی سقف در $date پیاده می شوند.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'ضبط، $time';
   }
@@ -14124,18 +14114,8 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'پس از بازنشانی سقف در $date پیاده می شود';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration در انتظار';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'پس از بازنشانی سقف در $date پیاده می شود';
   }
 
   @override
@@ -15711,14 +15691,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get batteryRestartToRefresh => 'برای بازخوانی، Omi را دوباره راه‌اندازی کنید';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'وقتی دقیقه‌های شما تمدید می‌شوند، در $date پردازش می‌شود';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'یا با ارتقای طرح، فوراً آن‌ها را پردازش کنید';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'در $date پردازش می‌شود';
   }
@@ -16504,21 +16476,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'چیزی برای پردازش در انتظار نیست';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود. همین حالا با دقایق این ماه پردازش کنید یا ارتقا دهید.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'پس از $date رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید';
-  }
 
   @override
   String get onDeviceChargingOnly => 'فقط هنگام شارژ دانلود شود';

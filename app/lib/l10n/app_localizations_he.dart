@@ -13996,16 +13996,6 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'הגעת למכסה של החודש. ההקלטות שלך נשמרו ויתומללו אחרי שהמכסה תתאפס ב-$date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'הקלטות חדשות יתומללו בטלפון הזה. הקלטות ממתינות יתומללו אחרי שהמכסה תתאפס ב-$date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'הקלטה, $time';
   }
@@ -14027,18 +14017,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'מתומלל אחרי שהמכסה תתאפס ב-$date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration בהמתנה';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'מתומלל אחרי שהמכסה תתאפס ב-$date';
   }
 
   @override
@@ -15599,14 +15579,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get batteryRestartToRefresh => 'הפעל מחדש את Omi כדי לרענן';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'ייעבדו ב-$date כשהדקות שלך יתחדשו';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'או עבד אותן מיד עם שדרוג תוכנית';
-
-  @override
   String onTheWayDayProcessesOn(String date) {
     return 'ייעבדו ב-$date';
   }
@@ -16384,21 +16356,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'אין דבר שממתין לעיבוד';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date. אפשר לעבד עכשיו עם דקות החודש או לשדרג.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'יעובד בחינם אחרי $date, או שדרג כדי לעבד אותו עכשיו';
-  }
 
   @override
   String get onDeviceChargingOnly => 'להוריד רק בזמן טעינה';
