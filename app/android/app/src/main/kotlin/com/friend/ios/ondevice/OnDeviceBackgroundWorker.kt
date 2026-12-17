@@ -13,16 +13,15 @@ import kotlinx.coroutines.*
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 
-/** Mirrors Dart `AsrDevice.supportsSherpa` (asr_model_catalog.dart). Sherpa is the only model
- * this worker can run, so where Dart refuses it a headless engine has nothing to transcribe.
+/** Mirrors the SDK exclusions in Dart `AsrDevice.supportsSherpa` (asr_model_catalog.dart). Sherpa is the
+ * only model this worker can run, so where Dart refuses it a headless engine has nothing to transcribe.
  * Its custody steps (overflow intake, allowance reclaim) also run in the foreground runner. */
 internal object OnDeviceSherpaSupport {
     // Android 17: the native decoder aborts the process (#28872), and a headless engine started
     // here hit Dart heap exhaustion at launch (Crashlytics 85c581ed). Update both sides together.
     val blockedSdks = setOf(37)
 
-    fun supported(sdk: Int = Build.VERSION.SDK_INT, arch: String? = System.getProperty("os.arch")): Boolean =
-        arch == "aarch64" && sdk !in blockedSdks
+    fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk !in blockedSdks
 }
 
 /** A charging-constrained worker reuses the UI isolate whenever it still exists.
@@ -30,7 +29,7 @@ internal object OnDeviceSherpaSupport {
  * headless engine to stop before loading its WAL index. */
 class OnDeviceBackgroundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     companion object {
-        private const val NAME = "omi-on-device-overflow"
+        internal const val NAME = "omi-on-device-overflow"
         private const val CHANNEL = "com.omi/on_device"
         private var uiEngine = WeakReference<FlutterEngine>(null)
         private var headless: FlutterEngine? = null
@@ -66,10 +65,8 @@ class OnDeviceBackgroundWorker(context: Context, params: WorkerParameters) : Cor
         private fun enabled(context: Context): Boolean = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
             .getBoolean("flutter.onDeviceOverflowConfigured", false)
 
-        internal fun shouldSchedule(enabled: Boolean, supported: Boolean): Boolean = enabled && supported
-
         fun schedule(context: Context, charging: Boolean, schedule: String) {
-            if (!shouldSchedule(enabled(context), OnDeviceSherpaSupport.supported())) {
+            if (!enabled(context) || !OnDeviceSherpaSupport.supported()) {
                 WorkManager.getInstance(context).cancelUniqueWork(NAME)
                 return
             }
@@ -81,7 +78,7 @@ class OnDeviceBackgroundWorker(context: Context, params: WorkerParameters) : Cor
     override suspend fun doWork(): Result {
         // Work scheduled before an OS upgrade or by an older build: stop it without an engine.
         if (!OnDeviceSherpaSupport.supported()) {
-            WorkManager.getInstance(applicationContext).cancelUniqueWork(NAME)
+            withContext(NonCancellable) { WorkManager.getInstance(applicationContext).cancelUniqueWork(NAME).await() }
             return Result.success()
         }
         if (!enabled(applicationContext)) return Result.success()
