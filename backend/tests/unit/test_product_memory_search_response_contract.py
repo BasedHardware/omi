@@ -303,12 +303,16 @@ def budgeted_product_search(monkeypatch):
 
         scan.side_effect = rpc('canonical scan', snapshots())
 
+    def set_scan_results(rows):
+        scan.side_effect = rpc('canonical scan', rows)
+
     with TestClient(app, raise_server_exceptions=False) as client:
-        yield client, calls, failing_scan, lambda: elapsed
+        yield client, calls, failing_scan, lambda: elapsed, set_scan_results
 
 
-def test_product_search_budget_reaches_all_reads_and_preserves_released_page(budgeted_product_search):
-    client, calls, _, _ = budgeted_product_search
+def test_product_search_budget_reaches_all_reads_and_preserves_released_page(budgeted_product_search, monkeypatch):
+    monkeypatch.delenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', raising=False)
+    client, calls, _, _, _ = budgeted_product_search
     response = client.get('/memory/search', params={'query': 'coffee', 'limit': 2, 'offset': 1, 'view': 'archive'})
 
     assert response.status_code == 200
@@ -333,7 +337,7 @@ def test_product_search_budget_reaches_all_reads_and_preserves_released_page(bud
 def test_product_search_scan_exhaustion_returns_retry_before_get_deadline(
     budgeted_product_search, monkeypatch, exhaustion
 ):
-    client, calls, failing_scan, elapsed = budgeted_product_search
+    client, calls, failing_scan, elapsed, _ = budgeted_product_search
     if exhaustion == 'deadline':
         failing_scan(DeadlineExceeded('synthetic deadline'))
     else:
@@ -349,7 +353,7 @@ def test_product_search_scan_exhaustion_returns_retry_before_get_deadline(
 
 
 def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_product_search):
-    client, calls, failing_scan, _ = budgeted_product_search
+    client, calls, failing_scan, _, _ = budgeted_product_search
     failing_scan(PermissionDenied('synthetic permission failure'))
 
     response = client.get('/memory/search', params={'query': 'coffee'})
@@ -357,3 +361,40 @@ def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_
     assert response.status_code == 503
     assert response.json() == {'detail': 'Canonical memory unavailable'}
     assert calls == ['authorization', 'authorization', 'canonical scan']
+
+
+def test_product_search_scan_cap_returns_truncated_canonical_prefix(budgeted_product_search, monkeypatch):
+    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '1')
+    client, calls, _, elapsed, _ = budgeted_product_search
+
+    response = client.get('/memory/search', params={'query': 'coffee'})
+
+    assert response.status_code == 200
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert [item['memory_id'] for item in response.json()['items']] == ['canonical-b']
+    assert calls == ['authorization', 'authorization', 'canonical scan']
+    assert elapsed() < 20.0
+
+
+def test_product_search_scan_cap_bounds_legacy_index_status_and_hydration(budgeted_product_search, monkeypatch):
+    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '6')
+    client, calls, _, elapsed, set_scan_results = budgeted_product_search
+    set_scan_results([])
+
+    response = client.get('/memory/search', params={'query': 'coffee'})
+
+    assert response.status_code == 200
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert [item['memory_id'] for item in response.json()['items']] == ['legacy']
+    assert calls == [
+        'authorization',
+        'authorization',
+        'canonical scan',
+        'legacy index',
+        'suppression batch',
+        'suppression point read',
+        'suppression point read',
+        'suppression point read',
+        'hydrate',
+    ]
+    assert elapsed() < 20.0
