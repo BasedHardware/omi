@@ -327,13 +327,6 @@ def rules() -> list[dict]:
         threshold=SNAPSHOT_FRESH_SECONDS,
         pending='0s',
     )
-    snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
-    snapshot_blind['notification_settings'].update(
-        group_wait='5m',
-        group_interval='1h',
-        repeat_interval='24h',
-        mute_time_intervals=['omi-tier-silent'],
-    )
     rendered.append(snapshot_blind)
     rendered.append(
         _blind_rule(

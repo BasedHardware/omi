@@ -3742,11 +3742,11 @@
       "alert_identity": "omi-census-snapshot-blind",
       "component": "batch-census",
       "impact": "product",
-      "severity": "warning",
-      "tier": "agent",
-      "audience": "agent",
+      "severity": "critical",
+      "tier": "page",
+      "audience": "human",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline"
+      "owner": "batch-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
@@ -3754,12 +3754,10 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "5m",
-      "group_interval": "1h",
-      "repeat_interval": "24h",
-      "mute_time_intervals": [
-        "omi-tier-silent"
-      ]
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": []
     },
     "record": null
   },
