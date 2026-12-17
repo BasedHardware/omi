@@ -42,6 +42,15 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     _deletedAccountReceiptPurgeReferencesComplete =
         receiptPurgeOwners.isEmpty || startupReferences == null || !startupReferences.referenceScanIncomplete;
     if (deleted.isNotEmpty) {
+      // A deletion can be interrupted after the tombstone, even with no WAL rows left.
+      for (final uid in deleted.toList()) {
+        if (!_isCurrent(generation)) break;
+        await _purgeCoverageWaits(uid);
+      }
+      if (!_isCurrent(generation)) {
+        if (!_walReady.isCompleted) _walReady.complete();
+        return false;
+      }
       await WalFileManager.purgeDeletedBatchJournals(
         deleted,
         mayDelete: (name) =>
@@ -139,6 +148,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       await _saveWalsToFile(generation);
       _notifyUpdated(generation);
     }
+    await _purgeCoverageWaits(uid);
     if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {
       'phase': 'account_deleted',

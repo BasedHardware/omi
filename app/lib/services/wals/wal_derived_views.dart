@@ -189,6 +189,8 @@ class WalDerivedViews {
       for (final bucket in _buckets) {
         bucket.invalidate();
       }
+      _legacyPending = null;
+      _syncing = null;
       _invalidatePendingViews();
       _refusalSummary = null;
     }
@@ -221,7 +223,7 @@ class WalDerivedViews {
     for (var i = 0; i < _buckets.length; i++) {
       if (old.membership[i]) _buckets[i].update(w, false, sortChanged: false);
     }
-    _invalidatePendingViews();
+    _recordingChanged(old, null);
     _refusalSummary = null;
   }
 
@@ -230,6 +232,9 @@ class WalDerivedViews {
   Timer? _pendingWorkTimer;
 
   int sortRevision = 0;
+  // SyncRunTracker also reads completed rows, even when pending membership is unchanged.
+  int recordingRevision = 0;
+  int missingRevision = 0;
   final _entries = HashMap<Wal, _ViewEntry>.identity();
   final _order = HashMap<Wal, int>.identity();
   final _dirty = LinkedHashSet<Wal>.identity();
@@ -396,7 +401,9 @@ class WalDerivedViews {
         old.recording != next.recording ||
         old.seconds != next.seconds ||
         startChanged ||
-        old.id != next.id;
+        old.id != next.id ||
+        old.membership[0] != next.membership[0] ||
+        old.membership[9] != next.membership[9];
     if (changed && old != null) {
       if (next.membership[1]) _buckets[1].invalidate();
       if (next.membership[2]) _buckets[2].invalidate();
@@ -404,13 +411,33 @@ class WalDerivedViews {
     }
     // Byte progress must not rebuild the status card's pending totals either.
     // A renewed server handle still moves its expiry even if the row looks identical.
-    if (changed || old.expires != next.expires) _invalidatePendingViews(recordings: changed);
+    if (changed) {
+      _recordingChanged(old, next);
+    } else if (old.expires != next.expires) {
+      _invalidatePendingViews();
+    }
     _refusalSummary = null;
   }
 
-  void _invalidatePendingViews({bool recordings = true}) {
-    _syncing = null;
-    if (recordings) _legacyPending = null;
+  void _recordingChanged(_ViewEntry? old, _ViewEntry? next) {
+    recordingRevision++;
+    bool touches(int bucket) => old?.membership[bucket] == true || next?.membership[bucket] == true;
+    if (touches(4)) missingRevision++;
+    // A synced phone row affects pending lists only if it can mask a device twin.
+    final twin = old?.hiddenId != next?.hiddenId &&
+        ((old?.hiddenId != null && _byId.containsKey(old!.hiddenId)) ||
+            (next?.hiddenId != null && _byId[next!.hiddenId] is Set<Wal>));
+    if (touches(0) || twin) _legacyPending = null;
+    if (touches(9) || twin) _syncing = null;
+    if (touches(3) || touches(9) || twin) {
+      _invalidatePendingViews();
+    } else if (touches(0) || touches(6) || touches(10)) {
+      _stalledUploads = null;
+    }
+  }
+
+  void _invalidatePendingViews() {
+    _pendingMembers = null;
     _pendingWork = null;
     _stalledUploads = null;
     _pendingWorkTimer?.cancel();
@@ -437,6 +464,10 @@ class WalDerivedViews {
   List<Wal> get corrupted => _list(2, newest: true);
   List<Wal> get uploaded => _list(3, newest: true);
   List<Wal> get missing => _list(4);
+  Iterable<Wal> get missingMembers => _buckets[4].members;
+  int get missingCount => _buckets[4].members.length;
+  @visibleForTesting
+  bool get missingMaterializedForTesting => _buckets[4]._cache != null;
   List<Wal> get deletable => _list(5);
   List<Wal> get attention => _list(6, newest: true);
   List<Wal> get retryable => _list(7);
@@ -451,14 +482,31 @@ class WalDerivedViews {
   int? _pendingWorkComputedAt;
   int? _pendingWorkDeadline;
   List<Wal> pendingWorkAt({int? nowSeconds}) {
+    final rows = _pendingMembersAt(nowSeconds);
+    // Only list surfaces need uploads first and newest-first within each group.
+    return _pendingWork ??= List.unmodifiable(rows.toList()
+      ..sort((a, b) {
+        if (a.status != b.status) return a.status == WalStatus.uploaded ? -1 : 1;
+        return _newestFirst(a, b);
+      }));
+  }
+
+  List<Wal>? _pendingMembers;
+  List<Wal> get pendingMembers => _pendingMembersAt(null);
+  List<Wal> _pendingMembersAt(int? nowSeconds) {
     final now = nowSeconds ?? _clock().millisecondsSinceEpoch ~/ 1000;
-    if (_pendingWork == null ||
+    if (_pendingMembers == null ||
         (_pendingWorkDeadline != null && now >= _pendingWorkDeadline!) ||
         (_pendingWorkComputedAt != null && now < _pendingWorkComputedAt!)) {
       _pendingWorkComputedAt = now;
       _stalledUploads = null;
-      final candidates = [...uploaded.where((w) => !w.serverHeld), ...syncing];
-      _pendingWork = List.unmodifiable(_pendingWorkRows(candidates, _hidden.containsKey, now));
+      _pendingWork = null;
+      final candidates = _buckets[3].members.where((w) => !w.serverHeld);
+      final rows = [
+        ...candidates.where((w) => w.countsAsPendingWork(nowSeconds: now)),
+        ..._buckets[9].members.where((w) => !w.serverHeld)
+      ];
+      _pendingMembers = List.unmodifiable(_visibleSyncRows(rows, _hidden.containsKey));
       final deadlines = candidates.map((w) => w.pendingWorkExpiresAt).whereType<int>().where((t) => t > now);
       _pendingWorkDeadline = deadlines.isEmpty ? null : deadlines.reduce(min);
       _pendingWorkTimer?.cancel();
@@ -468,6 +516,7 @@ class WalDerivedViews {
         final delay = max(1000, (_pendingWorkDeadline! - now) * 1000);
         _pendingWorkTimer = Timer(Duration(milliseconds: delay), () {
           _pendingWorkTimer = null;
+          _pendingMembers = null;
           _pendingWork = null;
           _stalledUploads = null;
           _pendingSecondsByDay = null;
@@ -475,14 +524,14 @@ class WalDerivedViews {
         });
       }
     }
-    return _pendingWork!;
+    return _pendingMembers!;
   }
 
   /// Retained uploads with no recent server confirmation. Display only: these
   /// rows never enter deletion/retry eligibility or mutate the custody ledger.
   List<Wal>? _stalledUploads;
   List<Wal> stalledUploadsAt({int? nowSeconds}) {
-    pendingWorkAt(nowSeconds: nowSeconds);
+    _pendingMembersAt(nowSeconds);
     return _stalledUploads ??= List.unmodifiable(_visibleSyncRows(
         uploaded.where((w) => !w.serverHeld && !w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(),
         _hidden.containsKey));
@@ -506,7 +555,7 @@ class WalDerivedViews {
   Map<DateTime, int> _dayTotals(int nowSeconds) {
     final totals = <DateTime, int>{};
     _pendingSecondsDeadline = null;
-    for (final w in pendingWorkAt(nowSeconds: nowSeconds)) {
+    for (final w in _pendingMembersAt(nowSeconds)) {
       if (!w.countsAsPendingWork(nowSeconds: nowSeconds)) continue;
       final expires = w.pendingWorkExpiresAt;
       if (expires != null) {
