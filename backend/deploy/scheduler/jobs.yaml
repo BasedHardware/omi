@@ -331,10 +331,10 @@ environments:
         owner: backend/docs/runbooks/cap-hold-durability.md
       - name: batch-stock-census
         region: us-central1
-        # Ten-minute cadence: one pass is 54 exact counts plus oldest-row
-        # projections (stage-scoped stocks read prod and dev). Keep it below the
-        # alert's staleness budget so a missed run is visible, and above the cost
-        # of recomputing exact counts over multi-million-row collections.
+        # 61 production stocks use at most 70 non-retrying count RPCs (58 once,
+        # three in four ranges capped at 10s), six transaction RPCs capped at 5s,
+        # and 48 oldest-clock projections. Four workers bound read work at 6510
+        # worker-seconds and list scheduling at 1718s, leaving 82s below deadline.
         schedule: "*/10 * * * *"
         time_zone: UTC
         state: ENABLED
@@ -350,9 +350,6 @@ environments:
           max_doublings: 5
           max_retry: 0s
           min_backoff: 5s
-        # 54 stocks x 2 RPCs at a 60s budget, four at a time bounds a
-        # pathological pass near 27 minutes; 1800s is the scheduler maximum, so
-        # a slow Firestore pass finishes instead of being killed and retried.
         attempt_deadline: 1800s
         owner: backend/docs/runbooks/batch-stuck-census.md
       # conversations v3: prod only. Dev's data plane is production Firestore, so a dev sweeper would

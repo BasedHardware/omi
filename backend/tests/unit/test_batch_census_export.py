@@ -63,7 +63,11 @@ class FakeQuery:
         return FakeQuery(self.store, self.name, self.scope, **state)
 
     def where(self, filter=None, **_kwargs):
-        return self._clone(filters=self.filters + ((filter.field_path, filter.op_string, filter.value),))
+        value = filter.value.id if filter.field_path == '__name__' and hasattr(filter.value, 'id') else filter.value
+        return self._clone(filters=self.filters + ((filter.field_path, filter.op_string, value),))
+
+    def document(self, document_id):
+        return SimpleNamespace(id=document_id)
 
     def select(self, fields):
         return self._clone(projection=tuple(fields))
@@ -78,11 +82,27 @@ class FakeQuery:
         query = self
 
         class _Aggregation:
-            def get(self, timeout=None):
-                query.store.calls.append(('count', query.name, query.scope, query.filters, timeout))
+            def get(self, transaction=None, retry='default', timeout=None):
+                call = ('count', query.name, query.scope, query.filters, timeout)
+                if transaction is not None:
+                    call += (transaction, retry)
+                elif retry != 'default':
+                    call += (retry,)
+                query.store.calls.append(call)
                 error = query.store.count_errors.get(query.name)
                 if error is not None:
                     raise error
+                if transaction is not None and query.name in query.store.partition_counts:
+                    value = query.store.partition_counts[query.name].pop(0)
+                    if isinstance(value, Exception):
+                        raise value
+                    return [[SimpleNamespace(value=value)]]
+                if any(field == '__name__' for field, _op, _value in query.filters):
+                    # Ordinary census assertions get the full fake total from
+                    # the first range; dedicated tests script every partition.
+                    if not any(field == '__name__' and op == '>=' for field, op, _value in query.filters):
+                        return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
+                    return [[SimpleNamespace(value=0)]]
                 return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
 
         return _Aggregation()
@@ -101,18 +121,60 @@ class FakeQuery:
 
 
 class FakeClient:
-    def __init__(self, counts=None, oldest=None, *, count_errors=None, clock_errors=None):
+    def __init__(self, counts=None, oldest=None, *, count_errors=None, clock_errors=None, partition_counts=None):
         self.counts = counts or {}
         self.oldest = oldest or {}
         self.count_errors = count_errors or {}
         self.clock_errors = clock_errors or {}
+        self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
         self.calls = []
+        self.transaction_events = []
+        self.transaction_rpc_calls = []
+        self._database_string = 'projects/test-project/databases/(default)'
+        self._rpc_metadata = ()
+        self._firestore_api = FakeFirestoreApi(self)
 
     def collection(self, name):
         return FakeQuery(self, name, COLLECTION)
 
     def collection_group(self, name):
         return FakeQuery(self, name, COLLECTION_GROUP)
+
+    def transaction(self, *, max_attempts, read_only):
+        assert max_attempts == 1 and read_only
+        return FakeTransaction(self)
+
+
+class FakeFirestoreApi:
+    def __init__(self, store):
+        self.store = store
+
+    def begin_transaction(self, *, request, metadata, retry, timeout):
+        self.store.transaction_events.append('begin')
+        self.store.transaction_rpc_calls.append(('begin', request, metadata, retry, timeout))
+        return SimpleNamespace(transaction=b'snapshot')
+
+    def commit(self, *, request, metadata, retry, timeout):
+        self.store.transaction_events.append('commit')
+        self.store.transaction_rpc_calls.append(('commit', request, metadata, retry, timeout))
+
+    def rollback(self, *, request, metadata, retry, timeout):
+        self.store.transaction_events.append('rollback')
+        self.store.transaction_rpc_calls.append(('rollback', request, metadata, retry, timeout))
+
+
+class FakeTransaction:
+    def __init__(self, store):
+        self.store = store
+        self._id = None
+
+    @property
+    def id(self):
+        return self._id
+
+    @property
+    def in_progress(self):
+        return self._id is not None
 
 
 def test_count_and_oldest_use_the_production_collection_without_reading_content():
@@ -125,6 +187,8 @@ def test_count_and_oldest_use_the_production_collection_without_reading_content(
     counts = [call for call in client.calls if call[0] == 'count']
     assert [call[1] for call in counts] == ['batch_pipeline_prod_jobs']
     assert counts[0][3] == (('state', '==', 'ready'),)
+    assert counts[0][5] is batch_census_export._NO_COUNT_RETRY
+    assert not counts[0][5]._predicate(RuntimeError())
     streams = [call for call in client.calls if call[0] == 'stream']
     assert [call[1] for call in streams] == ['batch_pipeline_prod_jobs']
     # Exactly the clock field: no document content can reach a log or a label.
@@ -161,6 +225,61 @@ def test_collection_group_scope_is_used_for_group_stocks():
     sample_entry(client, entry, now=1_000.0, timeout=1.0)
 
     assert [call[2] for call in client.calls] == [COLLECTION_GROUP, COLLECTION_GROUP]
+
+
+def test_partition_ranges_are_disjoint_and_cover_document_id_order():
+    ranges = batch_census_export.COUNT_PARTITION_RANGES
+    assert ranges == ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
+    ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'f' * 64, 'z', '世界')
+    for document_id in ids:
+        matches = [
+            lower is None or document_id >= lower
+            for lower, upper in ranges
+            if (lower is None or document_id >= lower) and (upper is None or document_id < upper)
+        ]
+        assert len(matches) == 1, document_id
+
+
+@pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
+def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key):
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    client = FakeClient(partition_counts={name: [2, 3, 5, 7]})
+
+    sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert sample.units == 17
+    counts = [call for call in client.calls if call[0] == 'count']
+    assert len(counts) == batch_census_export.COUNT_PARTITION_CAP
+    assert all(
+        call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
+    )
+    assert {call[5] for call in counts} == {counts[0][5]}
+    assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
+    name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
+    assert name_filters == [(('<', '4'),), (('>=', '4'), ('<', '8')), (('>=', '8'), ('<', 'c')), (('>=', 'c'),)]
+    assert client.transaction_events == ['begin', 'commit']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit']
+    assert all(call[3] is None for call in client.transaction_rpc_calls)
+    assert all(
+        call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
+    )
+
+
+def test_partition_failure_discards_partial_total_and_does_not_retry():
+    from database.batch_census_export import CensusOperationError
+
+    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, RuntimeError('private detail')]})
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    counts = [call for call in client.calls if call[0] == 'count']
+    assert len(counts) == 3
+    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts)
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
 
 
 def test_one_failing_stock_does_not_blind_the_others(monkeypatch):
@@ -331,7 +450,7 @@ def test_flow_depth_counts_only_live_work_without_an_oldest_read(key, scope, fil
     sample = sample_entry(client, entry, now=3600.0, timeout=5)
     if key in {'dream_due:ready', 'conversation_batch_purge:ready'}:
         filters = (('due_at', '<=', datetime.fromtimestamp(3600, timezone.utc)),)
-    assert client.calls == [('count', name, scope, filters, 5)]
+    assert client.calls == [('count', name, scope, filters, 5, batch_census_export._NO_COUNT_RETRY)]
     assert sample.units == 2_000_001
 
 
@@ -457,8 +576,8 @@ def test_undated_stocks_publish_a_count_and_no_oldest_read():
     )
 
 
-def test_every_stock_costs_one_count_and_at_most_one_oldest_read():
-    """The per-stock read budget: one collection, one count, <=1 clock-only read."""
+def test_every_stock_keeps_its_count_cap_and_at_most_one_oldest_read():
+    """The count exception is capped; every other stock keeps the one-count budget."""
     from config.batch_census import COLLECTIONS
 
     for entry in ENTRIES:
@@ -470,7 +589,14 @@ def test_every_stock_costs_one_count_and_at_most_one_oldest_read():
         sample_entry(client, entry, now=1_000.0, timeout=1.0)
         counts = [call for call in client.calls if call[0] == 'count']
         streams = [call for call in client.calls if call[0] == 'stream']
-        assert len(counts) == 1, entry.key
+        expected_counts = (
+            batch_census_export.COUNT_PARTITION_CAP if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS else 1
+        )
+        assert len(counts) == expected_counts, entry.key
+        if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS:
+            assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts), entry.key
+        else:
+            assert counts[0][5] is batch_census_export._NO_COUNT_RETRY, entry.key
         assert len(streams) <= 1, entry.key
 
 
@@ -573,6 +699,7 @@ def test_deadline_clocks_stay_in_custody_not_in_the_age_reading():
 
 def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     import yaml
+    from utils.sync import batch_census as sweep
 
     document = yaml.safe_load(SCHEDULER.read_text())
     jobs = document['environments']['prod']['jobs']
@@ -581,6 +708,38 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     assert census['schedule'] == '*/10 * * * *'
     assert census['state'] == 'ENABLED'
     assert census['owner'] == 'backend/docs/runbooks/batch-stuck-census.md'
+    assert census['attempt_deadline'] == '1800s'
+
+    count_requests = (
+        len(ENTRIES)
+        - len(batch_census_export.PARTITIONED_COUNT_STOCKS)
+        + (len(batch_census_export.PARTITIONED_COUNT_STOCKS) * batch_census_export.COUNT_PARTITION_CAP)
+    )
+    assert count_requests == 70
+    worker_seconds = sum(
+        (
+            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+            + 2 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
+            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
+        )
+        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
+        for entry in ENTRIES
+    )
+    max_stock_seconds = max(
+        (
+            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+            + 2 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
+            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
+        )
+        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
+        for entry in ENTRIES
+    )
+    schedule_bound = worker_seconds / sweep.CONCURRENCY + (1 - 1 / sweep.CONCURRENCY) * max_stock_seconds
+    assert worker_seconds == 6_510
+    assert schedule_bound == 1_717.5
+    assert schedule_bound < int(census['attempt_deadline'][:-1])
 
 
 def test_dashboard_reads_the_census_series_and_is_not_empty():
