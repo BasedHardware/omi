@@ -407,7 +407,9 @@ async def _derive_outline(
     preview_fields = {}
     try:
         entries = outline.parse(content, group)
-        saved = {**keyed, 'extra': save_extra(entries)} if save_extra else keyed  # its lines key and growth baseline
+        saved: dict[str, Any] = (
+            {**keyed, 'extra': save_extra(entries)} if save_extra else keyed
+        )  # its lines key and growth baseline
         if preview_key and not group['locked']:
             preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
             saved = {**saved, 'key': key, 'preview': preview_fields}

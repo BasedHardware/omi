@@ -9,6 +9,7 @@ functions over the pass's in-memory stretches and stored rows; no Firestore and 
 import hashlib
 import json
 from datetime import datetime
+from typing import Any
 
 import logging
 
@@ -174,7 +175,7 @@ def paid_rows(cached):
     return {row['c_key']: row for row in cached if row.get('c_key')}
 
 
-def reuse(group, ownership, paid, prompt, lines_key, report):
+def reuse(group, ownership, paid, prompt, lines_key, report) -> dict[str, Any] | None:
     """A cache hit built from the stretch's settled cards or its grown paid outline, else None."""
     entries, source = settled_entries(group, ownership), 'settled'
     if entries is None:
