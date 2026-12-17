@@ -8,11 +8,12 @@ int walReferenceCheckVisitsForTesting = 0;
 /// every deletion of a recording goes through.
 extension _WalAccountPurge on LocalWalSyncImpl {
   /// Scans the lists in place against memoized basenames: no list copy or path split per row.
+  /// Case-folded: on a case-insensitive volume (iOS) names differing in case are one file.
   bool _fileReferencedByOtherWal(Wal wal, String fileName) {
     bool names(List<Wal> list) {
       for (final other in list) {
         walReferenceCheckVisitsForTesting++;
-        if (!identical(other, wal) && other.fileBasename == fileName) return true;
+        if (!identical(other, wal) && equalsIgnoreAsciiCase(other.fileBasename, fileName)) return true;
       }
       return false;
     }

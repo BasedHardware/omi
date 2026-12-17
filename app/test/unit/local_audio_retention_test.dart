@@ -316,6 +316,99 @@ void main() {
       });
     }
 
+    test('a malformed receipt on a shared live row keeps that row and its file; the pass goes on (r3 #3)', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final id = LiveWalReceipt.newId();
+      final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_bad.bin', id);
+      final first = _wal(10, offset: 3);
+      final firstFile = await File('${documents.path}/${first.filePath}').writeAsBytes([1]);
+      // A valid binding, so the receipt is read; its JSON is not.
+      final live = _wal(9, offset: 1)
+        ..filePath = name
+        ..liveFileWriteId = id
+        ..ownerUid = 'owner-a'
+        ..fileSha256 = 'a' * 64;
+      final plain = _wal(8, offset: 2)..filePath = name;
+      final file = await File('${documents.path}/$name').writeAsBytes([1]);
+      final receipts = await LiveWalReceipt.directory(documents).create();
+      await File('${receipts.path}/$name.json').writeAsString('{not json');
+      final kept = _wal(1);
+      sync.testWals = [first, live, plain, kept];
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+      expect(sync.testWals, [live, kept], reason: 'only the row with the bad receipt stays');
+      expect(await firstFile.exists(), isFalse);
+      expect(await file.exists(), isTrue, reason: 'the kept row still names it');
+    });
+
+    Wal playbackCopy(String name) {
+      final end = _now - 9 * _day;
+      File('${documents.path}/$name').writeAsBytesSync([1, 2, 3]);
+      return Wal(
+        timerStart: end - 60,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        device: 'omi',
+        filePath: '$walPlaybackCopyDirectory/$name',
+        playbackCopy: true,
+      );
+    }
+
+    LocalWalSyncImpl ledgerWithPathHook(void Function(String name) onPath) => LocalWalSyncImpl(
+          _Listener(),
+          freeDiskBytes: () async => 50 * 1024 * _mb,
+          retentionPayload: () async => null,
+          retentionV2Off: () => false,
+          playbackCopyPath: (filePath) async {
+            final name = filePath!.split('/').last;
+            onPath(name);
+            return '${documents.path}/$name';
+          },
+        );
+
+    test('a ledger change mid-pass recounts at once instead of deferring to the next trigger (r3 #4)', () async {
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+      final copies = [for (var i = 0; i < 3; i++) playbackCopy('pc_recount_$i.bin')];
+      late LocalWalSyncImpl ledger;
+      var appended = 0;
+      ledger = ledgerWithPathHook((_) {
+        // An unrelated row joins the ledger while the unlinks wait, once per count.
+        if (appended < 2) {
+          appended++;
+          ledger.testWals.add(_wal(0.5, offset: 100 + appended));
+        }
+      });
+      ledger.testWals = [...copies];
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 3);
+      expect(appended, 2);
+      for (var i = 0; i < 3; i++) {
+        expect(File('${documents.path}/pc_recount_$i.bin').existsSync(), isFalse);
+      }
+    });
+
+    test('a ledger that changes on every count stops after 3 recounts and keeps its files (r3 #4)', () async {
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+      final copy = playbackCopy('pc_churn.bin');
+      late LocalWalSyncImpl ledger;
+      var calls = 0;
+      ledger = ledgerWithPathHook((_) => ledger.testWals.add(_wal(0.5, offset: 200 + calls++)));
+      ledger.testWals = [copy];
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(calls, 4, reason: 'one count, then 3 recounts');
+      expect(File('${documents.path}/pc_churn.bin').existsSync(), isTrue);
+    });
+
+    test('a playback lease taken while the unlink awaits keeps the file (r3 #5)', () async {
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+      final copy = playbackCopy('pc_leased.bin');
+      late LocalWalSyncImpl ledger;
+      ledger = ledgerWithPathHook((_) => ledger.leasePlayback([copy.id]));
+      ledger.testWals = [copy];
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(File('${documents.path}/pc_leased.bin').existsSync(), isTrue);
+    });
+
     test('a single-row live-write delete counts as removed, so the pass saves', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final row = _wal(8);

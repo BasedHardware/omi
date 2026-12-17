@@ -613,6 +613,38 @@ void main() {
       expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'the cold row still names it');
     });
 
+    test('a user delete keeps a file whose other row is read in during its cold count (r3 #1)', () async {
+      const shared = 'audio_shared_user_delete.bin';
+      final rows = [_row(0, file: shared, owner: 'owner-b'), for (var i = 1; i < 30; i++) _row(i)];
+      final warm = _row(41, status: WalStatus.miss, file: shared);
+      await seed([...rows, warm], files: true);
+      final sync = await startLedger();
+      expect(sync.testWals.any((w) => w.ownerUid == 'owner-b'), isFalse, reason: 'B starts cold');
+      final target = sync.testWals.singleWhere((w) => w.timerStart == warm.timerStart);
+      var readIn = false;
+      WalFileManager.afterColdReferenceRead = () async {
+        if (readIn) return;
+        readIn = true;
+        await sync.readNativeFilesFromHistory([shared]);
+      };
+      await sync.deleteWal(target);
+      WalFileManager.afterColdReferenceRead = null;
+      expect(readIn, isTrue, reason: 'B was read in during the cold count');
+      expect(sync.testWals.any((w) => identical(w, target)), isFalse, reason: 'A is deleted');
+      expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'B still names it');
+    });
+
+    test('account purge keeps a file another row names in different case (r3 #2)', () async {
+      // Case-insensitive volumes (iOS) store both names as one file.
+      final mine = _row(41, status: WalStatus.miss, file: 'audio_case_r3.bin');
+      final theirs = _row(42, status: WalStatus.miss, file: 'AUDIO_CASE_R3.bin', owner: 'owner-b');
+      await seed([mine, theirs], files: true);
+      final sync = await startLedger();
+      expect(await sync.purgeAccountWals(_owner), 1);
+      expect(stored(theirs), isTrue);
+      expect(onDisk(mine), isTrue, reason: 'one file on iOS; on a case-sensitive volume it is orphaned bytes');
+    });
+
     // R3 (Astra, final review of #28889): a row moves from cold to warm between the two halves of the
     // retention reference count. B's row is kept and must keep its audio.
     for (final storageClear in [false, true]) {
