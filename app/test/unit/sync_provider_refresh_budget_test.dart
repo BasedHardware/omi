@@ -1,4 +1,10 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/providers/user_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -44,6 +50,13 @@ class _Row extends Wal {
             storage: WalStorage.disk,
             device: 'phone');
 
+  static int secondsReads = 0;
+  @override
+  int get seconds {
+    secondsReads++;
+    return super.seconds;
+  }
+
   static int startReads = 0;
   @override
   int get timerStart {
@@ -52,8 +65,88 @@ class _Row extends Wal {
   }
 }
 
+class _User extends ChangeNotifier implements UserProvider {
+  @override
+  bool get privateCloudSyncEnabled => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Uploading extends SyncProvider {
+  _Uploading(_Service service, _Monitor monitor)
+      : super(walService: service, startBackgroundSync: false, captureWedgeMonitor: monitor);
+  @override
+  SyncState get syncState => const SyncState(status: SyncStatus.syncing, phase: SyncPhase.uploadingToCloud);
+  @override
+  bool get isSyncing => true;
+  @override
+  bool get isPendantTransferActive => false;
+  @override
+  WalStatusFilter get statusFilter => WalStatusFilter.synced;
+  void progress() => notifyListeners();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final size in [20, 6800]) {
+    testWidgets('$size WALs: Settings skips sorting and upload progress reuses the SyncPage snapshot', (tester) async {
+      SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': true});
+      await SharedPreferencesUtil.init();
+      final service = _Service()..rows.addAll(List.generate(size, (i) => _Row(i)..timerStart = 1735689600 + 10 * i));
+      final monitor = _Monitor();
+      final provider = _Uploading(service, monitor);
+      final user = _User();
+      addTearDown(monitor.dispose);
+      addTearDown(provider.dispose);
+      addTearDown(user.dispose);
+      await provider.initialized;
+      await provider.refreshWals();
+      final views = provider.derivedWals;
+      _Row.startReads = 0;
+      expect(provider.missingWalsInSeconds, size * 10);
+      final pending = views.pendingMembers;
+      expect(pending, hasLength(size));
+      expect(_Row.startReads, 0);
+      expect(views.missingMaterializedForTesting, isFalse);
+      _Row.secondsReads = 0;
+      expect(provider.missingWalsInSeconds, size * 10);
+      expect(_Row.secondsReads, 0);
+
+      var notifications = 0;
+      provider.addListener(() => notifications++);
+      service.rows.add(_Row(size)..status = WalStatus.synced);
+      await provider.refreshWals();
+      expect(notifications, 1);
+      expect(provider.derivedWals.pendingMembers, same(pending));
+      service.rows.first.conversationId = 'saved';
+      expect(provider.missingWalsInSeconds, (size - 1) * 10);
+      service.rows.last.seconds = 15;
+      expect(provider.missingWalsInSeconds, (size - 1) * 10);
+
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<SyncProvider>.value(value: provider),
+          ChangeNotifierProvider<UserProvider>.value(value: user),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: buildOmiTheme(),
+          home: const SyncPage(),
+        ),
+      ));
+      await tester.pump();
+      // The hidden Pending chip counts one continuous recording, excluding the saved copy.
+      expect(find.text('Pending  1'), findsOneWidget);
+      _Row.startReads = _Row.secondsReads = 0;
+      provider.progress();
+      await tester.pump();
+      expect(_Row.startReads, lessThan(16));
+      expect(_Row.secondsReads, lessThan(16));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   test('one flush publishes once and only updates changed backlog and phone entries', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();

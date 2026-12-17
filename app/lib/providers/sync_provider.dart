@@ -450,8 +450,18 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // Computed properties for backward compatibility
   List<Wal> get missingWals => derivedWals.missing;
 
+  int _missingRevision = -1;
+  int _missingSeconds = 0;
+
   /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
-  int get missingWalsInSeconds => missingWals.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
+  int get missingWalsInSeconds {
+    final views = derivedWals;
+    if (_missingRevision != views.missingRevision) {
+      _missingSeconds = views.missingMembers.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
+      _missingRevision = views.missingRevision;
+    }
+    return _missingSeconds;
+  }
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
   /// These are files that need to be downloaded from the hardware device
@@ -565,6 +575,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _allWals = [];
     _derived?.dispose();
     _derived = null;
+    _missingRevision = -1;
     _isLoadingWals = false;
     _syncState = const SyncState();
     _trackedServerJobWalIds.clear();

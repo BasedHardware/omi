@@ -779,7 +779,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
       final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
       // One inventory pass feeds both the tile amounts and the pipeline status.
       final (local, pipeline) = context.select<SyncProvider?, (DeviceCatchUpLocal, AudioPipelineStatus)>((s) {
-        final rows = s?.derivedWals.pendingWork ?? const <Wal>[];
+        final rows = s?.derivedWals.pendingMembers ?? const <Wal>[];
         return (
           deviceCatchUpLocal(rows, alreadyCollapsed: true),
           s?.pipelineStatus(online: online, rows: rows) ?? AudioPipelineStatus.calm,

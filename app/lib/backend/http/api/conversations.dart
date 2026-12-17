@@ -1194,6 +1194,7 @@ WalCoverageWaits _fileBackedWalCoverageWaits() {
     store.write,
     encode: WalCoverageFileStore.encodeOffIsolate,
     ready: store.ready,
+    append: store.append,
   );
 }
 
