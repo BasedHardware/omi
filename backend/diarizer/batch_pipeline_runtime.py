@@ -183,10 +183,16 @@ class SynchronizedWorker:
             raise
 
 
+def python_scheduler_enabled() -> bool:
+    # Restart-only. Unknown values keep the existing Python queue draining.
+    return os.getenv('BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED', '').strip().lower() not in {'0', 'false', 'off'}
+
+
 def health_server(
     state: RuntimeState, registry: CollectorRegistry, port: int, host: str = '0.0.0.0'
 ) -> ThreadingHTTPServer:
-    register_runtime_percent(registry)
+    if python_scheduler_enabled():
+        register_runtime_percent(registry)  # Scrapes refresh the rollout document in Firestore.
     register_probe_collectors(registry)  # Every child exports before the pod's merge_metrics.
     registry.register(FIRESTORE_BILLED_READS_BY_ORIGIN)
     registry.register(OBJECT_GETS)
@@ -340,10 +346,15 @@ async def abandon_after(seconds: float, pump: Callable[[], Any], exit: Callable[
 
 
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:
-    try:
-        await run_blocking(db_executor, advertise, store)
-    except Exception:
-        logger.warning('event=batch_coalescing outcome=capability_unavailable')
+    local = python_scheduler_enabled()
+    go_endpoint = compute_endpoint()
+    if not local and go_endpoint is None:
+        raise ValueError('disabling the Python scheduler requires Go compute')
+    if local:
+        try:
+            await run_blocking(db_executor, advertise, store)
+        except Exception:
+            logger.warning('event=batch_coalescing outcome=capability_unavailable')
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
         raise ValueError('worker deployment requires the dedicated batch GPU pool')
@@ -379,30 +390,31 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         def shadow_recover(segment):
             return shadow_from_env().shadow_recover(segment)
 
-        pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
-        worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30)
-        metrics = QueueMetrics(
-            registry,
-            worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
-            namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
-            capacity_sampling=True,
-            live_ready_leader=pump_leader,
-            worker_sampler_leader=worker_sampler_lease,
-            claimable_leader=LeaderLease(store, CLAIMABLE_CENSUS, ttl_seconds=claimable_ready.CENSUS_TTL),
-            # With queue election bypassed, the pump leader samples the uncapped count.
-            uncapped_leader=pump_leader,
-            # Keep queue freshness inside the adapter's 60s window. Lease
-            # checks and the per-pod heartbeat still run every 15s.
-            oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
-        )
+        pump_leader = worker_sampler_lease = metrics = None
+        if local:
+            pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
+            worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30)
+            metrics = QueueMetrics(
+                registry,
+                worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
+                namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
+                capacity_sampling=True,
+                live_ready_leader=pump_leader,
+                worker_sampler_leader=worker_sampler_lease,
+                claimable_leader=LeaderLease(store, CLAIMABLE_CENSUS, ttl_seconds=claimable_ready.CENSUS_TTL),
+                # With queue election bypassed, the pump leader samples the uncapped count.
+                uncapped_leader=pump_leader,
+                # Keep queue freshness inside the adapter's 60s window. Lease
+                # checks and the per-pod heartbeat still run every 15s.
+                oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
+            )
         pump_factory = Pump
-        go_endpoint = compute_endpoint()
         if go_endpoint is not None:
             from utils.batch_pipeline.remote_scheduler import mixed_pump_factory
 
             pump_factory = mixed_pump_factory(artifacts, *go_endpoint)
         pump = pump_factory(
-            Scheduler(store, metrics=metrics),
+            Scheduler(store, metrics=metrics) if local else None,
             SynchronizedWorker(
                 worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings, asr_spend=AsrSpend(registry)
             ),
@@ -417,9 +429,9 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # GPU batch hands over after the TTL. Fails open on store errors.
             leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
-            shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()),
+            shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()) if local else None,
             # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
-            on_committed=commit_wake_sender_from_env(count=commit_wake_count),
+            on_committed=commit_wake_sender_from_env(count=commit_wake_count) if local else None,
         )
         # One child per pod publishes the local heartbeat and contends for the
         # fleet sampler. The pod supervisor restarts the pod if that child exits.
@@ -427,7 +439,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             pump,
             state,
             stop_event,
-            sample_queue=os.getenv(PROCESS_INDEX_ENV, '0') == '0',
+            sample_queue=local and os.getenv(PROCESS_INDEX_ENV, '0') == '0',
             worker_sampler_lease=worker_sampler_lease,
         )
     finally:
@@ -643,10 +655,13 @@ def main() -> None:
     store = FirestoreStore(namespace)
     if not os.getenv('FIRESTORE_EMULATOR_HOST') and not os.getenv('OMI_FIRESTORE_DATA_PLANE_PROJECT'):
         raise RuntimeError('explicit customer data-plane project required')
-    store = shadow_from_env(FirestoreStore(namespace, firestore_client=get_data_plane_firestore_client()))
-    # The worker evaluates live-reuse admission (sync_live_dedupe_active_for)
-    # on admitted work items; bind the cached cohort resolver before pumping.
-    configure_rollout_runtime()
+    # Keep the validated lazy store for legacy Go artifact authorization.
+    # Session-staged Go audio and results use generation-pinned storage directly.
+    if python_scheduler_enabled():
+        store = shadow_from_env(FirestoreStore(namespace, firestore_client=get_data_plane_firestore_client()))
+        # The worker evaluates live-reuse admission (sync_live_dedupe_active_for)
+        # on admitted work items; bind the cached cohort resolver before pumping.
+        configure_rollout_runtime()
     artifacts = create_artifact_store(
         store,
         create_storage_client(),
