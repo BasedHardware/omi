@@ -1031,21 +1031,17 @@ See the [change note](./changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share
 
-After 32 consecutive FRESH leases the Python scheduler offers one unreserved
-[turn](changes/2026-12-16-recent-service.md) to RECENT alone in idle-only
-mode or to the protected RECENT/DEEP rotation when active. Serving keeps
-the counter across pulls. With neither policy active, FRESH stays first.
-
-`BATCH_PIPELINE_PROTECTED_SHARE_ENABLED` defaults off. Only true/1/on/yes
-enables protected retry discovery and, outside idle-only mode, protected selection.
+After 32 FRESH leases, one unreserved [turn](changes/2026-12-16-recent-service.md)
+goes to RECENT alone in idle-only mode or to the protected RECENT/DEEP rotation
+when active. Otherwise FRESH stays first. `BATCH_PIPELINE_PROTECTED_SHARE_ENABLED`
+defaults off. Only true/1/on/yes enables protected retry discovery and, outside
+idle-only mode, protected selection.
 
 `BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
-uses 25). That fraction of non-FRESH lease
-opportunities can select a capture whose immutable `capture_at + duration_seconds`
+uses 25). That fraction of non-FRESH slots can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
 Residual slots alternate RECENT/DEEP preference at allocation and serve in
-bounded batches, sharing existing owner duration
-DRR credit. Eligibility is rechecked at lease; holds never grant protected
+bounded batches, sharing owner duration DRR credit. Eligibility is rechecked at lease. Holds never grant protected
 compute permission. Retry discovery uses a bounded indexed capture-clock page
 and retains an oldest-due page. Stored priority, merge freshness, admission and
 capture clocks do not change.
