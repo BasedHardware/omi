@@ -93,7 +93,7 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
-			if _, writeErr := apply.Exec(ctx, string(raw)); writeErr != nil {
+			if writeErr := pg.ApplyMigration(ctx, apply, string(raw)); writeErr != nil {
 				return fmt.Errorf("session migration %s: %w", file.Name(), writeErr)
 			}
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
