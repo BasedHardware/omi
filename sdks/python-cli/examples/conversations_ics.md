@@ -7,7 +7,9 @@ to RFC 5545. Applications like **Google Calendar**, **Apple Calendar**, **Micros
 
 Each conversation with a `started_at` timestamp becomes a calendar event spanning `started_at` through
 `finished_at` (or a configurable default length, such as 30 minutes, if `finished_at` is missing).
-Transcripts are not exported to preserve privacy; titles, categories, folders, and sources are embedded.
+It reads saved JSON exports and makes no network requests. Transcripts are not exported;
+titles, categories, folders, and sources are embedded. Treat the exported file as
+private conversation data.
 
 ---
 
@@ -122,8 +124,10 @@ END:VCALENDAR
 1. In Outlook, navigate to **File > Open & Export > Open Calendar (.ics)**.
 2. In Thunderbird, select **Events and Tasks > Import...** and pick the `.ics` file.
 
-Event UIDs are deterministically derived from conversation IDs (`omi-conversation-{id}@omi-cli`), ensuring
-that re-importing updated exports updates existing calendar entries without duplicating them.
+Event UIDs for conversations that have an id are derived from that id
+(`omi-conversation-{id}@omi-cli`), so re-importing an updated export updates the same
+calendar entry. Conversations without an id get a new `auto_<uuid>` UID on every run,
+so those events are not stable across exports.
 
 ---
 
@@ -132,6 +136,6 @@ that re-importing updated exports updates existing calendar entries without dupl
 - **Zero Third-Party Dependencies**: Pure Python standard library (`argparse`, `datetime`, `json`, `pathlib`).
 - **RFC 5545 Conformance**: Strict 75-octet line folding without splitting multi-byte UTF-8 sequences.
 - **RFC 5545 §3.3.11 Text Escaping**: Automatically escapes backslashes, semicolons, commas, and line breaks.
-- **Safe POSIX Permissions**: Creates output files with standard user permissions (`0644`).
+- **Safe POSIX Permissions**: Creates output files and then sets mode `0600`, because the file holds conversation titles.
 - **Atomic File Operations**: Uses temporary file replacement when `--overwrite` is specified.
 - **Piped Stream Hygiene**: Native `BrokenPipeError` signal handling for commands like `| head`.

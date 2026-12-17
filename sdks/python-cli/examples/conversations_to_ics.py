@@ -126,9 +126,14 @@ def load(sources: Sequence[str]) -> Dict[str, Dict[str, Any]]:
             if not isinstance(item, dict):
                 raise ValueError(f"{source_label} item {idx}: each conversation must be an object")
             item_id = item.get("id")
-            sanitized_id = ics_text(item_id).strip()
-            if sanitized_id:
-                clean_id = sanitized_id
+            if isinstance(item_id, str):
+                raw_id = item_id.strip()
+            elif item_id is None:
+                raw_id = ""
+            else:
+                raw_id = str(item_id).strip()
+            if raw_id:
+                clean_id = raw_id
             else:
                 clean_id = f"auto_{uuid.uuid4().hex}"
                 while clean_id in conversations_by_id:
@@ -259,6 +264,7 @@ def convert(
     if not overwrite:
         try:
             output = output_path.open("xb")
+            os.chmod(output_path, 0o600)
         except FileExistsError:
             raise FileExistsError(
                 f"Refusing to overwrite existing {output_path} (use --overwrite to replace)"
@@ -274,6 +280,7 @@ def convert(
         tmp_path = parent_dir / tmp_name
         try:
             with tmp_path.open("xb") as tmp_file:
+                os.chmod(tmp_path, 0o600)
                 tmp_file.write(payload)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())

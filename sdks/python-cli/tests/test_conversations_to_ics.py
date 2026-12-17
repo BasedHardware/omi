@@ -151,6 +151,20 @@ class TestConversationsToICS(unittest.TestCase):
         self.assertIn("DTSTART:20261001T140000Z", ics_45)
         self.assertIn("DTEND:20261001T144500Z", ics_45)
 
+        # DESCRIPTION separators are escaped newlines, and an id is escaped once.
+        comma_id = {
+            "id": "a,b",
+            "started_at": "2026-10-01T09:00:00Z",
+            "structured": {"title": "Standup", "category": "work"},
+        }
+        escaped, _, _ = c2ics.build_ics({"a,b": comma_id})
+        self.assertIn("\\nCategory: work", escaped)
+        self.assertNotIn("\nCategory", escaped)
+        for line in escaped.split("\r\n"):
+            self.assertNotIn("\n", line)
+        self.assertIn("UID:omi-conversation-a\\,b@omi-cli", escaped)
+        self.assertNotIn("a\\\\,", escaped)
+
     def test_convert_exclusive_creation_and_atomic_overwrite(self):
         src = self.tmp / "input.json"
         dest = self.tmp / "convs.ics"
@@ -160,6 +174,7 @@ class TestConversationsToICS(unittest.TestCase):
         self.assertEqual(written, 2)
         self.assertEqual(skipped, 1)
         self.assertTrue(dest.exists())
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         orig_content = dest.read_bytes()
 
         # Second call without overwrite must fail
