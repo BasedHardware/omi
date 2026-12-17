@@ -132,6 +132,15 @@ void main() {
     expect(drained('b.bin', 1).toJson().containsKey('allowance_held'), isFalse);
   });
 
+  test('a held upload sent back for a new upload drops the hold flag', () {
+    final wal = drained('a.bin', 1700000000)
+      ..status = WalStatus.uploaded
+      ..allowanceHeld = true;
+    wal.status = WalStatus.miss;
+    expect(wal.allowanceHeld, isFalse);
+    expect(wal.allowanceHeldByServer, isFalse);
+  });
+
   test('on-device selection transcribes drained audio newest first and releases it after confirmation', () async {
     await selectOnDevice();
     recording('old.bin');

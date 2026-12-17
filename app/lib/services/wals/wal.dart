@@ -291,7 +291,10 @@ class Wal implements CustodyIndexRow {
     if (_status == value) return;
     _changing();
     _status = value;
-    if (value != WalStatus.uploaded) _serverHeld = false;
+    if (value != WalStatus.uploaded) {
+      _serverHeld = false;
+      _allowanceHeld = false;
+    }
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
