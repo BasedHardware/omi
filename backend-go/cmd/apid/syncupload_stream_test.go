@@ -262,3 +262,34 @@ func TestUploadWaveColdGateBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadTransferAndAdmissionDeadlines(t *testing.T) {
+	for _, parent := range []time.Duration{time.Minute, 15 * time.Second} {
+		ctx, cancel := context.WithTimeout(t.Context(), parent)
+		end, _ := ctx.Deadline()
+		u := synchttp.UploadDeclaration(userstail.BYOKHeaders())
+		var admission, transfer time.Time
+		for i := range u.Routes {
+			u.Routes[i].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
+				func(local context.Context, _ apix.Call, _ apix.Input) (apix.Output, error) {
+					admission, _ = local.Deadline()
+					return apix.Output{ForwardUpload: true}, nil
+				}, func(out apix.Output) apix.Output { return out })
+		}
+		proxy := &apix.UploadProxy{Candidate: ordinaryCandidate, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			transfer, _ = r.Context().Deadline()
+			w.WriteHeader(http.StatusAccepted)
+		})}
+		handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
+			ActivityHook: apitest.IgnoreActivity, UploadProxy: proxy}).Handler()
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/sync-local-files", strings.NewReader("body"))
+		req.Header.Set("Authorization", apitest.Bearer(uploadOwner))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=wal")
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, req)
+		cancel()
+		if out.Code != 202 || !transfer.Equal(end) || admission.IsZero() || admission.After(end) || time.Until(admission) > 28*time.Second {
+			t.Fatalf("parent %v: status %d, transfer lost %v, admission has %v left", parent, out.Code, end.Sub(transfer), time.Until(admission))
+		}
+	}
+}

@@ -189,7 +189,7 @@ func submitted(ctx context.Context, c apix.Call, b Batch, raw [][]byte, intake U
 func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) output {
 	forward := output{ForwardUpload: true}
 	files, o := parts(in, false)
-	if o.Status != 0 {
+	if o.Status != 0 || ctx.Err() != nil {
 		return forward
 	}
 	count := len(files)
@@ -213,7 +213,7 @@ func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, i
 	}
 	b.ContentID = p.identity(c.Tenant(), claims)
 	admission, err := intake.Preflight(ctx, c, b)
-	if err != nil || admission.Refuses(b) {
+	if err != nil || admission.Refuses(b) || ctx.Err() != nil {
 		return forward
 	}
 	return submitted(ctx, c, b, raw, intake)
@@ -224,6 +224,9 @@ func (p Ports) processUpload(ctx context.Context, c apix.Call, in apix.Input, in
 	case processing <- struct{}{}:
 		defer func() { <-processing }()
 	case <-ctx.Done():
+		if p.OrdinaryOnly {
+			return output{ForwardUpload: true}, nil
+		}
 		return output{}, ctx.Err()
 	}
 	if p.OrdinaryOnly {

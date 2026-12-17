@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -24,8 +25,12 @@ func (x *exchange) upload(ctx context.Context) {
 		x.write(reply{status: 503, reason: ReasonUnknown})
 		return
 	}
-	if refusal := x.admit(ctx, nil); refusal != nil {
-		x.write(x.orInterrupted(ctx, *refusal))
+	// Spend the 30 s LB budget from the start, reserving two seconds for
+	// the response. Neither transfer nor fallback inherits this local timer.
+	local, cancel := context.WithTimeout(ctx, 28*time.Second)
+	defer cancel()
+	if refusal := x.admit(local, nil); refusal != nil {
+		x.write(x.orInterrupted(local, *refusal))
 		return
 	}
 	in := x.input(nil)
@@ -57,13 +62,13 @@ func (x *exchange) upload(ctx context.Context) {
 		original = f
 		in.Upload = io.TeeReader(in.Upload, f)
 	}
-	out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
+	out, err := x.m.route.Handle(local, x.requestCall(local), in)
 	if err != nil {
-		x.write(x.classify(ctx, err))
+		x.write(x.classify(local, err))
 		return
 	}
 	if !out.ForwardUpload {
-		x.serve(ctx, out)
+		x.serve(local, out)
 		return
 	}
 	if original == nil || ctx.Err() != nil {

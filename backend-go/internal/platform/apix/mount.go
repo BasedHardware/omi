@@ -34,6 +34,15 @@ type mounted struct {
 	uploads chan struct{}
 }
 
+func (s *Server) routeTimeout(p Policy) time.Duration {
+	// A proxied transfer retains backend-sync's request timeout.
+	// Go custody has its own shorter budget from request entry.
+	if p.StreamUpload && s.cfg.UploadProxy != nil {
+		return time.Hour
+	}
+	return s.cfg.Timeouts[p.Timeout]
+}
+
 // Mount adds a unit's routes. It refuses, and mounts nothing of the unit, on: a duplicate
 // method and pattern, a zero or partial Policy, a body bound of zero, an auth class with no
 // authenticator, a malformed reason set, a deadline class with no duration, two different
@@ -79,10 +88,9 @@ func (s *Server) Mount(u Unit) error {
 		m := &mounted{
 			unit: u.Name, route: route, reasons: reasons,
 			identity: routeIdentity{unit: u.Name, method: route.Method, pattern: route.Pattern},
-			timeout:  s.cfg.Timeouts[route.Policy.Timeout], headers: map[string]bool{},
+			timeout:  s.routeTimeout(route.Policy), headers: map[string]bool{},
 		}
 		if route.Policy.StreamUpload {
-			m.timeout = min(m.timeout, 28*time.Second)
 			m.uploads = make(chan struct{}, 3)
 		}
 		if fences != nil {
