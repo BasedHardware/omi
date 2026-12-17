@@ -24,6 +24,7 @@ from tests.unit.test_batch_pipeline_phrase_boost import FakeBiasingASR, armed
 from tests.unit.test_batch_pipeline_worker import item, setup_worker
 from utils.batch_pipeline import admission, admission_vocabulary as av, compute_client
 from utils.batch_pipeline.contracts import LeasedWork
+from utils.llm import known_spellings as ks
 from utils.llm.known_spellings import UserVocabulary
 
 
@@ -73,6 +74,25 @@ def test_load_prefers_the_shared_entry_and_reads_firestore_without_memories(monk
     assert av.load('owner-a') == first  # Every other pod reuses the shared entry.
     assert len(reads) == 1
     assert reads[0][2]['include_memory'] is False and reads[0][2]['shared_seed'] is True
+    assert reads[0][2]['strict'] is True
+
+
+def test_a_degraded_source_read_is_never_cached_as_an_empty_vocabulary(monkeypatch):
+    stored = {}
+    monkeypatch.setattr(av.redis_db, 'get_generic_cache', lambda path: None)
+    monkeypatch.setattr(av.redis_db, 'set_generic_cache', lambda path, value, ttl: stored.__setitem__(path, value))
+    monkeypatch.setattr(ks, '_preference_terms', lambda uid, preferences: [])
+    monkeypatch.setattr(ks.dream_store, 'vocabulary', lambda uid: [])
+
+    def people_down(uid):
+        raise RuntimeError('firestore unavailable')
+
+    monkeypatch.setattr(ks, '_shared_people_spellings', people_down)
+    with pytest.raises(RuntimeError):
+        av.load('owner-a')
+    assert stored == {}
+    # Through the cache: the owner is omitted (the worker keeps its last vocabulary), never sent empty.
+    assert asyncio.run(cache(av.load).lookup(['owner-a'], budget=1.0)) == {}
 
 
 def test_lookup_serves_cached_entries_until_the_ttl_then_reloads():

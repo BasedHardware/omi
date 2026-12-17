@@ -85,7 +85,10 @@ def load(uid: str) -> dict[str, Any]:
     if isinstance(cached, dict) and _valid(cached):
         VOCABULARY.labels('shared').inc()
         return cached
-    vocabulary = user_vocabulary(uid, None, component='firestore_read', shared_seed=True, include_memory=False)
+    # Strict: a failed source raises into the 60 s failure path; only a complete read is cached as truth.
+    vocabulary = user_vocabulary(
+        uid, None, component='firestore_read', shared_seed=True, include_memory=False, strict=True
+    )
     value = entry(vocabulary.terms())
     redis_db.set_generic_cache(path, value, SHARED_TTL_SECONDS)
     VOCABULARY.labels('loaded').inc()
