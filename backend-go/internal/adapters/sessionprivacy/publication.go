@@ -25,7 +25,7 @@ type PublicationCursor struct {
 	AfterIntake, ThroughIntake time.Time
 }
 
-// Keep the eligibility predicate identical to the replay function in 006_publication.sql.
+// Keep the eligibility predicate identical to the replay function in 007_publication_parked.sql.
 // The worker needs its LIMIT before the eligibility probes, not a sort over every due row.
 const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NULL
       AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid = s.uid AND p.refused)
@@ -37,6 +37,8 @@ const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NUL
           (s.conversation_id IS NULL AND (s.revision > 0 OR EXISTS (
               SELECT FROM session_chunks c WHERE c.uid = s.uid AND c.session_id = s.session_id
                 AND c.state IN ('pending','reserved')
+                -- A parked chunk cannot be claimed until released, so it opens no placeholder.
+                AND c.ready_at < 'infinity' AND c.allowance_deadline IS NULL
                 AND (c.route <> 'gpu' OR q.entitlement_check_at IS NULL OR c.metadata->>'funding' = 'byok'))))
           OR (s.dirty_since IS NOT NULL AND
               (s.last_result_at <= as_of - interval '10 seconds' OR s.dirty_since <= as_of - interval '60 seconds'))

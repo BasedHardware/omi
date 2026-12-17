@@ -1,13 +1,14 @@
 package sessionprivacy
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestPublicationPageMatchesReplayEligibility(t *testing.T) {
-	if !strings.Contains(publicationSchema, publicationEligibility) {
+	if !strings.Contains(publicationParkedSchema, publicationEligibility) {
 		t.Fatal("workerd's eligibility predicate diverged from the replay function")
 	}
 	s := openTestStore(t)
@@ -84,4 +85,86 @@ func TestPublicationPageBoundsDiscovery(t *testing.T) {
 			t.Errorf("missing bounded index walk on %s", idx)
 		}
 	}
+}
+
+// A parked chunk (free-plan allowance or unfunded hold) cannot be claimed, so
+// it must not open a processing placeholder. Results, released compute and the
+// existing GPU entitlement rule still decide Initialize as before, and parked
+// work never lets the drain branch retire an existing placeholder.
+func TestPublicationSkipsParkedCompute(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid,entitlement_check_at) VALUES ('free',NULL),('gated',now());
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,dirty_since,last_result_at)
+			VALUES ('free','parked',NULL,1,2,0,0,NULL,NULL),
+			       ('free','deadline',NULL,1,2,0,0,NULL,NULL),
+			       ('free','infinite',NULL,1,2,0,0,NULL,NULL),
+			       ('free','released',NULL,1,2,0,0,NULL,NULL),
+			       ('free','mixed',NULL,1,2,0,0,NULL,NULL),
+			       ('free','results',NULL,1,2,1,0,now(),now()),
+			       ('free','reserved',NULL,1,2,0,0,NULL,NULL),
+			       ('free','gpu',NULL,1,2,0,0,NULL,NULL),
+			       ('free','placeholder','conv-empty',1,2,0,0,NULL,NULL),
+			       ('free','content','conv-content',1,2,1,1,NULL,NULL),
+			       ('gated','gpu',NULL,1,2,0,0,NULL,NULL),
+			       ('gated','byok',NULL,1,2,0,0,NULL,NULL);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,metadata,ready_at,allowance_deadline)
+			VALUES ('free','p','parked',1,2,'pending','soniox',NULL,'infinity',now()+interval '6 days'),
+			       ('free','d','deadline',1,2,'pending','soniox',NULL,now(),now()+interval '6 days'),
+			       ('free','i','infinite',1,2,'pending','soniox',NULL,'infinity',NULL),
+			       ('free','r','released',1,2,'pending','soniox',NULL,'infinity',now()+interval '6 days'),
+			       ('free','m1','mixed',1,2,'pending','soniox',NULL,'infinity',now()+interval '6 days'),
+			       ('free','m2','mixed',1,2,'pending','modulate',NULL,now(),NULL),
+			       ('free','x','results',1,2,'pending','soniox',NULL,'infinity',now()+interval '6 days'),
+			       ('free','g','gpu',1,2,'pending','gpu',NULL,now(),NULL),
+			       ('free','e','placeholder',1,2,'pending','soniox',NULL,'infinity',now()+interval '6 days'),
+			       ('free','c','content',1,2,'pending','soniox',NULL,'infinity',now()+interval '6 days'),
+			       ('gated','g','gpu',1,2,'pending','gpu',NULL,now(),NULL),
+			       ('gated','b','byok',1,2,'pending','gpu','{"funding":"byok"}',now(),NULL);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,
+			reservation,reserved_at,lease_until)
+			VALUES ('free','v','reserved',1,2,'reserved','soniox','1',now(),now()+interval '1 minute');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ...string) {
+		t.Helper()
+		now := time.Now()
+		targets, err := s.PublicationTargets(ctx, now, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _, err := s.PublicationPage(ctx, now, PublicationCursor{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var replay, worker []string
+		for _, r := range targets {
+			replay = append(replay, r.UID+"/"+r.ID)
+		}
+		for _, r := range page {
+			worker = append(worker, r.UID+"/"+r.ID)
+		}
+		slices.Sort(replay)
+		slices.Sort(worker)
+		slices.Sort(want)
+		if !slices.Equal(replay, want) || !slices.Equal(worker, want) {
+			t.Fatalf("replay %v, worker %v, want %v", replay, worker, want)
+		}
+	}
+	// Parked-only sessions, by either marker, open nothing; neither does the
+	// drain branch retire a placeholder while its parked chunk is outstanding.
+	check("free/mixed", "free/results", "free/reserved", "free/gpu", "gated/byok")
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET ready_at=now(),allowance_deadline=NULL
+		WHERE uid='free' AND chunk_key='r'`); err != nil {
+		t.Fatal(err)
+	}
+	check("free/mixed", "free/results", "free/reserved", "free/gpu", "gated/byok", "free/released")
+	// An expired parked chunk fails; the empty placeholder then drains as before.
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='failed'
+		WHERE uid='free' AND chunk_key IN ('e','c')`); err != nil {
+		t.Fatal(err)
+	}
+	check("free/mixed", "free/results", "free/reserved", "free/gpu", "gated/byok", "free/released", "free/placeholder")
 }
