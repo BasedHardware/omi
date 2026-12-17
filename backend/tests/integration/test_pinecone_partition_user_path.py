@@ -144,7 +144,7 @@ def test_real_action_item_user_path(monkeypatch):
 
     def synthetic_owner(request: Request):
         uid = request.headers.get('X-Partition-Test-Owner')
-        if uid not in owners:
+        if uid not in (*owners, fresh):
             raise HTTPException(403, 'synthetic owner only')
         return uid
 
