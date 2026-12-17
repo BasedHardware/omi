@@ -31,7 +31,12 @@ void main() {
     if (report.isNotEmpty) {
       File(report).writeAsStringSync(const JsonEncoder.withIndent('  ').convert({
         for (final run in [small, phone])
-          '${run.historyRows}': {'counters': run.counters, 'timer_sites': run.timerSites, 'scenario': run.scenario},
+          '${run.historyRows}': {
+            'counters': run.counters,
+            'timer_sites': run.timerSites,
+            'listing_sites': run.listingSites,
+            'scenario': run.scenario,
+          },
       }));
     }
     final failures = lockedMinuteFailures(budget, small, phone);
@@ -55,6 +60,7 @@ void main() {
           'counters': run.counters,
           'timer_sites': run.timerSites,
           'batch_sync_sites': run.batchSyncSites,
+          'listing_sites': run.listingSites,
           'scenario': run.scenario,
         };
         if ((run.scenario['batch_frames_appended'] ?? 0) == 0) {
@@ -128,6 +134,11 @@ List<String> lockedMinuteFailures(Map<String, dynamic> budget, LockedMinuteRun s
     }
   }
   for (final run in [small, phone]) {
+    if (run.listingSites.isNotEmpty &&
+        (run.counters['directory_listings'] ?? 0) > (counters['directory_listings']?['budget'] as int? ?? 0)) {
+      failures.add('directory_listings sites at ${run.historyRows} recordings: '
+          '${run.listingSites.entries.map((e) => '${e.key} x${e.value}').join(', ')}');
+    }
     for (final MapEntry(key: site, value: fires) in run.timerSites.entries) {
       final line = sites[site] as Map<String, dynamic>?;
       if (line == null) {

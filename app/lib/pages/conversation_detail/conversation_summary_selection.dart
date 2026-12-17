@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/utils/note_citations.dart';
@@ -10,6 +12,10 @@ import 'package:omi/utils/note_citations.dart';
 enum ConversationSummaryKind { app, overview, sections, empty }
 
 class ConversationSummarySelection {
+  /// Passes of [firstParty], each a citation repair over every note section (foreground work budget).
+  @visibleForTesting
+  static int citationRepairPassesForTesting = 0;
+
   final String content;
   final ConversationSummaryKind kind;
   final String? appId;
@@ -81,6 +87,7 @@ class ConversationSummarySelection {
 
   /// Omi's own summary: the compatibility overview or the section projection, else empty.
   static ConversationSummarySelection firstParty(ServerConversation conversation) {
+    citationRepairPassesForTesting++;
     final knownIDs = conversation.transcriptSegments.map((segment) => segment.id).where((id) => id.isNotEmpty);
     String presentable(String text) => repairNoteCitations(text, knownIDs).text;
     final overview = conversation.structured.overview.trim();

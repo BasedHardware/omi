@@ -4,6 +4,10 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
+/// Calls of [groupRecordingBlocks] (foreground work budget).
+@visibleForTesting
+int groupRecordingBlocksCallsForTesting = 0;
+
 /// Offline Sync lists recordings, not backup files. Capture writes a file every
 /// 75 s on the phone and the device hands storage over in fixed chunks, so one
 /// continuous recording used to read as a column of identical 1–3 minute rows.
@@ -98,6 +102,7 @@ bool _copiedFromDevice(Wal wal) =>
 /// that stopped part way leaves copied pieces beside the rest still on the device, and both are one
 /// recording still on its way.
 List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDeviceCopies = false}) {
+  groupRecordingBlocksCallsForTesting++;
   final blocks = <List<Wal>>[];
   final open = <(String, bool), List<Wal>>{};
   for (final wal in newestFirst) {

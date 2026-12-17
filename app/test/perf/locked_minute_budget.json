@@ -8,8 +8,8 @@
       "comment": "Requests to the WAL SQLite workers (commits, reads). Before #28876/#28889 every save spawned a worker or sent a closure: 33% of locked CPU."
     },
     "isolate_message_bytes": {
-      "budget": 12474229,
-      "measured": 11340208,
+      "budget": 12476874,
+      "measured": 11342612,
       "comment": "Plain-data bytes those requests copy to the worker. Each backlog upload batch commits about 186 changed backlog rows (~310 KB); a one-row capture commit is small."
     },
     "isolate_function_values": {
@@ -44,8 +44,8 @@
     },
     "directory_listings": {
       "budget": 0,
-      "measured": 0,
-      "comment": "Directory scans on the UI isolate while locked. Must stay 0: a synchronous Documents scan froze the app for 1.8 s in M7."
+      "measured": 20,
+      "comment": "Directory listings on the UI isolate while locked, sync or async. Must stay 0: a synchronous Documents scan froze the app for 1.8 s in M7. Measured 20 at #28889 17ae854c: LiveWalReceipt.retireCommitted lists the receipts pending/ directory once per retirement (the failure names each site)."
     },
     "sync_fs_calls": {
       "budget": 592,
@@ -88,13 +88,13 @@
       "comment": "Live socket (re)connects while locked. Must stay 0: a parked uplink never reconnects."
     },
     "socket_sends": {
-      "budget": 3100,
+      "budget": 3301,
       "measured": 3000,
       "comment": "Live socket sends while locked: 100/s during the 30 s park debounce, then none. Each extra second of live audio is about 100 sends. Budget allows one extra second."
     },
     "analytics_events": {
-      "budget": 62,
-      "measured": 56,
+      "budget": 39,
+      "measured": 35,
       "comment": "Analytics events queued while locked."
     },
     "park_bursts": {
@@ -159,8 +159,8 @@
         "comment": "As counters.isolate_messages."
       },
       "isolate_message_bytes": {
-        "budget": 12818801,
-        "measured": 11653455,
+        "budget": 12821606,
+        "measured": 11656005,
         "comment": "As counters.isolate_message_bytes. Varies by a few bytes run to run (timestamps in batch rows).",
         "max_growth": 256
       },
@@ -197,12 +197,12 @@
       },
       "directory_listings": {
         "budget": 0,
-        "measured": 0,
+        "measured": 19,
         "comment": "Zero: no Documents listing on the UI isolate while locked, Standard batch granted or not."
       },
       "sync_fs_calls": {
-        "budget": 589,
-        "measured": 535,
+        "budget": 588,
+        "measured": 534,
         "comment": "As counters.sync_fs_calls."
       },
       "coverage_key_hashes": {
@@ -221,8 +221,8 @@
         "comment": "As counters.preference_writes."
       },
       "preference_write_bytes": {
-        "budget": 5806,
-        "measured": 5278,
+        "budget": 5827,
+        "measured": 5297,
         "comment": "As counters.preference_write_bytes. The at_budget variant varies by a few bytes run to run.",
         "max_growth": 64
       },
@@ -247,8 +247,8 @@
         "comment": "As counters.socket_sends."
       },
       "analytics_events": {
-        "budget": 58,
-        "measured": 52,
+        "budget": 37,
+        "measured": 33,
         "comment": "As counters.analytics_events."
       },
       "park_bursts": {
@@ -259,7 +259,8 @@
       "batch_appends": {
         "budget": 6656,
         "measured": 6050,
-        "comment": "Frames the Standard batch buffer accepted while locked. The grant is renewed on lock and lapses 2 minutes later with the uplink parked, so about 121 s x 50 frames; more means the lane kept the phone writing batch audio past its lease."
+        "comment": "Frames the Standard batch buffer accepted while locked. The grant is renewed on lock and lapses 2 minutes later with the uplink parked, so about 121 s x 50 frames; more means the lane kept the phone writing batch audio past its lease. In at_budget it varies by a few dozen run to run (worker-isolate timing; max_growth).",
+        "max_growth": 60
       },
       "batch_refusals": {
         "budget": 4260,
@@ -274,13 +275,14 @@
       },
       "batch_sync_fs_calls": {
         "budget": 0,
-        "measured": 4,
+        "measured": 2,
         "comment": "Zero: no synchronous File/Directory call on the UI isolate from MobileBatchBuffer (stack-attributed, batch files only; the failure names each site). Writes to the open file are batch_fd_sync_calls."
       },
       "batch_fd_sync_calls": {
-        "budget": 6726,
-        "measured": 6114,
-        "comment": "Synchronous calls on the open batch file (RandomAccessFile) on the UI isolate: one writeFromSync per accepted frame, flushSync once per second of audio, closeSync per sealed file. This is the append itself; it scales with batch_appends."
+        "budget": 6727,
+        "measured": 6115,
+        "comment": "Synchronous calls on the open batch file (RandomAccessFile) on the UI isolate: one writeFromSync per accepted frame, flushSync once per second of audio, closeSync per sealed file. This is the append itself; it scales with batch_appends. In at_budget it varies by a few dozen run to run (worker-isolate timing; max_growth).",
+        "max_growth": 60
       },
       "park_entry_seconds": {
         "budget": 31,

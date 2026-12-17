@@ -49,6 +49,7 @@ import '../../../integration_test/perf/heavy_fixture.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/capture/virtual_capture_time.dart';
+import '../support/counting_io.dart';
 
 const lockedMinuteOwner = 'locked-minute-owner';
 final lockedMinutePendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
@@ -57,7 +58,7 @@ final lockedMinutePendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceT
 /// [timerSites] splits `timer_fires` by the app code that created each timer.
 class LockedMinuteRun {
   LockedMinuteRun(this.historyRows, this.counters, this.timerSites, this.scenario, this.lockedSeconds,
-      {this.batchSyncSites = const {}});
+      {this.batchSyncSites = const {}, this.listingSites = const {}});
 
   final int historyRows;
   final Map<String, int> counters;
@@ -69,6 +70,9 @@ class LockedMinuteRun {
 
   /// Where `batch_sync_fs_calls` came from (Standard batch scenario only).
   final Map<String, int> batchSyncSites;
+
+  /// Where `directory_listings` came from.
+  final Map<String, int> listingSites;
 }
 
 /// Runs the locked scenario: [syncedHistory] uploaded recordings and
@@ -103,7 +107,7 @@ Future<LockedMinuteRun> runLockedMinutes({
               standardBatch, batchMaxBytes),
           _CountingHttpOverrides(counts),
         ),
-        _CountingIOOverrides(counts),
+        CountingIOOverrides(counts),
       ),
       zoneSpecification: ZoneSpecification(
         createTimer: (self, parent, zone, duration, callback) =>
@@ -321,7 +325,7 @@ Future<LockedMinuteRun> _run(
     if (standardBatch) counts.scenario['batch_frames_appended'] = counts.counters['batch_appends'] ?? 0;
     return LockedMinuteRun(
         syncedHistory, Map.of(counts.counters), Map.of(counts.timerSites), Map.of(counts.scenario), locked.inSeconds,
-        batchSyncSites: Map.of(counts.batchSyncSites));
+        batchSyncSites: Map.of(counts.batchSyncSites), listingSites: Map.of(counts.listingSites));
   } finally {
     detail.dispose();
     sync.dispose();
@@ -391,11 +395,12 @@ class _SilentVad implements MobileBatchVad {
 
 // ---- counters -----------------------------------------------------------------------------------
 
-class _Counts {
+class _Counts implements IoCounter {
   final counters = <String, int>{};
   final scenario = <String, int>{};
   final timerSites = <String, int>{};
   final batchSyncSites = <String, int>{};
+  final listingSites = <String, int>{};
   late int _offUiStart;
   late int _offUiFallbackStart;
   late int _spawnStart;
@@ -407,6 +412,20 @@ class _Counts {
   late int _socketConnectStart;
   late int _batchScanStart;
   bool _counting = false;
+
+  @override
+  void syncCall(String path) {
+    add('sync_fs_calls');
+    _countBatchSync(this, path);
+  }
+
+  @override
+  void listing(String path) {
+    if (!_counting) return;
+    add('directory_listings');
+    final site = appSite(StackTrace.current);
+    listingSites[site] = (listingSites[site] ?? 0) + 1;
+  }
 
   void add(String name, [int by = 1]) {
     if (_counting) counters[name] = (counters[name] ?? 0) + by;
@@ -438,6 +457,7 @@ class _Counts {
     counters.clear();
     timerSites.clear();
     batchSyncSites.clear();
+    listingSites.clear();
     for (final name in names) {
       counters[name] = 0;
     }
@@ -589,31 +609,6 @@ class _TimerRouter {
   Timer? periodic(Duration period, void Function(Timer) callback) => scheduler?.periodic(period, callback);
 }
 
-final class _CountingIOOverrides extends IOOverrides {
-  _CountingIOOverrides(this.counts);
-  final _Counts counts;
-
-  @override
-  Directory createDirectory(String path) => _CountingDirectory(super.createDirectory(path), counts);
-
-  @override
-  File createFile(String path) => _CountingFile(super.createFile(path), counts);
-
-  @override
-  FileStat statSync(String path) {
-    counts.add('sync_fs_calls');
-    _countBatchSync(counts, path);
-    return super.statSync(path);
-  }
-
-  @override
-  FileSystemEntityType fseGetTypeSync(String path, bool followLinks) {
-    counts.add('sync_fs_calls');
-    _countBatchSync(counts, path);
-    return super.fseGetTypeSync(path, followLinks);
-  }
-}
-
 class _CountingHttpOverrides extends HttpOverrides {
   _CountingHttpOverrides(this.counts);
   final _Counts counts;
@@ -697,187 +692,6 @@ class _CountingAnalytics implements AnalyticsAdapter {
   void disable() {}
   @override
   void reset() {}
-}
-
-class _CountingDirectory implements Directory {
-  _CountingDirectory(this._d, this._c);
-  final Directory _d;
-  final _Counts _c;
-
-  @override
-  Stream<FileSystemEntity> list({bool recursive = false, bool followLinks = true}) {
-    _c.add('directory_listings');
-    return _d.list(recursive: recursive, followLinks: followLinks);
-  }
-
-  @override
-  List<FileSystemEntity> listSync({bool recursive = false, bool followLinks = true}) {
-    _c.add('directory_listings');
-    _c.add('sync_fs_calls');
-    return _d.listSync(recursive: recursive, followLinks: followLinks);
-  }
-
-  T _sync<T>(T Function() call) {
-    _c.add('sync_fs_calls');
-    return call();
-  }
-
-  @override
-  String get path => _d.path;
-  @override
-  Uri get uri => _d.uri;
-  @override
-  Directory get absolute => _d.absolute;
-  @override
-  Directory get parent => _d.parent;
-  @override
-  bool get isAbsolute => _d.isAbsolute;
-  @override
-  Future<Directory> create({bool recursive = false}) => _d.create(recursive: recursive);
-  @override
-  void createSync({bool recursive = false}) => _sync(() => _d.createSync(recursive: recursive));
-  @override
-  Future<Directory> createTemp([String? prefix]) => _d.createTemp(prefix);
-  @override
-  Directory createTempSync([String? prefix]) => _sync(() => _d.createTempSync(prefix));
-  @override
-  Future<String> resolveSymbolicLinks() => _d.resolveSymbolicLinks();
-  @override
-  String resolveSymbolicLinksSync() => _sync(_d.resolveSymbolicLinksSync);
-  @override
-  Future<Directory> rename(String newPath) => _d.rename(newPath);
-  @override
-  Directory renameSync(String newPath) => _sync(() => _d.renameSync(newPath));
-  @override
-  Future<FileSystemEntity> delete({bool recursive = false}) => _d.delete(recursive: recursive);
-  @override
-  void deleteSync({bool recursive = false}) => _sync(() => _d.deleteSync(recursive: recursive));
-  @override
-  Future<bool> exists() => _d.exists();
-  @override
-  bool existsSync() => _sync(_d.existsSync);
-  @override
-  Future<FileStat> stat() => _d.stat();
-  @override
-  FileStat statSync() => _sync(_d.statSync);
-  @override
-  Stream<FileSystemEvent> watch({int events = FileSystemEvent.all, bool recursive = false}) =>
-      _d.watch(events: events, recursive: recursive);
-  @override
-  String toString() => _d.toString();
-}
-
-class _CountingFile implements File {
-  _CountingFile(this._f, this._c);
-  final File _f;
-  final _Counts _c;
-
-  T _sync<T>(T Function() call) {
-    _c.add('sync_fs_calls');
-    _countBatchSync(_c, _f.path);
-    return call();
-  }
-
-  @override
-  String get path => _f.path;
-  @override
-  Uri get uri => _f.uri;
-  @override
-  File get absolute => _f.absolute;
-  @override
-  Directory get parent => _f.parent;
-  @override
-  bool get isAbsolute => _f.isAbsolute;
-  @override
-  Future<File> create({bool recursive = false, bool exclusive = false}) =>
-      _f.create(recursive: recursive, exclusive: exclusive);
-  @override
-  void createSync({bool recursive = false, bool exclusive = false}) =>
-      _sync(() => _f.createSync(recursive: recursive, exclusive: exclusive));
-  @override
-  Future<File> rename(String newPath) => _f.rename(newPath);
-  @override
-  File renameSync(String newPath) => _sync(() => _f.renameSync(newPath));
-  @override
-  Future<File> copy(String newPath) => _f.copy(newPath);
-  @override
-  File copySync(String newPath) => _sync(() => _f.copySync(newPath));
-  @override
-  Future<int> length() => _f.length();
-  @override
-  int lengthSync() => _sync(_f.lengthSync);
-  @override
-  Future<DateTime> lastAccessed() => _f.lastAccessed();
-  @override
-  DateTime lastAccessedSync() => _sync(_f.lastAccessedSync);
-  @override
-  Future setLastAccessed(DateTime time) => _f.setLastAccessed(time);
-  @override
-  void setLastAccessedSync(DateTime time) => _sync(() => _f.setLastAccessedSync(time));
-  @override
-  Future<DateTime> lastModified() => _f.lastModified();
-  @override
-  DateTime lastModifiedSync() => _sync(_f.lastModifiedSync);
-  @override
-  Future setLastModified(DateTime time) => _f.setLastModified(time);
-  @override
-  void setLastModifiedSync(DateTime time) => _sync(() => _f.setLastModifiedSync(time));
-  @override
-  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) => _f.open(mode: mode);
-  @override
-  RandomAccessFile openSync({FileMode mode = FileMode.read}) => _sync(() => _f.openSync(mode: mode));
-  @override
-  Stream<List<int>> openRead([int? start, int? end]) => _f.openRead(start, end);
-  @override
-  IOSink openWrite({FileMode mode = FileMode.write, Encoding encoding = utf8}) =>
-      _f.openWrite(mode: mode, encoding: encoding);
-  @override
-  Future<Uint8List> readAsBytes() => _f.readAsBytes();
-  @override
-  Uint8List readAsBytesSync() => _sync(_f.readAsBytesSync);
-  @override
-  Future<String> readAsString({Encoding encoding = utf8}) => _f.readAsString(encoding: encoding);
-  @override
-  String readAsStringSync({Encoding encoding = utf8}) => _sync(() => _f.readAsStringSync(encoding: encoding));
-  @override
-  Future<List<String>> readAsLines({Encoding encoding = utf8}) => _f.readAsLines(encoding: encoding);
-  @override
-  List<String> readAsLinesSync({Encoding encoding = utf8}) => _sync(() => _f.readAsLinesSync(encoding: encoding));
-  @override
-  Future<File> writeAsBytes(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) =>
-      _f.writeAsBytes(bytes, mode: mode, flush: flush);
-  @override
-  void writeAsBytesSync(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) =>
-      _sync(() => _f.writeAsBytesSync(bytes, mode: mode, flush: flush));
-  @override
-  Future<File> writeAsString(String contents,
-          {FileMode mode = FileMode.write, Encoding encoding = utf8, bool flush = false}) =>
-      _f.writeAsString(contents, mode: mode, encoding: encoding, flush: flush);
-  @override
-  void writeAsStringSync(String contents,
-          {FileMode mode = FileMode.write, Encoding encoding = utf8, bool flush = false}) =>
-      _sync(() => _f.writeAsStringSync(contents, mode: mode, encoding: encoding, flush: flush));
-  @override
-  Future<bool> exists() => _f.exists();
-  @override
-  bool existsSync() => _sync(_f.existsSync);
-  @override
-  Future<FileSystemEntity> delete({bool recursive = false}) => _f.delete(recursive: recursive);
-  @override
-  void deleteSync({bool recursive = false}) => _sync(() => _f.deleteSync(recursive: recursive));
-  @override
-  Future<String> resolveSymbolicLinks() => _f.resolveSymbolicLinks();
-  @override
-  String resolveSymbolicLinksSync() => _sync(_f.resolveSymbolicLinksSync);
-  @override
-  Future<FileStat> stat() => _f.stat();
-  @override
-  FileStat statSync() => _sync(_f.statSync);
-  @override
-  Stream<FileSystemEvent> watch({int events = FileSystemEvent.all, bool recursive = false}) =>
-      _f.watch(events: events, recursive: recursive);
-  @override
-  String toString() => _f.toString();
 }
 
 /// Counts what the Standard batch lane admits and refuses while locked.
