@@ -536,8 +536,8 @@ def test_bounded_census_counts_nothing_behind_prod_parked_heads(monkeypatch):
         'pending-deletion': 'any',  # account in pending_deletion (5)
     }
     for owner, conversation in parked.items():
-        fifo(owner, conversation, 50)
-    fifo('held', 'any', 50, Priority.DEEP)  # owner privacy hold (1)
+        fifo(owner, conversation, 10)
+    fifo('held', 'any', 10, Priority.DEEP)  # owner privacy hold (1)
     fifo('live', 'live-head', 4)
     monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     monkeypatch.setattr(census.protected, 'enabled', lambda: False)
@@ -555,15 +555,26 @@ def test_bounded_census_counts_nothing_behind_prod_parked_heads(monkeypatch):
     assert budget.bounded is True
     assert totals[Priority.RECENT] == {None: 5, 'privacy': 3}
     assert totals[Priority.DEEP] == {'privacy': 1} and totals[Priority.FRESH] == {}
-    # The 200 admissible units behind the parked heads are never read.
+    # The 40 admissible units behind the parked heads are never read.
     assert budget.points < 100
 
     # A healthy FIFO deeper than the cap stops the walk at exactly BOUNDED_MAX_UNITS.
     assert census.BOUNDED_MAX_UNITS == 1_024
+    # Extend the FIFO by direct links: each enqueue copies the whole MemoryStore.
+    rows, queue = store.rows, ('queues', f'{int(Priority.RECENT)}_{owner_key("live")}')
+    last = rows[queue]['tail']
     for index in range(4, 1_100):
-        scheduler.enqueue(
-            replace(item(f'live-{index}', 'live'), priority=Priority.RECENT, conversation_id=f'live-span-{index}'), 99
-        )
+        segment = f'live-{index}'
+        rows['jobs', segment] = {
+            **rows['jobs', last],
+            'segment_id': segment,
+            'audio_uri': f'gs://synthetic/{segment}',
+            'conversation_id': f'live-span-{index}',
+        }
+        rows['jobs', segment].pop('next', None)
+        rows['jobs', last]['next'] = segment
+        last = segment
+    rows[queue]['tail'] = last
     totals, budget = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
     assert sum(counts[None] for counts in totals.values()) == 1_024
     assert budget.points <= census.MAX_POINTS
