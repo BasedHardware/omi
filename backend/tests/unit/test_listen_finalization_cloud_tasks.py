@@ -1320,6 +1320,7 @@ async def test_worker_forwards_processing_mode_from_the_durable_job(
         dispatch_generation=1,
         lease_epoch=1,
         trigger=trigger,
+        selfheal_pilot_id=None,
         background_flex_eligible=background_flex_eligible,
         final_attempt=False,
     )

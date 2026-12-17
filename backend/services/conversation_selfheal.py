@@ -414,7 +414,7 @@ def _prepare_pilot_cohort(
                 'conversation_id': row['conversation_id'],
                 'path': row['path'],
                 'sort_clock': clock,
-                'home_visible_before': home_feed_db._visible(row['data']),
+                'home_visible_before': home_feed_db.is_home_visible(row['data']),
             }
             sequence += 1
             pilot.retain_oldest_candidate(heap, candidate, limit=pilot.PILOT_MAX_ROWS, sequence=sequence)
@@ -511,7 +511,7 @@ def _run_pilot_tick(
     def record_verification(
         entry: dict[str, Any], outcome: str, conversation: Mapping[str, Any] | None, reason: str | None
     ) -> None:
-        visible = home_feed_db._visible(conversation) if conversation is not None else None
+        visible = home_feed_db.is_home_visible(conversation) if conversation is not None else None
         pilot.record_result(
             entry['path'],
             outcome=outcome,

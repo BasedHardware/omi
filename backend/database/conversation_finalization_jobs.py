@@ -79,7 +79,7 @@ from utils.conversations.processing_trigger import (
     is_recovery_trigger,
     trigger_for_finalization_job,
 )
-from utils.conversations.lifecycle_clocks import recovery_clock, speech_clock
+from utils.conversations.lifecycle_clocks import recovery_clock
 from utils.conversations.recovery import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     native_preview_capture_authorized,
@@ -373,15 +373,17 @@ derive_job_id = _job_id
 
 
 def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False) -> FinalizationIntent:
-    return {
+    intent: FinalizationIntent = {
         'job_id': job_id,
         'status': str(data.get('status') or 'queued'),
         'dispatch_generation': int(data.get('dispatch_generation') or 1),
         'requires_byok': bool(data.get('requires_byok')),
         'fanout_key': data.get('fanout_key') if isinstance(data.get('fanout_key'), str) else None,
         'created': created,
-        **({'selfheal_pilot_id': data.get('selfheal_pilot_id')} if data.get('selfheal_pilot_id') else {}),
     }
+    if data.get('selfheal_pilot_id'):
+        intent['selfheal_pilot_id'] = data['selfheal_pilot_id']
+    return intent
 
 
 def _no_finalization_intent(status: str) -> FinalizationIntent:

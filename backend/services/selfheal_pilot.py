@@ -7,7 +7,7 @@ import heapq
 import math
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 from google.cloud import firestore
@@ -225,7 +225,7 @@ def renew_scan(owner: str, generation: int, *, now: datetime, firestore_client: 
 def write_prepared_cohort(
     owner: str,
     generation: int,
-    candidates: list[Mapping[str, Any]],
+    candidates: Sequence[Mapping[str, Any]],
     *,
     boundary_clock: datetime | None,
     boundary_path: str | None,
@@ -317,6 +317,8 @@ def try_reserve_admission(
     state_ref = _state_ref(client)
     row_ref = state_ref.collection('rows').document(row_id(path))
     ceiling = cost_total(ceiling_by_type)
+    if ceiling is None:
+        return False, 'spend_meter_unpriced'
     result: dict[str, Any] = {'ok': False, 'reason': None}
 
     @firestore.transactional
