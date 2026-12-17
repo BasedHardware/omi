@@ -1,4 +1,3 @@
-import hashlib
 import hmac
 import json
 import os
@@ -28,6 +27,7 @@ from utils.account_cutover.access import (
     enforce_account_cutover_ws_access,
     is_cutover_control_path,
 )
+from utils.admin_key import log_admin_key_use
 from utils.api_key_families import FIREBASE_FAMILY, wrong_key_family_detail
 from utils.client_device import resolve_client_device
 from utils.byok import (
@@ -155,57 +155,6 @@ def get_user(uid: str) -> Any:
     return auth.get_user(uid)  # type: ignore[reportUnknownVariableType,reportUnknownMemberType]  # firebase_admin auth untyped
 
 
-_AUDIT_USER_AGENT_MAX = 128
-_AUDIT_ADMIN_USER_MAX = 64
-_AUDIT_CLIENT_IP_MAX = 64
-_AUDIT_PATH_MAX = 256
-
-
-def _audit_text(value: Any, limit: int) -> str:
-    """One-line, bounded header text for an audit record."""
-    text = ''.join(ch for ch in str(value or '') if ch >= ' ' and ch != '\x7f').strip()
-    return text[:limit]
-
-
-def _admin_key_audit_fields(request: Any) -> Dict[str, str]:
-    """Caller attribution for an ADMIN_KEY use. Never reads credential headers or the query."""
-    if request is None:
-        return {'method': 'unknown', 'path': 'unknown', 'client_ip': 'unknown', 'user_agent': 'unknown'}
-    headers: Any = getattr(request, 'headers', None) or {}
-    method = getattr(request, 'method', None) or ('WS' if isinstance(request, WebSocket) else 'unknown')
-    path = _audit_text(getattr(getattr(request, 'url', None), 'path', None), _AUDIT_PATH_MAX) or 'unknown'
-    client_ip = _audit_text(str(headers.get('x-forwarded-for', '') or '').split(',')[0], _AUDIT_CLIENT_IP_MAX)
-    if not client_ip:
-        client_ip = getattr(getattr(request, 'client', None), 'host', None) or 'unknown'
-    fields = {
-        'method': str(method),
-        'path': path,
-        'client_ip': str(client_ip),
-        'user_agent': _audit_text(headers.get('user-agent', ''), _AUDIT_USER_AGENT_MAX) or 'unknown',
-    }
-    admin_user = _audit_text(headers.get('x-admin-user', ''), _AUDIT_ADMIN_USER_MAX)
-    if admin_user:
-        fields['x_admin_user'] = admin_user
-    return fields
-
-
-def _log_admin_key_impersonation(admin_key: str, impersonated_uid: str, request: Any) -> None:
-    """Audit one ADMIN_KEY impersonation: caller attribution and a key fingerprint, never the key."""
-    fields: Dict[str, str] = {
-        'event': 'admin_key_impersonation',
-        'auth_surface': 'python',
-        'impersonated_uid': impersonated_uid,
-        **_admin_key_audit_fields(request),
-        'key_fingerprint': hashlib.sha256(admin_key.encode('utf-8')).hexdigest()[:8],
-    }
-    logger.warning(
-        'ADMIN_KEY auth used to impersonate uid=%s %s',
-        impersonated_uid,
-        ' '.join(f'{key}={value}' for key, value in fields.items() if key != 'impersonated_uid'),
-        extra=fields,
-    )
-
-
 def verify_token(token: str, *, request: Any = None) -> str:
     """
     Verify a Firebase token or ADMIN_KEY and return the uid.
@@ -239,7 +188,13 @@ def verify_token(token: str, *, request: Any = None) -> str:
         candidate = token[: len(admin_key)].encode()
         if hmac.compare_digest(candidate, admin_key.encode()) and len(token) > len(admin_key):
             impersonated_uid = token[len(admin_key) :]
-            _log_admin_key_impersonation(admin_key, impersonated_uid, request)
+            log_admin_key_use(
+                admin_key,
+                auth_surface='bearer_token',
+                request=request,
+                impersonated_uid=impersonated_uid,
+                audit_logger=logger,
+            )
             return impersonated_uid
 
     # Verify Firebase token

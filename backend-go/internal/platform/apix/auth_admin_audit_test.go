@@ -117,7 +117,9 @@ func TestAdminImpersonationWritesAttributedAuditRecord(t *testing.T) {
 		"impersonated_uid": testUID,
 		"method":           "GET",
 		"path":             "/v1/things/7",
-		"client_ip":        "203.0.113.9",
+		"client_ip":        "192.0.2.1",
+		"remote_addr":      "192.0.2.1",
+		"forwarded_for":    "203.0.113.9 , 10.0.0.1",
 		"user_agent":       "omi-tool/1.0injected: yes",
 		"key_fingerprint":  testKeyFingerprint,
 		"x_admin_user":     "ops@example.com",
@@ -151,14 +153,40 @@ func TestAdminImpersonationAuditFallsBackToRemoteAddrAndTruncates(t *testing.T) 
 		t.Fatalf("refused: %+v", refused)
 	}
 	rec := onlyRecord(t, capture)
-	if rec.attrs["client_ip"] != "198.51.100.4" {
-		t.Errorf("client_ip = %q", rec.attrs["client_ip"])
+	if rec.attrs["client_ip"] != "198.51.100.4" || rec.attrs["remote_addr"] != "198.51.100.4" {
+		t.Errorf("client_ip = %q remote_addr = %q", rec.attrs["client_ip"], rec.attrs["remote_addr"])
 	}
-	if len(rec.attrs["user_agent"]) != 128 || len(rec.attrs["x_admin_user"]) != 64 {
+	if _, present := rec.attrs["forwarded_for"]; present {
+		t.Error("forwarded_for logged without the header")
+	}
+	if len(rec.attrs["user_agent"]) != 128 || len(rec.attrs["x_admin_user"]) != 128 {
 		t.Errorf("user_agent %d bytes, x_admin_user %d bytes", len(rec.attrs["user_agent"]), len(rec.attrs["x_admin_user"]))
 	}
 	if rec.attrs["method"] != "unknown" || rec.attrs["path"] != "unknown" {
 		t.Errorf("method %q path %q", rec.attrs["method"], rec.attrs["path"])
+	}
+}
+
+// A spoofed X-Forwarded-For entry never becomes client_ip: with one trusted proxy hop the
+// client address is the entry that proxy appended, and the whole header stays apart.
+func TestAdminAuditClientIPTrustsOnlyConfiguredProxyHops(t *testing.T) {
+	t.Parallel()
+	admin, capture := auditedAdmin(t, true)
+	b := newBench(t, unitOf(route("GET", "/v1/things/{id}", userPolicy(), echo)),
+		withAuth(apix.AuthAdminKeyUID, admin), withConfig(func(c *apix.Config) { c.TrustedProxyHops = 1 }))
+	long := strings.Repeat("9", 300)
+	got := b.do(t, request{method: "GET", path: "/v1/things/7", uid: testUID, headers: map[string]string{
+		"X-Forwarded-For": "198.51.100.66, " + long + ", 203.0.113.9",
+	}})
+	if got.Code != http.StatusOK {
+		t.Fatalf("status %d %s", got.Code, got.Body)
+	}
+	rec := onlyRecord(t, capture)
+	if rec.attrs["client_ip"] != "203.0.113.9" || rec.attrs["remote_addr"] != "192.0.2.1" {
+		t.Errorf("client_ip = %q remote_addr = %q", rec.attrs["client_ip"], rec.attrs["remote_addr"])
+	}
+	if forwarded := rec.attrs["forwarded_for"]; len(forwarded) != 256 || !strings.HasPrefix(forwarded, "198.51.100.66, 999") {
+		t.Errorf("forwarded_for %d bytes: %q", len(forwarded), forwarded)
 	}
 }
 
@@ -181,7 +209,7 @@ func TestAdminHeaderAuthWritesAttributedAuditRecord(t *testing.T) {
 	}
 	want := map[string]string{
 		"event": "admin_key_header_auth", "auth_surface": "go_apid", "method": "POST",
-		"path": "/v1/admin/things", "client_ip": "192.0.2.7", "user_agent": "unknown",
+		"path": "/v1/admin/things", "client_ip": "192.0.2.7", "remote_addr": "192.0.2.7", "user_agent": "unknown",
 		"key_fingerprint": testKeyFingerprint,
 	}
 	for key, value := range want {

@@ -105,6 +105,7 @@ func (x *exchange) authInput() Input {
 		Method:       x.r.Method,
 		URLPath:      x.r.URL.Path,
 		RemoteAddr:   x.r.RemoteAddr,
+		ClientIP:     rules.ClientAddress(x.r.RemoteAddr, x.r.Header.Values("X-Forwarded-For"), x.s.cfg.TrustedProxyHops),
 	}
 }
 

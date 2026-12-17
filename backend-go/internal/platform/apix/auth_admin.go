@@ -20,10 +20,11 @@ const minAdminKey = 16
 
 // Audit fields are bounded so a hostile header cannot inflate a log record.
 const (
-	auditUserAgentMax = 128
-	auditAdminUserMax = 64
-	auditClientIPMax  = 64
-	auditPathMax      = 256
+	auditUserAgentMax    = 128
+	auditAdminUserMax    = 128
+	auditAddressMax      = 64
+	auditForwardedForMax = 256
+	auditPathMax         = 256
 )
 
 // AdminKey is the one comparer for the shared admin key. It authenticates two classes:
@@ -120,10 +121,15 @@ func (a *AdminKey) record(ctx context.Context, in Input, msg, event string, extr
 		slog.String("auth_surface", "go_apid"),
 		slog.String("method", orUnknown(in.Method)),
 		slog.String("path", orUnknown(auditText(in.URLPath, auditPathMax))),
-		slog.String("client_ip", orUnknown(auditClientIP(in))),
+		slog.String("client_ip", orUnknown(auditText(auditClientIP(in), auditAddressMax))),
+		slog.String("remote_addr", orUnknown(auditText(auditRemoteHost(in.RemoteAddr), auditAddressMax))),
 		slog.String("user_agent", orUnknown(auditText(auditHeader(in, "User-Agent"), auditUserAgentMax))),
 		slog.String("key_fingerprint", a.fingerprint),
 	}, extra...)
+	// X-Forwarded-For is client-set: kept as written, apart from client_ip.
+	if forwarded := auditText(auditForwardedFor(in), auditForwardedForMax); forwarded != "" {
+		attrs = append(attrs, slog.String("forwarded_for", forwarded))
+	}
 	if user := auditText(auditHeader(in, "X-Admin-User"), auditAdminUserMax); user != "" {
 		attrs = append(attrs, slog.String("x_admin_user", user))
 	}
@@ -137,15 +143,29 @@ func auditHeader(in Input, name string) string {
 	return in.Header(name)
 }
 
-// auditClientIP is the first X-Forwarded-For hop, else the connection's host.
+// auditClientIP is the trusted-hop client address the pipeline resolved, else the socket
+// peer's host. It never takes an X-Forwarded-For entry the pipeline did not trust.
 func auditClientIP(in Input) string {
-	if first, _, _ := strings.Cut(auditHeader(in, "X-Forwarded-For"), ","); strings.TrimSpace(first) != "" {
-		return auditText(first, auditClientIPMax)
+	if in.ClientIP != "" {
+		return in.ClientIP
 	}
-	if host, _, err := net.SplitHostPort(in.RemoteAddr); err == nil {
+	return auditRemoteHost(in.RemoteAddr)
+}
+
+// auditForwardedFor is every X-Forwarded-For value in receipt order, as the client sent it.
+func auditForwardedFor(in Input) string {
+	if in.HeaderValues != nil {
+		return strings.Join(in.HeaderValues("X-Forwarded-For"), ", ")
+	}
+	return auditHeader(in, "X-Forwarded-For")
+}
+
+// auditRemoteHost is the socket peer's host without its port.
+func auditRemoteHost(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return host
 	}
-	return in.RemoteAddr
+	return addr
 }
 
 // auditText trims s, drops control characters so a record stays one line, and keeps at

@@ -1,14 +1,16 @@
-"""ADMIN_KEY impersonation in verify_token writes one attributed audit record.
+"""Every accepted ADMIN_KEY use writes one attributed audit record.
 
-The record carries the impersonated uid, the caller's method, path (never the
-query string), client IP, user agent and a sha256 fingerprint of the key, both
-as structured ``extra`` fields and as ``key=value`` text in the message. It
-never carries the key or the token. Isolation follows
-test_verify_token_admin_and_local_dev_gating.py.
+verify_token impersonation and the header-key check (utils.admin_key) share one
+writer. The record carries the caller's method, path (never the query string),
+socket peer, X-Forwarded-For as sent, user agent and a sha256 fingerprint of the
+key, both as structured ``extra`` fields and as one JSON object in the message.
+It never carries the key or the token, and it can never fail the auth. Isolation
+follows test_verify_token_admin_and_local_dev_gating.py.
 """
 
 import hashlib
 import importlib
+import json
 import logging
 import sys
 import types
@@ -20,6 +22,7 @@ from starlette.requests import Request
 from starlette.websockets import WebSocket
 
 from testing.import_isolation import stub_modules
+from utils import admin_key as admin_key_module
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -134,6 +137,36 @@ def _impersonation_records(caplog):
     return [r for r in caplog.records if getattr(r, 'event', None) == 'admin_key_impersonation']
 
 
+IMPERSONATE_PREFIX = 'ADMIN_KEY auth used to impersonate uid='
+HEADER_PREFIX = 'ADMIN_KEY header auth used'
+
+
+def _parse_message(message):
+    """Split a record into (uid or None, payload), honouring JSON string boundaries.
+
+    Every value is JSON-encoded, so the uid ends where its JSON string ends and the
+    payload must be exactly one JSON object running to the end of the message.
+    """
+    uid = None
+    if message.startswith(IMPERSONATE_PREFIX):
+        uid, end = json.JSONDecoder().raw_decode(message, len(IMPERSONATE_PREFIX))
+        rest = message[end:]
+    else:
+        assert message.startswith(HEADER_PREFIX), message
+        rest = message[len(HEADER_PREFIX) :]
+    assert rest.startswith(' audit='), message
+    payload, end = json.JSONDecoder().raw_decode(rest, len(' audit='))
+    assert end == len(rest), message
+    return uid, payload
+
+
+def _audit_payload(record):
+    message = record.getMessage()
+    uid, payload = _parse_message(message)
+    prefix = HEADER_PREFIX if uid is None else IMPERSONATE_PREFIX + json.dumps(uid)
+    return prefix, payload
+
+
 def _assert_no_secret(record, token):
     text = record.getMessage()
     assert ADMIN_KEY not in text and token not in text
@@ -158,32 +191,122 @@ def test_impersonation_with_request_logs_attributed_fields(caplog):
 
     [record] = _impersonation_records(caplog)
     assert record.levelno == logging.WARNING
-    assert record.auth_surface == 'python'
+    assert record.auth_surface == 'bearer_token'
     assert record.impersonated_uid == 'target-uid'
     assert record.method == 'GET'
     assert record.path == '/v1/conversations'
-    assert record.client_ip == '203.0.113.9'
+    assert record.remote_addr == '10.1.2.3'
+    assert record.forwarded_for == '203.0.113.9 , 10.0.0.1'
+    assert not hasattr(record, 'client_ip')
     assert record.user_agent.startswith('omi-tool/1.0injected=1') and len(record.user_agent) == 128
     assert record.key_fingerprint == FINGERPRINT
     assert record.x_admin_user == 'ops@example.com'
-    message = record.getMessage()
-    assert message.startswith('ADMIN_KEY auth used to impersonate uid=target-uid ')
-    assert 'event=admin_key_impersonation' in message
-    assert 'path=/v1/conversations ' in message and 'page=2' not in message
-    assert f'key_fingerprint={FINGERPRINT}' in message
-    assert '\n' not in message
+    prefix, payload = _audit_payload(record)
+    assert prefix == 'ADMIN_KEY auth used to impersonate uid="target-uid"'
+    assert payload['event'] == 'admin_key_impersonation'
+    assert payload['path'] == '/v1/conversations'
+    assert payload['key_fingerprint'] == FINGERPRINT
+    assert 'page=2' not in record.getMessage() and '\n' not in record.getMessage()
     _assert_no_secret(record, token)
 
 
-def test_impersonation_without_forwarded_for_uses_client_host(caplog):
+def test_impersonation_with_non_utf8_query_still_authenticates(caplog):
+    token = ADMIN_KEY + 'target-uid'
+    request = _request(query=b'q=%ff%fe&raw=\xff\xfe\x80')
+    with pytest.raises(UnicodeDecodeError):
+        _ = request.url  # the attribute the audit record must never build
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert endpoints.verify_token(token, request=request) == 'target-uid'
+
+    [record] = _impersonation_records(caplog)
+    assert (record.method, record.path, record.remote_addr) == ('GET', '/v1/conversations', '10.1.2.3')
+    _, payload = _audit_payload(record)
+    assert payload['path'] == '/v1/conversations'
+
+
+def test_audit_failure_never_fails_the_auth(caplog):
+    class Exploding:
+        @property
+        def scope(self):
+            raise RuntimeError('broken request')
+
+    token = ADMIN_KEY + 'target-uid'
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert endpoints.verify_token(token, request=Exploding()) == 'target-uid'
+
+    assert [r.getMessage() for r in caplog.records if r.name == LOGGER] == ['ADMIN_KEY auth audit attribution failed']
+
+
+@pytest.mark.parametrize(
+    'injection',
+    [
+        'x\r\nkey_fingerprint=deadbeef',
+        'x" key_fingerprint=deadbeef "',
+        'x","key_fingerprint":"deadbeef","event":"spoofed',
+        '} audit={"key_fingerprint":"deadbeef"}',
+    ],
+)
+def test_hostile_values_cannot_add_or_overwrite_fields(caplog, injection):
+    uid = 'uid ' + injection
+    token = ADMIN_KEY + uid
+    request = _request(
+        path='/v1/' + injection,
+        headers=(
+            ('User-Agent', injection),
+            ('X-Admin-User', injection),
+            ('X-Forwarded-For', injection),
+        ),
+    )
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert endpoints.verify_token(token, request=request) == uid
+
+    [record] = _impersonation_records(caplog)
+    message = record.getMessage()
+    assert '\n' not in message and '\r' not in message
+    uid_in_message, payload = _parse_message(message)
+    assert uid_in_message == record.impersonated_uid == payload['impersonated_uid']
+    assert set(payload) == {
+        'auth_surface',
+        'event',
+        'forwarded_for',
+        'impersonated_uid',
+        'key_fingerprint',
+        'method',
+        'path',
+        'remote_addr',
+        'user_agent',
+        'x_admin_user',
+    }
+    assert payload['key_fingerprint'] == FINGERPRINT and record.key_fingerprint == FINGERPRINT
+    assert payload['event'] == 'admin_key_impersonation'
+    sanitized = injection.replace('\r', '').replace('\n', '')
+    assert payload['user_agent'] == payload['x_admin_user'] == payload['forwarded_for'] == sanitized.strip()
+    assert payload['path'] == ('/v1/' + sanitized).split('?', 1)[0]
+
+
+def test_long_values_are_capped(caplog):
+    token = ADMIN_KEY + 'target-uid'
+    request = _request(
+        path='/v1/' + 'p' * 400,
+        headers=(('User-Agent', 'u' * 400), ('X-Admin-User', 'a' * 400), ('X-Forwarded-For', 'f' * 400)),
+    )
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        endpoints.verify_token(token, request=request)
+
+    [record] = _impersonation_records(caplog)
+    lengths = (len(record.path), len(record.user_agent), len(record.x_admin_user), len(record.forwarded_for))
+    assert lengths == (256, 128, 128, 256)
+
+
+def test_impersonation_without_forwarded_for_uses_peer_only(caplog):
     token = ADMIN_KEY + 'target-uid'
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         endpoints.verify_token(token, request=_request())
 
     [record] = _impersonation_records(caplog)
-    assert record.client_ip == '10.1.2.3'
+    assert record.remote_addr == '10.1.2.3'
     assert record.user_agent == 'unknown'
-    assert not hasattr(record, 'x_admin_user')
+    assert not hasattr(record, 'x_admin_user') and not hasattr(record, 'forwarded_for')
 
 
 def test_impersonation_without_request_logs_unknown_attribution(caplog):
@@ -193,7 +316,7 @@ def test_impersonation_without_request_logs_unknown_attribution(caplog):
 
     [record] = _impersonation_records(caplog)
     assert record.impersonated_uid == 'target-uid'
-    assert (record.method, record.path, record.client_ip, record.user_agent) == ('unknown',) * 4
+    assert (record.method, record.path, record.remote_addr, record.user_agent) == ('unknown',) * 4
     assert record.key_fingerprint == FINGERPRINT
     _assert_no_secret(record, token)
 
@@ -204,7 +327,7 @@ def test_impersonation_over_websocket_logs_ws_method(caplog):
         {
             'type': 'websocket',
             'path': '/v4/listen',
-            'query_string': f'token={token}'.encode(),
+            'query_string': f'token={token}'.encode() + b'&bad=\xff',
             'headers': [(b'user-agent', b'omi-app')],
             'client': ('10.9.8.7', 1),
             'server': ('testserver', 80),
@@ -217,7 +340,7 @@ def test_impersonation_over_websocket_logs_ws_method(caplog):
         endpoints.verify_token(token, request=websocket)
 
     [record] = _impersonation_records(caplog)
-    assert (record.method, record.path, record.client_ip, record.user_agent) == (
+    assert (record.method, record.path, record.remote_addr, record.user_agent) == (
         'WS',
         '/v4/listen',
         '10.9.8.7',
@@ -241,3 +364,55 @@ def test_disabled_admin_key_auth_rejects_and_logs_nothing(caplog, monkeypatch):
             endpoints.verify_token(ADMIN_KEY + 'target-uid', request=_request())
 
     assert _impersonation_records(caplog) == []
+
+
+HEADER_LOGGER = 'utils.admin_key'
+
+
+def _header_records(caplog):
+    return [r for r in caplog.records if getattr(r, 'event', None) == 'admin_key_header_auth']
+
+
+def test_header_key_success_logs_attributed_record(caplog):
+    request = _request(
+        path='/v1/admin/feedback',
+        query=b'secret_key=' + ADMIN_KEY.encode() + b'&x=\xff',
+        headers=(('X-Admin-User', 'admin-uid'), ('X-Forwarded-For', '198.51.100.1'), ('X-Admin-Key', ADMIN_KEY)),
+    )
+    with caplog.at_level(logging.WARNING, logger=HEADER_LOGGER):
+        assert admin_key_module.has_valid_admin_key(ADMIN_KEY, request) is True
+
+    [record] = _header_records(caplog)
+    assert record.auth_surface == 'http_header_key'
+    assert (record.method, record.path, record.remote_addr) == ('GET', '/v1/admin/feedback', '10.1.2.3')
+    assert (record.forwarded_for, record.x_admin_user) == ('198.51.100.1', 'admin-uid')
+    assert record.key_fingerprint == FINGERPRINT
+    assert not hasattr(record, 'impersonated_uid')
+    prefix, payload = _audit_payload(record)
+    assert prefix == 'ADMIN_KEY header auth used'
+    assert payload['event'] == 'admin_key_header_auth'
+    _assert_no_secret(record, ADMIN_KEY)
+
+
+def test_header_key_without_request_logs_unknown_attribution(caplog):
+    with caplog.at_level(logging.WARNING, logger=HEADER_LOGGER):
+        assert admin_key_module.has_valid_admin_key(ADMIN_KEY) is True
+
+    [record] = _header_records(caplog)
+    assert (record.method, record.path, record.remote_addr, record.user_agent) == ('unknown',) * 4
+
+
+@pytest.mark.parametrize('presented', [None, '', 'wrong-key-of-some-length', 'ключ'])
+def test_header_key_refusal_logs_nothing(caplog, presented):
+    with caplog.at_level(logging.WARNING, logger=HEADER_LOGGER):
+        assert admin_key_module.has_valid_admin_key(presented, _request()) is False
+
+    assert _header_records(caplog) == []
+
+
+def test_header_key_audit_failure_still_accepts(caplog, monkeypatch):
+    monkeypatch.setattr(admin_key_module, '_audit_attribution', MagicMock(side_effect=RuntimeError('boom')))
+    with caplog.at_level(logging.WARNING, logger=HEADER_LOGGER):
+        assert admin_key_module.has_valid_admin_key(ADMIN_KEY, _request()) is True
+
+    assert [r.getMessage() for r in caplog.records] == ['ADMIN_KEY auth audit attribution failed']
