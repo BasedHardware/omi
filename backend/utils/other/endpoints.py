@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 import os
@@ -154,12 +155,65 @@ def get_user(uid: str) -> Any:
     return auth.get_user(uid)  # type: ignore[reportUnknownVariableType,reportUnknownMemberType]  # firebase_admin auth untyped
 
 
-def verify_token(token: str) -> str:
+_AUDIT_USER_AGENT_MAX = 128
+_AUDIT_ADMIN_USER_MAX = 64
+_AUDIT_CLIENT_IP_MAX = 64
+_AUDIT_PATH_MAX = 256
+
+
+def _audit_text(value: Any, limit: int) -> str:
+    """One-line, bounded header text for an audit record."""
+    text = ''.join(ch for ch in str(value or '') if ch >= ' ' and ch != '\x7f').strip()
+    return text[:limit]
+
+
+def _admin_key_audit_fields(request: Any) -> Dict[str, str]:
+    """Caller attribution for an ADMIN_KEY use. Never reads credential headers or the query."""
+    if request is None:
+        return {'method': 'unknown', 'path': 'unknown', 'client_ip': 'unknown', 'user_agent': 'unknown'}
+    headers: Any = getattr(request, 'headers', None) or {}
+    method = getattr(request, 'method', None) or ('WS' if isinstance(request, WebSocket) else 'unknown')
+    path = _audit_text(getattr(getattr(request, 'url', None), 'path', None), _AUDIT_PATH_MAX) or 'unknown'
+    client_ip = _audit_text(str(headers.get('x-forwarded-for', '') or '').split(',')[0], _AUDIT_CLIENT_IP_MAX)
+    if not client_ip:
+        client_ip = getattr(getattr(request, 'client', None), 'host', None) or 'unknown'
+    fields = {
+        'method': str(method),
+        'path': path,
+        'client_ip': str(client_ip),
+        'user_agent': _audit_text(headers.get('user-agent', ''), _AUDIT_USER_AGENT_MAX) or 'unknown',
+    }
+    admin_user = _audit_text(headers.get('x-admin-user', ''), _AUDIT_ADMIN_USER_MAX)
+    if admin_user:
+        fields['x_admin_user'] = admin_user
+    return fields
+
+
+def _log_admin_key_impersonation(admin_key: str, impersonated_uid: str, request: Any) -> None:
+    """Audit one ADMIN_KEY impersonation: caller attribution and a key fingerprint, never the key."""
+    fields: Dict[str, str] = {
+        'event': 'admin_key_impersonation',
+        'auth_surface': 'python',
+        'impersonated_uid': impersonated_uid,
+        **_admin_key_audit_fields(request),
+        'key_fingerprint': hashlib.sha256(admin_key.encode('utf-8')).hexdigest()[:8],
+    }
+    logger.warning(
+        'ADMIN_KEY auth used to impersonate uid=%s %s',
+        impersonated_uid,
+        ' '.join(f'{key}={value}' for key, value in fields.items() if key != 'impersonated_uid'),
+        extra=fields,
+    )
+
+
+def verify_token(token: str, *, request: Any = None) -> str:
     """
     Verify a Firebase token or ADMIN_KEY and return the uid.
 
     Args:
         token: The token to verify (Firebase ID token or ADMIN_KEY format)
+        request: The FastAPI Request or WebSocket, when there is one, for the
+            ADMIN_KEY audit record's caller attribution
 
     Returns:
         The user's uid
@@ -185,7 +239,7 @@ def verify_token(token: str) -> str:
         candidate = token[: len(admin_key)].encode()
         if hmac.compare_digest(candidate, admin_key.encode()) and len(token) > len(admin_key):
             impersonated_uid = token[len(admin_key) :]
-            logger.warning('ADMIN_KEY auth used to impersonate uid=%s', impersonated_uid)
+            _log_admin_key_impersonation(admin_key, impersonated_uid, request)
             return impersonated_uid
 
     # Verify Firebase token
@@ -219,6 +273,7 @@ def get_current_user_uid_for_deletion_status(
     _x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
     _x_app_version: str = Header(None, alias='X-App-Version'),
     _read_scope: Any = Depends(request_read_scope),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ) -> str:
     """Authenticate the owner without opening ordinary account access.
 
@@ -237,7 +292,7 @@ def get_current_user_uid_for_deletion_status(
     if key_family_mismatch:
         raise HTTPException(status_code=401, detail=key_family_mismatch)
     try:
-        return verify_token(token)
+        return verify_token(token, request=request)
     except InvalidIdTokenError as error:
         logger.error(error)
         raise HTTPException(status_code=401, detail='Invalid authorization token') from error
@@ -301,7 +356,9 @@ def get_current_user_uid_readonly(
     _read_scope: Any = Depends(request_read_scope),
 ) -> str:
     """Verify owner and security fences without device/platform/recovery writes."""
-    uid = get_current_user_uid_for_deletion_status(authorization=authorization, _read_scope=_read_scope)
+    uid = get_current_user_uid_for_deletion_status(
+        authorization=authorization, _read_scope=_read_scope, request=request
+    )
     enforce_account_deletion_http_access(uid)
     _enforce_cutover_http_if_request(uid, request)
     _resolve_request_plane_or_503(uid, request=request)
@@ -354,7 +411,7 @@ def _resolve_current_user_uid(
         raise HTTPException(status_code=401, detail=key_family_mismatch)
 
     try:
-        uid = verify_token(token)
+        uid = verify_token(token, request=request)
     except InvalidIdTokenError as e:
         logger.error(e)
         raise HTTPException(status_code=401, detail="Invalid authorization token")
@@ -434,7 +491,7 @@ def get_current_user_uid_no_byok_validation(
         raise HTTPException(status_code=401, detail=key_family_mismatch)
 
     try:
-        uid = verify_token(token)
+        uid = verify_token(token, request=request)
     except InvalidIdTokenError as e:
         logger.error(e)
         raise HTTPException(status_code=401, detail="Invalid authorization token")
@@ -469,7 +526,7 @@ class _WebSocketTokenRejected(WebSocketException):
     """The auth boundary rejected the supplied credentials."""
 
 
-def _verify_ws_auth(authorization: str) -> str:
+def _verify_ws_auth(authorization: str, websocket: WebSocket | None = None) -> str:
     """Common WebSocket auth — verifies token, returns uid.
 
     Raises WebSocketException instead of HTTPException(401) so the ASGI server
@@ -484,7 +541,7 @@ def _verify_ws_auth(authorization: str) -> str:
 
     try:
         token = authorization.split(' ')[1]
-        uid = verify_token(token)
+        uid = verify_token(token, request=websocket)
         return uid
     except (InvalidIdTokenError, CertificateFetchError) as e:
         close_code, reason = _get_ws_auth_close(e)
@@ -569,7 +626,7 @@ async def get_current_user_uid_ws_listen(
 
         bind_websocket_telemetry_context(websocket.headers)
     try:
-        uid = await run_critical_ws(_verify_ws_auth, authorization)
+        uid = await run_critical_ws(_verify_ws_auth, authorization, websocket)
     except _WebSocketTokenRejected as error:
         if (
             websocket is not None  # pyright: ignore[reportUnnecessaryComparison]
@@ -612,7 +669,7 @@ def get_current_user_uid_ws(
 
     Use for WebSocket endpoints that need retry-storm protection.
     """
-    uid = _verify_ws_auth(authorization)
+    uid = _verify_ws_auth(authorization, websocket)
     enforce_account_deletion_ws_access(uid)
     if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
         enforce_account_cutover_ws_access(
@@ -636,7 +693,7 @@ def get_current_user_uid_ws(
     return uid
 
 
-def _verify_user_uid_from_ws_message(message: Dict[str, Any]) -> str:
+def _verify_user_uid_from_ws_message(message: Dict[str, Any], websocket: WebSocket | None = None) -> str:
     """
     Get user uid from WebSocket first-message auth.
 
@@ -670,7 +727,7 @@ def _verify_user_uid_from_ws_message(message: Dict[str, Any]) -> str:
     if not token:
         raise ValueError("Missing token")
 
-    uid = verify_token(token)
+    uid = verify_token(token, request=websocket)
     return uid
 
 
@@ -684,7 +741,7 @@ async def get_current_user_uid_from_ws_message(
     Pass ``websocket`` so account-cutover enforcement can fence product surfaces
     such as ``/v4/web/listen`` the same way header-auth listen does.
     """
-    uid = await run_critical_ws(_verify_user_uid_from_ws_message, message)
+    uid = await run_critical_ws(_verify_user_uid_from_ws_message, message, websocket)
     await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
     if cutover_enforcement_enabled() and websocket is not None:
         await run_blocking(
