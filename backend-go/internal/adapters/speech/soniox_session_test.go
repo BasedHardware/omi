@@ -91,31 +91,36 @@ func TestReservedSonioxPollBackoff(t *testing.T) {
 
 func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
 	var creates, polls, reads atomic.Int32
+	writeBody := func(w http.ResponseWriter, body string) {
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Error(err)
+		}
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /files":
-			_, _ = w.Write([]byte(`{"id":"6d644ac2-4406-4c0c-9216-f42c460f3138"}`))
+			writeBody(w, `{"id":"6d644ac2-4406-4c0c-9216-f42c460f3138"}`)
 		case "POST /transcriptions":
 			if creates.Add(1) == 1 {
 				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+				writeBody(w, `{"error":"rate_limited"}`)
 				return
 			}
-			_, _ = w.Write([]byte(`{"id":"8b0d327e-6d8d-4189-8077-156789123456","status":"queued"}`))
+			writeBody(w, `{"id":"8b0d327e-6d8d-4189-8077-156789123456","status":"queued"}`)
 		case "GET /transcriptions/8b0d327e-6d8d-4189-8077-156789123456":
 			if polls.Add(1) == 1 {
 				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+				writeBody(w, `{"error":"rate_limited"}`)
 				return
 			}
-			_, _ = w.Write([]byte(`{"status":"completed"}`))
+			writeBody(w, `{"status":"completed"}`)
 		case "GET /transcriptions/8b0d327e-6d8d-4189-8077-156789123456/transcript":
 			if reads.Add(1) == 1 {
 				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+				writeBody(w, `{"error":"rate_limited"}`)
 				return
 			}
-			_, _ = w.Write([]byte(`{"text":"hello","tokens":[{"text":"hello","start_ms":0,"end_ms":500,"speaker":1,"is_final":true}]}`))
+			writeBody(w, `{"text":"hello","tokens":[{"text":"hello","start_ms":0,"end_ms":500,"speaker":1,"is_final":true}]}`)
 		case "DELETE /transcriptions/8b0d327e-6d8d-4189-8077-156789123456", "DELETE /files/6d644ac2-4406-4c0c-9216-f42c460f3138":
 			w.WriteHeader(http.StatusNoContent)
 		default:
