@@ -12,6 +12,9 @@ An edit to that first utterance or start minute gets a new budget.
 Older notes clients without a digest bypass the cap. Redis errors permit work.
 Check `llm_gateway_conversation_cap_total` for allowed, denied and unavailable
 decisions. Set `LLM_CONVERSATION_CAP_ENABLED=false` to disable enforcement.
+A denied outline returns empty content and `finish_reason=conversation_cap`
+in both transports so builders commit the fallback. A denied summary returns
+a non-retryable HTTP 400 with `param=conversation_cap`.
 The digest travels only on the internal gateway request. No text enters Redis.
 
 Tests cover retained audio, rollback, edited outlines, cross-route notes,

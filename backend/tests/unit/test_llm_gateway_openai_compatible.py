@@ -22,7 +22,7 @@ from llm_gateway.gateway.schemas import FailureClass, ProviderRef, ProviderRejec
 from llm_gateway.main import app
 from llm_gateway.routers import dependencies, openai_compatible
 from models.structured_extraction import ActionItemsExtraction, ConversationStructureExtraction
-from utils.llm.gateway_client import _chat_structured_payload
+from utils.llm.gateway_client import GatewayContextChatOpenAI, _chat_structured_payload
 from utils.llm.gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.llm.model_config import LUNA_MODEL
 
@@ -36,8 +36,9 @@ def gateway_client():
         yield client
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize('stream', [False, True])
-def test_outline_cap_denies_before_dispatch_in_both_transports(monkeypatch, stream):
+async def test_outline_cap_denies_before_dispatch_in_both_transports(monkeypatch, stream):
     monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
     monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
     keys = []
@@ -46,19 +47,26 @@ def test_outline_cap_denies_before_dispatch_in_both_transports(monkeypatch, stre
     provider = TerminalStreamProvider([])
     app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
     try:
-        response = TestClient(app).post(
-            '/v1/chat/completions',
-            json={
-                'model': 'omi:auto:conversation-v3-outline',
-                'stream': stream,
-                'messages': [{'role': 'user', 'content': 'Stretch 11:15 to 12:00.\n\nTranscript:\n[L1 11:15] A: hi'}],
-            },
-            headers=auth_headers(),
-        )
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as transport:
+            model = GatewayContextChatOpenAI(
+                api_key='shared-secret',
+                base_url='http://gateway.invalid/v1',
+                default_headers=auth_headers(),
+                model='omi:auto:conversation-v3-outline',
+                http_async_client=transport,
+                max_retries=0,
+            )
+            messages = [('human', 'Stretch 11:15 to 12:00.\n\nTranscript:\n[L1 11:15] A: hi')]
+            if stream:
+                replies = [chunk async for chunk in model.astream(messages)]
+                assert ''.join(chunk.content for chunk in replies) == ''
+                assert any(chunk.response_metadata.get('finish_reason') == 'conversation_cap' for chunk in replies)
+            else:
+                reply = await model.ainvoke(messages)
+                assert reply.content == '' and reply.response_metadata['finish_reason'] == 'conversation_cap'
     finally:
         app.dependency_overrides.clear()
-    assert response.status_code == 400, response.text
-    assert 'attempt limit reached' in response.text
+    assert not provider.stream_requests
     assert len(keys) == 1 and 'user-123' not in keys[0]
     assert not provider.calls
 

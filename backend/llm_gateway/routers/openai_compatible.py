@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 import json
+import time
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
@@ -302,6 +303,14 @@ async def _create_chat_completion(
                 request_id=request_id,
                 api_surface='openai_chat_completions',
             )
+        if (
+            exc.param == 'conversation_cap'
+            and resolved_route is not None
+            and resolved_route.lane.lane_id == 'omi:auto:conversation-v3-outline'
+        ):
+            # Existing builders fall back on empty content. An HTTP error instead
+            # aborts the entire lease, including unrelated conversations in the pass.
+            return _capped_outline(request_id, resolved_route.lane.lane_id, is_streaming)
         response = _error_response(exc)
         if resolved_route is not None:
             content = with_dream_usage(json.loads(bytes(response.body)), resolved_route.lane.lane_id, attempt_trace)
@@ -372,6 +381,26 @@ def _resolve_credentials(request: Request, caller: ServiceAuthDependency) -> Cre
     if forwarded:
         return build_byok_credential_context(caller, forwarded)
     return build_omi_managed_credential_context(caller)
+
+
+def _capped_outline(request_id: str, lane: str, streaming: bool) -> JSONResponse | StreamingResponse:
+    choice = {
+        'index': 0,
+        'finish_reason': 'conversation_cap',
+        'delta' if streaming else 'message': {'role': 'assistant', 'content': ''},
+    }
+    body = {
+        'id': request_id,
+        'created': int(time.time()),
+        'model': lane,
+        'choices': [choice],
+        'object': 'chat.completion.chunk' if streaming else 'chat.completion',
+    }
+    if streaming:
+        return StreamingResponse(
+            iter([f'data: {json.dumps(body)}\n\ndata: [DONE]\n\n']), media_type='text/event-stream'
+        )
+    return JSONResponse(content=body)
 
 
 def _error_response(exc: GatewayError) -> JSONResponse:
