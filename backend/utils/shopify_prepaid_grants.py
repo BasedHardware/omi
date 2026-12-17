@@ -190,6 +190,29 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
     return {'status': 'recorded', 'grants': created}
 
 
+def _refund_matches_grant(payload: dict, grant_id: str, grant: dict) -> bool:
+    """Full order refund/cancel revokes every grant; partial refund revokes only if hardware or the grant line was refunded."""
+    refund_items = payload.get('refund_line_items')
+    if not isinstance(refund_items, list) or not refund_items:
+        return True
+    parts = grant_id.split('_')
+    grant_line_id = parts[1] if len(parts) >= 3 else None
+    grant_sku = (grant.get('sku') or '').strip().lower()
+    for entry in refund_items:
+        if not isinstance(entry, dict):
+            return True
+        line_id = entry.get('line_item_id')
+        line_item = entry.get('line_item') if isinstance(entry.get('line_item'), dict) else {}
+        if line_id is None:
+            line_id = line_item.get('id')
+        if grant_line_id and line_id is not None and str(line_id) == grant_line_id:
+            return True
+        sku = (line_item.get('sku') or '').strip().lower()
+        if sku == 'omi' or (grant_sku and sku == grant_sku):
+            return True
+    return False
+
+
 def process_orders_refunded(raw_body: bytes, hmac_header: Optional[str]) -> dict:
     if grant_config.mode() == 'off':
         return {'status': 'disabled'}
@@ -197,7 +220,9 @@ def process_orders_refunded(raw_body: bytes, hmac_header: Optional[str]) -> dict
     # A refunds/create payload carries ``order_id``; an orders/* payload carries the order as ``id``.
     order_id = str(payload.get('order_id') or payload['id'])
     revoked = 0
-    for grant_id, _ in grants_db.grants_for_order(order_id):
+    for grant_id, grant in grants_db.grants_for_order(order_id):
+        if not _refund_matches_grant(payload, grant_id, grant):
+            continue
         previous, revoked_uid = grants_db.revoke_grant(grant_id)
         if previous and previous != 'revoked':
             revoked += 1
@@ -207,10 +232,16 @@ def process_orders_refunded(raw_body: bytes, hmac_header: Optional[str]) -> dict
     return {'status': 'revoked' if revoked else 'ignored', 'grants': revoked}
 
 
-def _result(ends_at: Optional[int]) -> dict:
+def _result(ends_at: Optional[int], days: int = 30) -> dict:
     if not ends_at:
         raise ClaimError(400, INVALID_TOKEN)
-    return {'status': 'claimed', 'plan': get_plan_display_name(PlanType.unlimited_v2), 'ends_at': ends_at, 'months': 1}
+    months = max(1, round(days / 30)) if days > 0 else 1
+    return {
+        'status': 'claimed',
+        'plan': get_plan_display_name(PlanType.unlimited_v2),
+        'ends_at': ends_at,
+        'months': months,
+    }
 
 
 def after_claim(uid: str) -> None:
@@ -234,14 +265,15 @@ def claim_with_token(uid: str, raw_token: str) -> dict:
     found = grants_db.grant_for_token_hash(grant_config.token_hash(raw_token.strip()))
     if not found or not _claimable_in_mode(found[1], mode_value):
         raise ClaimError(400, INVALID_TOKEN)
-    grant_id, _ = found
+    grant_id, grant = found
+    days = int(grant.get('days') or 30)
     outcome, ends_at = grants_db.claim_grant(grant_id, uid, method='token')
     if outcome == grants_db.CLAIMED:
         logger.info('shopify grant claimed grant=%s uid=%s method=token', grant_id, uid)
         after_claim(uid)
-        return _result(ends_at)
+        return _result(ends_at, days)
     if outcome == grants_db.ALREADY_MINE:
-        return _result(ends_at)
+        return _result(ends_at, days)
     if outcome == grants_db.ALREADY_CLAIMED:
         raise ClaimError(409, ALREADY_CLAIMED)
     if outcome == grants_db.REVOKED:

@@ -92,7 +92,7 @@ class HomeDeepLink {
     final hosts = {'h.omi.me', Uri.tryParse(shareBaseUrl(shareBase))?.host};
     if (!hosts.contains(uri.host.toLowerCase())) return null;
     if (uri.scheme != 'https' && uri.scheme != 'omi') return null;
-    if (uri.host == 'h.omi.me' && uri.path == '/claim-pro') {
+    if (uri.host.toLowerCase() == 'h.omi.me' && uri.path == '/claim-pro') {
       final token = uri.queryParameters['token']?.trim();
       if (token == null || token.isEmpty) return null;
       return Uri(path: '/claim-pro', queryParameters: {'token': token}).toString();

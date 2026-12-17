@@ -417,6 +417,26 @@ def test_refund_never_touches_an_unrelated_plan_or_promo(env):
     assert env.credits == []
 
 
+def test_partial_accessory_refund_preserves_free_month_while_hardware_refund_revokes(env):
+    paid(order(item('omi', 10), item('watchband', 11), item('omi-q4-free-month', 12)))
+    assert refunded(
+        {'order_id': 5550001, 'refund_line_items': [{'line_item_id': 11, 'line_item': {'id': 11, 'sku': 'watchband'}}]}
+    ) == {
+        'status': 'ignored',
+        'grants': 0,
+    }
+    [grant] = env.store.grants().values()
+    assert grant['status'] == 'unclaimed'
+    assert refunded(
+        {'order_id': 5550001, 'refund_line_items': [{'line_item_id': 10, 'line_item': {'id': 10, 'sku': 'omi'}}]}
+    ) == {
+        'status': 'revoked',
+        'grants': 1,
+    }
+    [grant] = env.store.grants().values()
+    assert grant['status'] == 'revoked'
+
+
 # --- verified-email auto-claim --------------------------------------------------------------------
 
 
