@@ -276,11 +276,18 @@ void main() {
         files.add(await File('${documents.path}/${row.filePath}').writeAsBytes([1]));
         doomed.add(row);
       }
-      final kept = [for (var i = 0; i < 6300; i++) _wal(1 + i / 10000, offset: 10000 + i)];
+      // 30 s each: under the size cap, so exactly the 500 expired copies are doomed.
+      final kept = [for (var i = 0; i < 6300; i++) _wal(1 + i / 10000, offset: 10000 + i)..seconds = 30];
       sync.testWals = [...kept, ...doomed];
       Wal.basenameComputations = 0;
+      walReferenceCheckVisitsForTesting = 0;
       await sync.enforceSyncedCopyRetentionForTesting();
+      // ignore: avoid_print
+      print('reference check visits: $walReferenceCheckVisitsForTesting (rows 6800, doomed 500)');
+      expect(walReferenceCheckVisitsForTesting, lessThanOrEqualTo(6800 + 500),
+          reason: 'one count per sweep and one lookup per doomed row, not rows x doomed');
       expect(doomed.where(sync.testWals.contains), isEmpty, reason: 'every doomed live-write row went');
+      expect(sync.testWals, hasLength(kept.length), reason: 'only the 500 were doomed');
       for (final file in files) {
         expect(await file.exists(), isFalse);
       }
@@ -288,6 +295,26 @@ void main() {
       // and the checks do go through the memo.
       expect(Wal.basenameComputations, inInclusiveRange(500, 6800));
     });
+
+    for (final liveFirst in [true, false]) {
+      test(
+          'two expired rows name one file, one of them live-write (${liveFirst ? 'live' : 'plain'} first): '
+          'the last reference unlinks it', () async {
+        SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+        final id = LiveWalReceipt.newId();
+        final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_mixed.bin', id);
+        // Deletion goes oldest first.
+        final live = _wal(liveFirst ? 9 : 8, offset: 1)
+          ..filePath = name
+          ..liveFileWriteId = id;
+        final plain = _wal(liveFirst ? 8 : 9, offset: 2)..filePath = name;
+        final file = await File('${documents.path}/$name').writeAsBytes([1]);
+        sync.testWals = [live, plain, _wal(1)];
+        expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+        expect(sync.testWals.where((w) => w.filePath == name), isEmpty);
+        expect(await file.exists(), isFalse, reason: 'no row names it any more');
+      });
+    }
 
     test('a single-row live-write delete counts as removed, so the pass saves', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;

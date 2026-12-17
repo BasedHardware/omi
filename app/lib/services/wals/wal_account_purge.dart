@@ -1,5 +1,9 @@
 part of 'local_wal_sync.dart';
 
+/// Rows a file-ownership check compared (foreground work budget: O(rows + doomed) per sweep).
+@visibleForTesting
+int walReferenceCheckVisitsForTesting = 0;
+
 /// Recordings of accounts deleted from this phone, and the file-ownership checks
 /// every deletion of a recording goes through.
 extension _WalAccountPurge on LocalWalSyncImpl {
@@ -7,6 +11,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   bool _fileReferencedByOtherWal(Wal wal, String fileName) {
     bool names(List<Wal> list) {
       for (final other in list) {
+        walReferenceCheckVisitsForTesting++;
         if (!identical(other, wal) && other.fileBasename == fileName) return true;
       }
       return false;
