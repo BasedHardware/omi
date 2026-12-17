@@ -53,6 +53,16 @@ def v3_summary_first_open_gating_enabled() -> bool:
     return os.getenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', '').strip().lower() in _TRUE_WORDS
 
 
+def pinecone_enabled() -> bool:
+    """Pinecone Exit kill switch (OMI_PINECONE_ENABLED, default off).
+
+    Off: no Pinecone RPC, no summary/query embedding and no ns1 metadata LLM
+    call; readers serve Typesense and Firestore lexical/recency results.
+    true/1/on/yes restores the legacy vector paths unchanged.
+    """
+    return os.getenv('OMI_PINECONE_ENABLED', 'false').strip().lower() in _TRUE_WORDS
+
+
 def v3_outline_compact_reuse_enabled() -> bool:
     """Default on: v3 outline settled/growth reuse, compact cached prefix and transcript cache breakpoint.
 

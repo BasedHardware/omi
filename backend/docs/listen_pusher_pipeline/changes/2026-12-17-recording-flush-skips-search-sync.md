@@ -1,0 +1,7 @@
+# Live flushes on v3 recording rows skip the search-index sync
+
+Each durable live segment flush outside `LIFECYCLE_V2_MODE` serve called `sync_conversation_search_index_public`. On a v3 recording row (`recording=True`), that sync read the user's protection level and the row's indexed fields from Firestore. It then sent a Typesense delete, because the projection never indexes recording rows (`build_conversation_index_document` returns `None`). The Margin deletion audit (2026-12-17) measured about 2.72M deletes per day, 23.8k Typesense errors per day and 6.96M Firestore reads per day from this path.
+
+`TranscriptProcessor._update_live_conversation` now skips the sync when the in-memory conversation is a recording row. Legacy live rows (`recording` unset) still sync on every flush. Photo-only flushes still write `finished_at`. Derived rows and the finalization, discard and delete paths still converge the index. The check reads the row the flush loaded. v3 intake (`mark_new`) stamps `recording=True` when the row is created, so the first-party writer has never indexed a live recording row.
+
+No flag and no wire change. Revert the change to restore the per-flush sync. Readback: `omi_conversation_typesense_index_events_total{event="deleted"}` and the Typesense delete request rate both drop. The Firebase extension still indexes on every write, so this change does not affect whether it lists recording rows. See the PR for that caveat. See `tests/unit/test_listen_capture_coverage.py`.

@@ -74,7 +74,7 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 ), eligible AS (
 	SELECT s.uid,s.session_id,EXTRACT(EPOCH FROM s.last_chunk_at)-s.capture_end_s BETWEEN 0 AND 600 AS fresh,
 		COALESCE(s.dirty_since,s.last_chunk_at) AS since
-	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid CROSS JOIN (SELECT $1::timestamptz AS as_of) t
+	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid COLLATE "default" CROSS JOIN (SELECT $1::timestamptz AS as_of) t
 	` + publicationEligibility + `
 )
 SELECT uid,session_id,fresh,since,false FROM eligible

@@ -37,6 +37,8 @@ from database.action_items_cache import (
     write_cached_list,
 )
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
+from config.llm_spend import pinecone_enabled
+from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from config.firestore_read_levers import lever_enabled
 from utils.action_items_list_guard import enforce_hot_client_list_ceiling, enforce_stale_client_list_refusal
 from utils.metrics import record_action_items_list_cache
@@ -703,8 +705,11 @@ def search_action_items(
     limit: int = Query(10, ge=1, le=50, description="Maximum results"),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    """Semantic search across action items using vector similarity."""
-    action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    """Search action items: vector similarity, or term overlap when Pinecone is off."""
+    if pinecone_enabled():
+        action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    else:
+        action_item_ids = lexical_search_action_item_ids(uid, query, limit=limit)
     if not action_item_ids:
         return {"action_items": []}
 

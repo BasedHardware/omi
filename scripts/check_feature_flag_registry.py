@@ -46,12 +46,13 @@ MAX_UNRAMPED_PER_OWNER = 2
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
-    # Needed only while SCA-9157 PR 1 adds its flag (merged flags are base keys); the Pipeline goal owner
-    # approves it with DESIGN: OK and ramps or retires the six stale Goal: Pipeline rows separately.
+    # Needed only while SCA-9157 adds its flags (merged flags are base keys); the Pipeline goal owner
+    # approves them with DESIGN: OK and ramps or retires the stale Goal: Pipeline rows separately. The
+    # owner-cohort rule is the same rollout as the switch (one ramp, both retire together).
     "goal: pipeline": {
         "expires": "2026-12-21",
-        "reason": "SCA-9157 dark Parakeet phrase-boosting switch (ramp due 2027-01-31) behind six stale rows",
-        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED",
+        "reason": "SCA-9157 Parakeet phrase-boosting switch and its owner-cohort rule (ramp due 2027-01-31) behind stale rows",
+        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost",
     },
 }
 

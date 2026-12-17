@@ -970,10 +970,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get showShortConversationsDesc => 'ಮಾಪಕ ಕಡಿಮೆ ಸಂವಾದ ಪ್ರದರ್ಶನ';
 
   @override
-  String get showDiscardedConversations => 'ತ್ಯಜ್ಯ ಸಂವಾದ ತೋರಿಸಿ';
+  String get showDiscardedConversations => 'ಫಿಲ್ಟರ್ ಮಾಡಿದ ಸಂವಾದಗಳನ್ನು ತೋರಿಸಿ';
 
   @override
-  String get showDiscardedConversationsDesc => 'ತ್ಯಜ್ಯಮಾಡುವ ಸಂವಾದ ಒಳಗೊಂಡಿರುತ್ತವೆ';
+  String get showDiscardedConversationsDesc => 'ಫಿಲ್ಟರ್ ಮಾಡಿದ ಮತ್ತು ಹಿನ್ನೆಲೆ ಶಬ್ದದ ಸಂವಾದಗಳನ್ನು ಹೋಮ್‌ನಲ್ಲಿ ಸೇರಿಸಿ';
 
   @override
   String get shortConversationThreshold => 'ಸಂಕ್ಷಿಪ್ತ ಸಂವಾದ ಮಾಪಕ';
@@ -17634,4 +17634,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'ಉಳಿಸಿದ ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳ $duration ಅನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'ಸಂಪರ್ಕ ಇತಿಹಾಸ ಲಭ್ಯವಿಲ್ಲ';
 }

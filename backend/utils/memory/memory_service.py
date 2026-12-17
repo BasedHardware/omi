@@ -186,6 +186,10 @@ MAX_LEDGER_REVERT_CHAIN_LENGTH = 64
 _LEDGER_QUERY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9']{1,63}")
 
 
+# REST dispatches through the same registry as MCP tools. Keep its deadline
+# out of tool arguments and out of canonical read admission/retries.
+mcp_keyword_budget: ContextVar[Optional[ListReadBudget]] = ContextVar("mcp_keyword_budget", default=None)
+
 _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explicit_deletion", default=False)
 
 
@@ -3669,6 +3673,7 @@ class MemoryService:
         results.sort(key=lambda match: (-float(match.score), -timestamp(match), match.memory.id))
         results = results[:capped]
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
+        budget = budget or mcp_keyword_budget.get()
         if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')

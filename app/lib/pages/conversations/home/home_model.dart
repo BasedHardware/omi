@@ -17,7 +17,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation;
+import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation, isHomeNoise;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -130,6 +130,7 @@ class HomeInputs {
     required this.now,
     required this.listed,
     this.defaultView = true,
+    this.showFiltered = false,
     this.live,
     this.streaming = false,
     this.preferLocalCapture = false,
@@ -149,6 +150,7 @@ class HomeInputs {
 
   /// No search, folder, starred, date filter or selection: Home's own view.
   final bool defaultView;
+  final bool showFiltered;
 
   /// The server's conversation in progress (already excluding one the reader removed).
   final ServerConversation? live;
@@ -176,8 +178,12 @@ DateTime homeDay(DateTime t) {
 DateTime _startOf(ServerConversation c) => c.startedAt ?? c.createdAt;
 
 /// Whether the server lists [c] on Home. A failed one is in Activity, with its Try Again.
-bool listedOnHome(ServerConversation c) =>
-    c.v3?.homeHidden != true && c.v3?.recording != true && !isFailedConversation(c);
+bool listedOnHome(ServerConversation c, {bool showFiltered = false}) =>
+    !c.deleted &&
+    !c.isMergedDonor &&
+    c.v3?.recording != true &&
+    !isFailedConversation(c) &&
+    (showFiltered || (c.v3?.homeHidden != true && !isHomeNoise(c)));
 
 /// Whether a recording on this phone is on Home: only while it is being sent or processed. One
 /// waiting to be sent, or one that could not be, is in Activity.
@@ -228,7 +234,12 @@ HomeModel buildHome(HomeInputs i) {
   final seen = <String>{};
   for (final c in i.listed) {
     final at = index++;
-    if (!seen.add(c.id) || c.id == liveId || i.hiddenIds.contains(c.id) || !listedOnHome(c)) continue;
+    if (!seen.add(c.id) ||
+        c.id == liveId ||
+        i.hiddenIds.contains(c.id) ||
+        !listedOnHome(c, showFiltered: i.showFiltered)) {
+      continue;
+    }
     final day = homeDay(_startOf(c));
     if (i.defaultView && c.isLocked) {
       (lockedByDay[day] ??= []).add(c);

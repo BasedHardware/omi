@@ -64,6 +64,7 @@ class MemoryL1Reason(StrEnum):
     NOISE = 'noise'
     SHORT_OWNER_SPEECH = 'short_owner_speech'
     VOICE_WORK = 'voice_work'
+    INACTIVE_OWNER = 'inactive_owner'
     UNKNOWN = 'unknown'
 
 

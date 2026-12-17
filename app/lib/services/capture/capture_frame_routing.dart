@@ -3,6 +3,7 @@
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {
+  @hotPath
   void _consumeCaptureFrames({
     required String deviceId,
     required BleAudioCodec codec,
