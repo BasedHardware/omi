@@ -1698,8 +1698,33 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
         ready, chain = hpas[name]['spec']['metrics']
         queue = ready['external']['metric']
         assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
-        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
         queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
     assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0
+
+
+def test_prod_sizes_chain_on_gpu_stage_and_rollback_changes_only_chain_names():
+    # SCA-5987 (David, 2026-12-17): prod sizes the chain metric on GPU leaf stage
+    # time. Rollback (useGpuStageBusy=false) is HPA-only: it restores the
+    # worker_flight metric name and changes nothing else, target 0.56 included.
+    def rendered(*args):
+        result = render_prod(*args)
+        assert result.returncode == 0, result.stderr
+        return [d for d in yaml.safe_load_all(result.stdout) if d]
+
+    expected = rendered()
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        _, chain = hpas[name]['spec']['metrics']
+        metric = chain['external']['metric']
+        assert metric['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        assert metric['selector']['matchLabels'] == {'namespace': 'prod-omi-backend'}
+        assert chain['external']['target'] == {'type': 'AverageValue', 'averageValue': '0.56'}
+        metric['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
+    assert rendered('--set', 'autoscaling.useGpuStageBusy=false') == expected
+    # A string "false" is truthy; the chart must refuse it rather than keep the new signal.
+    assert render_prod('--set-string', 'autoscaling.useGpuStageBusy=false').returncode != 0
+    defaults = yaml.safe_load((CHART / 'values.yaml').read_text())['autoscaling']
+    assert defaults['useGpuStageBusy'] is False

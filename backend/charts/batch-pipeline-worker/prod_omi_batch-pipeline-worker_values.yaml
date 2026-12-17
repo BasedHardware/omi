@@ -64,6 +64,8 @@ autoscaling:
   enabled: true
   # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
   useClaimableReady: true
+  # Rollback: useGpuStageBusy: false (HPA-only Helm update, zero pod restarts)
+  useGpuStageBusy: true
   minReplicas: 6
   maxReplicas: 12
   balancedPools:

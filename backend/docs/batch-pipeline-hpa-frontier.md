@@ -145,3 +145,42 @@ on cost). In the same model at 6/24 the fleet peaks at 18 workers (mean 12.30)
 with two hot minutes, and a fleet held to 12 has twelve hot minutes against the
 ten above. The 4.05 -> 12 chain s/s step is caught in 13 minutes (12 from a
 floor of 12) with a worst wait of 3.7 minutes (0.7).
+
+## GPU stage chain signal (SCA-5987, 2026-12-17)
+
+`autoscaling.useGpuStageBusy` (prod: `true`) moves the HPA's chain metric from
+`omi_batch_pipeline_gpu_chain_busy_seconds` (worker_flight: wall time holding
+the per-process GPU chain lock, including host work under it) to
+`omi_batch_pipeline_gpu_stage_busy_seconds`. Target, floor, ceiling and the
+claimable metric are unchanged. Rollback: set it `false` (HPA-only, no pod restarts).
+
+Per worker process, the adapter rule computes:
+
+- **GPU time:** `vad+asr+diarize` seconds/second × `worker_flight / (worker_flight + worker_flight_deep)`.
+  Idle-only deep release buys no GPU, exactly as before; mixed windows count
+  only the non-deep share.
+- **Lock backstop:** never below `0.66 × worker_flight`. A pod whose busiest
+  process holds its lock 85% of the time (`HOT_CHAIN_PER_WORKER`, the queueing
+  threshold in the retune replay) still reads the 0.56 target. The GPU share of
+  chain time was about 0.3 on 12-13..12-16 (untimed host work in the ASR phase)
+  and 0.61-0.83 on 12-17. GPU time alone would have sized those days at 6-9.6
+  daytime pods against 12; the backstop holds 10.4-11.9.
+
+The fleet sum keeps the worker_flight rule's per-pod dedupe and sampler-heartbeat
+freshness. **Fail to max:** if the fleet's GPU timers vanish or read under 5%
+of flight time (7-day 5-minute minimum 0.17), the rule serves 1.0 per fresh pod,
+which recommends 1.8× current replicas and reaches `maxReplicas` in about three
+minutes. If no pod is fresh, the metric is unavailable, as before: the HPA
+holds and the claimable metric can still scale up.
+`backend/tests/promql/batch_gpu_stage_busy.py` proves each case with promtool.
+
+**Replay** (ro-prod, 24 h ending 2026-12-17T21:15Z; chain signal alone through
+the controller: 10 % tolerance, +2 pods/min, 1800 s stabilization, 1 pod/600 s):
+238 → 213 pod-hours (−11 %); daytime 15–21Z mean 11.8 → 11.2 pods. Live replicas
+were 12/12 all day because claimable was pinned (#29022). The new signal reads
+5–12 % above DCGM GR active by day. With the target kept at **0.56**, every
+hour's replicas cover that hour's measured all-engine demand (capacity finding,
+71 audio-h per L4-h): peak 20Z 11.5 vs 9.6 pods, 15Z 8.8 vs 7.6. The
+12-16 21–22Z surge (16–17 pods needed) exceeds both signals; there the fresh
+backlog (3–9 k units) holds 12 through the claimable metric. Raising the target
+would take the peak margin below 15 %, so it stays.

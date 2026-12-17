@@ -19,6 +19,9 @@ from scripts.diff_prod_adapter import (
     CLAIMABLE_RULE_LIVE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
+    BATCH_PIPELINE_GPU_STAGE_RULE,
+    GPU_STAGE_FAIL_TO_MAX_SHARE,
+    GPU_STAGE_LOCK_BACKSTOP,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
     ENGINE_TO_API_POD_RATIO_RULE,
     HELD_BACK_RULE_NAMES,
@@ -36,6 +39,7 @@ from scripts.diff_prod_adapter import (
     normalized_config,
     rollback_errors,
 )
+from scripts.diff_prod_adapter import ROLLBACK_REMOVABLE_RULES
 from scripts import select_backend_unit_tests as selector
 
 CHARTS = Path(__file__).resolve().parents[2] / 'charts'
@@ -688,3 +692,73 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
     fixture = tmp_path / 'claimable.yaml'
     fixture.write_text(yaml.safe_dump({'tests': cases}))
     subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)
+
+
+GPU_STAGE = BATCH_PIPELINE_GPU_STAGE_RULE['name']['as']
+
+
+def test_gpu_stage_rule_is_a_pinned_addition_in_both_adapter_sources():
+    supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
+    for rules in (supplied['external'], _values_config()['externalRules']):
+        assert [rule for rule in rules if rule['name']['as'] == GPU_STAGE] == [BATCH_PIPELINE_GPU_STAGE_RULE]
+    live = _live_config()
+    assert GPU_STAGE not in {rule['name']['as'] for rule in live['externalRules']}
+    # Already served verbatim (after the adapter upgrade) is also accepted.
+    live['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_GPU_STAGE_RULE))
+    assert expected_config(live) == normalized_config(_values_config())
+    live['externalRules'][-1]['metricsQuery'] = BATCH_PIPELINE_CHAIN_RULE['metricsQuery']
+    with pytest.raises(ValueError, match='GPU stage'):
+        expected_config(live)
+
+
+def test_gpu_stage_rule_keeps_deep_exclusion_lock_backstop_and_fails_to_max():
+    rule = BATCH_PIPELINE_GPU_STAGE_RULE
+    query = rule['metricsQuery']
+    # Discovered on the same always-present series as the worker_flight rule.
+    assert rule['seriesQuery'] == BATCH_PIPELINE_CHAIN_RULE['seriesQuery']
+    sized, fallback = query.split('\nor\ncount by (namespace) (')
+    leaf = 'stage=~"vad|asr|diarize"'
+    # Leaf time is split per process by the non-deep share of flight time.
+    assert (
+        f'sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{{<<.LabelMatchers>>,{leaf}}}[10m]))' in sized
+    )
+    assert 'stage=~"worker_flight|worker_flight_deep"}[10m])), 1e-9)' in sized
+    # The lock backstop: a pod whose lock is held at the measured queueing
+    # occupancy (HOT_CHAIN_PER_WORKER 0.85, retune replay) reads the HPA target.
+    target = float(
+        yaml.safe_load((CHARTS / 'batch-pipeline-worker/values.yaml').read_text())['autoscaling'][
+            'targetChainBusyPerWorker'
+        ]
+    )
+    assert GPU_STAGE_LOCK_BACKSTOP == round(target / 0.85, 2)
+    assert sized.count(f'{GPU_STAGE_LOCK_BACKSTOP} * sum without (stage)') == 2
+    # Same per-pod dedupe and heartbeat freshness as the worker_flight rule.
+    for clause in (
+        'max by (namespace, pod) (',
+        'sampler_observed_at_seconds{<<.LabelMatchers>>} < 60',
+        'metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60',
+    ):
+        assert clause in sized and clause in fallback
+    assert f'>= {GPU_STAGE_FAIL_TO_MAX_SHARE} * sum by (namespace)' in sized
+    # Fail to max: one saturated chain (1.0 s/s) per fresh pod, never zero.
+    assert 'rate(' in fallback and 'stage="worker_flight"' in fallback
+    for text in (sized, fallback):
+        assert 'worker_release' not in text and 'vector(' not in text
+
+
+def test_rollback_may_drop_the_gpu_stage_rule_only_while_no_live_hpa_reads_it():
+    assert GPU_STAGE in ROLLBACK_REMOVABLE_RULES
+    target, live, deployment, apiservices = _rollback_target_without(GPU_STAGE)
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_GPU_STAGE_RULE))
+    live['data']['config.yaml'] = yaml.safe_dump(config)
+    chain = {
+        'items': [
+            _live_hpa('prod-omi-backend', 'batch', _external_hpa_metric('omi_batch_pipeline_gpu_chain_busy_seconds'))
+        ]
+    }
+    assert rollback_errors(target, live, deployment, apiservices, chain) == []
+    # Flip the HPA (useGpuStageBusy=false) before dropping the rule it reads.
+    stage = {'items': [_live_hpa('prod-omi-backend', 'batch', _external_hpa_metric(GPU_STAGE))]}
+    errors = rollback_errors(target, live, deployment, apiservices, stage)
+    assert any('live HPAs consume' in error and GPU_STAGE in error for error in errors)
