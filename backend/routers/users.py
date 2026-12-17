@@ -170,7 +170,7 @@ from database import (
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking, start_background_task
+from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -1477,9 +1477,9 @@ async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse
         logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
         return False
     if claimed:
-        start_background_task(
-            run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid), name='shopify_grant_after_claim'
-        )
+        # Once per grant: refresh credits and unlock free-tier-locked content before answering. after_claim
+        # logs and swallows its own errors.
+        await run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid)
     return claimed
 
 

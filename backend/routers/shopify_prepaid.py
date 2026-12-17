@@ -1,6 +1,5 @@
 """Shopify prepaid Omi Pro grants: order webhooks and the 1-tap claim (``SHOPIFY_PREPAID_GRANT_MODE``)."""
 
-import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -16,8 +15,6 @@ from utils.shopify_prepaid_grants import (
     process_orders_paid,
     process_orders_refunded,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

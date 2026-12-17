@@ -77,6 +77,28 @@ def set_email_status(grant_id: str, status: str, *, firestore_client: Any | None
     )
 
 
+def rotate_claim_token(grant_id: str, token_hash: str, *, firestore_client: Any | None = None) -> bool:
+    """Replace an unsent claim token. False when the grant is gone, shadow, no longer unclaimed or already emailed."""
+    client = _client(firestore_client)
+    grant_ref = _grants(client).document(grant_id)
+
+    @transactional
+    def _rotate(transaction) -> bool:
+        snapshot = grant_ref.get(transaction=transaction)
+        grant = snapshot.to_dict() if snapshot.exists else None
+        if (
+            not grant
+            or grant.get('shadow')
+            or grant.get('status') != grant_config.STATUS_UNCLAIMED
+            or grant.get('email_status') == 'sent'
+        ):
+            return False
+        transaction.update(grant_ref, {'claim_token_hash': token_hash})
+        return True
+
+    return run_transactional(client, _rotate)
+
+
 def _query(field: str, value: str, limit: int, firestore_client: Any | None) -> list[tuple[str, dict]]:
     query = _grants(_client(firestore_client)).where(filter=FieldFilter(field, '==', value)).limit(limit)
     return [(snapshot.id, snapshot.to_dict() or {}) for snapshot in query.stream()]
@@ -174,9 +196,15 @@ def claim_grant(
 
 
 def revoke_grant(
-    grant_id: str, *, now: Optional[datetime] = None, firestore_client: Any | None = None
+    grant_id: str,
+    *,
+    refund_id: Optional[str] = None,
+    now: Optional[datetime] = None,
+    firestore_client: Any | None = None,
 ) -> tuple[Optional[str], Optional[str]]:
     """Revoke one grant. Returns ``(previous status, uid whose promo was revoked)``.
+
+    ``refund_id`` is recorded so a redelivered partial refund counts the grants it already revoked.
 
     The owner's ``subscription_promo`` is revoked only when it is this grant's, so a paid plan or
     another promotion on the same account is never touched.
@@ -199,7 +227,9 @@ def revoke_grant(
         user_snapshot = user_ref.get(transaction=transaction, field_paths=USER_FIELDS) if user_ref else None
         if status == grant_config.STATUS_REVOKED:
             return status, None
-        transaction.update(grant_ref, {'status': grant_config.STATUS_REVOKED, 'revoked_at': clock})
+        transaction.update(
+            grant_ref, {'status': grant_config.STATUS_REVOKED, 'revoked_at': clock, 'revoked_by_refund': refund_id}
+        )
         if user_ref is None or user_snapshot is None or not user_snapshot.exists:
             return status, None
         promo = (user_snapshot.to_dict() or {}).get(PROMO_FIELD)

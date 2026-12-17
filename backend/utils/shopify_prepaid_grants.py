@@ -1,7 +1,8 @@
 """Shopify prepaid Omi Pro grants: webhook processing, claim email, 1-tap claim and email auto-claim.
 
-The switch is ``config.shopify_prepaid_grant.mode()``. Raw claim tokens exist only in the email
-link: Firestore keeps their SHA-256 and logs never carry them.
+The switch is ``config.shopify_prepaid_grant.mode()``. Raw claim tokens (``OMS-XXXX-XXXX-XXXX``)
+exist only in the email, as the link and as a typeable code: Firestore keeps the SHA-256 of their
+canonical form and logs never carry them.
 """
 
 from __future__ import annotations
@@ -9,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import secrets
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -101,17 +101,18 @@ def claim_link(raw_token: str) -> str:
     return f'{grant_config.CLAIM_URL}?token={raw_token}'
 
 
-def _email_html(link: str) -> str:
+def _email_html(raw_token: str) -> str:
     return (
         '<p>Thanks for your Omi order. It includes one month of Omi Pro, on us.</p>'
-        f'<p><a href="{link}">Claim your free month of Omi Pro</a></p>'
+        f'<p><a href="{claim_link(raw_token)}">Claim your free month of Omi Pro</a></p>'
+        f'<p>Or open Omi \u2192 Restore Purchases \u2192 Enter code: <strong>{raw_token}</strong></p>'
         '<p>Open the link on the phone where you use the Omi app and sign in. '
         'If you sign in to Omi with this email address, your month is added automatically.</p>'
     )
 
 
 def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
-    """One transactional Resend email per grant. Resend dedupes retries on the grant's idempotency key."""
+    """One transactional Resend email per grant token. Resend dedupes retries of the same token."""
     api_key = (os.environ.get('RESEND_API_KEY') or '').strip()
     if not api_key:
         logger.warning('shopify grant email not configured grant=%s', grant_id)
@@ -120,13 +121,15 @@ def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
         'from': f'Omi <{LIFECYCLE_FROM_ADDRESS}>',
         'to': [to_email],
         'subject': 'Your free month of Omi Pro',
-        'html': _email_html(claim_link(raw_token)),
+        'html': _email_html(raw_token),
     }
+    # A resend after a failure carries a fresh token, so it needs its own key.
+    idempotency_key = f'shopify-grant-{grant_id}-{grant_config.token_hash(raw_token)[:16]}'
     try:
         response = httpx.post(
             RESEND_API_URL,
             json=payload,
-            headers={'Authorization': f'Bearer {api_key}', 'Idempotency-Key': f'shopify-grant-{grant_id}'},
+            headers={'Authorization': f'Bearer {api_key}', 'Idempotency-Key': idempotency_key},
             timeout=15.0,
         )
     except httpx.HTTPError as error:
@@ -143,7 +146,21 @@ def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
     return True
 
 
+def _email_grant(grant_id: str, email: str, raw_token: str) -> bool:
+    sent = send_claim_email(grant_id, email, raw_token)
+    try:
+        grants_db.set_email_status(grant_id, 'sent' if sent else 'failed')
+    except Exception as error:
+        logger.warning('shopify grant email status write failed grant=%s: %s', grant_id, type(error).__name__)
+    return sent
+
+
 def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
+    """Record one grant per eligible unit and email its claim link and code.
+
+    A failed email answers 502 so Shopify redelivers; a redelivery mints a fresh token for every
+    unclaimed grant whose email was not sent and sends again.
+    """
     mode_value = grant_config.mode()
     if mode_value == 'off':
         return {'status': 'disabled'}
@@ -158,9 +175,11 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
     email_hash = grant_config.email_hash(email)
     order_id = str(order['id'])
     created = 0
+    unsent = 0
     for grant_id, sku in units:
         plan, days = grant_config.SKU_GRANTS[sku]
-        raw_token = secrets.token_urlsafe(24)
+        raw_token = grant_config.new_claim_token()
+        token_hash = grant_config.token_hash(raw_token)
         document: dict[str, Any] = {
             'order_id': order_id,
             'order_name': str(order.get('name') or ''),
@@ -168,7 +187,7 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
             'plan': plan,
             'days': days,
             'email_hash': email_hash,
-            'claim_token_hash': grant_config.token_hash(raw_token),
+            'claim_token_hash': token_hash,
             'status': grant_config.STATUS_UNCLAIMED,
             'created_at': datetime.now(timezone.utc),
             'mode': mode_value,
@@ -176,41 +195,92 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
         }
         if not grants_db.create_grant(grant_id, document):
             existing = grants_db.get_grant(grant_id) or {}
-            if not (live and existing.get('shadow') and existing.get('status') == grant_config.STATUS_UNCLAIMED):
+            if live and existing.get('shadow') and existing.get('status') == grant_config.STATUS_UNCLAIMED:
+                grants_db.replace_grant(grant_id, document)
+            else:
+                # Redelivery: resend only an unsent claim, under a fresh token.
+                if live and email and grants_db.rotate_claim_token(grant_id, token_hash):
+                    logger.info('shopify grant email resend grant=%s order=%s', grant_id, order_id)
+                    unsent += not _email_grant(grant_id, email, raw_token)
                 continue
-            grants_db.replace_grant(grant_id, document)
         created += 1
         logger.info('shopify grant recorded grant=%s order=%s sku=%s mode=%s', grant_id, order_id, sku, mode_value)
         if live and email:
-            sent = send_claim_email(grant_id, email, raw_token)
-            try:
-                grants_db.set_email_status(grant_id, 'sent' if sent else 'failed')
-            except Exception as error:
-                logger.warning('shopify grant email status write failed grant=%s: %s', grant_id, type(error).__name__)
+            unsent += not _email_grant(grant_id, email, raw_token)
+    if unsent:
+        raise WebhookError(502, 'claim email not sent')
     return {'status': 'recorded', 'grants': created}
 
 
-def _refund_matches_grant(payload: dict, grant_id: str, grant: dict) -> bool:
-    """Full order refund/cancel revokes every grant; partial refund revokes only if hardware or the grant line was refunded."""
-    refund_items = payload.get('refund_line_items')
-    if not isinstance(refund_items, list) or not refund_items:
-        return True
+FULL_REFUND_STATUSES = ('refunded', 'voided')
+HARDWARE_SKU = 'omi'
+
+
+def _quantity(entry: dict) -> int:
+    quantity = entry.get('quantity')
+    return quantity if isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0 else 1
+
+
+def _refunds(payload: dict) -> list[dict]:
+    """A refunds/create payload is one refund; an order payload carries them under ``refunds``."""
+    if 'refund_line_items' in payload:
+        return [payload]
+    refunds = payload.get('refunds')
+    return [refund for refund in refunds if isinstance(refund, dict)] if isinstance(refunds, list) else []
+
+
+def _grant_line(grant_id: str) -> Optional[str]:
     parts = grant_id.split('_')
-    grant_line_id = parts[1] if len(parts) >= 3 else None
-    grant_sku = (grant.get('sku') or '').strip().lower()
-    for entry in refund_items:
-        if not isinstance(entry, dict):
-            return True
-        line_id = entry.get('line_item_id')
-        line_item = entry.get('line_item') if isinstance(entry.get('line_item'), dict) else {}
-        if line_id is None:
-            line_id = line_item.get('id')
-        if grant_line_id and line_id is not None and str(line_id) == grant_line_id:
-            return True
-        sku = (line_item.get('sku') or '').strip().lower()
-        if sku == 'omi' or (grant_sku and sku == grant_sku):
-            return True
-    return False
+    return parts[1] if len(parts) >= 3 else None
+
+
+def _pick(rows: list[tuple[str, dict]], count: int, refund_id: Optional[str]) -> list[str]:
+    """Up to ``count`` grants for one refund: ones it already revoked first, then unclaimed, then claimed."""
+    if count <= 0:
+        return []
+    already = [g for g, grant in rows if refund_id and grant.get('revoked_by_refund') == refund_id]
+    live = [(g, grant) for g, grant in rows if grant.get('status') != grant_config.STATUS_REVOKED]
+    live.sort(key=lambda row: (row[1].get('status') != grant_config.STATUS_UNCLAIMED, row[0]))
+    picked = already[:count]
+    return picked + [g for g, _ in live[: count - len(picked)]]
+
+
+def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple[str, Optional[str]]]:
+    """``(grant_id, refund_id)`` pairs. Cancelled or fully refunded: every grant. A partial refund revokes
+    one grant per refunded unit of its grant line (or of the Omi hardware); other lines and
+    shipping-only refunds keep every grant."""
+    if payload.get('cancelled_at') or payload.get('financial_status') in FULL_REFUND_STATUSES:
+        return [(grant_id, None) for grant_id, _ in rows]
+    chosen: dict[str, Optional[str]] = {}
+    for refund in _refunds(payload):
+        refund_id = str(refund['id']) if refund.get('id') is not None else None
+        per_line: dict[str, int] = {}
+        hardware = 0
+        for entry in refund.get('refund_line_items') or []:
+            if not isinstance(entry, dict):
+                continue
+            line_item = entry.get('line_item') if isinstance(entry.get('line_item'), dict) else {}
+            line_id = entry.get('line_item_id', line_item.get('id'))
+            sku = (line_item.get('sku') or '').strip().lower()
+            if sku == HARDWARE_SKU:
+                hardware += _quantity(entry)
+                continue
+            for grant_id, grant in rows:
+                if (line_id is not None and str(line_id) == _grant_line(grant_id)) or (
+                    sku and sku == (grant.get('sku') or '').strip().lower()
+                ):
+                    line = _grant_line(grant_id) or grant_id
+                    per_line[line] = per_line.get(line, 0) + _quantity(entry)
+                    break
+        open_rows = [row for row in rows if row[0] not in chosen]
+        for line, count in per_line.items():
+            line_rows = [row for row in open_rows if (_grant_line(row[0]) or row[0]) == line]
+            for grant_id in _pick(line_rows, count, refund_id):
+                chosen[grant_id] = refund_id
+        open_rows = [row for row in rows if row[0] not in chosen]
+        for grant_id in _pick(open_rows, hardware, refund_id):
+            chosen[grant_id] = refund_id
+    return list(chosen.items())
 
 
 def process_orders_refunded(raw_body: bytes, hmac_header: Optional[str]) -> dict:
@@ -220,10 +290,8 @@ def process_orders_refunded(raw_body: bytes, hmac_header: Optional[str]) -> dict
     # A refunds/create payload carries ``order_id``; an orders/* payload carries the order as ``id``.
     order_id = str(payload.get('order_id') or payload['id'])
     revoked = 0
-    for grant_id, grant in grants_db.grants_for_order(order_id):
-        if not _refund_matches_grant(payload, grant_id, grant):
-            continue
-        previous, revoked_uid = grants_db.revoke_grant(grant_id)
+    for grant_id, refund_id in _grants_to_revoke(payload, grants_db.grants_for_order(order_id)):
+        previous, revoked_uid = grants_db.revoke_grant(grant_id, refund_id=refund_id)
         if previous and previous != 'revoked':
             revoked += 1
             logger.info('shopify grant revoked grant=%s order=%s previous=%s', grant_id, order_id, previous)
@@ -262,7 +330,7 @@ def _claimable_in_mode(grant: dict, mode_value: str) -> bool:
 def claim_with_token(uid: str, raw_token: str) -> dict:
     """1-tap claim. Same reader retrying gets the first result; anyone else gets a reason code."""
     mode_value = grant_config.mode()
-    found = grants_db.grant_for_token_hash(grant_config.token_hash(raw_token.strip()))
+    found = grants_db.grant_for_token_hash(grant_config.token_hash(raw_token))
     if not found or not _claimable_in_mode(found[1], mode_value):
         raise ClaimError(400, INVALID_TOKEN)
     grant_id, grant = found

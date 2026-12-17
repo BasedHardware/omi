@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -141,6 +142,9 @@ def refunded(payload):
     return grants.process_orders_refunded(body, sign(body))
 
 
+TOKEN_RE = re.compile(r'OMS-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}')
+
+
 def token_from(email):
     html = email['json']['html']
     return html.split('token=', 1)[1].split('"', 1)[0]
@@ -215,9 +219,11 @@ def test_pilot_multi_unit_order_grants_each_unit_and_emails_once_each(env):
         assert grant['plan'] == 'unlimited_v2' and grant['days'] == 30 and grant['order_id'] == '5550001'
         assert grant['email_hash'] == hashlib.sha256(b'buyer@example.com').hexdigest()
         assert grant['email_status'] == 'sent' and grant['shadow'] is False
-    keys = sorted(email['headers']['Idempotency-Key'] for email in env.emails)
+    keys = sorted(email['headers']['Idempotency-Key'].rsplit('-', 1)[0] for email in env.emails)
     assert keys == ['shopify-grant-5550001_11_1', 'shopify-grant-5550001_11_2', 'shopify-grant-5550001_12_1']
     raw_tokens = [token_from(email) for email in env.emails]
+    assert all(TOKEN_RE.fullmatch(t) for t in raw_tokens)
+    assert all(f'Enter code: <strong>{t}</strong>' in e['json']['html'] for t, e in zip(raw_tokens, env.emails))
     hashes = {grant['claim_token_hash'] for grant in stored.values()}
     assert {hashlib.sha256(t.encode()).hexdigest() for t in raw_tokens} == hashes
     dump = repr(env.store.rows)
@@ -254,10 +260,42 @@ def test_pilot_ignores_non_pilot_skus_and_on_includes_them(monkeypatch, env):
 
 
 def test_email_failure_keeps_grant_and_marks_it(monkeypatch, env):
-    monkeypatch.setattr(grants.httpx, 'post', lambda *a, **k: SimpleNamespace(status_code=500, text='boom'))
-    paid(order(item('omi-q4-free-month', 1)))
+    working_post = grants.httpx.post
+    failed = []
+    monkeypatch.setattr(
+        grants.httpx, 'post', lambda *a, **k: failed.append(k['json']) or SimpleNamespace(status_code=500, text='boom')
+    )
+    payload = order(item('omi-q4-free-month', 1))
+    with pytest.raises(grants.WebhookError) as error:
+        paid(payload)
+    assert error.value.status_code == 502  # Shopify redelivers
     [grant] = env.store.grants().values()
     assert grant['status'] == 'unclaimed' and grant['email_status'] == 'failed'
+    lost_token = token_from({'json': failed[0]})
+
+    # Redelivery mints a fresh token, overwrites the hash and sends again.
+    monkeypatch.setattr(grants.httpx, 'post', working_post)
+    assert paid(payload) == {'status': 'recorded', 'grants': 0}
+    [(grant_id, grant)] = env.store.grants().items()
+    assert grant['email_status'] == 'sent' and len(env.emails) == 1
+    fresh_token = token_from(env.emails[0])
+    assert fresh_token != lost_token
+    assert grant['claim_token_hash'] == hashlib.sha256(fresh_token.encode()).hexdigest()
+    with pytest.raises(grants.ClaimError):
+        grants.claim_with_token(UID, lost_token)
+    assert grants.claim_with_token(UID, fresh_token)['status'] == 'claimed'
+
+
+def test_redelivery_never_rotates_a_claimed_grant(monkeypatch, env):
+    monkeypatch.setattr(grants.httpx, 'post', lambda *a, **k: SimpleNamespace(status_code=500, text='boom'))
+    payload = order(item('omi-q4-free-month', 1))
+    with pytest.raises(grants.WebhookError):
+        paid(payload)
+    [grant_id] = env.store.grants()
+    assert grants.auto_claim_for_user(UID) is True
+    before = deepcopy(env.store.grants()[grant_id])
+    assert paid(payload) == {'status': 'recorded', 'grants': 0}
+    assert env.store.grants()[grant_id] == before
 
 
 # --- 1-tap token claim ----------------------------------------------------------------------------
@@ -266,6 +304,19 @@ def test_email_failure_keeps_grant_and_marks_it(monkeypatch, env):
 def _one_grant(env):
     paid(order(item('omi-q4-free-month', 1)))
     return token_from(env.emails[-1]), next(iter(env.store.grants()))
+
+
+def test_typed_code_claims_like_the_link(env):
+    token, grant_id = _one_grant(env)
+    typed = '  ' + token.lower().replace('-', ' - ', 1) + ' \n'
+    assert grants.claim_with_token(UID, typed)['status'] == 'claimed'
+    assert env.store.grants()[grant_id]['status'] == 'claimed'
+
+
+def test_claim_token_has_60_random_bits():
+    tokens = {grant_config.new_claim_token() for _ in range(200)}
+    assert len(tokens) == 200 and all(TOKEN_RE.fullmatch(t) for t in tokens)
+    assert len(grant_config.TOKEN_ALPHABET) ** (grant_config.TOKEN_GROUPS * grant_config.TOKEN_GROUP_LENGTH) >= 2**60
 
 
 def test_token_claim_success_and_same_user_retry(env):
@@ -306,6 +357,21 @@ def test_token_claim_refuses_live_paid_plan(env):
     assert env.store.grants()[grant_id]['status'] == 'unclaimed'
 
 
+@pytest.mark.parametrize('period_end', [None, 0, int(NOW.timestamp()) - 60])
+def test_paid_row_without_an_open_period_is_not_a_live_plan(env, period_end):
+    subscription = {'plan': 'unlimited', 'status': 'active'}
+    if period_end is not None:
+        subscription['current_period_end'] = period_end
+    assert grant_config.has_live_paid_plan(subscription, None, NOW) is False
+    future = dict(subscription, current_period_end=int(NOW.timestamp()) + 3600)
+    assert grant_config.has_live_paid_plan(future, None, NOW) is True
+    promo = {'plan': 'unlimited_v2', 'status': 'active', 'expires_at': NOW + timedelta(days=5), 'source': 'x'}
+    assert grant_config.has_live_paid_plan(subscription, promo, NOW) is True
+    token, grant_id = _one_grant(env)
+    env.store.rows[('users', UID)]['subscription'] = subscription
+    assert grants.claim_with_token(UID, token)['status'] == 'claimed'
+
+
 def test_token_claim_refuses_unexpired_promo(env):
     token, _ = _one_grant(env)
     env.store.rows[('users', UID)]['subscription_promo'] = {
@@ -320,7 +386,7 @@ def test_token_claim_refuses_unexpired_promo(env):
 
 def test_token_claim_revoked_and_invalid(env):
     token, grant_id = _one_grant(env)
-    refunded(order(item('omi-q4-free-month', 1)))
+    refunded(dict(order(item('omi-q4-free-month', 1)), financial_status='refunded'))
     with pytest.raises(grants.ClaimError) as error:
         grants.claim_with_token(UID, token)
     assert (error.value.status_code, error.value.reason) == (409, 'grant_revoked')
@@ -384,7 +450,7 @@ def test_webhook_route_records_grant(env):
 
 def test_refund_revokes_unclaimed_grant(env):
     paid(order(item('omi-q4-free-month', 1)))
-    assert refunded({'id': 5550001}) == {'status': 'revoked', 'grants': 1}
+    assert refunded({'id': 5550001, 'financial_status': 'refunded'}) == {'status': 'revoked', 'grants': 1}
     [grant] = env.store.grants().values()
     assert grant['status'] == 'revoked'
     assert refunded({'order_id': 5550001}) == {'status': 'ignored', 'grants': 0}
@@ -394,7 +460,7 @@ def test_refund_revokes_claimed_promo_immediately(env):
     token, grant_id = _one_grant(env)
     grants.claim_with_token(UID, token)
     env.credits.clear()
-    refunded({'id': 5550001})
+    refunded({'id': 5550001, 'cancelled_at': '2026-12-17T00:00:00Z'})
     promo = env.store.rows[('users', UID)]['subscription_promo']
     assert promo['status'] == 'revoked' and promo['shopify_grant_id'] == grant_id
     assert normalize_subscription_promo(promo) is None
@@ -410,7 +476,7 @@ def test_refund_never_touches_an_unrelated_plan_or_promo(env):
     env.store.rows[('users', UID)]['subscription'] = dict(paid_plan)
     env.store.rows[('users', UID)]['subscription_promo'] = dict(other_promo)
     env.credits.clear()
-    refunded({'id': 5550001})
+    refunded({'id': 5550001, 'financial_status': 'refunded'})
     assert env.store.rows[('users', UID)]['subscription'] == paid_plan
     assert env.store.rows[('users', UID)]['subscription_promo'] == other_promo
     assert env.store.grants()[grant_id]['status'] == 'revoked'
@@ -435,6 +501,38 @@ def test_partial_accessory_refund_preserves_free_month_while_hardware_refund_rev
     }
     [grant] = env.store.grants().values()
     assert grant['status'] == 'revoked'
+
+
+def test_partial_refund_revokes_only_the_refunded_units_unclaimed_first(env):
+    paid(order(item('omi-q4-free-month', 12, quantity=3)))
+    token = token_from(env.emails[0])
+    grants.claim_with_token(UID, token)  # unit 1 claimed
+    one_unit = {
+        'id': 901,
+        'order_id': 5550001,
+        'refund_line_items': [{'line_item_id': 12, 'quantity': 1, 'line_item': {'id': 12, 'sku': 'omi-q4-free-month'}}],
+    }
+    assert refunded(one_unit) == {'status': 'revoked', 'grants': 1}
+    statuses = {g: grant['status'] for g, grant in env.store.grants().items()}
+    assert statuses == {'5550001_12_1': 'claimed', '5550001_12_2': 'revoked', '5550001_12_3': 'unclaimed'}
+    assert refunded(one_unit) == {'status': 'ignored', 'grants': 0}  # redelivered refund: same unit
+    assert env.store.grants()['5550001_12_3']['status'] == 'unclaimed'
+    second = dict(one_unit, id=902)
+    assert refunded(second) == {'status': 'revoked', 'grants': 1}
+    assert env.store.grants()['5550001_12_3']['status'] == 'revoked'
+    assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
+
+
+@pytest.mark.parametrize('refund_line_items', [[], None])
+def test_shipping_only_refund_keeps_every_grant(env, refund_line_items):
+    paid(order(item('omi', 10), item('omi-q4-free-month', 12, quantity=2)))
+    payload = {'id': 903, 'order_id': 5550001, 'refund_line_items': refund_line_items}
+    if refund_line_items is None:
+        del payload['refund_line_items']
+    assert refunded(payload) == {'status': 'ignored', 'grants': 0}
+    assert {grant['status'] for grant in env.store.grants().values()} == {'unclaimed'}
+    assert refunded({'id': 5550001, 'financial_status': 'partially_refunded', 'refunds': []})['grants'] == 0
+    assert refunded({'id': 5550001, 'financial_status': 'voided'}) == {'status': 'revoked', 'grants': 2}
 
 
 # --- verified-email auto-claim --------------------------------------------------------------------
@@ -498,15 +596,7 @@ def test_subscription_hook_claims_and_unlocks(monkeypatch, env):
 
     paid(order(item('omi-q4-free-month', 1)))
 
-    async def run():
-        claimed = await users._auto_claim_shopify_grant(UID, _subscription_response(PlanType.basic))
-        await asyncio.sleep(0.05)
-        for _ in range(50):
-            if env.unlocks:
-                break
-            await asyncio.sleep(0.02)
-        return claimed
-
-    assert asyncio.run(run()) is True
+    # Awaited inside the request: the unlock is done when the hook returns.
+    assert asyncio.run(users._auto_claim_shopify_grant(UID, _subscription_response(PlanType.basic))) is True
     assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
     assert len(env.unlocks) == 3

@@ -20,6 +20,7 @@ import base64
 import hashlib
 import hmac
 import os
+import secrets
 from datetime import datetime
 from typing import Any, Mapping, Optional
 
@@ -45,6 +46,13 @@ PILOT_SKUS = frozenset({'omi-q4-free-month', 'omi-q4-free-month-2', 'omi-q4-free
 STATUS_UNCLAIMED = 'unclaimed'
 STATUS_CLAIMED = 'claimed'
 STATUS_REVOKED = 'revoked'
+
+# Claim token: ``OMS-XXXX-XXXX-XXXX``, 12 Crockford base32 characters (60 random bits). One string is
+# both the link's ``token`` and the code a buyer types under Restore Purchases.
+TOKEN_PREFIX = 'OMS-'
+TOKEN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+TOKEN_GROUPS = 3
+TOKEN_GROUP_LENGTH = 4
 
 
 def mode(environ: Optional[Mapping[str, str]] = None) -> str:
@@ -87,8 +95,18 @@ def email_hash(email: Any) -> Optional[str]:
     return hashlib.sha256(normalized.encode('utf-8')).hexdigest() if normalized else None
 
 
+def new_claim_token() -> str:
+    groups = (''.join(secrets.choice(TOKEN_ALPHABET) for _ in range(TOKEN_GROUP_LENGTH)) for _ in range(TOKEN_GROUPS))
+    return TOKEN_PREFIX + '-'.join(groups)
+
+
+def canonical_token(token: str) -> str:
+    """Typed and linked tokens hash the same: whitespace dropped, uppercased."""
+    return ''.join(token.split()).upper()
+
+
 def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode('utf-8')).hexdigest()
+    return hashlib.sha256(canonical_token(token).encode('utf-8')).hexdigest()
 
 
 def has_live_paid_plan(subscription: Any, promo: Any, now: datetime) -> bool:
@@ -97,9 +115,8 @@ def has_live_paid_plan(subscription: Any, promo: Any, now: datetime) -> bool:
         plan = subscription.get('plan') or 'basic'
         status = subscription.get('status') or 'active'
         end = subscription.get('current_period_end')
+        # Same rule as plan_catalog._paid_period_still_open: a missing, zero or past period end is not paid.
         if plan not in ('basic', 'free') and status in ('active', 'trialing'):
-            if end is None:
-                return True
-            if isinstance(end, (int, float)) and not isinstance(end, bool) and end >= now.timestamp():
+            if isinstance(end, (int, float)) and not isinstance(end, bool) and end and end >= now.timestamp():
                 return True
     return promo_subscription_payload(promo, now=now) is not None
