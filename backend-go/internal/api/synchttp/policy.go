@@ -15,17 +15,17 @@ type Admission struct {
 	Standby, BackfillPaused, DailyCap, Restricted, Locked bool
 	RetrySeconds, WaitSeconds                             int
 	CheckpointOwner                                       string
-	// Grant is the established owner's authority Preflight read. Submit may
-	// stage against it instead of reading it again; it never admits by itself.
-	Grant Grant
 }
 
-// Grant names the owner epoch, privacy generation, language and resolved
-// target one fenced read observed for an exact content ID and requested target.
-type Grant struct {
-	Epoch, Generation                       int64
-	Content, Conversation, Language, Target string
-}
+// RefusedError is a policy refusal that an intake found while it held its custody
+// barriers, before it staged any byte. The edge answers it as a Preflight
+// refusal; it never changes the batch.
+type RefusedError struct{ Admission Admission }
+
+func (*RefusedError) Error() string { return "upload refused by policy" }
+
+// Refuses reports whether this admission refuses the batch.
+func (a Admission) Refuses(b Batch) bool { return policyResult(a, &b).Status != 0 }
 
 // PortError identifies an expected failure of the worker or storage boundary.
 type PortError string

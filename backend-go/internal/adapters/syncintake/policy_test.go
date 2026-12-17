@@ -48,31 +48,12 @@ func TestResolveTargetMergedDonor(t *testing.T) {
 	}
 }
 
-func TestGrantReuse(t *testing.T) {
-	b := api.Batch{ContentID: "content", Conversation: "a"}
-	auth := authority{epoch: 2, generation: 1, language: "multi", target: "c", restrictUntil: time.Unix(1, 0), unlimited: true, planOK: true}
-	g := auth.grant(b)
-	got, ok := granted(g, b)
-	if !ok || !got.same(auth) || got.restrictUntil != (time.Time{}) || got.planOK {
-		t.Fatalf("grant %+v carried %+v, %v", g, got, ok)
-	}
-	for name, other := range map[string]api.Batch{
-		"content":      {ContentID: "other", Conversation: "a"},
-		"target":       {ContentID: "content", Conversation: "checkpoint"},
-		"empty":        {},
-		"conversation": {ContentID: "content"},
-	} {
-		if _, ok := granted(g, other); ok {
-			t.Errorf("%s: a grant must not cover another request", name)
-		}
-	}
-	for name, a := range map[string]authority{
-		"candidate": {generation: 1},
-		"handback":  {epoch: 2, handback: true},
-	} {
-		if a.grant(b) != (api.Grant{}) {
-			t.Errorf("%s: only an established owner may carry a grant", name)
-		}
+// TestRecheckComparesCustody: the pre-SQL fence refuses any custody change
+// since the pre-staging read, but policy and plan facts are read fresh.
+func TestRecheckComparesCustody(t *testing.T) {
+	auth := authority{epoch: 2, generation: 1, language: "multi", target: "c", restrictUntil: time.Unix(1, 0), unlimited: true}
+	if !(authority{epoch: 2, generation: 1, language: "multi", target: "c", planOK: true}).same(auth) {
+		t.Fatal("policy and plan facts are not custody")
 	}
 	for name, next := range map[string]authority{
 		"generation": {epoch: 2, generation: 2, language: "multi", target: "c"},

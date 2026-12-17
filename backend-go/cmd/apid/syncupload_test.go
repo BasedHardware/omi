@@ -22,6 +22,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncintake"
+	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -40,6 +43,8 @@ type originalObjects struct {
 	attempts, fail int
 	beforeOriginal func()
 	afterOriginal  func()
+	// beforeChunk runs before each decoded chunk is staged.
+	beforeChunk func()
 }
 
 func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, error) {
@@ -50,6 +55,9 @@ func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k sessio
 func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, bool, error) {
 	if bytes.HasPrefix(b, []byte("WAL1")) && o.beforeOriginal != nil {
 		o.beforeOriginal()
+	}
+	if !bytes.HasPrefix(b, []byte("WAL1")) && o.beforeChunk != nil {
+		o.beforeChunk()
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -169,6 +177,36 @@ func (f *uploads) bind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.serve(t, u)
+}
+
+// afterPreflight runs hook between the edge's Preflight and Submit.
+func (f *uploads) afterPreflight(t *testing.T, hook func()) {
+	t.Helper()
+	intake, ports, err := f.b.uploadParts(clock.Fixed{T: time.Unix(1800000100, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := synchttp.UploadUnit(ports, preflightHook{intake, hook}, userstail.BYOKHeaders())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.serve(t, u)
+}
+
+type preflightHook struct {
+	*syncintake.Store
+	hook func()
+}
+
+func (p preflightHook) Preflight(ctx context.Context, c apix.Call, b synchttp.Batch) (synchttp.Admission, error) {
+	a, err := p.Store.Preflight(ctx, c, b)
+	p.hook()
+	return a, err
+}
+
+func (f *uploads) serve(t *testing.T, u apix.Unit) {
+	t.Helper()
 	f.handler = apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: func(context.Context, apix.Activity) {}}).Handler()
 }
 

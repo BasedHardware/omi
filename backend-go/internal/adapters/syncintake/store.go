@@ -37,7 +37,7 @@ type Store struct {
 	BackfillLimit, DailyLimit        time.Duration
 	Exempt                           map[string]bool
 	Metered, Unlimited               Speech
-	Usage                            func(context.Context, apix.Call, time.Time) (Speech, error)
+	Usage                            func(context.Context, docstore.Live, time.Time) (Speech, error)
 	Opus                             func() (PacketDecoder, error)
 	Intake                           session.Intake
 	Fence                            func(context.Context, string, []pg.SessionCapture, float64, func() error) error
@@ -82,9 +82,11 @@ func source(files []api.File) string {
 }
 
 // Submit holds the account and capture fences around original staging,
-// worker admission and replay. The SQL manifest checks the decoded spans
+// worker admission and replay. Under them it reads authority and policy
+// before staging any byte, and again after every decoded chunk is staged,
+// immediately before SQL admission. The SQL manifest checks the decoded spans
 // again in the commit transaction and rejects an epoch sealed mid-flight.
-func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, p api.Admission, raw [][]byte) (api.Status, error) {
+func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]byte) (api.Status, error) {
 	var status api.Status
 	spans := make([]pg.SessionCapture, len(b.Files))
 	for i, f := range b.Files {
@@ -102,7 +104,7 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, p api.Admi
 		return s.Intake.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			return sc.Subject(ctx, "sync.original", b.ContentID, func() error {
 				var e error
-				status, e = local.commit(ctx, sc.Admitting(), b, p.Grant, raw)
+				status, e = local.commit(ctx, sc.Admitting(), b, raw)
 				return e
 			})
 		})
@@ -120,7 +122,13 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, p api.Admi
 			return api.Status{}, api.ErrUnavailable
 		}
 	}
+	var h handback
+	var refused *api.RefusedError
 	switch {
+	case errors.As(err, &h):
+		return api.Status{}, s.resume(ctx, c, h)
+	case errors.As(err, &refused):
+		return api.Status{}, refused
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, api.ErrPrivacyBlocked):
 		return api.Status{}, api.ErrPrivacyBlocked
 	case errors.Is(err, api.ErrDecodeFailed):
@@ -131,8 +139,12 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, p api.Admi
 	return status, nil
 }
 
-func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, g api.Grant, raw [][]byte) (api.Status, error) {
-	auth, decoded, err := s.claim(ctx, a, b, g, raw)
+// commit reads Firestore twice for a new upload and once for a replay. A
+// read after the SQL commit would gate only the reply, never custody: a
+// revocation then is handled by the owner notices and purge that wait on the
+// shared privacy lock held here, exactly as one landing after the reply.
+func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (api.Status, error) {
+	auth, decoded, err := s.claim(ctx, a, b, raw)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -141,20 +153,18 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, g ap
 		return api.Status{}, err
 	}
 	if handle != "" {
+		// The claim read held these barriers before this lookup.
 		status, e := s.Receipts.Projection(ctx, a, handle)
 		if e != nil || status.JobID != handle {
 			return api.Status{}, api.ErrUnavailable
 		}
-		if _, err = s.recheck(ctx, a, b, auth); err != nil {
-			return api.Status{}, err
-		}
-		return status, nil
+		return status, a.Err()
 	}
-	input, deadline, plan, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
+	input, deadline, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
 	if err != nil {
 		return api.Status{}, err
 	}
-	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline, Plan: plan}
+	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline}
 	meta, err := json.Marshal(session.Metadata{EngineEpoch: auth.epoch, PrivacyGeneration: auth.generation, Language: auth.language,
 		Source: source(b.Files), ClientDeviceID: b.Device, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh"})
 	if err != nil {
@@ -164,7 +174,19 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, g ap
 		input[i].Metadata = meta
 		details.Keys = append(details.Keys, session.Key(a.Tenant(), chunk.CaptureStart, sha256.Sum256(chunk.Bytes)))
 	}
-	receipt, err := s.Intake.AdmitScoped(ctx, a, input, details)
+	// The final fence: after every decoded chunk is staged and immediately
+	// before SQL admission, which reserves against this read's plan.
+	ready := func(ctx context.Context, a queue.Admitting) (*session.PlanObservation, error) {
+		next, e := s.recheck(ctx, a, b, auth)
+		if e != nil {
+			return nil, e
+		}
+		if !next.planOK {
+			return nil, api.ErrUnavailable
+		}
+		return &next.plan, nil
+	}
+	receipt, err := s.Intake.AdmitScoped(ctx, a, input, details, ready)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -172,25 +194,17 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, g ap
 		return api.Status{}, api.ErrUnavailable
 	}
 	committed, err := s.Receipts.ExternalUpload(ctx, a, b.ContentID, auth.epoch)
-	if err != nil || committed != receipt.Handle {
+	if err != nil || committed != receipt.Handle || a.Err() != nil {
 		return api.Status{}, api.ErrUnavailable
-	}
-	if _, err = s.recheck(ctx, a, b, auth); err != nil {
-		return api.Status{}, err
 	}
 	return api.Status{JobID: committed, State: "queued", Poll: new(3000), Segments: len(input), Files: len(raw), Lane: b.Lane}, nil
 }
 
-// claim runs under both SQL privacy and erasure barriers. An established
-// owner stages against its Preflight grant: the post-staging read under these
-// barriers must then return the same epoch, generation and target before
-// admission, or the new generation is discarded. A first upload still reads
-// and enrolls here, so no original is staged before its epoch is visible.
-func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, g api.Grant, raw [][]byte) (authority, []session.Audio, error) {
-	if auth, ok := granted(g, b); ok {
-		return auth, nil, a.Err()
-	}
-	auth, err := s.authorize(ctx, a, b, nil)
+// claim runs the pre-staging fence under both SQL privacy and erasure
+// barriers, so no original is staged against an earlier read. A first upload
+// also decodes and enrolls here, and reads again before its epoch stages.
+func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
+	auth, err := s.admit(ctx, a, b)
 	if err != nil || auth.epoch > 0 {
 		return auth, nil, err
 	}
@@ -221,20 +235,22 @@ func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, aut
 	return next, nil
 }
 
-func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority, input []session.Audio) ([]session.Audio, time.Time, *session.PlanObservation, error) {
+func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority, input []session.Audio) ([]session.Audio, time.Time, error) {
 	key := session.OriginalKey(b.ContentID, auth.epoch)
 	bundle := pack(b.Files, raw)
 	ref, err := s.Intake.Objects.Stage(ctx, a, key, bundle)
 	if err != nil || ref.Generation <= 0 || ref.URI == "" {
-		return nil, time.Time{}, nil, api.ErrUnavailable
+		return nil, time.Time{}, api.ErrUnavailable
 	}
 	// A 412 is not evidence that an existing generation contains this WAL.
 	stored, err := s.Intake.Objects.Open(ctx, a, key, ref)
 	if err != nil || !bytes.Equal(stored, bundle) {
-		return nil, time.Time{}, nil, api.ErrUnavailable
+		return nil, time.Time{}, api.ErrUnavailable
 	}
 	if input == nil {
-		input, err = s.decode(ctx, b.Files, raw)
+		if input, err = s.decode(ctx, b.Files, raw); err != nil {
+			return nil, time.Time{}, err
+		}
 	}
 	// Shift the whole decoded batch together so clock skew cannot stretch
 	// an interval or change ordering. The content HMAC covers the raw names.
@@ -247,18 +263,7 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 			input[i].CaptureStart -= skew
 		}
 	}
-	deadline := s.Clock.Now().Add(25 * time.Second)
-	var next authority
-	if err == nil {
-		next, err = s.recheck(ctx, a, b, auth)
-	}
-	if err != nil {
-		return nil, time.Time{}, nil, err
-	}
-	if !next.planOK {
-		return nil, time.Time{}, nil, api.ErrUnavailable
-	}
-	return input, deadline, &next.plan, nil
+	return input, s.Clock.Now().Add(25 * time.Second), nil
 }
 
 // Receipts reads the worker's current owner-bound projection.

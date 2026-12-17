@@ -44,21 +44,33 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
 
 Each authority walk reads the deletion marker, owner pin, stage ramp, privacy
 document, prior Python content receipt and account, plus a tombstone and row
-per target hop. An established owner's Preflight walk becomes a grant for the
-exact content ID and requested target. Inside the tenant, content and privacy
-barriers, Submit stages against that grant instead of walking again. The
-post-staging walk must return the same epoch, privacy generation, language and
-target before admission, or the request discards its new generation. Admission
-reserves against the plan from that same account read, with no second read.
-The post-commit walk still gates the receipt. A first upload still reads and
-enrolls under the barriers before staging. No result is cached across requests.
+per target hop. Submit walks only under the SQL privacy lock, the tenant
+erasure barrier and the content lock it holds until admission:
 
-For a new one-target upload, the walks take 24 reads, down from 34; an exact
-replay takes 16, down from 24. Record discovery adds two reads first. No path
-writes to Firestore. cmd/apid TestSyncUploadFirestoreBudget counts these reads
-on the emulator. TestSyncUploadGrantFences changes privacy, deletion,
-sync policy, the target, the owner pin or the prior receipt between Preflight
-and staging. TestGrantReuse covers grant scope.
+1. Before any byte is staged, with the upload policy (fair use, backfill
+   cap). Preflight answers only the configured pauses, so no read taken
+   before these barriers can admit a WAL. A handback owner is resumed after
+   Submit releases them; a first upload decodes, enrolls and reads again.
+2. After every decoded chunk is staged and immediately before SQL admission.
+   It must return the same epoch, privacy generation, handback, language and
+   target, or the request discards every generation it created. Admission
+   reserves against this read's plan, with no second account read.
+
+A replay reads once, before its receipt lookup. No walk follows the SQL
+commit: it could change only the reply, never custody. A revocation after
+read 2 waits on the shared privacy lock and then retires or purges the
+committed rows, exactly as one landing after the reply would. No result is
+cached across requests.
+
+For a new one-target upload, the walks take 16 reads, down from 34; an exact
+replay takes 8, down from 24. Record discovery adds two reads first. A
+no-target upload takes 12 and 6. No path writes to Firestore. cmd/apid
+TestSyncUploadFirestoreBudget counts these reads on the emulator.
+TestSyncUploadPreStagingFence revokes custody between Preflight and Submit
+and requires that no byte is staged. TestSyncUploadPreAdmissionFence revokes
+it while the original or the decoded chunks are staged and requires that
+nothing commits. TestSyncUploadPlanAtAdmission ends a paid period during
+chunk staging and requires a free-allowance reservation.
 
 The conversation fence walks server-owned merge redirects and checks each
 deletion tombstone in the same snapshot. Missing account policy fields use

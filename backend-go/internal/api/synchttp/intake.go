@@ -20,7 +20,8 @@ type UploadIntake interface {
 	retrySource
 	PacketEnforced(uid string) bool
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
-	Submit(context.Context, apix.Call, Batch, Admission, [][]byte) (Status, error)
+	// Submit returns *RefusedError for a policy refusal it read under its barriers.
+	Submit(context.Context, apix.Call, Batch, [][]byte) (Status, error)
 	LookupUpload(context.Context, apix.Call, string) (Status, error)
 }
 
@@ -154,11 +155,21 @@ func (p Ports) submitUpload(ctx context.Context, c apix.Call, b Batch, files []c
 	if o := policyResult(a, &b); o.Status != 0 {
 		return o
 	}
-	s, err := intake.Submit(ctx, c, b, a, raw)
+	return submitted(ctx, c, b, raw, intake)
+}
+
+func submitted(ctx context.Context, c apix.Call, b Batch, raw [][]byte, intake UploadIntake) output {
+	s, err := intake.Submit(ctx, c, b, raw)
+	if refused := (*RefusedError)(nil); errors.As(err, &refused) {
+		if o := policyResult(refused.Admission, &b); o.Status != 0 {
+			return o
+		}
+		return workerError(ErrUnavailable)
+	}
 	if err != nil {
 		return workerError(err)
 	}
-	if c.Err() != nil || !SessionHandle(s.JobID) || s.Segments < 1 || s.Files != len(files) || s.Poll == nil || s.State == "" {
+	if c.Err() != nil || !SessionHandle(s.JobID) || s.Segments < 1 || s.Files != len(raw) || s.Poll == nil || s.State == "" {
 		return workerError(ErrUnavailable)
 	}
 	return start(s, false)

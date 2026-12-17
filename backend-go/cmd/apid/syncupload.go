@@ -86,9 +86,17 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	if b.docs == nil {
 		return synchttp.UploadDeclaration(userstail.BYOKHeaders()), nil
 	}
+	intake, ports, err := b.uploadParts(received)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return synchttp.UploadUnit(ports, intake, userstail.BYOKHeaders())
+}
+
+func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.Ports, error) {
 	stage, err := syncStage()
 	if err != nil || b.uploadPool == nil || b.audioPool == nil || b.jobs == nil || b.uploadObjects == nil || b.redis == nil || b.secret == "" {
-		return apix.Unit{}, errors.New("missing upload dependencies")
+		return nil, synchttp.Ports{}, errors.New("missing upload dependencies")
 	}
 	secret := os.Getenv("SYNC_CONTENT_ID_SECRET")
 	if secret == "" {
@@ -98,7 +106,7 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
-		return apix.Unit{}, errors.New("sync upload requires one protected session owner")
+		return nil, synchttp.Ports{}, errors.New("sync upload requires one protected session owner")
 	}
 	owners := sessionstore.ExternalOwners{Docs: b.docs, Sessions: store, Clock: clock.System{}, Stage: stage,
 		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
@@ -127,13 +135,13 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 			Private: private, Regional: os.Getenv("BUCKET_AUDIO_CANONICAL_REGIONAL"), Derived: os.Getenv("BUCKET_AUDIO_DERIVED")}
 	}
 	if err = uploadLimits(intake); err != nil {
-		return apix.Unit{}, err
+		return nil, synchttp.Ports{}, err
 	}
 	metadata := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc),
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return synchttp.UploadUnit(synchttp.Ports{RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, intake, userstail.BYOKHeaders())
+	return intake, synchttp.Ports{RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
 }
 
 func uploadLimits(s *syncintake.Store) error {
@@ -192,7 +200,7 @@ func speechLimits(suffix string, caps [3]int64) (syncintake.Speech, error) {
 	return syncintake.Speech{Day: caps[0], ThreeDays: caps[1], Week: caps[2]}, nil
 }
 
-func (b *batch) syncSpeech(ctx context.Context, c apix.Call, now time.Time) (syncintake.Speech, error) {
+func (b *batch) syncSpeech(ctx context.Context, a docstore.Live, now time.Time) (syncintake.Speech, error) {
 	const sum = `local total={0,0,0}
 for i=1,5,2 do
  local fields=redis.call('ZRANGEBYSCORE',KEYS[i],ARGV[3],'+inf','WITHSCORES')
@@ -205,7 +213,7 @@ for i=1,5,2 do
 end
 return total`
 	cutoff := func(hours int) string { return strconv.FormatInt(now.Add(-time.Duration(hours)*time.Hour).Unix(), 10) }
-	uid := c.Tenant()
+	uid := a.Tenant()
 	v, err := b.redis.Do(ctx, "EVAL", sum, "6", "fair_use:v2:speech:realtime:"+uid, "fair_use:v2:bucket:realtime:"+uid,
 		"fair_use:v2:speech:sync_fresh:"+uid, "fair_use:v2:bucket:sync_fresh:"+uid, "fair_use:speech:"+uid, "fair_use:bucket:"+uid,
 		cutoff(24), cutoff(72), cutoff(168))

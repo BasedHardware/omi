@@ -42,24 +42,6 @@ func (a authority) same(b authority) bool {
 		a.language == b.language && a.target == b.target
 }
 
-// grant carries an established owner's Preflight authority into Submit.
-func (a authority) grant(b api.Batch) api.Grant {
-	if a.epoch <= 0 || a.handback {
-		return api.Grant{}
-	}
-	return api.Grant{Epoch: a.epoch, Generation: a.generation, Content: b.ContentID,
-		Conversation: b.Conversation, Language: a.language, Target: a.target}
-}
-
-// granted reuses Preflight's read only for the same content and requested
-// target. Staging may follow it; admission still needs the post-staging read.
-func granted(g api.Grant, b api.Batch) (authority, bool) {
-	if g.Epoch <= 0 || g.Content == "" || g.Content != b.ContentID || g.Conversation != b.Conversation {
-		return authority{}, false
-	}
-	return authority{epoch: g.Epoch, generation: g.Generation, language: g.Language, target: g.Target}, true
-}
-
 func read(tx *docstore.Tx, collection, id string, more ...string) (row, error) {
 	ref, err := docstore.Doc(collection, id, more...)
 	if err != nil {
@@ -177,29 +159,46 @@ func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, 
 	return nil
 }
 
-// Preflight refuses a missing authority or unsupported route before writing bytes.
-func (s *Store) Preflight(ctx context.Context, c apix.Call, b api.Batch) (api.Admission, error) {
+// Preflight answers only the configured pauses. Submit reads authority and
+// policy once, under the barriers it holds until admission, before any byte
+// is staged, so an earlier read can never stand in for that check.
+func (s *Store) Preflight(context.Context, apix.Call, api.Batch) (api.Admission, error) {
+	return api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}, nil
+}
+
+// admit is the pre-staging fence: the owner, privacy, account, target and
+// policy walk under Submit's SQL privacy, tenant erasure and content barriers.
+// A handback owner is returned as handback, for Submit to resume after it
+// releases them.
+func (s *Store) admit(ctx context.Context, a queue.Admitting, b api.Batch) (authority, error) {
 	p := api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}
-	if p.Standby || p.BackfillPaused && b.Lane == "backfill" {
-		return p, nil
-	}
-	auth, err := s.authorize(ctx, c, b, &p)
+	auth, err := s.authorize(ctx, a, b, &p)
 	if err == nil && auth.handback {
-		// Outside the retryable Firestore read. A new request resumes at
-		// the persisted cursor. Even the final page never accepts this WAL.
-		_, err = s.Handback(ctx, c, auth.epoch)
-		if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
-			return p, api.ErrPrivacyBlocked
-		}
-		return p, api.ErrUnavailable
+		return authority{}, handback{epoch: auth.epoch}
 	}
-	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[c.Tenant()] {
-		err = s.checkSpeech(ctx, c, b.Received, auth, &p)
+	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[a.Tenant()] {
+		err = s.checkSpeech(ctx, a, b.Received, auth, &p)
 	}
-	if err == nil {
-		p.Grant = auth.grant(b)
+	if err == nil && p.Refuses(b) {
+		err = &api.RefusedError{Admission: p}
 	}
-	return p, err
+	return auth, err
+}
+
+// handback names an owner whose engine is returning to Python. Submit runs
+// the handback write outside its barriers and never accepts the WAL.
+type handback struct{ epoch int64 }
+
+func (handback) Error() string { return "owner handback" }
+
+// resume advances a handback once Submit has released its barriers. Even
+// the final page never accepts this WAL.
+func (s *Store) resume(ctx context.Context, c apix.Call, h handback) error {
+	_, err := s.Handback(ctx, c, h.epoch)
+	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
+		return api.ErrPrivacyBlocked
+	}
+	return api.ErrUnavailable
 }
 
 func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
