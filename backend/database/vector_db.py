@@ -214,8 +214,9 @@ def pinecone_configured() -> bool:
 def ensure_account_purge_index() -> Any:
     """Account wipe only: resolve the index on first use when the switch kept it off at startup."""
     global index
-    if index is None and pinecone_configured():
-        index = pinecone.Pinecone(api_key=_pinecone_api_key).Index(_pinecone_index_name)
+    api_key, index_name = _pinecone_api_key, _pinecone_index_name
+    if index is None and api_key and index_name:
+        index = pinecone.Pinecone(api_key=api_key).Index(index_name)
     return index
 
 
