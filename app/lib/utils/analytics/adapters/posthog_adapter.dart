@@ -165,11 +165,20 @@ class PostHogAnalyticsAdapter
     for (final key in _interactionContextKeys) {
       await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
     }
+    // Experiment arms from the last launch: a launch that keeps the SDK identity (see
+    // settleIdentity) must start without them, as one that reset it did.
+    for (final key in preferences.getStringList(_featureSuperKeysPref) ?? const <String>[]) {
+      await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+    }
+    await preferences.remove(_featureSuperKeysPref);
     _initialized = true;
   }
 
   /// Super properties set only by [setInteractionContext].
   static const _interactionContextKeys = [r'$screen_name', 'screen', 'target'];
+
+  /// `$feature/<key>` super properties registered this launch, cleared at the next [init].
+  static const _featureSuperKeysPref = 'posthog_feature_super_keys';
 
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
@@ -321,7 +330,13 @@ class PostHogAnalyticsAdapter
     _identityChanged(identity, reset: reset);
     String? distinctId;
     await _serialize(() async {
-      if (reset) {
+      // SCA-5516: the manager asks for a reset on the first bind of every launch. When the SDK
+      // already holds this account, reset() mints a new anonymous id and the identify after it a
+      // billed `$identify` on every cold start, to arrive back at the same identity. Keep it.
+      final sameAccount = reset && identity != null && await Posthog().getDistinctId() == identity;
+      if (sameAccount) {
+        _lastIdentifiedUserId = identity;
+      } else if (reset) {
         await Posthog().reset();
         _lastIdentifiedUserId = null;
       }
@@ -341,6 +356,16 @@ class PostHogAnalyticsAdapter
     for (final entry in properties.entries) {
       _background(() => Posthog().register(entry.key, entry.value));
     }
+    final features = properties.keys.where((k) => k.startsWith(r'$feature/'));
+    if (features.isNotEmpty) unawaited(_rememberFeatureSuperKeys(features));
+  }
+
+  Future<void> _rememberFeatureSuperKeys(Iterable<String> keys) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = {...?preferences.getStringList(_featureSuperKeysPref), ...keys};
+      await preferences.setStringList(_featureSuperKeysPref, saved.toList());
+    } catch (_) {}
   }
 
   @override

@@ -50,6 +50,42 @@ void main() {
     expect(named('identify'), hasLength(6));
   });
 
+  test('a launch already bound to the account skips the reset and its \$identify (SCA-5516)', () async {
+    var distinctId = 'u';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'distinctId' ? distinctId : null;
+    });
+    final adapter = PostHogAnalyticsAdapter(apiKey: 'test');
+    await adapter.init();
+    expect(await adapter.settleIdentity('u', reset: true), 'u');
+    adapter.identify(userId: 'u');
+    await settle();
+    expect(named('reset'), isEmpty);
+    expect(named('identify'), isEmpty);
+
+    // Another account (or an anonymous SDK id) still resets and identifies.
+    distinctId = 'anon';
+    await adapter.settleIdentity('v', reset: true);
+    expect(named('reset'), hasLength(1));
+    expect(named('identify'), hasLength(1));
+  });
+
+  test('experiment arms registered this launch are cleared at the next launch', () async {
+    final first = PostHogAnalyticsAdapter(apiKey: 'test');
+    await first.init();
+    first.registerSuperProperties({r'$feature/x': 'test', 'other': 1});
+    await settle();
+    await settle();
+    calls.clear();
+    await PostHogAnalyticsAdapter(apiKey: 'test').init();
+    expect(named('unregister').map((c) => (c.arguments as Map)['key']), contains(r'$feature/x'));
+    expect(named('unregister').map((c) => (c.arguments as Map)['key']), isNot(contains('other')));
+    calls.clear();
+    await PostHogAnalyticsAdapter(apiKey: 'test').init();
+    expect(named('unregister').map((c) => (c.arguments as Map)['key']), isNot(contains(r'$feature/x')));
+  });
+
   test('debug-named events stop at 20 per hour and 100 per UTC day; product events never do', () async {
     var now = DateTime.utc(2026, 12, 16, 0, 5);
     final adapter = PostHogAnalyticsAdapter(apiKey: 'test', clock: () => now);
