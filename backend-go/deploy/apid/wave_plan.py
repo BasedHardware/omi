@@ -738,6 +738,12 @@ def _captures(template: str, prefix: str) -> bool:
     return True
 
 
+def _template_takes(template: str, path: str) -> bool:
+    """Whether a `{name}` template's pathTemplateMatch (`{name=*}`, one segment) takes a literal path."""
+    t, s = template.split('/'), path.split('/')
+    return len(t) == len(s) and all(a == b or (a.startswith('{') and b) for a, b in zip(t, s))
+
+
 def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str], list[str]]:
     """Static checks against fresh dumps from the admitted SHA: (problems, path_rule_unsafe).
 
@@ -757,6 +763,7 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
     readable_units = {r['unit'] for r in mountable.values()}
     served = {(r['method'], _norm(r['path'])) for r in python_routes}
     seen: dict[str, str] = {}
+    earlier: set[tuple[str, str]] = set()
     for w in CONTRACT['waves']:
         name = w['name']
         for unit in w['allowlist']:
@@ -786,6 +793,18 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
             for method, path in sorted(under - wanted):
                 if method in methods:
                     problems.append(f'{name}: {p} would also capture Python {method} {path}')
+            # A `{name}` template is a pathTemplateMatch: one segment, so it also takes a Python
+            # literal there (GET /v1/goals/suggest under /v1/goals/{goal_id}) unless an earlier
+            # wave's rule or this wave's guard, both above it, takes that request first. A route with
+            # query or header predicates selects only those requests; its guards carry the same.
+            plain = any(not predicates(r) for r in w['routes'] if url_path(r) == p)
+            if plain and '{' in p and not p.endswith('*') and p != urlmap.STATUS_POLL:
+                taken = earlier | {(m, _norm(g)) for m, g, preds in guards(w) if not preds}
+                for r in python_routes:
+                    key = (r['method'], _norm(r['path']))
+                    if (r['method'] in methods and '{' not in r['path'] and _template_takes(p, r['path'])
+                            and key not in wanted and key not in taken):
+                        problems.append(f'{name}: {p} would also capture Python {r["method"]} {r["path"]}')
             # A path rule moves every method. Literal siblings only: a template whose id segment
             # could equal a wave literal (PATCH /v1/action-items/{id}/completed, id "shared")
             # sees only nonsense ids, which apid answers 405.
@@ -793,6 +812,7 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                        if (r['path'].startswith(p[:-1]) if p.endswith('*') else _norm(r['path']) == _norm(p))}
             for method, path in sorted(literal - wanted):
                 unsafe.append(f'{name}: Python {method} {path} shares {p}')
+        earlier |= {(r['method'], _norm(url_path(r))) for r in w['routes'] if not predicates(r)}
     return problems, unsafe
 
 

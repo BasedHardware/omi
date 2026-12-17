@@ -36,7 +36,9 @@ REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
 REAL_INSTALL = wave_plan.apid_install_drift
 # Waves path rules can hold. The poll waves select requests by query, which needs route rules.
-PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if "incumbentBackendService" not in w and not any(wave_plan.predicates(r) or r.get("urlPath", "").startswith("^") for r in w["routes"])]
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if "incumbentBackendService" not in w and not w.get("guards")
+              and not any(wave_plan.predicates(r) for r in w["routes"])
+              and all(wave_plan.urlmap.path_rule_expressible(p) for p in wave_plan.paths(w))]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
 SYNC = canary.ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be"
 
@@ -71,12 +73,10 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
             assert r["method"] in ("GET", "HEAD", "POST")
             if w["name"] == "status-poll":
                 assert r["urlPath"] == "^/v2/sync-local-files/bp_go_[a-f0-9]+$"
-            elif "{" in r["pattern"] and wave_plan.predicates(r):
-                assert "urlPath" not in r  # route rules hold the template itself
-            elif "{" in r["pattern"]:
+            elif "{" in r["pattern"] and "urlPath" in r:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
             else:
-                assert "urlPath" not in r
+                assert "urlPath" not in r  # an exact path, or a template route rules hold itself
 
 
 def test_wave_2a_needs_no_new_unit_or_permission():
@@ -98,6 +98,22 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
     assert added == {"APID_DATABASE_URL": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require",
                      "APID_DATABASE_IAM_AUTH": "true"}
     assert [wave_plan.route_key(r) for r in w["routes"]] == ["POST /v2/sync-local-files/receipts/wait"]
+
+
+def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
+    w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
+    assert NAMES[-1] == "2E"  # appended: every earlier wave keeps its route-rule priority
+    assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
+    assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
+    assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
+    # Templates are pathTemplateMatch (one segment); these Python GET literals (and 2B fallback
+    # literals when 2B rolls back to 0) sit under them.
+    assert [wave_plan.route_key(g) for g in w["guards"]] == [
+        "GET /v1/goals/all", "GET /v1/goals/suggest", "GET /v1/goals/advice",
+        "GET /v1/announcements/all", "GET /v1/announcements/changelogs",
+        "GET /v1/announcements/features", "GET /v1/announcements/general",
+        "GET /v1/announcements/pending", "GET /v1/candidates/control",
+        "GET /v1/candidates/migrate-staged"]
 
 
 # --- Chart -----------------------------------------------------------------------------------
@@ -145,8 +161,8 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_load_waves_through_user_migration_ahead_of_their_routes():
-    expected = wave_plan.values("user-migration")
+def test_prod_values_load_every_wave_ahead_of_its_routes():
+    expected = wave_plan.values(NAMES[-1])
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -226,7 +242,8 @@ def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
     problems, unsafe = wave_plan.audit(apid, python)
     assert problems == []
     assert sorted(unsafe) == ["2B: Python PATCH /v1/users/profile shares /v1/users/profile",
-                              "2B: Python POST /v1/daily-summaries/{}/share shares /v1/daily-summaries/*"]
+                              "2B: Python POST /v1/daily-summaries/{}/share shares /v1/daily-summaries/*",
+                              "2E: Python DELETE /v1/goals/{} shares /v1/goals/{goal_id}"]
 
 
 @pytest.mark.parametrize(("mutate", "problem"), [
@@ -235,6 +252,9 @@ def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
      "/v1/daily-summaries/* would also capture Python GET /v1/daily-summaries/{}/raw"),
     (lambda a, p: p.append({"method": "GET", "path": "/v1/action-items/shared/{token}/{rest:path}"}), "would also capture"),
     (lambda a, p: p.remove({"method": "GET", "path": "/v1/trends"}), "Python does not serve GET /v1/trends"),
+    # A template takes a literal of its method in that segment unless an earlier wave or a guard does.
+    (lambda a, p: p.append({"method": "GET", "path": "/v1/goals/streak"}),
+     "/v1/goals/{goal_id} would also capture Python GET /v1/goals/streak"),
     (lambda a, p: a[0].update(mountable_in_mode=False), "is not mountable read-only"),
     (lambda a, p: a[0].update(unit="edge"), "is not mountable read-only"),
 ])
@@ -513,7 +533,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
