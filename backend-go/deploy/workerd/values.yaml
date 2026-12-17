@@ -34,3 +34,5 @@ intake:
   summaryQueue: ""
   summaryHandler: ""
   summaryInvoker: ""
+  # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; binary defaults to 3/pod = 6 fleet-wide).
+  vendorConcurrency: ""

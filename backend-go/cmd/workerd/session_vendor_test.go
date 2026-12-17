@@ -267,7 +267,7 @@ func TestVendorConcurrencyConfig(t *testing.T) {
 		t.Fatalf("disabled session: %d %v", cfg.vendorConcurrency, err)
 	}
 	env := preflightFullEnv()
-	if err := cfg.read(envLookup(env)); err != nil || cfg.vendorConcurrency != 8 {
+	if err := cfg.read(envLookup(env)); err != nil || cfg.vendorConcurrency != 3 {
 		t.Fatalf("default concurrency: %d %v", cfg.vendorConcurrency, err)
 	}
 	for _, raw := range []string{"0", "33", "bad", ""} {
