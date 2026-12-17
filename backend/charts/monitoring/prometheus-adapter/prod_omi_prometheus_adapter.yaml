@@ -72,10 +72,16 @@ rules:
     # form (#27963) served from 2026-12-13T18:06Z and cut mean replicas to about 33, but its 24h
     # readback failed the event-loop lag gate and raised degraded sessions, so prod counts all
     # codes again. The slot B rule keeps its 101 filter.
+    # Since 2026-12-16T17:02Z the LB sends /v4/listen to the listend backend, which proxies every
+    # session to prod-omi-backend-listen, so the rule sums both backends (SCA-8856). The series
+    # query is the always-present replica count: the adapter drops a rule whose series query
+    # matches nothing, which left the HPA metric NotFound when the old backend went quiet.
+    # Rollout order: the stackdriver exporter values (listend filter) go live first; until then
+    # `or vector(0)` would hide the missing listend samples as a near-zero request rate.
     - name:
         as: "backend_listen_requests_per_pod"
-      seriesQuery: 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"}'
-      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])'
+      seriesQuery: 'kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}'
+      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=~"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
       resources:
         overrides:
           namespace: { resource: "namespace" }
