@@ -1,0 +1,4 @@
+{
+  "change": "Pendant firmware updates no longer stumble at the start when the phone locks while the update downloads.",
+  "platforms": ["ios"]
+}
