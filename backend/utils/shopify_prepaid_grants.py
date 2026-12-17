@@ -259,7 +259,8 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
         for entry in refund.get('refund_line_items') or []:
             if not isinstance(entry, dict):
                 continue
-            line_item = entry.get('line_item') if isinstance(entry.get('line_item'), dict) else {}
+            raw_line_item = entry.get('line_item')
+            line_item: dict = raw_line_item if isinstance(raw_line_item, dict) else {}
             line_id = entry.get('line_item_id', line_item.get('id'))
             sku = (line_item.get('sku') or '').strip().lower()
             if sku == HARDWARE_SKU:
