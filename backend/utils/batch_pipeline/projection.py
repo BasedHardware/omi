@@ -4,7 +4,7 @@ Synchronous worker seam: offload the call from an async serving coordinator.
 No admission flag is consulted: already accepted work drains after rollback.
 """
 
-from config import batch_pipeline_ambient as ambient
+from config import batch_pipeline_ambient as ambient, historical_tier
 from utils.observability import ambient as ambient_metrics
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
 from config.batch_idle_backlog import stamp_idle_contributor
@@ -1087,6 +1087,8 @@ class Projector:
                 ambient_metrics.observe_text(job, session.entry, assigned[0], self.clock())
         except Exception as error:
             logger.warning('event=ambient_text_metric exception_type=%s', type(error).__name__)
+        if historical_tier.is_historical(assigned[0]):
+            return
         # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
         dispatch_batch_realtime_webhooks(
             binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
@@ -1217,7 +1219,10 @@ class Projector:
                             policy=policy,
                             receipt_source=None if context.target_id else item,
                         )
-                    stamp_idle_contributor(incoming, job, self.clock)
+                    if historical_tier.batch_historical_only(entry, item, self.clock()):
+                        incoming['_batch_historical_only'] = True
+                    else:
+                        stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']

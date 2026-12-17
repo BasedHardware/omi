@@ -786,7 +786,7 @@ def test_usage_quota_http_uses_the_validated_request_provider(monkeypatch, provi
         'fingerprints': {provider: hashlib.sha256(key.encode()).hexdigest()} if provider else {},
     }
     monkeypatch.setattr(byok, 'get_cached_byok_state', lambda uid: state)
-    monkeypatch.setattr(users_router.auth, 'verify_token', lambda token: 'uid1')
+    monkeypatch.setattr(users_router.auth, 'verify_token', lambda token, **_: 'uid1')
 
     async def authenticated_uid():
         return 'uid1'

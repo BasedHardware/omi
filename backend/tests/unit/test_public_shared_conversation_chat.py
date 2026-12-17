@@ -22,6 +22,7 @@ from pydantic import ValidationError
 import database.conversations as conversations_db
 from models.conversation import SharedConversationChatRequest
 from routers import public_shared_conversation_chat as shared_chat_router
+import utils.conversations.shared_chat as shared_chat_module
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
@@ -153,10 +154,42 @@ def test_shared_resolver_accepts_only_shared_or_public_visibility(visibility: st
         'conversation-1',
         owner_lookup=lambda _conversation_id: 'owner-1',
         conversation_lookup=lambda _uid, _conversation_id: conversation,
+        tombstone_lookup=lambda _uid, _conversation_id: False,
     )
 
     assert resolved.uid == 'owner-1'
     assert resolved.conversation is conversation
+
+
+def test_shared_resolver_refuses_a_deleted_conversation_that_is_still_shared():
+    checked = []
+
+    def lookup_tombstone(uid: str, conversation_id: str) -> bool:
+        checked.append((uid, conversation_id))
+        return True
+
+    with pytest.raises(SharedConversationUnavailable):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
+
+    assert checked == [('owner-1', 'conversation-1')]
+
+
+def test_shared_resolver_propagates_a_tombstone_read_failure():
+    def lookup_tombstone(_uid: str, _conversation_id: str) -> bool:
+        raise RuntimeError('firestore unavailable')
+
+    with pytest.raises(RuntimeError, match='firestore unavailable'):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
 
 
 def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_read(monkeypatch):
@@ -177,6 +210,7 @@ def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_re
         lambda _uid, _conversation_id: conversation,
         raising=False,
     )
+    monkeypatch.setattr('utils.conversations.shared_chat.conversation_tombstones.is_deleted', lambda _uid, _id: False)
 
     resolved = resolve_shared_public_conversation('conversation-1')
 
@@ -869,6 +903,45 @@ def test_route_maps_indistinguishable_visibility_and_backend_faults(monkeypatch,
     assert response.headers['Cache-Control'] == 'no-store'
     if expected_status == 404:
         assert response.json() == {'detail': 'Shared conversation not found'}
+
+
+@pytest.mark.parametrize(
+    ('tombstone', 'expected_status'),
+    [(True, 404), (RuntimeError('firestore unavailable'), 503)],
+)
+def test_route_refuses_a_tombstoned_conversation_through_the_real_resolver(monkeypatch, tombstone, expected_status):
+    gateway_calls = []
+
+    def is_deleted(_uid: str, _conversation_id: str) -> bool:
+        if isinstance(tombstone, Exception):
+            raise tombstone
+        return tombstone
+
+    async def invoke(messages):
+        gateway_calls.append(messages)
+        return 'An answer that must not be sent.'
+
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(shared_chat_router, 'check_public_shared_chat_rate_limits', lambda _subject: None)
+    monkeypatch.setattr(shared_chat_module.redis_db, 'get_conversation_uid', lambda _conversation_id: 'owner-1')
+    monkeypatch.setattr(
+        shared_chat_module.conversations_db,
+        'get_public_shared_conversation_bounded',
+        lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False, 'transcript_segments': []},
+    )
+    monkeypatch.setattr(shared_chat_module.conversation_tombstones, 'is_deleted', is_deleted)
+    monkeypatch.setattr(shared_chat_router, 'invoke_public_shared_conversation_chat_gateway', invoke)
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+
+    response = TestClient(app).post('/v1/conversations/shared/chat', json=_valid_request())
+
+    assert response.status_code == expected_status
+    assert response.headers['Cache-Control'] == 'no-store'
+    if expected_status == 404:
+        assert response.json() == {'detail': 'Shared conversation not found'}
+    assert gateway_calls == []
 
 
 def test_route_builds_context_server_side_and_sends_no_tools_or_persistence(monkeypatch):

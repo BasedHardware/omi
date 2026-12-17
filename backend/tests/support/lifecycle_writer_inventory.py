@@ -526,7 +526,17 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/conversations/historical_batch.py': [
+        ('stamp_batch', 'summary_due_at', 'None', ('processing_tier', 'summary_due_at', 'terminal_no_derived_effects')),
+        (
+            'stamp_batch',
+            'summary_first_pending_at',
+            'None',
+            ('summary_blocked_reason', 'summary_first_pending_at', 'summary_title_provenance'),
+        ),
+    ],
     'utils/conversations/v3/service.py': [
+        ('_plan_projection.build', 'status', "'completed'", ('status', 'tile_state')),
         ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
         ('_plan_projection.build', 'status', "prior['status']", ('status',)),
         # Unmatched native Finish tiles stay addressable with their stale work settled.

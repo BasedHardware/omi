@@ -100,7 +100,6 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
 ):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
     commits, standard_prompts = builder
     end = datetime.now(timezone.utc) - timedelta(minutes=20)
@@ -301,8 +300,7 @@ async def test_preceding_outline_context_is_title_and_line(builder, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_malformed_outline_uses_cached_deterministic_fallback(builder, monkeypatch):
-    monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
-    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     committed, _ = builder
     recording = source()
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
@@ -327,7 +325,6 @@ async def test_malformed_outline_uses_cached_deterministic_fallback(builder, mon
 
 @pytest.mark.asyncio
 async def test_malformed_outline_is_published_but_not_cached_and_open_retries(builder, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
 
     committed, _ = builder
     recording = source()
@@ -340,7 +337,7 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
     (row,) = committed[0][4]
     assert not committed[0][5]
     assert row['v3_process_failure_reason'] == 'outline'
-    assert service.policy.needs_open_reconcile(row)
+    assert service.policy.needs_open_reconcile(row, promote_llm=True)
     old_cache = [{'fingerprint': 'fingerprint', 'entries': [{'first_line': 1, '_outline_failed': True}]}]
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {row['id']: row}, old_cache))
     await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=row['id'])
@@ -354,7 +351,6 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
 async def test_failed_scoped_open_outline_leaves_other_cached_outlines(builder, monkeypatch):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
     committed, _ = builder
     recording = source()
@@ -380,7 +376,6 @@ async def test_failed_scoped_open_outline_leaves_other_cached_outlines(builder, 
     [('v3_lease_lifetime_exhausted', 200), ('v3_lease_lifetime_exhausted unexpectedly', 500)],
 )
 def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, monkeypatch, error, status):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import conversations_v3_tasks as routes
@@ -389,6 +384,8 @@ def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, mon
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     paid_work = AsyncMock(side_effect=RuntimeError(error))
     monkeypatch.setattr(service, 'leased_work', paid_work)
+    # Outline Flex is on by default: a refused Flex claim falls through to the Standard leased call.
+    monkeypatch.setattr(service.models, 'background_outline', AsyncMock(return_value=None))
     fallback = service.metrics.RECONCILES.labels('outline_fallback')
     before = fallback._value.get()
     app = FastAPI()
