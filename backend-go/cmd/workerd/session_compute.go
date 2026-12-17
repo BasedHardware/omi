@@ -25,6 +25,7 @@ type sessionGPU struct {
 	objects     batchobjects.SessionObjects
 	lease       time.Duration
 	maxAttempts int
+	language    languageGate
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
