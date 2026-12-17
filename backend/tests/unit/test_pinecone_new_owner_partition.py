@@ -159,3 +159,16 @@ def test_new_owner_purge_still_covers_both_copies(ns2):
     raw.calls.clear()
     scoped.delete_all_copies(namespace='ns2', filter={'uid': key.uid})
     assert set(provider_namespaces(raw, 'delete')) == {'ns2', key.partition_namespace}
+
+
+def test_owner_summary_first_touch_can_still_probe(ns2):
+    """An owner whose first ns2 read is an owner-summary search must not be stranded in legacy."""
+    from database.summary_vector_transport import SummaryVectorIndex
+
+    _, raw, key, db = ns2
+    summary = SummaryVectorIndex(raw)
+    summary.query = lambda **kwargs: raw.query(**{k: v for k, v in kwargs.items() if k != '_request_timeout'})
+    scoped = adapter.owner_index(summary, key.uid, index_name=key.index_name, firestore_client=db)
+    scoped.query(namespace='ns2', filter={'uid': key.uid}, vector=[1.0, 0.0], top_k=5)
+    assert stored_mode(key, db) == 'partitioned'
+    assert provider_namespaces(raw, 'query') == ['ns2', key.partition_namespace]
