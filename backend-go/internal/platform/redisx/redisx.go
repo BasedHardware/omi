@@ -171,8 +171,11 @@ func clientTLS(cfg Config, host string) (*tls.Config, error) {
 	return tc, nil
 }
 
-// parseCAPool parses every PEM certificate in data and rejects any truncated or
-// malformed block rather than silently accepting a partial bundle.
+const pemEndMarker = "-----END CERTIFICATE-----"
+
+// parseCAPool strictly parses every PEM certificate sequentially from byte 0 and
+// rejects any leading, middle, or trailing malformed/truncated PEM block rather
+// than letting pem.Decode skip forward to a later valid block.
 func parseCAPool(data []byte) (*x509.CertPool, error) {
 	rest := bytes.TrimSpace(data)
 	if len(rest) == 0 {
@@ -180,19 +183,28 @@ func parseCAPool(data []byte) (*x509.CertPool, error) {
 	}
 	pool := x509.NewCertPool()
 	for len(rest) > 0 {
-		block, next := pem.Decode(rest)
-		if block == nil {
-			return nil, errors.New("redisx: TLS CA contains malformed or truncated PEM data")
+		if !bytes.HasPrefix(rest, []byte(pemMarker)) {
+			return nil, errors.New("redisx: TLS CA contains malformed or unexpected PEM data")
 		}
-		if block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("redisx: TLS CA contains unexpected PEM block %q", block.Type)
+		endIdx := bytes.Index(rest, []byte(pemEndMarker))
+		if endIdx < 0 {
+			return nil, errors.New("redisx: TLS CA contains truncated PEM certificate")
+		}
+		chunkEnd := endIdx + len(pemEndMarker)
+		chunk := rest[:chunkEnd]
+		if bytes.Contains(chunk[len(pemMarker):], []byte("-----BEGIN ")) {
+			return nil, errors.New("redisx: TLS CA contains malformed or truncated PEM certificate")
+		}
+		block, trailing := pem.Decode(chunk)
+		if block == nil || len(bytes.TrimSpace(trailing)) != 0 || block.Type != "CERTIFICATE" {
+			return nil, errors.New("redisx: TLS CA contains malformed PEM certificate")
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
 			return nil, fmt.Errorf("redisx: parse TLS CA certificate: %w", err)
 		}
 		pool.AddCert(cert)
-		rest = bytes.TrimSpace(next)
+		rest = bytes.TrimSpace(rest[chunkEnd:])
 	}
 	return pool, nil
 }

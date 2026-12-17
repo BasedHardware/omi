@@ -164,16 +164,35 @@ func TestTLSHandshakeWithAnInlinePEM(t *testing.T) {
 func TestTLSRejectsPartialOrTruncatedCABundle(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	_, caFile := selfSigned(t, dir, "server")
-	valid := readFile(t, caFile)
-	partial := valid + "\n-----BEGIN CERTIFICATE-----\ntruncated"
-	partialFile := filepath.Join(dir, "partial.pem")
-	if err := os.WriteFile(partialFile, []byte(partial), 0o600); err != nil {
-		t.Fatal(err)
+	_, caFile1 := selfSigned(t, dir, "server1")
+	_, caFile2 := selfSigned(t, dir, "server2")
+	valid1 := readFile(t, caFile1)
+	valid2 := readFile(t, caFile2)
+
+	// Positive: two valid certificates in one bundle are accepted.
+	both := valid1 + "\n" + valid2
+	if c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6378", TLS: true, TLSCA: both}); err != nil {
+		t.Fatalf("valid multi-cert bundle rejected: %v", err)
+	} else {
+		closeClient(t, c)
 	}
-	for name, ca := range map[string]string{"inline": partial, "file": partialFile} {
-		if _, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6378", TLS: true, TLSCA: ca}); err == nil {
-			t.Fatalf("%s: accepted partial/truncated CA bundle", name)
+
+	bad := map[string]string{
+		"valid_plus_truncated":         valid1 + "\n-----BEGIN CERTIFICATE-----\ntruncated",
+		"valid_plus_malformed_plus_ok": valid1 + "\n-----BEGIN CERTIFICATE-----\nnot-base64!!!\n-----END CERTIFICATE-----\n" + valid2,
+		"valid_plus_trunc_plus_ok":     valid1 + "\n-----BEGIN CERTIFICATE-----\ntruncated\n" + valid2,
+		"malformed_plus_valid":         "-----BEGIN CERTIFICATE-----\nnot-base64!!!\n-----END CERTIFICATE-----\n" + valid1,
+		"leading_garbage_plus_valid":   "garbage\n" + valid1,
+	}
+	for name, body := range bad {
+		path := filepath.Join(dir, name+".pem")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for mode, ca := range map[string]string{"inline": body, "file": path} {
+			if _, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6378", TLS: true, TLSCA: ca}); err == nil {
+				t.Fatalf("%s (%s): accepted malformed CA bundle", name, mode)
+			}
 		}
 	}
 }
