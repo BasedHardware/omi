@@ -211,7 +211,6 @@ class CaptureController extends ChangeNotifier
   /// Lets a host test enter native park, which otherwise runs only on Android and iOS.
   @visibleForTesting
   static bool nativeParkForTesting = false;
-  bool _mobileStandardBatchAllowed = false;
   bool _mobileBatchOwnsSocketAudio = false;
   HomeRowTelemetry? homeRowTelemetry;
 
@@ -277,7 +276,7 @@ class CaptureController extends ChangeNotifier
         homeRowTelemetry?.speech((recordingId: recordingId, windowRevision: windowRevision), at);
       }
     };
-    lane.authorize(_mobileStandardBatchAllowed, localPreview: _localPreview.admitted);
+    lane.authorize(_localPreview.admitted);
     lifetime.listenTo(lane.visibility, lane.visibilityChanged);
     lifetime.own(lane.close);
   }
@@ -1575,7 +1574,6 @@ class CaptureController extends ChangeNotifier
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _captureSttRevision = null;
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
     _localPreview.end(send: _openSocketSender);
@@ -2127,6 +2125,7 @@ class CaptureController extends ChangeNotifier
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
+      _mobileStandardBatch?.authorize(false);
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
       _lockedPark
@@ -2628,14 +2627,14 @@ class CaptureController extends ChangeNotifier
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
     _localPreview.refuseForSocket(send: _sendPendantToSocket);
-    _mobileStandardBatch?.dropLocalPreview();
+    _mobileStandardBatch?.authorize(false);
   }
 
   void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
       sendControl: (reason) =>
           _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
       send: _sendPendantToSocket,
-      dropLocalPreview: () => _mobileStandardBatch?.dropLocalPreview());
+      revokeJournal: () => _mobileStandardBatch?.authorize(false));
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
@@ -3250,7 +3249,6 @@ class CaptureController extends ChangeNotifier
     final edge = CaptureIdentityChanged(accountDeleted: accountDeleted);
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (microphone) {
       // Every held phone packet is already in the retiring account's journal.
@@ -3612,7 +3610,6 @@ class CaptureController extends ChangeNotifier
       }
     }
     final closedGeneration = ++_socketEventGeneration;
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     _localPreview.revoke();
     _socketCloseQueued = true;
@@ -4155,8 +4152,7 @@ class CaptureController extends ChangeNotifier
           // A refusal streams the held frames, in order, before any new one.
           send: _sendPendantToSocket,
         );
-        _mobileStandardBatchAllowed = event.mobileStandardBatch;
-        _mobileStandardBatch?.authorize(event.mobileStandardBatch, localPreview: localPreview);
+        _mobileStandardBatch?.authorize(localPreview);
         if (event.status == 'mobile_batch_admission') {
           // Absent means the server wants no silence end from this phone.
           _captureEnd.silenceSeconds = event.endSilenceSeconds;
