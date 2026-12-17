@@ -6476,13 +6476,13 @@
     "gcp_cloud_run_metrics_egress.yml": {
       "name": "Deploy Cloud Run Metrics Egress",
       "owner": "CI maintainers",
-      "rationale": "Existing main/dev and explicit protected prod workflow; triggers now also span verify_pusher_live_alert_route.py, mute-timings.json and alerts/firestore.json so alert-import fixes and Firestore alert edits re-provision Grafana on main; render/query-path gates add work without adding runners or PR events. import_grafana (default true) lets an operator deploy the Helm and exporter changes with the Grafana import skipped; the provision-live-alerts row is gated on it. SCA-3640 adds a protected manual pager-only dispatch that skips both write jobs. SCA-8856 adds manual adapter_only and adapter_rollback_revision inputs that run only the prometheus-adapter job; no new event or PR execution. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-9227 adds manual sync census preflight, apply and rollback using the existing deploy job.",
+      "rationale": "Existing main/dev and explicit protected prod workflow; triggers now also span verify_pusher_live_alert_route.py, mute-timings.json and alerts/firestore.json so alert-import fixes and Firestore alert edits re-provision Grafana on main; render/query-path gates add work without adding runners or PR events. import_grafana (default true) lets an operator deploy the Helm and exporter changes with the Grafana import skipped; the provision-live-alerts row is gated on it. SCA-3640 adds a protected manual pager-only dispatch that skips both write jobs. SCA-8856 adds manual adapter_only and adapter_rollback_revision inputs that run only the prometheus-adapter job; no new event or PR execution (adapter_only description refreshed from #28926). Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-9227 adds manual sync census preflight, apply and rollback using the existing deploy job.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
             "adapter_only": {
               "default": "false",
-              "description": "Upgrade only prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass. Skips the exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.",
+              "description": "Upgrade prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass, first applying the gated LB request exporter (prod-omi-prometheus-stackdriver-exporter) filter values. Skips the Cloud Run exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.",
               "required": "false",
               "type": "boolean"
             },
