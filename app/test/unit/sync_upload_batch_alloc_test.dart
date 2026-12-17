@@ -8,6 +8,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
+import 'package:omi/models/sync_state.dart' show SyncPhase;
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
@@ -17,6 +18,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
@@ -26,6 +28,23 @@ class _NoopListener implements IWalSyncListener {
 
   @override
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
+}
+
+class _Progress implements IWalSyncProgressListener {
+  final counts = <(int?, int?)>[];
+
+  @override
+  void onWalSyncedProgress(
+    double percentage, {
+    double? speedKBps,
+    SyncPhase? phase,
+    int? currentFile,
+    int? totalFiles,
+    int? uploadedBytes,
+    int? totalBytesToUpload,
+  }) {
+    if (phase == SyncPhase.uploadingToCloud) counts.add((currentFile, totalFiles));
+  }
 }
 
 class _CountingUploadGate extends SyncUploadGate {
@@ -600,6 +619,7 @@ void main() {
         onUpload = () {
           if (uploads.length == 10) sync.cancelSync();
         };
+        LocalWalSyncImpl.drainCandidateVisitsForTesting = 0;
         LocalWalSyncImpl.drainPendingChecksForTesting = 0;
         LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
 
@@ -608,8 +628,54 @@ void main() {
         expect(uploaded, [for (var i = 0; i < 10; i++) 'audio_backlog_$i.bin'],
             reason: 'oldest-first order is unchanged');
         expect(LocalWalSyncImpl.drainPendingFullScansForTesting, lessThanOrEqualTo(2));
+        expect(LocalWalSyncImpl.drainCandidateVisitsForTesting, lessThan(3 * 6800),
+            reason: 'candidate selection and progress must not revisit the backlog on each batch');
         expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(3 * 6800),
             reason: 'admitted backlog is checked O(N) once, not 10 x N');
+      });
+
+      test('an appended live WAL preempts without changing progress for the original files', () async {
+        final sync = newSync();
+        final backlog = await admittedWals(2);
+        final live = await readyWal('audio_appended.bin', now.millisecondsSinceEpoch ~/ 1000 - 5, 'live');
+        sync.testWals = backlog;
+        onUpload = () {
+          if (uploads.length == 1) sync.testWals.add(live);
+        };
+        final progress = _Progress();
+        await sync.syncAll(progress: progress);
+        expect(uploaded, ['audio_backlog_0.bin', 'audio_appended.bin', 'audio_backlog_1.bin']);
+        expect(progress.counts, [(0, 2), (1, 2), (1, 2), (1, 2), (1, 2), (2, 2)]);
+      });
+
+      test('clock transitions reprioritize admitted files before the next timed scan', () async {
+        final sync = newSync();
+        final start = now.millisecondsSinceEpoch ~/ 1000;
+        final first = await readyWal('audio_first.bin', start, 'first');
+        final aging = await readyWal('audio_aging.bin', start - liveCaptureMaxAgeSeconds, 'aging');
+        final older = await readyWal('audio_old.bin', start - liveCaptureMaxAgeSeconds - 60, 'old');
+        final future = await readyWal('audio_future.bin', start + 1, 'future');
+        sync.testWals = [aging, older, first, future];
+        onUpload = () {
+          if (uploads.length == 1) now = now.add(const Duration(seconds: 2));
+        };
+        await sync.syncAll();
+        expect(uploaded, ['audio_first.bin', 'audio_future.bin', 'audio_old.bin', 'audio_aging.bin']);
+      });
+
+      test('a newly stamped admitted sibling in another session prevents a partial claim', () async {
+        final sync = newSync();
+        final start = now.millisecondsSinceEpoch ~/ 1000;
+        final first = await readyWal('audio_first.bin', start, 'first');
+        final ready = await readyWal('audio_a.bin', start - 30, 'live');
+        final sibling = await readyWal('audio_b.bin', start - 60, 'other');
+        sync.testWals = [first, ready, sibling];
+        onUpload = () {
+          if (uploads.length == 1) sibling.conversationId = 'live';
+        };
+        await sync.syncAll();
+        expect(uploaded, ['audio_first.bin', 'audio_a.bin', 'audio_b.bin']);
+        expect(uploads.map((upload) => upload.claim), [true, false, false]);
       });
 
       test('a recording wait added mid-drain catches its WALs before upload without rescanning the backlog', () async {
@@ -647,6 +713,7 @@ void main() {
           deferrals.defer({RecordingWaitDeferrals.key(filePath: last)!}, 600);
           if (uploads.length == 10) sync.cancelSync();
         };
+        LocalWalSyncImpl.drainCandidateVisitsForTesting = 0;
         LocalWalSyncImpl.drainPendingChecksForTesting = 0;
         LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
 
@@ -655,6 +722,8 @@ void main() {
         expect(uploaded, [for (var i = 0; i < 10; i++) 'audio_backlog_$i.bin']);
         expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1,
             reason: 'per-batch wait updates must not force a 6,800-WAL rescan every second');
+        expect(LocalWalSyncImpl.drainCandidateVisitsForTesting, lessThan(3 * 6800),
+            reason: 'candidate selection and progress must not revisit the backlog on each batch');
         expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(2 * 6800));
       });
 
@@ -674,6 +743,68 @@ void main() {
 
         expect(uploaded, ['audio_backlog_0.bin', 'audio_live_now.bin', 'audio_backlog_2.bin']);
         expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1, reason: 'no rescan for a new or removed WAL');
+      });
+
+      test('wait-excluded sibling restored to miss after a non-full reindex rejoins before live claim', () {
+        final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+        final w1 = makeWal(timerStart: nowSeconds - 30, seconds: 10, conversationId: 'conv-restore');
+        final w2 = makeWal(timerStart: nowSeconds - 20, seconds: 10, conversationId: 'conv-restore');
+        final other = makeWal(timerStart: nowSeconds - 5000, seconds: 10, conversationId: 'conv-other');
+        final list = WalIndexInventory().track([w1, w2, other]);
+        final drain = SyncUploadDrain();
+        addTearDown(drain.dispose);
+
+        var allowW2 = false;
+        bool admits(Wal w) => !identical(w, w2) || allowW2;
+
+        // Initial full scan excludes w2 due to wait.
+        drain.refresh(list, nowSeconds, admits, fullScan: true);
+        expect(drain.admitted(w1), isTrue);
+        expect(drain.admitted(w2), isFalse);
+
+        // w2 temporarily becomes synced while a non-full reindex runs (triggered by removing `other`).
+        w2.status = WalStatus.synced;
+        list.remove(other);
+        drain.refresh(list, nowSeconds + 1, admits, fullScan: false);
+        expect(drain.admitted(w2), isFalse);
+
+        // Persistence fails and restores w2 to miss, and its wait has now lifted.
+        allowW2 = true;
+        w2.status = WalStatus.miss;
+        drain.refresh(list, nowSeconds + 2, admits, fullScan: false);
+        expect(drain.admitted(w2), isTrue, reason: 'restored sibling must re-enter admitted set before live claim');
+      });
+
+      test('clock rollback relative to previous refresh reclassifies newly live WAL ahead of historical', () {
+        final t = now.millisecondsSinceEpoch ~/ 1000;
+        final borderline = makeWal(
+          timerStart: t - liveCaptureMaxAgeSeconds + 5,
+          seconds: 10,
+          conversationId: 'conv-borderline',
+        );
+        final olderHistorical = makeWal(
+          timerStart: t - liveCaptureMaxAgeSeconds - 1000,
+          seconds: 10,
+          conversationId: 'conv-old',
+        );
+        final list = WalIndexInventory().track([olderHistorical, borderline]);
+        final drain = SyncUploadDrain();
+        addTearDown(drain.dispose);
+
+        bool admits(Wal _) => true;
+        bool always(Wal _) => true;
+
+        // Scan at T: borderline is live and beats olderHistorical.
+        drain.refresh(list, t, admits, fullScan: true);
+        expect(drain.pending(always).first, same(borderline));
+
+        // Age-boundary reindex at T+10: borderline ages into historical, so olderHistorical (smaller start) wins.
+        drain.refresh(list, t + 10, admits, fullScan: false);
+        expect(drain.pending(always).first, same(olderHistorical));
+
+        // Clock rolls back to T+5 (still >= initial scan T): borderline is live again and must win priority.
+        drain.refresh(list, t + 5, admits, fullScan: false);
+        expect(drain.pending(always).first, same(borderline));
       });
     });
   });

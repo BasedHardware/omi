@@ -96,6 +96,33 @@ class _Uploading extends SyncProvider {
   void progress() => notifyListeners();
 }
 
+class _Item {
+  _Item(this.id, [this.retry = 0]);
+  String id;
+  int retry;
+}
+
+CaptureStallSnapshotBuilder<T> _builder<T>(String Function(T) idOf, int Function(T) retryOf,
+        [String Function(T)? statusOf]) =>
+    CaptureStallSnapshotBuilder<T>(
+      idOf: idOf,
+      statusOf: statusOf ?? (_) => 'miss',
+      statusNameOf: statusOf ?? (_) => 'miss',
+      retryCountOf: retryOf,
+      isOnConnectedDevice: (_, __) => false,
+      secondsOf: (_) => 0,
+      deviceSlotOf: (_) => '',
+      storageOffsetOf: (_) => 0,
+      downloadFractionOf: (_) => null,
+    );
+
+Map<String, String> _phoneStates<T>(CaptureStallSnapshotBuilder<T> builder, [List<T>? items]) => Map.of(builder.build(
+    phoneItems: items,
+    phonePendingSeconds: 0,
+    hasNetwork: true,
+    connectedDeviceId: null,
+    missingItems: const []).phoneWalStates);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final size in [20, 6800]) {
@@ -342,6 +369,125 @@ void main() {
     }
     // A full rescan per tick would visit 30 * 6800 rows.
     expect(provider.refreshRowsVisitedForTesting - visited, lessThan(200));
+  });
+
+  test('6800 WALs with 10 duplicate-id pairs drain one upload at a time without a full phone-state rebuild', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final rows = List.generate(6800, _Row.new);
+    // Ten late rows reuse an earlier row's device and start, so each pair shares one id.
+    for (var k = 0; k < 10; k++) {
+      rows[6790 + k].timerStart = rows[1001 + 500 * k].timerStart;
+    }
+    final pairs = [for (var k = 0; k < 10; k++) (rows[1001 + 500 * k], rows[6790 + k])];
+    final shared = {for (final (a, _) in pairs) a.id};
+    expect(shared, hasLength(10));
+    expect(pairs.every((p) => p.$1.id == p.$2.id), isTrue);
+    final service = _Service()..rows.addAll(rows);
+    final monitor = _Monitor();
+    final provider = SyncProvider(walService: service, startBackgroundSync: false, captureWedgeMonitor: monitor);
+    addTearDown(monitor.dispose);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+
+    void expectFreshBuildParity() {
+      final eligible = [
+        for (final w in provider.derivedWals.missingMembers)
+          if (w.processing == WalProcessing.cloud && w.movingToCloud) w
+      ];
+      final fresh = _builder<Wal>((w) => w.id, (w) => w.retryCount, (w) => w.status.name);
+      expect(Map.of(monitor.latest.phoneWalStates), _phoneStates(fresh, eligible));
+      expect(monitor.latest.phoneWalStates.length, eligible.map((w) => w.id).toSet().length);
+    }
+
+    await provider.refreshWals();
+    expectFreshBuildParity();
+    final builder = provider.stallBuilderForTesting;
+    final rebuilds = builder.phoneRebuildsForTesting;
+    final drained = rows.where((w) => !shared.contains(w.id)).toList();
+    for (var i = 0; i < 30; i++) {
+      final row = drained[(i * 211) % drained.length];
+      if (i.isEven) {
+        service.rows.remove(row);
+      } else {
+        row.status = WalStatus.uploaded;
+      }
+      await provider.refreshWals();
+      expectFreshBuildParity();
+      expect(builder.entriesCopiedForTesting, lessThan(200));
+    }
+    // Every tick took the delta: unrelated shared ids no longer force a rebuild.
+    expect(builder.phoneRebuildsForTesting, rebuilds);
+
+    // A changed pair member falls back once and keeps the full build's last-wins state.
+    final (first, second) = pairs.first;
+    second.retryCount = 1;
+    await provider.refreshWals();
+    expect(builder.phoneRebuildsForTesting, rebuilds + 1);
+    expectFreshBuildParity();
+    expect(provider.derivedWals.isMissing(second), isTrue);
+    service.rows.remove(second);
+    await provider.refreshWals();
+    expect(builder.phoneRebuildsForTesting, rebuilds + 2);
+    expectFreshBuildParity();
+    expect(monitor.latest.phoneWalStates[first.id], 'miss:${first.retryCount}');
+    // The survivor now owns its id alone, so its next change is a delta again.
+    first.retryCount++;
+    await provider.refreshWals();
+    expect(builder.phoneRebuildsForTesting, rebuilds + 2);
+    expectFreshBuildParity();
+  });
+
+  test('a phone-state delta falls back only when a changed item touches a shared id, keeping last-wins', () {
+    final a1 = _Item('x'), b = _Item('y'), a2 = _Item('x', 1), c = _Item('z');
+    final builder = _builder<_Item>((i) => i.id, (i) => i.retry);
+    var items = [a1, b, a2, c];
+    bool phone(_Item i) => items.contains(i);
+    void expectParity() =>
+        expect(_phoneStates(builder), _phoneStates(_builder<_Item>((i) => i.id, (i) => i.retry), items));
+
+    expect(_phoneStates(builder, items), {'x': 'miss:1', 'y': 'miss:0', 'z': 'miss:0'});
+    final rebuilds = builder.phoneRebuildsForTesting;
+    // Unrelated items update in place, add and leave around the shared id.
+    c.retry = 4;
+    expect(builder.applyPhoneDelta([c], phone), isTrue);
+    expectParity();
+    final d = _Item('w');
+    items = [a1, b, a2, c, d];
+    expect(builder.applyPhoneDelta([d], phone), isTrue);
+    items = [a1, a2, c, d];
+    expect(builder.applyPhoneDelta([b], phone), isTrue);
+    expectParity();
+    expect(builder.phoneRebuildsForTesting, rebuilds);
+
+    // Changing, removing or joining a shared id needs list order: nothing changes until a build.
+    final before = _phoneStates(builder);
+    a2.retry = 2;
+    expect(builder.applyPhoneDelta([a2], phone), isFalse);
+    a1.retry = 5;
+    expect(builder.applyPhoneDelta([a1], phone), isFalse);
+    d.id = 'x';
+    expect(builder.applyPhoneDelta([d], phone), isFalse);
+    expect(_phoneStates(builder), before);
+    d.id = 'w';
+    items = [a1, c, d];
+    expect(builder.applyPhoneDelta([a2], phone), isFalse);
+    expect(_phoneStates(builder, items), {'x': 'miss:5', 'z': 'miss:4', 'w': 'miss:0'});
+    expectParity();
+
+    // Taking another item's unique id, or two changed items claiming one id, also falls back.
+    c.id = 'w';
+    expect(builder.applyPhoneDelta([c], phone), isFalse);
+    c.id = 'v';
+    d.id = 'v';
+    expect(builder.applyPhoneDelta([c, d], phone), isFalse);
+    d.id = 'w';
+    // A unique id moving to a fresh one is a delta.
+    expect(builder.applyPhoneDelta([c], phone), isTrue);
+    a1.retry = 6;
+    expect(builder.applyPhoneDelta([a1], phone), isTrue);
+    expect(_phoneStates(builder), {'x': 'miss:6', 'v': 'miss:4', 'w': 'miss:0'});
+    expectParity();
   });
 
   test('the catch-up span over 60 days of history equals sorting every span', () {

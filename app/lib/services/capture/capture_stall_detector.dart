@@ -512,17 +512,22 @@ class CaptureStallSnapshotBuilder<T> {
   final _phoneInput = <String, _PhoneInput>{};
   // Each phone item's id as last recorded, so a delta can drop an id the item no longer has.
   final _idByItem = HashMap<T, String>.identity();
-  // A shared id resolves by list order, which only a full [build] sees.
-  bool _sharedIds = false;
+  // Each phone id's item, or [_shared] when two or more items carry it. A shared id resolves by
+  // list order, which only a full [build] sees, so a delta touching one falls back; a delta
+  // elsewhere in the queue does not.
+  final _itemsById = <String, Object?>{};
+  static const _shared = Object();
   var _phoneStates = _PhoneStates.empty();
   int _revision = 0;
   @visibleForTesting
   int entriesCopiedForTesting = 0;
+  @visibleForTesting
+  int phoneRebuildsForTesting = 0;
 
   void clear() {
     _phoneInput.clear();
     _idByItem.clear();
-    _sharedIds = false;
+    _itemsById.clear();
     _phoneStates = _PhoneStates.empty();
   }
 
@@ -558,17 +563,17 @@ class CaptureStallSnapshotBuilder<T> {
 
   Map<String, String> _buildPhoneStates(List<T> items) {
     entriesCopiedForTesting = 0;
+    phoneRebuildsForTesting++;
     _revision++;
     _idByItem.clear();
-    var distinct = 0;
+    _itemsById.clear();
     for (final item in items) {
       final id = _idOf(item);
-      if (_phoneInput[id]?.seen != _revision) distinct++;
       _put(item, id);
       _idByItem[item] = id;
+      _itemsById[id] = _itemsById.containsKey(id) ? _shared : item;
     }
-    _sharedIds = distinct != items.length;
-    if (distinct != _phoneInput.length) {
+    if (_itemsById.length != _phoneInput.length) {
       _phoneInput.removeWhere((id, input) {
         if (input.seen == _revision) return false;
         _writable(id).remove(id);
@@ -580,16 +585,17 @@ class CaptureStallSnapshotBuilder<T> {
 
   /// Updates the phone states for [changed] items only: each is kept if [isPhoneItem] holds and
   /// dropped otherwise. Equals a full [build] over the resulting item set, or returns false without
-  /// changing anything when it cannot (an id shared by two items, or moving between them): pass
-  /// `phoneItems` to [build] then.
+  /// changing anything when it cannot (a changed item leaving or taking an id another item holds or
+  /// shares): pass `phoneItems` to [build] then. Ids shared by unchanged items do not matter.
   bool applyPhoneDelta(Iterable<T> changed, bool Function(T) isPhoneItem) {
-    if (_sharedIds) return false;
     final claimed = <String>{};
     for (final item in changed) {
+      final old = _idByItem[item];
+      if (old != null && !identical(_itemsById[old], item)) return false;
       if (!isPhoneItem(item)) continue;
       final id = _idOf(item);
-      final owner = _phoneInput.containsKey(id) && _idByItem[item] != id;
-      if (owner || !claimed.add(id)) return false;
+      final owner = _itemsById[id];
+      if ((owner != null && !identical(owner, item)) || !claimed.add(id)) return false;
     }
     entriesCopiedForTesting = 0;
     _revision++;
@@ -598,12 +604,14 @@ class CaptureStallSnapshotBuilder<T> {
       final old = _idByItem[item];
       if (old != null && old != id) {
         _idByItem.remove(item);
+        _itemsById.remove(old);
         _phoneInput.remove(old);
         _writable(old).remove(old);
       }
       if (id == null) continue;
       _put(item, id);
       _idByItem[item] = id;
+      _itemsById[id] = item;
     }
     _publish();
     return true;
