@@ -592,6 +592,20 @@ void main() {
       expect(world.sockets.length, sockets, reason: 'network changes do not reconnect a parked uplink');
     });
 
+    test('an onboarding screen listening to the Omi never parks; it parks once that screen is done', () async {
+      final heard = <List<int>>[];
+      world.controller.deviceAudioTap = heard.add;
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce * 3);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+      emitSequentialAudio(3);
+      await world.settle();
+      expect(heard, hasLength(3), reason: 'an answer given with the phone locked still reaches the screen');
+      world.controller.deviceAudioTap = null;
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+    });
+
     test('frames while parked land in the safety WAL, none on a socket (INV-CAP-1)', () async {
       final socket = world.socket!;
       await lockAndPark();

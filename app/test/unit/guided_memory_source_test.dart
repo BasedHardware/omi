@@ -241,6 +241,24 @@ void main() {
       });
     });
 
+    test('an edited row keeps its place also when all memories of the talk carry the same date', () {
+      fakeAsync((clock) {
+        final a = _memory('a', 'conv-1');
+        final b = _memory('b', 'conv-1');
+        final saved = _memory('a-new', 'conv-1', second: 60)..content = 'saved words';
+        var held = [a, b];
+        final watcher = GuidedSaveWatcher(source: _Script(() => held));
+        watcher.start(Future.value(const ActivationResult(transcript: 'hi', conversationId: 'conv-1')), since: _since);
+        clock.flushMicrotasks();
+        watcher.recordEdit(a, replacement: saved);
+        held = [b, saved];
+        watcher.refresh();
+        clock.flushMicrotasks();
+        expect([for (final m in watcher.memories) m.id], ['a-new', 'b']);
+        watcher.dispose();
+      });
+    });
+
     group('memories that arrive after the first ones', () {
       final m3 = _memory('m3', 'conv-2', second: 2);
 

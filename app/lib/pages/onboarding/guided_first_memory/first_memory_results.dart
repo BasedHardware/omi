@@ -198,8 +198,18 @@ class GuidedSaveWatcher extends ChangeNotifier {
   /// it is saved, which would move it to the end of the list.
   final Map<String, DateTime> _placeOf = {};
 
-  List<Memory> _inOrder(Iterable<Memory> memories) =>
-      [...memories]..sort((a, b) => (_placeOf[a.id] ?? a.createdAt).compareTo(_placeOf[b.id] ?? b.createdAt));
+  /// Oldest first. Memories with the same date stay in the order already on screen, new ones after them.
+  List<Memory> _inOrder(List<Memory> memories) {
+    final onScreen = {for (final (i, m) in _memories.indexed) m.id: i};
+    final places = [
+      for (final (i, m) in memories.indexed)
+        (memory: m, date: _placeOf[m.id] ?? m.createdAt, index: onScreen[m.id] ?? _memories.length + i),
+    ]..sort((a, b) {
+        final byDate = a.date.compareTo(b.date);
+        return byDate != 0 ? byDate : a.index.compareTo(b.index);
+      });
+    return [for (final place in places) place.memory];
+  }
 
   /// The reader saved [before] in the edit sheet. Omi's edit changes [before] itself, or saves
   /// [replacement] as a new row in its place; either way the row shows the saved words at once,

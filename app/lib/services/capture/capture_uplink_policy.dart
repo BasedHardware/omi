@@ -398,7 +398,8 @@ extension _CaptureUplinkPolicy on CaptureController {
       retentionRisk: phone?.retentionRisk?.refusesAudio == true,
       storageBackpressure: phone?.pendantStorageBackpressureActive ?? false,
       voiceCommand: _voiceCommandSession != null,
-      onboarding: deviceOnboardingProvider?.isOnboardingActive == true,
+      // Also an onboarding screen listening to the Omi itself (its meter, voice sample and Next).
+      onboarding: deviceOnboardingProvider?.isOnboardingActive == true || deviceAudioTap != null,
       customStt: _preferences.useCustomStt || _socket?.customSttMode == true,
       callActive: _capture.stagedReadModel.callActive || _omiCallActive,
       batchMode: _preferences.batchModeEnabled,
