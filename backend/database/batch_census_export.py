@@ -44,7 +44,7 @@ MAX_WORKERS = 4
 PARTITIONED_COUNT_STOCKS = frozenset({'batch:ready_runnable', 'batch:committed', 'batch_projection:completed'})
 COUNT_PARTITION_RANGES = ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
 COUNT_PARTITION_CAP = len(COUNT_PARTITION_RANGES)
-PARTITIONED_COUNT_TIMEOUT_SECONDS = 10.0
+PARTITIONED_COUNT_TIMEOUT_SECONDS = 20.0
 PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
 _NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
 COUNT_AGGREGATION = 'count_aggregation'

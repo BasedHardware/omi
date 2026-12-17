@@ -733,6 +733,7 @@ def test_deadline_clocks_stay_in_custody_not_in_the_age_reading():
 
 
 def test_scheduler_declares_the_census_run_without_creating_it_in_code():
+    import ast
     import yaml
     from utils.sync import batch_census as sweep
 
@@ -744,6 +745,22 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     assert census['state'] == 'ENABLED'
     assert census['owner'] == 'backend/docs/runbooks/batch-stuck-census.md'
     assert census['attempt_deadline'] == '1800s'
+
+    main_tree = ast.parse((REPO / 'backend/main.py').read_text())
+    paths_timeout = next(
+        statement.value
+        for statement in main_tree.body
+        if isinstance(statement, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == 'paths_timeout' for target in statement.targets)
+    )
+    census_timeout = next(
+        value
+        for key, value in zip(paths_timeout.keys, paths_timeout.values)
+        if isinstance(key, ast.Constant) and key.value == '/v2/batch-census/run'
+    )
+    assert ast.unparse(census_timeout) == "os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500)"
+    endpoint_timeout = ast.literal_eval(census_timeout.args[1])
+    assert endpoint_timeout == 1_500
 
     count_requests = (
         len(ENTRIES)
@@ -771,10 +788,16 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
         + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
         for entry in ENTRIES
     )
-    schedule_bound = worker_seconds / sweep.CONCURRENCY + (1 - 1 / sweep.CONCURRENCY) * max_stock_seconds
-    assert worker_seconds == 6_525
-    assert schedule_bound == 1_721.25
-    assert int(census['attempt_deadline'][:-1]) - schedule_bound == 78.75
+    schedule_bound = (
+        worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
+    )
+    assert worker_seconds == 6_645
+    assert schedule_bound == pytest.approx(1_236.6666666667)
+    assert sweep.SNAPSHOT_CONCURRENCY == 6
+    assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
+    assert schedule_bound < endpoint_timeout
+    assert endpoint_timeout - schedule_bound == pytest.approx(263.3333333333)
+    assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 
 
