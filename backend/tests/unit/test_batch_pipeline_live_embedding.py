@@ -150,17 +150,20 @@ def test_a_single_process_pod_refuses_the_server(embedding_env, monkeypatch):
         runtime.main()
 
 
-def _contracts():
+@pytest.fixture(scope='module')
+def batch_image_closure():
+    """Walked once per file (an AST closure walk over the worker's source tree)."""
     spec = importlib.util.spec_from_file_location(
         'runtime_image_contracts_live_embedding', BACKEND_DIR / 'scripts' / 'runtime_image_contracts.py'
     )
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return module
+    contract = next(c for c in module.load_contracts() if c.name == 'batch-pipeline-worker')
+    return contract.entrypoints, set(module.third_party_dependency_modules(contract))
 
 
-def test_batch_image_lock_carries_the_t4_server_pins_and_the_probe_sees_them():
+def test_batch_image_lock_carries_the_t4_server_pins_and_the_probe_sees_them(batch_image_closure):
     live = (BACKEND_DIR / 'diarizer' / 'requirements.txt').read_text(encoding='utf-8').splitlines()
     pins = {
         line.split('==')[0]: line.split('==')[1]
@@ -170,11 +173,9 @@ def test_batch_image_lock_carries_the_t4_server_pins_and_the_probe_sees_them():
     lock = tomllib.loads((BACKEND_DIR / 'diarizer' / 'pylock.batch-pipeline.toml').read_text(encoding='utf-8'))
     packages = {p['name']: p['version'] for p in lock['packages']}
     assert pins and all(packages.get(name) == version for name, version in pins.items())
-    module = _contracts()
-    contract = next(c for c in module.load_contracts() if c.name == 'batch-pipeline-worker')
-    assert 'diarizer.live_embedding_app' in contract.entrypoints
-    modules = module.third_party_dependency_modules(contract)
-    assert {'uvicorn', 'python_multipart'} <= set(modules)
+    entrypoints, modules = batch_image_closure
+    assert 'diarizer.live_embedding_app' in entrypoints
+    assert {'uvicorn', 'python_multipart'} <= modules
 
 
 @pytest.fixture
