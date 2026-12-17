@@ -46,7 +46,13 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 
-from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
+from database.batch_pipeline_recovery import (
+    CONVERSATION_FENCE_REASONS,
+    fenced_merge_head,
+    merge_head_conversation_ids,
+    overflow_defer_due,
+    overflow_privacy_defer_update,
+)
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
@@ -452,6 +458,32 @@ class SimStore:
         }
         self.apply(('jobs', segment_id), revoked)
         return True
+
+    def revoke_fenced_merge_head(self, segment_id: str, now: float) -> bool:
+        """Model of database/batch_pipeline_recovery.revoke_fenced_merge_head (conversation fences only)."""
+        job = self.rows.get(('jobs', segment_id), {})
+        if not fenced_merge_head(job):
+            return False
+        try:
+            self.customer.check(
+                job['owner_id'],
+                merge_head_conversation_ids(job),
+                job.get('privacy_generation'),
+            )
+        except BatchPrivacyBlocked as error:
+            if error.reason not in CONVERSATION_FENCE_REASONS:
+                return False
+            revoked = {
+                **job,
+                'state': 'privacy_blocked',
+                'token': '',
+                'lease_until': 0.0,
+                'privacy_blocked_at': now,
+                'merge_pending': False,
+            }
+            self.apply(('jobs', segment_id), revoked)
+            return True
+        return False
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Model of cancel_fenced_recovery: revocation-only write allowed after privacy rejects ordinary writes."""

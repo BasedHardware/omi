@@ -281,6 +281,10 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions, of
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_gone_head_emulator_test.py
 
+run_proof "merge retires a conversation-fenced result head (real transactions and privacy fence)" \
+  env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_fenced_result_head_emulator_test.py
+
 # The whole chain as separate OS processes (worker with the production pump, two writing instances with
 # the real serving loops and commit-wake route, a private redis-server), time compressed. Three arms:
 # both rules off; commit_wake (wake, head-wait timer, gone-head skip) on for cohort accounts; the same

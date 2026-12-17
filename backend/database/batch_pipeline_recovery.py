@@ -4,13 +4,37 @@ from typing import Any
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
 
 # A provider-STT unit (C8) has no lease to revoke. Every fenced release (provider or GPU) clears
 # merge_pending so OrderedMerge stops holding the owner's later captures behind it (no purge
 # follows every fence).
 PROVIDER_STATES = frozenset({'provider_pending', 'provider_running', 'vendor_held'})
+QUARANTINE_STATES = frozenset({'leased', 'retry', 'allowance_held'}) | PROVIDER_STATES
+# Fences that refuse a unit through its conversation's (or capture source's) state rather than the whole
+# owner. Only these retire a result_ready merge head, and the retired result is dropped for good.
+# recording_privacy_changed also fires on an account-level sync-off (recording_policy_denies) and on a
+# revoked pendant journal generation, so those heads are dropped too. An owner-wide fence refuses every
+# row behind the head as well, so it keeps the head (and strict order) until it lifts or erasure runs.
+CONVERSATION_FENCE_REASONS = frozenset(
+    {BatchPrivacyReason.CONVERSATION_DELETED, BatchPrivacyReason.RECORDING_PRIVACY_CHANGED}
+)
+
+
+def fenced_merge_head(job: dict) -> bool:
+    """A pending result the ordered merge reached first; ``revoke_fenced_merge_head`` may retire it."""
+    return job.get('state') == 'result_ready' and job.get('merge_pending') is True
+
+
+def merge_head_conversation_ids(job: dict) -> tuple[str, ...]:
+    """The conversations the commit fence checks for this row (batch_privacy_write_authority), so a head
+    refused through its capture source is rechecked through the same conversation."""
+    return tuple(value for value in (job.get('conversation_id'), job.get('capture_source_conversation_id')) if value)
+
+
+def _job_conversation_ids(job: dict) -> tuple[str, ...]:
+    return (job['conversation_id'],) if job.get('conversation_id') else ()
 
 
 def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) -> bool:
@@ -20,19 +44,44 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     requeue content, change its immutable identity or publish any result.
     D's erasure outbox retains ownership of audio and ordered-log cleanup.
     """
+    return _revoke_fenced(
+        client, namespace, segment_id, now, lambda job: job.get('state') in QUARANTINE_STATES, _job_conversation_ids
+    )
+
+
+def revoke_fenced_merge_head(client: Any, namespace: str, segment_id: str, now: float) -> bool:
+    """Retire an owner's result_ready merge head refused for a CONVERSATION_FENCE_REASONS reason (#28578).
+
+    The ordered merge commits strictly from the head, so a ready catch-up row whose conversation or
+    capture source was deleted (or whose recording's sync policy now denies it) refused every commit
+    and held all of the owner's later catch-up rows indefinitely. The result is dropped for good. Same recheck and terminal, revoke-only write as
+    ``quarantine_fenced``; the result is never published and erasure still owns its cleanup.
+    """
+    return _revoke_fenced(
+        client,
+        namespace,
+        segment_id,
+        now,
+        fenced_merge_head,
+        merge_head_conversation_ids,
+        CONVERSATION_FENCE_REASONS,
+    )
+
+
+def _revoke_fenced(client, namespace, segment_id, now, revocable, conversation_ids, reasons=None) -> bool:
     reference = client.collection(f'{namespace}_jobs').document(segment_id)
 
     @track_queue_transaction(firestore.transactional)
     def revoke(transaction):
         job = reference.get(transaction=transaction).to_dict() or {}
-        if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
+        if not revocable(job):
             return False
         try:
             assert_batch_write_allowed(
                 client,
                 transaction,
                 job['owner_id'],
-                conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+                conversation_ids=conversation_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
             # A revoked journal generation leaves the account privacy row unchanged.
@@ -40,7 +89,9 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 from database.pendant_journal_intake import check_journal_generation
 
                 check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
-        except BatchPrivacyBlocked:
+        except BatchPrivacyBlocked as error:
+            if reasons is not None and error.reason not in reasons:
+                return False
             # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
             # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge
