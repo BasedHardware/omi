@@ -160,6 +160,10 @@ class WalListItem extends StatelessWidget {
     }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
+    // Held for the monthly allowance, as the server last said: it waits in any month.
+    if (wal.status == WalStatus.uploaded && wal.allowanceHeldByServer) {
+      return (OmiColors.textSecondary, l.heldAudioWaitingStatus);
+    }
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (
         OmiColors.textSecondary,

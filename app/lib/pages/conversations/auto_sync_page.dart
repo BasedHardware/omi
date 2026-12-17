@@ -885,6 +885,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
+    // Held for the monthly allowance, as the server last said: it waits in any month.
+    if (wal.status == WalStatus.uploaded && wal.allowanceHeldByServer) {
+      return (OmiColors.textSecondary, context.l10n.heldAudioWaitingStatus);
+    }
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       final label = walsAwaitServerConfirmation(block ?? [wal])
           ? context.l10n.deviceUploadsWaitingOnServer

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -434,6 +435,31 @@ void main() {
           uploadedAt: fresh ? DateTime.now().millisecondsSinceEpoch ~/ 1000 : 1790730100,
           serverHeld: held,
         );
+
+    // Held for the monthly allowance with no saved date, read one minute into a new month. The
+    // page has no clock seam (freshness reads DateTime.now), so the held label must not depend on it.
+    for (final fresh in [true, false]) {
+      testWidgets('an allowance-held upload reads Waiting to process (legacy=$legacy, fresh=$fresh)', (tester) async {
+        await withClock(Clock.fixed(DateTime.utc(2027, 1, 1, 0, 1)), () async {
+          await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+              recordings: [upload(0, fresh: fresh)..allowanceHeld = true]);
+        });
+        final l = AppLocalizations.of(tester.element(find.byType(legacy ? SyncPage : AutoSyncPage)));
+        expect(find.text(l.heldAudioWaitingStatus), findsOneWidget);
+        expect(find.text(l.syncDetailsTranscribing), findsNothing);
+        expect(find.text(l.processing), findsNothing);
+      });
+    }
+
+    testWidgets('an upload the server no longer holds reads Transcribing (legacy=$legacy)', (tester) async {
+      await withClock(Clock.fixed(DateTime.utc(2027, 1, 1, 0, 1)), () async {
+        await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+            recordings: [upload(0, fresh: true)]);
+      });
+      final l = AppLocalizations.of(tester.element(find.byType(legacy ? SyncPage : AutoSyncPage)));
+      expect(find.text(l.syncDetailsTranscribing), findsOneWidget);
+      expect(find.text(l.heldAudioWaitingStatus), findsNothing);
+    });
 
     testWidgets('a fresh upload in the same recording keeps Transcribing (legacy=$legacy)', (tester) async {
       await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
