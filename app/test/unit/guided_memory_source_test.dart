@@ -212,6 +212,35 @@ void main() {
       });
     });
 
+    test('an edit saved as a new row keeps its place: also after the next ask, a later memory and a second edit', () {
+      fakeAsync((clock) {
+        // Omi dates the new row when it is saved, so by date alone it would go to the end of the list.
+        final saved = _memory('m1-new', 'conv-1', second: 60)..content = 'saved words';
+        final again = _memory('m1-again', 'conv-1', second: 90)..content = 'saved again';
+        final late = _memory('m3', 'conv-2', second: 2);
+        var held = [m1, m2];
+        final watcher = GuidedSaveWatcher(source: _Script(() => held));
+        watcher.start(Future.value(const ActivationResult(transcript: 'hi', conversationId: 'conv-1')), since: _since);
+        clock.flushMicrotasks();
+        List<String> ids() => [for (final m in watcher.memories) m.id];
+        expect(ids(), ['m1', 'm2']);
+
+        watcher.recordEdit(m1, replacement: saved);
+        expect(ids(), ['m1-new', 'm2']);
+        held = [m2, late, saved];
+        watcher.refresh();
+        clock.flushMicrotasks();
+        expect(ids(), ['m1-new', 'm2', 'm3']);
+
+        watcher.recordEdit(saved, replacement: again);
+        held = [m2, late, again];
+        watcher.refresh();
+        clock.flushMicrotasks();
+        expect(ids(), ['m1-again', 'm2', 'm3']);
+        watcher.dispose();
+      });
+    });
+
     group('memories that arrive after the first ones', () {
       final m3 = _memory('m3', 'conv-2', second: 2);
 

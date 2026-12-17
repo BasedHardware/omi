@@ -12,6 +12,7 @@ import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_save_views.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/whole_word_text.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
@@ -632,7 +633,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       [
         Text(l10n.guidedFirstMemoryAboutMinute, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
         const SizedBox(height: OmiSpacing.xs),
-        Semantics(header: true, child: Text(l10n.guidedFirstMemoryWelcomeTitle, style: OmiType.title1)),
+        Semantics(header: true, child: WholeWordText(l10n.guidedFirstMemoryWelcomeTitle, style: OmiType.title1)),
         const SizedBox(height: OmiSpacing.xs),
         const SizedBox(height: OmiSpacing.md),
         _ListItem(number: 1, text: l10n.guidedFirstMemoryNameQuestion, tag: l10n.guidedFirstMemoryTagSay),
@@ -678,7 +679,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     return (
       [
         _stepCount(2),
-        Semantics(header: true, child: Text(l10n.guidedFirstMemoryHelpQuestion, style: OmiType.title1)),
+        Semantics(header: true, child: WholeWordText(l10n.guidedFirstMemoryHelpQuestion, style: OmiType.title1)),
         const SizedBox(height: OmiSpacing.xs),
         _hint(l10n.guidedFirstMemoryPickHint),
         const SizedBox(height: OmiSpacing.md),
@@ -768,7 +769,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     return (
       [
         _stepCount(step),
-        Semantics(header: true, child: Text(title, style: OmiType.title1)),
+        Semantics(header: true, child: WholeWordText(title, style: OmiType.title1)),
         const SizedBox(height: OmiSpacing.xs),
         ...hint,
         const SizedBox(height: OmiSpacing.lg),
@@ -870,7 +871,7 @@ class _ListItem extends StatelessWidget {
             ),
           ),
           const SizedBox(width: OmiSpacing.sm),
-          Expanded(child: Text(text, style: OmiType.subhead)),
+          Expanded(child: WholeWordText(text, style: OmiType.subhead)),
           const SizedBox(width: OmiSpacing.sm),
           Text(tag, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
         ],

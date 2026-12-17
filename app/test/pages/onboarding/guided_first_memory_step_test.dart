@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1597,7 +1598,8 @@ void main() {
     // Real fonts: the test font's square glyphs are far wider than any real text.
     setUpAll(loadFonts);
 
-    Future<void> pumpSaved(WidgetTester tester, {double textScale = 1, Size size = const Size(393, 852)}) async {
+    Future<void> pumpSaved(WidgetTester tester,
+        {double textScale = 1, Size size = const Size(393, 852), VoidCallback? onDone}) async {
       tester.view.physicalSize = size * 3;
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
@@ -1608,7 +1610,7 @@ void main() {
         child: GuidedFirstMemoryStep(
           deviceConnected: true,
           capture: c,
-          onDone: ({required bool made}) {},
+          onDone: ({required bool made}) => onDone?.call(),
           memorySource: _Source([_found]),
         ),
       )));
@@ -1645,6 +1647,102 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(MemoryEditSheet), findsOneWidget);
+      await _leave(tester);
+    });
+
+    for (final (size, scale) in const [(Size(393, 852), 1.0), (Size(375, 667), 1.0), (Size(375, 667), 2.0)]) {
+      testWidgets('the Undo bar sits above Done, which still works (${size.width.toInt()} wide, text x$scale)',
+          (tester) async {
+        final deleted = <String>[];
+        _memories!.dispose();
+        _memories = MemoriesProvider(deleteMemoryRequest: (id) async {
+          deleted.add(id);
+          return true;
+        });
+        var done = false;
+        await pumpSaved(tester, textScale: scale, size: size, onDone: () => done = true);
+        await _tapVisible(tester, find.byKey(const ValueKey('guided_first_memory_edit_m1')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final l10n = AppLocalizations.of(tester.element(find.byType(MemoryEditSheet)));
+        await tester.tap(find.bySemanticsLabel(l10n.deleteMemory));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text(l10n.memoryDeleted), findsOneWidget);
+        expect(find.text('You like to be called Sam'), findsNothing);
+
+        final bar = find.ancestor(of: find.text(l10n.memoryDeleted), matching: find.byType(Material)).first;
+        final button = find.byKey(const Key('guided_first_memory_primary'));
+        expect(tester.getRect(bar).bottom, lessThanOrEqualTo(tester.getRect(button).top));
+        expect(tester.getRect(bar).top, greaterThan(0));
+        await tester.tap(button);
+        await tester.pump();
+        expect(done, isTrue);
+
+        // Leaving while Undo is still up must not lose the delete.
+        expect(deleted, isEmpty);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(deleted, ['m1']);
+        await _leave(tester);
+      });
+    }
+
+    /// Every word of the big texts sits on one line. (A word's boxes have one top each line it is on.)
+    void expectWholeWords(WidgetTester tester, String text) {
+      final paragraph = tester
+          .renderObject<RenderParagraph>(find.descendant(of: find.text(text), matching: find.byType(RichText)).first);
+      for (final word in RegExp(r'\S+').allMatches(text)) {
+        final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: word.start, extentOffset: word.end));
+        expect({for (final box in boxes) box.top.round()}, hasLength(1), reason: '"${word[0]}" is split in "$text"');
+      }
+    }
+
+    testWidgets('largest accessibility text on the smallest phone never splits a word', (tester) async {
+      const size = Size(375, 667);
+      tester.view.physicalSize = size * 3;
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final c = _Capture(conversationId: 'conv-1');
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(MediaQuery(
+        data: const MediaQueryData(size: size, textScaler: TextScaler.linear(3.12)),
+        child: GuidedFirstMemoryStep(
+          deviceConnected: true,
+          capture: c,
+          onDone: ({required bool made}) {},
+          memorySource: _Source([_found]),
+        ),
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      expectWholeWords(tester, l10n.guidedFirstMemoryWelcomeTitle);
+      expectWholeWords(tester, l10n.guidedFirstMemoryNameQuestion);
+      expectWholeWords(tester, l10n.guidedFirstMemoryListHelp);
+      expectWholeWords(tester, l10n.guidedFirstMemoryListRemember);
+      await _tapVisible(tester, find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      expectWholeWords(tester, l10n.guidedFirstMemoryNameQuestion);
+      c.live.value = 'You can call me Sam.';
+      await tester.pump();
+      await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      expectWholeWords(tester, l10n.guidedFirstMemoryHelpQuestion);
+      await _tapVisible(tester, find.byKey(const Key('guided_first_memory_help_tasks')));
+      await tester.pump();
+      await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      expectWholeWords(tester, l10n.guidedFirstMemoryTasksQuestion);
+      c.live.value = 'You can call me Sam. I need to call the plumber.';
+      await tester.pump();
+      await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      await tester.pump();
+      expectWholeWords(tester, l10n.guidedFirstMemoryGotItName('Sam'));
+      for (final memory in _saved) {
+        expectWholeWords(tester, memory.content);
+      }
+      expect(tester.takeException(), isNull);
       await _leave(tester);
     });
   });

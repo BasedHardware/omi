@@ -194,6 +194,13 @@ class GuidedSaveWatcher extends ChangeNotifier {
   /// Rows an edit replaced with a new row (a knowledge-ledger edit): never shown again.
   final Set<String> _replacedByEdit = {};
 
+  /// Where a new row from an edit belongs: the date of the row it replaced. Omi dates the new row when
+  /// it is saved, which would move it to the end of the list.
+  final Map<String, DateTime> _placeOf = {};
+
+  List<Memory> _inOrder(Iterable<Memory> memories) =>
+      [...memories]..sort((a, b) => (_placeOf[a.id] ?? a.createdAt).compareTo(_placeOf[b.id] ?? b.createdAt));
+
   /// The reader saved [before] in the edit sheet. Omi's edit changes [before] itself, or saves
   /// [replacement] as a new row in its place; either way the row shows the saved words at once,
   /// whatever the next ask brings.
@@ -204,6 +211,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
       _replacedByEdit.add(before.id);
       _edited.remove(before.id);
       _edited[replacement.id] = replacement;
+      _placeOf[replacement.id] = _placeOf[before.id] ?? before.createdAt;
       _memories = [for (final m in _memories) m.id == before.id ? replacement : m];
     } else {
       _edited[before.id] = before;
@@ -244,7 +252,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
     final fresh = {for (final m in answer) m.id};
     final replaced = fresh.any((id) => !shown.contains(id));
     final kept = _memories.where((m) => !fresh.contains(m.id) && (!replaced || _edited.containsKey(m.id))).toList();
-    _memories = [...answer, ...kept]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    _memories = _inOrder([...answer, ...kept]);
     notifyListeners();
   }
 
@@ -308,7 +316,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
         if (!shown.contains(m.id) && !_replacedByEdit.contains(m.id)) _edited[m.id] ?? m,
     ];
     if (added.isEmpty) return false;
-    _memories = [..._memories, ...added]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    _memories = _inOrder([..._memories, ...added]);
     return true;
   }
 

@@ -6,6 +6,7 @@ import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/whole_word_text.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -13,7 +14,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// The guided recording after its questions: Saving, then What Omi saved (with Edit), or one of its
 /// calm states. [watcher] is null when nothing was heard (nothing to save).
-class GuidedSaveCard extends StatelessWidget {
+class GuidedSaveCard extends StatefulWidget {
   const GuidedSaveCard({
     super.key,
     required this.watcher,
@@ -46,8 +47,16 @@ class GuidedSaveCard extends StatelessWidget {
   final VoidCallback? onEditOpened;
 
   @override
+  State<GuidedSaveCard> createState() => _GuidedSaveCardState();
+}
+
+class _GuidedSaveCardState extends State<GuidedSaveCard> {
+  /// On Done, so "Memory deleted · Undo" can sit above it ([_footerHeight]).
+  final _doneKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
-    final watcher = this.watcher;
+    final watcher = widget.watcher;
     if (watcher == null) return _card(context, GuidedSaveState.nothingSaved, const []);
     return ListenableBuilder(
       listenable: Listenable.merge([watcher, context.read<MemoriesProvider>()]),
@@ -62,6 +71,7 @@ class GuidedSaveCard extends StatelessWidget {
 
   Widget _card(BuildContext context, GuidedSaveState state, List<Memory> shown) {
     final l10n = context.l10n;
+    final GuidedSaveCard(:watcher, :accountName, :heard, :helpLabels, :showContinue, :onDone, :onEditOpened) = widget;
     final named = accountName.isNotEmpty;
     final (eyebrow, title, content, footer) = switch (state) {
       GuidedSaveState.saving => (
@@ -91,10 +101,11 @@ class GuidedSaveCard extends StatelessWidget {
             // Every row deleted: say what happens next instead of showing an empty list.
             _hint(shown.isEmpty ? l10n.guidedFirstMemoryNothingBody : l10n.guidedFirstMemorySavedBody),
             const SizedBox(height: OmiSpacing.md),
-            for (final memory in shown) _MemoryRow(memory: memory, watcher: watcher!, onOpened: onEditOpened),
+            for (final memory in shown)
+              _MemoryRow(memory: memory, watcher: watcher!, footerHeight: _footerHeight, onOpened: onEditOpened),
             if (helpLabels.isNotEmpty) _hint(l10n.guidedFirstMemoryHelpWith(helpLabels.join(', '))),
           ],
-          [_primary(l10n.done, () => onDone(made: true))],
+          [KeyedSubtree(key: _doneKey, child: _primary(l10n.done, () => onDone(made: true)))],
         ),
       GuidedSaveState.stillWriting => (
           l10n.guidedFirstMemoryStillEyebrow,
@@ -151,7 +162,7 @@ class GuidedSaveCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (eyebrow != null) _eyebrow(eyebrow),
-                Semantics(header: true, child: Text(title, style: OmiType.title1)),
+                Semantics(header: true, child: WholeWordText(title, style: OmiType.title1)),
                 const SizedBox(height: OmiSpacing.xs),
                 ...content,
               ],
@@ -161,6 +172,16 @@ class GuidedSaveCard extends StatelessWidget {
         footer: [const SizedBox(height: OmiSpacing.md), ...footer],
       ),
     );
+  }
+
+  /// From the top of Done down to the bottom safe area: how far "Memory deleted · Undo" is lifted, so it
+  /// never covers Done.
+  double _footerHeight() {
+    final done = _doneKey.currentContext?.findRenderObject();
+    if (done is! RenderBox || !done.hasSize) return 0;
+    final media = MediaQuery.of(context);
+    final below = media.size.height - done.localToGlobal(Offset.zero).dy - media.viewPadding.bottom;
+    return below.clamp(0, media.size.height / 2).toDouble();
   }
 
   String _announcement(BuildContext context, GuidedSaveState state, int count) {
@@ -195,10 +216,13 @@ class GuidedSaveCard extends StatelessWidget {
 /// One saved memory in a soft card: its words and Edit (Omi's own edit sheet, with Delete and Undo
 /// inside).
 class _MemoryRow extends StatelessWidget {
-  const _MemoryRow({required this.memory, required this.watcher, this.onOpened});
+  const _MemoryRow({required this.memory, required this.watcher, required this.footerHeight, this.onOpened});
 
   final Memory memory;
   final GuidedSaveWatcher watcher;
+
+  /// How tall the buttons under the list are, so the sheet's toasts clear them.
+  final double Function() footerHeight;
   final VoidCallback? onOpened;
 
   Future<void> _edit(BuildContext context) async {
@@ -206,7 +230,7 @@ class _MemoryRow extends StatelessWidget {
     watcher.stopLooking();
     final provider = context.read<MemoriesProvider>();
     final before = memory.content;
-    await showMemoryQuickEditSheet(context, memory, provider);
+    await showMemoryQuickEditSheet(context, memory, provider, feedbackClearance: footerHeight());
     // What the reader saved shows at once: Omi's edit changes this row, or saves a new row for it.
     final replacement = provider.editReplacementFor(memory.id);
     final saved = replacement != null || memory.content != before;
@@ -226,7 +250,7 @@ class _MemoryRow extends StatelessWidget {
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
       child: Row(
         children: [
-          Expanded(child: Text(memory.content.decodeString, style: OmiType.headline)),
+          Expanded(child: WholeWordText(memory.content.decodeString, style: OmiType.headline)),
           const SizedBox(width: OmiSpacing.sm),
           // "Edit: <memory>", so a screen reader knows which memory each Edit opens.
           Semantics(
