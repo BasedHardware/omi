@@ -532,14 +532,14 @@ Future<ApiResult<PrepaidCodeRedemption>> claimShopifyGrant(String token, {ApiSen
     ),
     send: send,
     decode: (body) {
-      final response = jsonDecode(body);
-      if (response is! Map<String, dynamic> || response['status'] != 'claimed') {
-        throw const FormatException('Expected claimed grant');
-      }
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) throw const FormatException('shopify grant claim response');
+      final response = subscription_wire.GeneratedShopifyGrantClaimResponse.fromJson(decoded);
+      if (response.status != 'claimed') throw const FormatException('Expected claimed grant');
       return PrepaidCodeRedemption(
-        plan: response['plan'] as String,
-        endsAt: DateTime.fromMillisecondsSinceEpoch((response['ends_at'] as int) * 1000),
-        months: response['months'] as int,
+        plan: response.plan,
+        endsAt: DateTime.fromMillisecondsSinceEpoch(response.endsAt * 1000),
+        months: response.months,
       );
     },
   );
