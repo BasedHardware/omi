@@ -44,6 +44,13 @@ ALLOWLIST = {
         "- {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}",
         re.compile(r"0|15|60"),
     ),
+    # SCA-9157: arms per-owner Parakeet phrase boosting on the primary; unset is off. Safe only once
+    # backend-integration serves the batch_parakeet_phrase_boost owner cohort (boosts nobody until it admits).
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED": (
+        "parakeetPhraseBoostingEnabled",
+        "- {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}",
+        re.compile(r"true"),
+    ),
 }
 # Budget left in the 115-minute workflow step after a full forward wait: the inverse is written under CAS
 # and this wait reports whether its roll finished. Kubernetes keeps rolling after the step ends.
