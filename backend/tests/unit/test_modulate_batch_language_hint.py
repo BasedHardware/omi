@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from config.batch_pipeline_language import profile_inherited_language
+from config.policy import RecoveryPolicy
 from config.prerecorded_stt import PrerecordedSTTService
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
@@ -22,7 +23,13 @@ from database import batch_pipeline_intake, users as users_db
 from database.outbox import EnqueueResult
 from testing.pipeline_sim.store import CustomerData, SimStore
 from utils import chat as chat_utils
-from utils.batch_pipeline import language_metrics, provider_stt, provider_stt_admission, recovery_recognizers
+from utils.batch_pipeline import (
+    language_metrics,
+    provider_stt,
+    provider_stt_admission,
+    recovery_recognizers,
+    shadow_recovery,
+)
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute
 from utils.conversations.v3 import fast_finish
@@ -164,6 +171,15 @@ def captured_fallbacks(monkeypatch):
     events: list[dict] = []
     monkeypatch.setattr(modulate_batch, 'record_fallback', lambda **kw: events.append(kw))
     return events
+
+
+@pytest.fixture
+def inspect_speech(monkeypatch):
+    monkeypatch.setattr(
+        recovery_recognizers,
+        'inspect_audio',
+        lambda item, audio: (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}]),
+    )
 
 
 # --- code mapping & Parakeet-batch exclusion ------------------------------------------------------
@@ -467,6 +483,7 @@ def test_recovery_both_branches_gate_on_single_language_and_omit_parakeet_pins(
     monkeypatch,
     sync_modulate_post,
     user_prefs,
+    inspect_speech,
     multilingual,
     target_language,
     user_language,
@@ -478,11 +495,6 @@ def test_recovery_both_branches_gate_on_single_language_and_omit_parakeet_pins(
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
     monkeypatch.setenv('BATCH_LANGUAGE_GUARD_ENABLED', 'false')
     user_prefs({'single_language_mode': single_mode, 'language': user_language or ''})
-    monkeypatch.setattr(
-        recovery_recognizers,
-        'inspect_audio',
-        lambda item, audio: (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}]),
-    )
 
     target = {'language': target_language} if target_language is not None else {}
     user = {
@@ -587,6 +599,58 @@ def test_fast_finish_serial_segments_decides_hint_once_per_pass_and_records_rout
     assert len(routes_recorded) == 2
 
 
+def test_fast_finish_skips_prefs_read_when_selected_service_is_not_modulate(user_prefs):
+    calls = user_prefs({'single_language_mode': True, 'language': 'he'})
+    assert fast_finish._pass_language_hint('owner-he', 'he', None, PrerecordedSTTService.PARAKEET) is None
+    assert len(calls) == 0
+    assert fast_finish._pass_language_hint('owner-he', 'he', None, PrerecordedSTTService.MODULATE) == 'he'
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('guarded', [False, True])
+def test_shadow_recovery_real_transcribe_handles_missing_owner_id_and_omits_hint(
+    monkeypatch, sync_modulate_post, user_prefs, inspect_speech, guarded
+):
+    monkeypatch.setenv('BATCH_PIPELINE_SHADOW_PERCENT', '100')
+    monkeypatch.setattr(shadow_recovery, 'run_shadow_projection', lambda *_a, **_kw: {'status': 'planned'})
+    calls = user_prefs({'single_language_mode': True, 'language': 'he'})
+
+    item = WorkItem('seg-shadow', 'owner-he', 10, 'gs://synthetic/audio/seg-shadow', 2.0, Priority.FRESH)
+    job = {
+        'item': item.to_dict(),
+        'language': 'he',
+        'recovery_policy': RecoveryPolicy().to_dict(),
+        **({'failure': {'stage': 'language_guard', 'reason': 'unsupported_language'}} if guarded else {}),
+    }
+
+    class _Repo:
+        store = None
+
+        def start_recovery(self, _segment):
+            return job
+
+        def paid(self, _segment, _provider):
+            return True
+
+        def finish(self, *_a, **_kw):
+            pass
+
+    class _Artifacts:
+        def fetch_audio(self, _item):
+            return _wav()
+
+    outcome = shadow_recovery.recover(
+        _Repo(),
+        _Artifacts(),
+        'seg-shadow',
+        inspect=lambda _item, _audio: (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}]),
+    )
+    assert outcome == 'recovered'
+    assert len(sync_modulate_post) == 1
+    assert 'language' not in sync_modulate_post[0]
+    assert len(calls) == 0
+
+
 # --- fail-open on preference read error & deterministic timeout (no tiny real-clock sleeps) -------
 
 
@@ -598,17 +662,19 @@ def test_fast_finish_serial_segments_decides_hint_once_per_pass_and_records_rout
     ],
 )
 def test_prefs_read_error_and_timeout_fail_open_with_allowed_fallback_components(
-    monkeypatch, async_modulate_post, sync_modulate_post, user_prefs, captured_fallbacks, exc_factory, expected_reason
+    monkeypatch,
+    async_modulate_post,
+    sync_modulate_post,
+    user_prefs,
+    inspect_speech,
+    captured_fallbacks,
+    exc_factory,
+    expected_reason,
 ):
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_CHUNKED', 'false')
     monkeypatch.setenv('STT_GPU_FLEET_OFF', 'true')
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')
-    monkeypatch.setattr(
-        recovery_recognizers,
-        'inspect_audio',
-        lambda item, audio: (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}]),
-    )
 
     def fail(_uid):
         raise exc_factory()

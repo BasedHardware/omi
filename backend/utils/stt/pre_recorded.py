@@ -153,6 +153,8 @@ class PrerecordedSTTProvider(ABC):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]: ...
 
 
@@ -815,25 +817,15 @@ def modulate_prerecorded_from_bytes_with_soniox(
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     """Run Modulate, then one bounded Soniox submission only for credit/quota refusal."""
     try:
-        if language_hint is not None:
-            result = modulate_prerecorded_from_bytes(
-                audio_bytes,
-                sample_rate=sample_rate,
-                diarize=diarize,
-                attempts=attempts,
-                return_language=return_language,
-                language=language,
-                language_hint=language_hint,
-            )
-        else:
-            result = modulate_prerecorded_from_bytes(
-                audio_bytes,
-                sample_rate=sample_rate,
-                diarize=diarize,
-                attempts=attempts,
-                return_language=return_language,
-                language=language,
-            )
+        result = modulate_prerecorded_from_bytes(
+            audio_bytes,
+            sample_rate=sample_rate,
+            diarize=diarize,
+            attempts=attempts,
+            return_language=return_language,
+            language=language,
+            language_hint=language_hint,
+        )
     except Exception as modulate_error:
         reason = _modulate_soniox_failover_reason(modulate_error)
         normalized_language = normalized_stt_language(language)
@@ -1016,6 +1008,8 @@ class DeepgramPrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
         return deepgram_prerecorded_from_bytes(
@@ -1082,17 +1076,6 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         if encoding:
             audio_bytes = _wrap_pcm_as_wav(audio_bytes, sample_rate, channels)
-        if language_hint is not None:
-            return modulate_prerecorded_from_bytes_with_soniox(
-                audio_bytes,
-                sample_rate=sample_rate,
-                diarize=diarize,
-                attempts=attempts,
-                return_language=return_language,
-                language=self._normalize_lang(language),
-                provider_served=self._note_served,
-                language_hint=language_hint,
-            )
         return modulate_prerecorded_from_bytes_with_soniox(
             audio_bytes,
             sample_rate=sample_rate,
@@ -1101,6 +1084,7 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
             return_language=return_language,
             language=self._normalize_lang(language),
             provider_served=self._note_served,
+            language_hint=language_hint,
         )
 
 
@@ -1426,6 +1410,8 @@ class ParakeetPrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         return parakeet_prerecorded_from_bytes(
             audio_bytes,
@@ -1540,31 +1526,18 @@ def prerecorded_from_bytes(
         audio_bytes, language, sample_rate=sample_rate, channels=channels, encoding=encoding
     )
     provider = get_prerecorded_provider(resolved, selected_service=selected)
-    if language_hint is not None and isinstance(provider, ModulatePrerecordedProvider):
-        result = provider.transcribe_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            encoding=encoding,
-            channels=channels,
-            language=language,
-            return_language=return_language,
-            keywords=keywords,
-            language_hint=language_hint,
-        )
-    else:
-        result = provider.transcribe_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            encoding=encoding,
-            channels=channels,
-            language=language,
-            return_language=return_language,
-            keywords=keywords,
-        )
+    result = provider.transcribe_bytes(
+        audio_bytes,
+        sample_rate=sample_rate,
+        diarize=diarize,
+        attempts=attempts,
+        encoding=encoding,
+        channels=channels,
+        language=language,
+        return_language=return_language,
+        keywords=keywords,
+        language_hint=language_hint,
+    )
     if return_provider:
         return (
             result,

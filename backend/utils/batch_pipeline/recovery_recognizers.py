@@ -69,29 +69,21 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
         if not use_multilingual:
             raise
         raise RecoveryProviderFailed(duration, spans, worker_speech) from None
-    hint = single_language_hint_for_user(binding.owner_id, binding.language, component='stt_prerecorded')
+    hint = single_language_hint_for_user(
+        getattr(binding, 'owner_id', None), binding.language, component='stt_prerecorded'
+    )
     if use_multilingual:
         # Unknown intake language currently selects Parakeet again. Its European
         # language model cannot recover unsupported-language speech by repadding.
         # Use an independent multilingual provider within the SAME paid intent;
         # attempts=2 disables Modulate's recursive retry branches too.
-        if hint is not None:
-            dispatch = lambda: modulate_prerecorded_from_bytes(
-                output, language=binding.language, return_language=True, attempts=2, language_hint=hint
-            )
-        else:
-            dispatch = lambda: modulate_prerecorded_from_bytes(
-                output, language=binding.language, return_language=True, attempts=2
-            )
+        dispatch = lambda: modulate_prerecorded_from_bytes(
+            output, language=binding.language, return_language=True, attempts=2, language_hint=hint
+        )
     else:
-        if hint is not None:
-            dispatch = lambda: prerecorded_from_bytes(
-                output, language=binding.language, return_language=True, attempts=2, language_hint=hint
-            )
-        else:
-            dispatch = lambda: prerecorded_from_bytes(
-                output, language=binding.language, return_language=True, attempts=2
-            )
+        dispatch = lambda: prerecorded_from_bytes(
+            output, language=binding.language, return_language=True, attempts=2, language_hint=hint
+        )
     with parakeet_caller('batch_recovery'):
         try:
             response = at_stage('provider', 'provider_failed', dispatch)

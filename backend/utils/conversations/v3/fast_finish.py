@@ -716,21 +716,6 @@ def _transcribe_words(
     pass owns its one retry and yields to batch, which keeps both.
     """
     with verification_stt_deadline(deadline) if deadline is not None else nullcontext():
-        if route is not None and language_hint is not None:
-            return (
-                pre_recorded.prerecorded_from_bytes(
-                    pcm,
-                    sample_rate=SAMPLE_RATE,
-                    diarize=True,
-                    attempts=1,
-                    encoding='linear16',
-                    channels=1,
-                    language=language,
-                    route=route,
-                    language_hint=language_hint,
-                )
-                or []
-            )
         if route is not None:
             return (
                 pre_recorded.prerecorded_from_bytes(
@@ -742,19 +727,6 @@ def _transcribe_words(
                     channels=1,
                     language=language,
                     route=route,
-                )
-                or []
-            )
-        if language_hint is not None:
-            return (
-                pre_recorded.prerecorded_from_bytes(
-                    pcm,
-                    sample_rate=SAMPLE_RATE,
-                    diarize=True,
-                    attempts=1,
-                    encoding='linear16',
-                    channels=1,
-                    language=language,
                     language_hint=language_hint,
                 )
                 or []
@@ -769,6 +741,7 @@ def _transcribe_words(
                 encoding='linear16',
                 channels=1,
                 language=language,
+                language_hint=language_hint,
             )
             or []
         )

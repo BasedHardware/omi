@@ -739,10 +739,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            if hint is not None:
-                response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
-            else:
-                response = await _vendor_words(service, _wav(pcm), duration, language, terms)
+            response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
