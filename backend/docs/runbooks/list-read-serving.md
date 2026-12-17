@@ -151,9 +151,23 @@ and Play Console receipts before graduating the rollout.
 
 1. Apply the generated index manifest through the repository's schema workflow;
    require both new composites READY before enabling the switch.
-2. Ship with the switch unset. Once the reader is serving, Release enables
-   `OMI_INDEXED_LIST_READS_ENABLED` and sets `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`
-   to 5, then 25, then 100 under automatic stop or rollback (SCA-4128).
+2. Ship with the switch unset. David approved the guarded ramp to 100% on
+   2026-12-12 and 2026-12-16 (SCA-4128). R-20261215-01 shortens longer holds
+   to 60 minutes.
+
+   **2a. Enable indexed reads alone.** Release sets `OMI_INDEXED_LIST_READS_ENABLED=true`
+   through the omi-deployer guarded canary and leaves `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`
+   unset. A `guard_eval` TRIP restores traffic to the previous revision. For
+   60 minutes on the serving revision, Release compares latency, 5xx errors
+   (including 504s), truncation and `docs` against baseline for both memories
+   and conversation lists.
+
+   **2b. Expand transcript projection.** Only after a clean 2a, Release sets
+   `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` to 5, then 25, then 100. Repeat the
+   same guarded canary and 60-minute readback at each step. Advance only
+   after a clean readback. To roll back, unset the percentage or the switch
+   as described in step 4.
+
 3. Compare list latency, 504/500 counts, truncation, `docs`, `storage_rows`,
    and `compact_rows` for first pages, legacy offsets, and cursor pages.
    Check that clients without the capability still receive full rows.
