@@ -374,6 +374,40 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  // The stable lookup ignores minimum_firmware_required, so the rollback page applies min_version itself.
+  testWidgets('rollback refuses a stable release whose minimum is above the pendant firmware', (tester) async {
+    _offerZip = true;
+    _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
+        rollback: true, firmwareVersion: '3.0.21', expectOffer: false);
+    expect(find.text(en.firmwareUpdateFirmwareTooOld), findsOneWidget);
+    expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  for (final firmware in ['3.0.22', '3.0.27']) {
+    testWidgets('rollback from $firmware, at or above the stable minimum, is offered', (tester) async {
+      _offerZip = true;
+      _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
+      await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true, firmwareVersion: firmware);
+      expect(find.text(en.firmwareUpdateFirmwareTooOld), findsNothing);
+      // A rollback upload the pendant does not install holds that release, as a forward update does.
+      expect((tester.state(find.byType(FirmwareUpdate)) as dynamic).holdsReleaseNotInstalled, isTrue);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  testWidgets('rollback to a stable release this pendant already kept its firmware through is held', (tester) async {
+    final holds = await FirmwareUpdateHold.load();
+    await holds.hold(deviceId: 'fixture-pendant', version: '3.0.1');
+    addTearDown(() => holds.clear('fixture-pendant'));
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
+        rollback: true, firmwareVersion: '3.0.2', expectOffer: false);
+    expect(find.text(en.firmwareNewestSupportedForDevice), findsOneWidget);
+    expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('rollback with no usable stable version is not reported as already stable', (tester) async {
     _lookupBody = <String, dynamic>{'version': null};
     await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true, expectOffer: false);

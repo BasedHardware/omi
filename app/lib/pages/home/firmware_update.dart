@@ -54,7 +54,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   DeviceProvider? _deviceProvider;
 
   @override
-  bool get holdsReleaseNotInstalled => !widget.isRollback;
+  bool get holdsReleaseNotInstalled => true;
 
   @override
   void onReleaseHeld() {
@@ -92,15 +92,26 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       final stableVersion = latestFirmwareDetails['version']?.toString();
       final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
           device.firmwareRevision.trim() == stableVersion?.trim();
+      final usable = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+      // The stable lookup ignores the release's minimum; the pendant's bootloader does not.
+      final tooOld = usable &&
+          DeviceUtils.isBelowMinimumFirmware(
+              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version']);
+      // This pendant already took this release and kept its firmware.
+      final held =
+          usable && !tooOld && (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: stableVersion!);
       if (mounted) {
         setState(() {
-          shouldUpdate = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
-          isConfirmedCurrent = alreadyStable;
+          isHeldRelease = held;
+          shouldUpdate = usable && !tooOld && !held;
+          isConfirmedCurrent = alreadyStable || held;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
-              : shouldUpdate
-                  ? ''
-                  : context.l10n.noStableFirmwareFound;
+              : tooOld
+                  ? context.l10n.firmwareUpdateFirmwareTooOld
+                  : usable
+                      ? ''
+                      : context.l10n.noStableFirmwareFound;
           isLoading = false;
         });
       }
@@ -527,11 +538,11 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
               children: [
                 Flexible(
                   child: Text(
-                    widget.isRollback
-                        ? context.l10n.alreadyOnStableFirmware
-                        // Held, or the server offers nothing newer (CV1 may be held back by its bootloader).
-                        : isHeldRelease || DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
-                            ? context.l10n.firmwareNewestSupportedForDevice
+                    // Held, or the server offers nothing newer (CV1 may be held back by its bootloader).
+                    isHeldRelease || (!widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails))
+                        ? context.l10n.firmwareNewestSupportedForDevice
+                        : widget.isRollback
+                            ? context.l10n.alreadyOnStableFirmware
                             : context.l10n.yourDeviceIsUpToDate,
                     // The CV1 result is the page's main answer: primary foreground for 4.5:1 contrast.
                     style: !widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)

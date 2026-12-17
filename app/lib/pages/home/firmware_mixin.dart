@@ -86,8 +86,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   /// and the page presents the current firmware as the newest it supports.
   bool isHeldRelease = false;
 
-  /// Whether an upload that does not install holds the release for this device. Forward updates
-  /// only: a rollback that does not install must not hold the forward release.
+  /// Whether an upload that does not install holds the release for this device. The hold names the
+  /// release version, so it applies whichever path offered that release.
   bool get holdsReleaseNotInstalled => false;
 
   void _fail(FirmwareUpdateFailure failure) {

@@ -75,6 +75,14 @@ class DeviceUtils {
 
   static bool isValidFirmwareVersion(Object? value) => _tryParseVersion(value) != null;
 
+  /// Whether a release that declares [minVersion] cannot install over [currentFirmware]. The stable
+  /// lookup ignores the minimum by design, so rollback must apply it here. Unreadable values refuse nothing.
+  static bool isBelowMinimumFirmware({required String currentFirmware, Object? minVersion}) {
+    final current = _tryParseVersion(currentFirmware.trim());
+    final min = _tryParseVersion(minVersion);
+    return current != null && min != null && current < min;
+  }
+
   static Future<(String, bool, String)> shouldUpdateFirmware({
     required String currentFirmware,
     required Map latestFirmwareDetails,

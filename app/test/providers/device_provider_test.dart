@@ -616,6 +616,37 @@ void main() {
       expect(flag2, true, reason: 'Exactly 20% should not reset flag (needs > 20)');
     });
   });
+
+  group('offersStableFirmwareRollback', () {
+    DeviceProvider withPendant(String firmware) {
+      final provider = DeviceProvider();
+      addTearDown(provider.dispose);
+      provider.pairedDevice =
+          BtDevice(id: 'cv1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: firmware);
+      return provider;
+    }
+
+    test('3.0.21 gets no rollback to stable 3.0.26 that needs 3.0.22', () {
+      final provider = withPendant('3.0.21')..setStableFirmwareForTesting('3.0.26', minVersion: '3.0.22');
+      expect(provider.offersStableFirmwareRollback, isFalse);
+    });
+
+    test('custom firmware at or above the minimum keeps the rollback', () {
+      for (final firmware in ['3.0.22', '3.0.27', '3.1.0']) {
+        final provider = withPendant(firmware)..setStableFirmwareForTesting('3.0.26', minVersion: '3.0.22');
+        expect(provider.offersStableFirmwareRollback, isTrue, reason: firmware);
+      }
+    });
+
+    test('no rollback on stable itself or without a stable release; a missing minimum refuses nothing', () {
+      expect(
+          (withPendant('3.0.26')..setStableFirmwareForTesting('3.0.26', minVersion: '3.0.22'))
+              .offersStableFirmwareRollback,
+          isFalse);
+      expect(withPendant('3.0.21').offersStableFirmwareRollback, isFalse);
+      expect((withPendant('3.0.21')..setStableFirmwareForTesting('3.0.26')).offersStableFirmwareRollback, isTrue);
+    });
+  });
 }
 
 class _TestAnalyticsAdapter implements AnalyticsAdapter {
