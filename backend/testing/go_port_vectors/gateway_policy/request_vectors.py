@@ -493,6 +493,7 @@ FLEX_ENVS: dict[str, dict[str, str]] = {
     'flex_first_empty': {'LLM_GATEWAY_FLEX_FIRST_LANES': ''},
     'flex_first_named': {'LLM_GATEWAY_FLEX_FIRST_LANES': 'omi:auto:memories, omi:auto:conv-structure,'},
     'outline_on': {'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX': 'on'},
+    'outline_off': {'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX': 'off'},
     'summary_on': {'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX': 'on'},
     'outline_and_summary_on': {
         'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX': 'on',

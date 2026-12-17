@@ -67,6 +67,11 @@ void main() {
           failures.add('standard_batch/$variant: scenario: no frame reached the Standard batch buffer at '
               '${run.historyRows} recordings. The harness no longer exercises the batch lane.');
         }
+        final refusals = run.counters['batch_refusals'] ?? 0;
+        if (maxBytes != null && refusals == 0) {
+          failures.add('standard_batch/$variant: counters.batch_refusals: no frame was refused at '
+              '${run.historyRows} recordings. The harness no longer exercises the 256 KiB limit.');
+        }
         final sites = run.batchSyncSites.entries.map((e) => '${e.key} x${e.value}').join(', ');
         final syncBudget = (batchBudget['counters'] as Map)['batch_sync_fs_calls']?['budget'] as int? ?? 0;
         if (sites.isNotEmpty && (run.counters['batch_sync_fs_calls'] ?? 0) > syncBudget) {
