@@ -330,6 +330,33 @@ def soniox_accepts_language_hint(language: str | None) -> bool:
     return normalized_stt_language(language) in SONIOX_SUPPORTED_LANGUAGE_HINTS
 
 
+# Velma-2 batch and streaming accept an optional ISO 639-1 ``language`` hint
+# (docs.modulate.ai/api/velma_2_stt_batch.yaml) and reject invalid codes with
+# HTTP 400 (or WS close 1003). Keep a closed ISO 639-1 allowlist plus legacy
+# client aliases so unmapped values omit the hint and fall back to auto-detect.
+MODULATE_SUPPORTED_LANGUAGE_HINTS: Final[frozenset[str]] = (MODULATE_SUPPORTED_LANGUAGES - {'multi'}) | frozenset(
+    {'mt'}
+)
+MODULATE_LANGUAGE_HINT_ALIASES: Final[Mapping[str, str]] = {
+    'iw': 'he',  # Legacy ISO 639-1 Hebrew (Android Locale)
+    'in': 'id',  # Legacy ISO 639-1 Indonesian
+    'fil': 'tl',  # ISO 639-2 Filipino -> ISO 639-1 Tagalog
+    'nb': 'no',  # Norwegian Bokmal -> Norwegian
+    'nn': 'no',  # Norwegian Nynorsk -> Norwegian
+}
+
+
+def modulate_language_hint(language: str | None) -> str | None:
+    """Map an Omi language code/locale to Velma-2's ISO 639-1 hint, or None for auto-detect."""
+    if not isinstance(language, str):
+        return None
+    code = normalized_stt_language(language.strip())
+    if not code:
+        return None
+    mapped = MODULATE_LANGUAGE_HINT_ALIASES.get(code, code)
+    return mapped if mapped in MODULATE_SUPPORTED_LANGUAGE_HINTS else None
+
+
 def modulate_supports_language(language: str | None) -> bool:
     """Return whether Velma-2 accepts a language code on a serving surface."""
     return normalized_stt_language(language) in MODULATE_SUPPORTED_LANGUAGES

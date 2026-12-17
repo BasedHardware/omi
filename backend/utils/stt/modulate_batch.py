@@ -15,6 +15,7 @@ import httpx
 
 from config.prerecorded_stt import PrerecordedSTTService, require_provider_environment
 from config.prerecorded_vendor import vendor_fail_fast_enabled
+from config.stt_provider_policy import modulate_language_hint
 from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
@@ -124,6 +125,9 @@ async def modulate_batch_async(
 
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
     data = {'speaker_diarization': str(diarize).lower()}
+    hint = modulate_language_hint(language)
+    if hint:
+        data['language'] = hint
     config = modulate_config(custom_terms)
     if config:
         data['config'] = config

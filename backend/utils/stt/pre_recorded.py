@@ -33,6 +33,7 @@ from config.stt_provider_policy import (
     SONIOX_PROVIDER,
     STTServingSurface,
     default_models_for_surface,
+    modulate_language_hint,
     normalized_stt_language,
     parakeet_supports_language,
     provider_is_enabled,
@@ -195,10 +196,11 @@ def get_prerecorded_service(language: Optional[str] = 'en') -> Tuple[str, Option
     if selected is not None:
         return selected
 
-    # Velma's batch API detects the language itself — we never send a code — so it can
-    # serve languages the capability maps omit, and values that are not codes at all.
+    # Velma's batch API detects the language itself when omitted and accepts an ISO 639-1
+    # language hint when a single language is requested. Unmapped codes stay 'multi' so
+    # callers never send an invalid code.
     if provider_is_enabled(MODULATE_PROVIDER, STTServingSurface.PRERECORDED):
-        return PrerecordedSTTService.MODULATE, 'multi', 'velma-2'
+        return PrerecordedSTTService.MODULATE, modulate_language_hint(base_lang) or 'multi', 'velma-2'
 
     # Only reachable with every pre-recorded provider disabled, which no retry resolves.
     raise TranscriptionFailure(TranscriptionOutcome.CONFIG_ERROR, retryable=False)
@@ -702,6 +704,9 @@ def modulate_prerecorded_from_bytes(
             )
         }
         data = {'speaker_diarization': str(diarize).lower()}
+        hint = modulate_language_hint(language)
+        if hint:
+            data['language'] = hint
 
         with httpx.Client(timeout=_verification_timeout(300)) as client:
             burn_seconds = _wav_duration_seconds(audio_bytes)
