@@ -845,7 +845,7 @@ def test_outline_reuses_identical_prefix_and_numbered_lines_after_append(cohesio
     initial = render(True)
     row['transcript_segments'].append({'text': 'Mañana confirmamos', 'start': 6 * 10, 'end': 70, 'is_user': True})
     updated = render(True)
-    assert initial[0] == updated[0] == ('system', outline.OUTLINE_CACHE_PREFIX)
+    assert initial[0] == updated[0] == ('system', outline.outline_cache_prefix())
     assert initial[2][1].split('\n\nStretch')[0] == 'Transcript:\n' + legacy[1][1].split('\n\nTranscript:\n')[1]
     assert updated[2][1].startswith(initial[2][1].split('\n\nStretch')[0] + '\n')
     assert updated[2][1].endswith('Stretch 12:00 to 12:01.')
