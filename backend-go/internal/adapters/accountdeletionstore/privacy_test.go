@@ -30,8 +30,8 @@ func TestDeletionInvalidatesAndSchedulesOnlyCompletedWipe(t *testing.T) {
 		t.Helper()
 		snap, err := token.Get(ctx)
 		check(t, err)
-		value, _ := snap.Data()["memo_token"].(string)
-		if len(commits) != count || len(value) != 32 || value == previous || snap.Data()["memo_schema"] != int64(1) {
+		value, ok := snap.Data()["memo_token"].(string)
+		if !ok || len(commits) != count || len(value) != 32 || value == previous || snap.Data()["memo_schema"] != int64(1) {
 			t.Fatalf("transition %d did not rotate exactly once", count)
 		}
 		previous = value
