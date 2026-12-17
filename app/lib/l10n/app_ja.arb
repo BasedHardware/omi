@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "会話バックアップ（{duration}）を削除しますか？",
     "storageDeleteBackupsMessage": "保存済みの会話はそのまま残ります。端末内の文字起こしで取りこぼした短い区間は、削除後にこれらのコピーから復元できません。削除の間、同期は一時停止されます。",
     "storageDeleteAllBackupsNote": "保存済み会話のバックアップ（{duration}）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。",
-    "diagnosticsHistoryUnavailable": "接続履歴は利用できません"
+    "diagnosticsHistoryUnavailable": "接続履歴は利用できません",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

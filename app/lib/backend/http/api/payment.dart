@@ -517,3 +517,30 @@ Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend
     },
   );
 }
+
+/// Claims the signed-in buyer's grant. Keep the token in the POST body only.
+Future<ApiResult<PrepaidCodeRedemption>> claimShopifyGrant(String token, {ApiSend? send}) async {
+  final trimmed = token.trim();
+  if (trimmed.isEmpty) {
+    return const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_token'));
+  }
+  return executeApi<PrepaidCodeRedemption>(
+    request: ApiRequest(
+      url: '${Env.apiBaseUrl}v1/payments/shopify-grant/claim',
+      method: 'POST',
+      body: jsonEncode({'token': trimmed}),
+    ),
+    send: send,
+    decode: (body) {
+      final response = jsonDecode(body);
+      if (response is! Map<String, dynamic> || response['status'] != 'claimed') {
+        throw const FormatException('Expected claimed grant');
+      }
+      return PrepaidCodeRedemption(
+        plan: response['plan'] as String,
+        endsAt: DateTime.fromMillisecondsSinceEpoch((response['ends_at'] as int) * 1000),
+        months: response['months'] as int,
+      );
+    },
+  );
+}

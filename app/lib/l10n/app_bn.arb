@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "{duration} সময়ের কথোপকথন ব্যাকআপ মুছে ফেলুন?",
     "storageDeleteBackupsMessage": "আপনার সংরক্ষিত কথোপকথনগুলো থেকে যাবে। এই কপিগুলো মুছে ফেলার পর ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো আর উদ্ধার করা যাবে না। মুছে ফেলার সময় সিঙ্কিং সাময়িকভাবে থেমে যায়।",
     "storageDeleteAllBackupsNote": "এছাড়াও {duration} সময়ের সংরক্ষিত কথোপকথন ব্যাকআপ মুছে ফেলা হবে। ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো পরে আর উদ্ধার করা যাবে না।",
-    "diagnosticsHistoryUnavailable": "সংযোগের ইতিহাস উপলব্ধ নয়"
+    "diagnosticsHistoryUnavailable": "সংযোগের ইতিহাস উপলব্ধ নয়",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

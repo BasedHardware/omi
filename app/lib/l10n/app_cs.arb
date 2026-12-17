@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Smazat {duration} záloh konverzací?",
     "storageDeleteBackupsMessage": "Vaše uložené konverzace zůstanou. Krátké mezery, které přepis v zařízení nezachytil, už pak z těchto kopií nebude možné obnovit. Během mazání se synchronizace pozastaví.",
     "storageDeleteAllBackupsNote": "Také smaže {duration} záloh uložených konverzací. Krátké mezery, které přepis v zařízení nezachytil, už nebude možné obnovit.",
-    "diagnosticsHistoryUnavailable": "Historie připojení není k dispozici"
+    "diagnosticsHistoryUnavailable": "Historie připojení není k dispozici",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "کیا {duration} بات چیت کے بیک اپ حذف کریں؟",
     "storageDeleteBackupsMessage": "آپ کی محفوظ شدہ بات چیتیں ویسے ہی رہیں گی۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد ان کاپیوں سے دوبارہ حاصل نہیں ہو سکتے۔ حذف کیے جانے کے دوران سنکنگ رک جائے گی۔",
     "storageDeleteAllBackupsNote": "محفوظ شدہ بات چیت کے {duration} بیک اپ بھی حذف ہو جائیں گے۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد دوبارہ حاصل نہیں ہو سکتے۔",
-    "diagnosticsHistoryUnavailable": "کنکشن کی تاریخ دستیاب نہیں ہے"
+    "diagnosticsHistoryUnavailable": "کنکشن کی تاریخ دستیاب نہیں ہے",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Видалити {duration} резервних копій розмов?",
     "storageDeleteBackupsMessage": "Ваші збережені розмови залишаться. Короткі фрагменти, які пропустила транскрипція на пристрої, надалі не вдасться відновити з цих копій. Під час їх видалення синхронізацію буде призупинено.",
     "storageDeleteAllBackupsNote": "Також буде видалено {duration} резервних копій збережених розмов. Короткі фрагменти, які пропустила транскрипція на пристрої, надалі відновити не вдасться.",
-    "diagnosticsHistoryUnavailable": "Історія підключень недоступна"
+    "diagnosticsHistoryUnavailable": "Історія підключень недоступна",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

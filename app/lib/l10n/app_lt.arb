@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Ištrinti {duration} pokalbių atsarginių kopijų?",
     "storageDeleteBackupsMessage": "Išsaugoti pokalbiai išliks. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau iš šių kopijų atkurti nebus galima. Sinchronizavimas pristabdomas, kol jos ištrinamos.",
     "storageDeleteAllBackupsNote": "Taip pat ištrins {duration} išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima.",
-    "diagnosticsHistoryUnavailable": "Ryšio istorija nepasiekiama"
+    "diagnosticsHistoryUnavailable": "Ryšio istorija nepasiekiama",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

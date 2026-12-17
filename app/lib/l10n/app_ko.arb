@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "대화 백업 {duration}을(를) 삭제하시겠습니까?",
     "storageDeleteBackupsMessage": "저장된 대화는 그대로 유지됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 삭제 후 이 사본에서 복구할 수 없습니다. 삭제 중에는 동기화가 일시 중지됩니다.",
     "storageDeleteAllBackupsNote": "저장된 대화 백업 {duration}도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.",
-    "diagnosticsHistoryUnavailable": "연결 기록을 사용할 수 없음"
+    "diagnosticsHistoryUnavailable": "연결 기록을 사용할 수 없음",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

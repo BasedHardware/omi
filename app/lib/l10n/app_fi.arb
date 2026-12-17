@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Poistetaanko {duration} keskustelujen varmuuskopioita?",
     "storageDeleteBackupsMessage": "Tallennetut keskustelusi säilyvät. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa näistä kopioista. Synkronointi pysähtyy poiston ajaksi.",
     "storageDeleteAllBackupsNote": "Poistaa myös {duration} tallennettujen keskustelujen varmuuskopioita. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa.",
-    "diagnosticsHistoryUnavailable": "Yhteyshistoria ei ole käytettävissä"
+    "diagnosticsHistoryUnavailable": "Yhteyshistoria ei ole käytettävissä",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

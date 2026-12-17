@@ -5276,5 +5276,13 @@
     "storageDeleteBackupsTitle": "{duration} konuşma yedeği silinsin mi?",
     "storageDeleteBackupsMessage": "Kaydedilen konuşmalarınız güvende kalır. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra bu kopyalardan geri alınamaz. Silme işlemi sırasında senkronizasyon duraklatılır.",
     "storageDeleteAllBackupsNote": "Ayrıca kaydedilmiş konuşma yedeklerinin {duration} kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.",
-    "diagnosticsHistoryUnavailable": "Bağlantı geçmişi kullanılamıyor"
+    "diagnosticsHistoryUnavailable": "Bağlantı geçmişi kullanılamıyor",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

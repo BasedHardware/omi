@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Xóa {duration} bản sao lưu cuộc trò chuyện?",
     "storageDeleteBackupsMessage": "Các cuộc trò chuyện đã lưu của bạn vẫn được giữ nguyên. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục từ các bản sao này về sau. Việc đồng bộ tạm dừng trong khi xóa.",
     "storageDeleteAllBackupsNote": "Đồng thời xóa {duration} bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau.",
-    "diagnosticsHistoryUnavailable": "Lịch sử kết nối không khả dụng"
+    "diagnosticsHistoryUnavailable": "Lịch sử kết nối không khả dụng",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

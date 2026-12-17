@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "உரையாடல் காப்புப்பிரதிகளை ({duration}) நீக்கவா?",
     "storageDeleteBackupsMessage": "உங்கள் சேமித்த உரையாடல்கள் அப்படியே இருக்கும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் இந்த நகல்களிலிருந்து மீட்டெடுக்க முடியாது. நீக்கப்படும் போது ஒத்திசைவு இடைநிறுத்தப்படும்.",
     "storageDeleteAllBackupsNote": "சேமித்த உரையாடல் காப்புப்பிரதிகளும் ({duration}) நீக்கப்படும். சாதனத்தில் எழுத்துமாற்றம் தவறவிட்ட சிறு இடைவெளிகளை பின்னர் மீட்டெடுக்க முடியாது.",
-    "diagnosticsHistoryUnavailable": "இணைப்பு வரலாறு கிடைக்கவில்லை"
+    "diagnosticsHistoryUnavailable": "இணைப்பு வரலாறு கிடைக்கவில்லை",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

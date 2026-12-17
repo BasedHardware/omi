@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "למחוק גיבויי שיחות באורך {duration}?",
     "storageDeleteBackupsMessage": "השיחות שנשמרו נשארות. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור מהעותקים האלה לאחר מכן. הסנכרון מושהה בזמן המחיקה.",
     "storageDeleteAllBackupsNote": "פעולה זו מוחקת גם גיבויי שיחות שנשמרו באורך {duration}. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור לאחר מכן.",
-    "diagnosticsHistoryUnavailable": "היסטוריית חיבורים אינה זמינה"
+    "diagnosticsHistoryUnavailable": "היסטוריית חיבורים אינה זמינה",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

@@ -12715,5 +12715,13 @@
     "storageDeleteBackupsTitle": "Izbrisati {duration} rezervnih kopija razgovora?",
     "storageDeleteBackupsMessage": "Vaši sačuvani razgovori ostaju. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti iz ovih kopija. Sinhronizacija se pauzira dok se one brišu.",
     "storageDeleteAllBackupsNote": "Takođe briše {duration} rezervnih kopija sačuvanih razgovora. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti.",
-    "diagnosticsHistoryUnavailable": "Historija konekcije nije dostupna"
+    "diagnosticsHistoryUnavailable": "Historija konekcije nije dostupna",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

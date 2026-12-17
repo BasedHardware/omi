@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Kustutada {duration} vestluste varukoopiaid?",
     "storageDeleteBackupsMessage": "Sinu salvestatud vestlused jäävad alles. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem nendest koopiatest taastada. Sünkroonimine peatub, kuni need kustutatakse.",
     "storageDeleteAllBackupsNote": "Kustutab ka {duration} salvestatud vestluste varukoopiaid. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem enam taastada.",
-    "diagnosticsHistoryUnavailable": "Ühenduse ajalugu pole saadaval"
+    "diagnosticsHistoryUnavailable": "Ühenduse ajalugu pole saadaval",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Διαγραφή {duration} από τα αντίγραφα ασφαλείας συνομιλιών;",
     "storageDeleteBackupsMessage": "Οι αποθηκευμένες συνομιλίες σας παραμένουν. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν από αυτά τα αντίγραφα στη συνέχεια. Ο συγχρονισμός τίθεται σε παύση όσο διαγράφονται.",
     "storageDeleteAllBackupsNote": "Διαγράφει επίσης {duration} από τα αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν στη συνέχεια.",
-    "diagnosticsHistoryUnavailable": "Το ιστορικό σύνδεσης δεν είναι διαθέσιμο"
+    "diagnosticsHistoryUnavailable": "Το ιστορικό σύνδεσης δεν είναι διαθέσιμο",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }

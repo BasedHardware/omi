@@ -5241,5 +5241,13 @@
     "storageDeleteBackupsTitle": "Padam {duration} sandaran perbualan?",
     "storageDeleteBackupsMessage": "Perbualan tersimpan anda kekal. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan daripada salinan ini selepas itu. Penyegerakan dijeda semasa ia dipadam.",
     "storageDeleteAllBackupsNote": "Turut memadam {duration} sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu.",
-    "diagnosticsHistoryUnavailable": "Sejarah Sambungan Tidak Tersedia"
+    "diagnosticsHistoryUnavailable": "Sejarah Sambungan Tidak Tersedia",
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "restoreEnterCode": "Enter code",
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "shopifyClaimSuccess": "Omi Pro is active until {date}."
 }
