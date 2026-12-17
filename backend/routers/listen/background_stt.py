@@ -7,6 +7,7 @@ from typing import Any
 
 from prometheus_client import Counter, Histogram
 
+from config import listen_background_stt
 from config.audio_archive import admitted as archive_admitted
 from routers.listen.realtime_demand import MAX_STATE_REPORTS
 from utils.observability.demand_cohort import telemetry_call
@@ -25,6 +26,14 @@ logger = logging.getLogger(__name__)
 VENDORS = {'soniox', 'modulate', 'deepgram'}
 RESUME_BUFFER_SECONDS = 2
 RESUME_TIMEOUT_SECONDS = 5
+
+ADMISSION = Counter(
+    'omi_listen_background_stt_sessions_total',
+    'Selected Listen sessions reaching each background STT prerequisite at least once',
+    ['stage'],
+)
+for _stage in ('selected', 'background', 'batch_owner', 'covered', 'eligible'):
+    ADMISSION.labels(stage=_stage)
 
 SOCKET_CLOSES = Counter(
     'omi_listen_background_stt_socket_closes_total', 'Live vendor sockets retired for background capture'
@@ -51,14 +60,37 @@ for _reason in (BackgroundSttResumeReason.FOREGROUND, BackgroundSttResumeReason.
 
 
 class BackgroundSTT:
+    @classmethod
+    def for_receiver(cls, receiver: Any) -> 'BackgroundSTT | None':
+        host = receiver.host
+        if (
+            not listen_background_stt.enabled()
+            or getattr(host, 'use_custom_stt', False)
+            or getattr(host, 'is_multi_channel', False)
+        ):
+            return None
+        request = getattr(host, 'request', None)
+        if not getattr(request, 'onboarding_mode', False) and listen_background_stt.selected(
+            getattr(request, 'uid', '')
+        ):
+            return cls(receiver)
+        return None
+
     def __init__(self, receiver: Any):
         self.receiver = receiver
+        self._seen: set[str] = set()
+        self._observe_once('selected')
         self.covered_id: str | None = None
         self.paused = False
         self.stopping = False
         self.task: asyncio.Task[Any] | None = None
         self.next_retry_at = 0.0
         self.resume_at: float | None = None
+
+    def _observe_once(self, stage: str) -> None:
+        if stage not in self._seen:
+            self._seen.add(stage)
+            ADMISSION.labels(stage=stage).inc()
 
     def note_coverage(self, conversation_id: str, row: dict[str, Any] | None) -> None:
         """Reuse the lifecycle read. Require a native batch owner with materialized audio and content.
@@ -69,6 +101,8 @@ class BackgroundSTT:
         host = self.receiver.host
         if conversation_id != host.state.current_conversation_id:
             return
+        if row and row.get('record_lane_owner') == 'batch_live_v1':
+            self._observe_once('batch_owner')
         self.covered_id = (
             conversation_id
             if row
@@ -80,6 +114,8 @@ class BackgroundSTT:
             and not any(row.get(key) for key in ('deleted', 'discarded', 'is_locked', 'deferred', 'uses_custom_stt'))
             else None
         )
+        if self.covered_id is not None:
+            self._observe_once('covered')
         self.kick()
 
     def wants_pause(self) -> bool:
@@ -109,7 +145,11 @@ class BackgroundSTT:
             return
         if receiver.host.state.stt_terminal_failure:
             return
+        if receiver.host.state.realtime_demand.in_background:
+            self._observe_once('background')
         wants_pause = self.wants_pause()
+        if wants_pause:
+            self._observe_once('eligible')
         if self.paused and not receiver.host.state.realtime_demand.in_background:
             if self.resume_at is None:
                 self.resume_at = time.monotonic()
@@ -148,6 +188,7 @@ class BackgroundSTT:
         socket, receiver.stt_socket = receiver.stt_socket, None
         self.paused = True
         self.next_retry_at = 0.0
+        receiver.raw_archive.background_stt_exposed = True
         SOCKET_CLOSES.inc()
         drain_task = None
         try:
