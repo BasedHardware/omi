@@ -187,6 +187,37 @@ or lost upload acknowledgement can leave vendor data until automatic expiry.
 Soniox documents [30-day async retention](https://soniox.com/docs/security-and-privacy).
 No live provider acceptance or cleanup has been tested using customer content.
 
+## Parked, never-attempted units
+
+#27398 parks a `held` unit once it is older than the recovery catch-up window. Until #28410 that
+included language-guarded units that never had a recovery attempt, and nothing read a parked unit
+back. `requeue-quarantined` sends a unit to Parakeet, which refuses this audio again.
+
+- **New units.** The sweep no longer parks a language-guarded `held` unit with no recovery marker
+  (`started_at`, `settled_at`, `recognizers`, `provider`, `paid_attempt`, `missing_result_history`),
+  no speech redrive or disposition, a recovery-enabled recorded policy, and staged input that still
+  exists (kept `owners/` input at any age, `session-staging/` input younger than 59 days, #27930). It dispatches it to ordinary recovery. Every other aged hold still parks.
+- **Parked stock.** `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED=true` plus
+  `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS` (comma-separated uids, or `*`) or
+  `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS` (unit ids) lets the recovery leader return such
+  parked units to `quarantined`/`held` with a fresh held deadline. It then dispatches each one as the
+  sweep would. Empty scope is off. Each sweep takes one eighth of the dispatch batch. Owner pages
+  continue from the last row this instance read.
+- The unpark transaction keeps the content, privacy and dormant-hold checks of `requeue-quarantined`.
+  It refuses a `session-staging/` input at day 59 (#27930) and never deletes or moves audio. Recovery then
+  applies the usual prepare, funding (`sync_allowed`), legacy waiver, wake lease and one-attempt
+  fences: Modulate on the whole unit, then Soniox only at 60 seconds or less.
+- `omi_batch_pipeline_parked_language_recovery_total{lane,outcome}` counts both paths
+  (`lane=walk` for dispatches instead of parking, `lane=parked` for returned units).
+
+Canary: bind `_OWNERS` as a secret on the recovery role (uids never go in Git), set the switch on
+for one owner, and watch `lane=parked` and that owner's receipts. Then use `*` after the lead
+approves the spend. Turning the switch off stops the next pass; units already returned keep their
+ordinary recovery intent.
+
+Spend at repo rates (Modulate $0.06/h, Soniox $0.10/h): at most $0.16 per hour of units of 60 s or
+less and $0.06 per hour above that.
+
 ## Existing held units: operator-owned release step
 
 Deploy the CPU backend role that runs `QuarantineRecovery` and use the same source
