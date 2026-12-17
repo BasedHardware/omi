@@ -16,13 +16,12 @@ reminders and gets no lesson. The Omi rule ``wear-trial-morning-v1`` is the one 
 import hashlib
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from typing import Any, Mapping, NamedTuple, Optional, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import pytz
 
-from database import omi_flags as store
 from database import silent_device_push_claims as claims
 from utils import omi_flags
 from utils.observability.fallback import record_fallback
@@ -134,6 +133,9 @@ def roster(now: datetime) -> Mapping[str, Any]:
     if not rule or not rule.active:
         return {}
     try:
+        # Imported here: the store loads the Firestore SDK, and suites that load the job under stubs must not.
+        from database import omi_flags as store
+
         client = store.flags_client()
         if client is None:
             return {}
@@ -234,7 +236,7 @@ def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: dat
     return Morning(EDU_FLAG_KEY, edu_arm_for(uid), start, end)
 
 
-def trial_day(start: int, at: datetime, zone: pytz.BaseTzInfo) -> int:
+def trial_day(start: int, at: datetime, zone: tzinfo) -> int:
     """Which trial day ``at`` falls on: 1 on the first local day whose 10:00 hour begins at or
     after the trial started, then 2, 3, ... (0 on the day a trial starts after that hour began)."""
     began = datetime.fromtimestamp(start, tz=pytz.utc).astimezone(zone)
