@@ -336,6 +336,9 @@ Future<LockedMinuteRun> _run(
     PendantRingCustody.shared.endConnection(lockedMinutePendant.id, 1);
     _clearWorkerObservers();
     router.scheduler = null;
+    // The controller's dispose does not wait for the lane it owns: close it here, so its last seal,
+    // journal rewrite and publish land before the world stops and the Documents folder is deleted.
+    await batch.close();
     await world.dispose();
     AnalyticsManager.resetForTesting();
   }
