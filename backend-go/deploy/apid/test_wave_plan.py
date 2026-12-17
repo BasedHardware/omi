@@ -62,7 +62,8 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
     seen, previous = set(), set()
     for w in wave_plan.CONTRACT["waves"]:
         paths = set(wave_plan.paths(w))
-        assert not paths & seen and canary.PATH not in paths
+        assert paths & seen == (set(wave_plan.paths(wave_plan.wave("P2"))) if w["name"] == "D1" else set())
+        assert canary.PATH not in paths
         seen |= paths
         allow = w["allowlist"]
         assert allow[:2] == ["desktop", "updates"] and len(set(allow)) == len(allow)
@@ -102,7 +103,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-2:] == ["2E", "sync-upload"]  # appended: every earlier wave keeps its route-rule priority
+    assert NAMES[-3:] == ["2E", "D1", "sync-upload"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -162,7 +163,9 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
 
 
 def test_prod_values_keep_sync_upload_unloaded_until_permissions_verified():
-    expected = wave_plan.values("2E")
+    expected = wave_plan.values("D1")
+    assert "synchttp-upload" not in expected["allowlist"]
+    assert wave_plan.values("sync-upload")["allowlist"] == [*expected["allowlist"], "synchttp-upload"]
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -362,7 +365,7 @@ def test_plan_walks_every_wave_stage_and_back_to_zero(name):
     assert live["pathMatchers"][0]["pathRules"][-1] == {"paths": wave_plan.paths(wave_plan.wave(name)), "service": canary.TARGET}
 
 
-def test_waves_stage_independently():
+def test_waves_stage_independently(tmp_path):
     live = snapshot()
     for name in PATH_NAMES:
         live = apply(live, wave_plan.plan(live, name, 0, 10))
@@ -370,11 +373,13 @@ def test_waves_stage_independently():
     assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100] + [10] * (len(PATH_NAMES) - 1)
     live = apply(live, wave_plan.plan(live, "2B", 10, 0))
     assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100, 0] + [10] * (len(PATH_NAMES) - 2)
-    # The poll waves are never live on path rules, and refuse to plan there.
+    # Satisfy upload admission first so the refusal tests path-rule expressiveness.
+    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, "sync-upload"), *PROD_INSTALL[2:]]
+    upload = subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True)
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
         with pytest.raises(ValueError, match="cannot express"):
-            wave_plan.plan(live, name, 0, 10)
+            wave_plan.plan(live, name, 0, 10, apid_manifest=upload if name == "sync-upload" else None)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():
@@ -533,7 +538,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "sync-upload": 185}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -1207,6 +1212,19 @@ def test_status_poll_sample_gate(minutes, requests, expected):
     assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
     obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
     assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected
+
+
+def test_plain_detail_uses_poll_transfer_cap_and_requires_paid_lock_evidence():
+    assert wave_plan.slo(wave_plan.wave("D1"))["maxP99Ms"] == wave_plan.slo(wave_plan.wave("P2"))["maxP99Ms"] == 10000
+    key = "detail paid_lock_heal"
+    obs = observation("D1", window_minutes=15, canary__p99_ms=9100, incumbent__p99_ms=9000,
+                      refusals=seen({key: 0}))
+    assert wave_plan.gate(obs, "D1", REVISION, 10)["decision"] == "ADVANCE"
+    for counts in ({}, {key: 1}):
+        result = wave_plan.gate({**obs, "refusals": seen(counts)}, "D1", REVISION, 10)
+        assert result["decision"] == "HOLD" and key in result["reasons"][0]
+    obs["canary"]["p99_ms"] = 10001
+    assert wave_plan.gate(obs, "D1", REVISION, 10)["reasons"] == ["p99"]
 
 
 def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):

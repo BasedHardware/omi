@@ -971,10 +971,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get showShortConversationsDesc => 'Vis samtaler kortere enn terskelen';
 
   @override
-  String get showDiscardedConversations => 'Vis forkastede samtaler';
+  String get showDiscardedConversations => 'Vis filtrerte samtaler';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkluder samtaler merket som forkastet';
+  String get showDiscardedConversationsDesc => 'Inkluder filtrerte samtaler og samtaler med bakgrunnsstøy på Hjem';
 
   @override
   String get shortConversationThreshold => 'Terskel for korte samtaler';
@@ -17575,4 +17575,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Sletter også $duration med lagrede samtalekopier. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes etterpå.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Tilkoblingshistorikk er ikke tilgjengelig';
 }

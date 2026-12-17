@@ -687,7 +687,28 @@ def join(previous: list[dict], entries: list[dict]) -> list[dict]:
     return seam(previous, candidates) + rest
 
 
-def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline: float | None = None) -> list[dict]:
+def _pass_language_hint(
+    uid: str | None, language: str | None, deadline: float | None, selected_service: str
+) -> str | None:
+    """Decide one pass's Modulate language hint once, bounded by the pass deadline."""
+    if not uid or selected_service != pre_recorded.PrerecordedSTTService.MODULATE:
+        return None
+    from utils.stt.modulate_batch import SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS, single_language_hint_for_user
+
+    timeout = SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS
+    if deadline is not None:
+        timeout = min(timeout, max(deadline - time.monotonic(), 0.0))
+    return single_language_hint_for_user(uid, language, component='conversations_v3', timeout=timeout)
+
+
+def _transcribe_words(
+    pcm: bytes,
+    language: str | None,
+    *,
+    route=None,
+    deadline: float | None = None,
+    language_hint: str | None = None,
+) -> list[dict]:
     """One provider request. ``route`` reuses a pass's language decision; ``deadline`` caps its timeouts.
 
     Under ``verification_stt_deadline`` every HTTP timeout is the time left, an expired deadline
@@ -695,6 +716,22 @@ def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline:
     pass owns its one retry and yields to batch, which keeps both.
     """
     with verification_stt_deadline(deadline) if deadline is not None else nullcontext():
+        if route is not None:
+            return (
+                pre_recorded.prerecorded_from_bytes(
+                    pcm,
+                    sample_rate=SAMPLE_RATE,
+                    diarize=True,
+                    attempts=1,
+                    encoding='linear16',
+                    channels=1,
+                    language=language,
+                    route=route,
+                    language_hint=language_hint,
+                )
+                or []
+            )
+        # Only a chunked pass carries a route: the serial kill-switch path calls the provider as before.
         return (
             pre_recorded.prerecorded_from_bytes(
                 pcm,
@@ -704,15 +741,21 @@ def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline:
                 encoding='linear16',
                 channels=1,
                 language=language,
-                # Only a chunked pass carries a route: the serial kill-switch path calls the provider as before.
-                **({'route': route} if route is not None else {}),
+                language_hint=language_hint,
             )
             or []
         )
 
 
 def _routed_transcriber(
-    pcm: bytes, language: str | None, deadline: float, privacy, sent: '_Sent', path: str, soniox: bool = False
+    pcm: bytes,
+    language: str | None,
+    deadline: float,
+    privacy,
+    sent: '_Sent',
+    path: str,
+    soniox: bool = False,
+    uid: str | None = None,
 ):
     """The pass's provider call, with the language resolved once, on its first chunk's audio.
 
@@ -764,12 +807,13 @@ def _routed_transcriber(
         raise _Stopped('deadline') from error
     if stopped:
         raise _Stopped(stopped[0])
-    call = functools.partial(_transcribe_words, route=route, deadline=deadline)
+    language_hint = _pass_language_hint(uid, language, deadline, route[0][0])
+    call = functools.partial(_transcribe_words, route=route, deadline=deadline, language_hint=language_hint)
     return fast_finish_soniox.first_then(call, route, deadline, SAMPLE_RATE) if soniox else call
 
 
-def _transcribe(pcm: bytes, language: str | None) -> list[dict]:
-    return _segments(_transcribe_words(pcm, language))
+def _transcribe(pcm: bytes, language: str | None, *, language_hint: str | None = None) -> list[dict]:
+    return _segments(_transcribe_words(pcm, language, language_hint=language_hint))
 
 
 def _segments(words: list[dict]) -> list[dict]:
@@ -1014,8 +1058,16 @@ def _place(lines: list[dict], shift: float, duration: float) -> list[dict]:
     return lines
 
 
-def _serial_segments(units, read, language, origin, privacy, transcribe) -> list[dict]:
+def _serial_segments(
+    units, read, language, origin, privacy, transcribe, *, uid: str | None = None, deadline: float | None = None
+) -> list[dict]:
     """The kill-switch path: every unit's audio read up front, then one provider request per unit."""
+    from config.stt_provider_policy import modulate_language_hint
+
+    if transcribe is _transcribe and uid is not None and modulate_language_hint(language) is not None:
+        selected_service = pre_recorded.get_prerecorded_service(language)[0]
+        language_hint = _pass_language_hint(uid, language, deadline, selected_service)
+        transcribe = functools.partial(_transcribe, language_hint=language_hint)
     started = time.monotonic()
     try:
         audio = [(start, duration, unit_pcm(references, read)) for start, duration, references in units]
@@ -1139,7 +1191,18 @@ def _chunk_job(
 
 
 def _chunked_segments(
-    jobs, units, read, language, origin, privacy, transcribe_words, deadline, path, sent: _Sent, soniox: bool = False
+    jobs,
+    units,
+    read,
+    language,
+    origin,
+    privacy,
+    transcribe_words,
+    deadline,
+    path,
+    sent: _Sent,
+    soniox: bool = False,
+    uid: str | None = None,
 ) -> list[dict]:
     """Every chunk sent concurrently within the deadline, then stitched in order.
 
@@ -1192,7 +1255,7 @@ def _chunked_segments(
             reading += time.monotonic() - read_started
             if batch and call is None:
                 try:
-                    call = _routed_transcriber(batch[0], language, deadline, privacy, sent, path, soniox)
+                    call = _routed_transcriber(batch[0], language, deadline, privacy, sent, path, soniox, uid=uid)
                 except _Stopped:
                     raise
                 except Exception as error:
@@ -1412,9 +1475,12 @@ def _run(
                 path,
                 sent,
                 fast_finish_soniox.first(uid),
+                uid=uid,
             )
         else:
-            segments = _serial_segments(units, read, row.get('language'), origin, privacy, transcribe)
+            segments = _serial_segments(
+                units, read, row.get('language'), origin, privacy, transcribe, uid=uid, deadline=deadline
+            )
     except _Stopped as stopped:
         return stopped.outcome
     finally:

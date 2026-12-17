@@ -4706,6 +4706,14 @@ _add(
 )
 _add(
     CoveredByEntry(
+        'database.batch_census_export._partitioned_count',
+        covered_by=('database.batch_census_export.sample_entry',),
+        reason='The exporter driver exercises the four snapshot count ranges through this helper; '
+        'each aggregation shape is observed inside the helper.',
+    )
+)
+_add(
+    CoveredByEntry(
         'database.batch_census_export._scope',
         covered_by=('database.batch_census_export.sample_entry',),
         reason='Collection scope builder consumed by the registered exporter driver; the recorded shape '

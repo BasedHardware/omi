@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/on_device/on_device_setup_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -173,9 +174,8 @@ class SaveLiveHoursRow extends StatelessWidget {
                 key: const Key('held_audio_usage_toggle'),
                 title: l10n.onDeviceSaveLiveHours,
                 subtitle: l10n.onDeviceSaveLiveHoursSubtitle,
-                value: resolved.settings.saveLiveHours,
-                onChanged: onChanged ??
-                    (value) => unawaited(resolved.updateSettings(resolved.settings.copyWith(saveLiveHours: value))),
+                value: resolved.settings.enabled && resolved.settings.saveLiveHours,
+                onChanged: onChanged ?? (value) => unawaited(setSaveLiveHours(context, resolved, value)),
               ),
             ],
           ),

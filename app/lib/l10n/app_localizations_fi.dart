@@ -968,10 +968,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get showShortConversationsDesc => 'Näytä kynnysarvoa lyhyemmät keskustelut';
 
   @override
-  String get showDiscardedConversations => 'Näytä hylätyt keskustelut';
+  String get showDiscardedConversations => 'Näytä suodatetut keskustelut';
 
   @override
-  String get showDiscardedConversationsDesc => 'Sisällytä hylätyksi merkityt keskustelut';
+  String get showDiscardedConversationsDesc =>
+      'Sisällytä etusivulle suodatetut keskustelut ja taustamelua sisältävät keskustelut';
 
   @override
   String get shortConversationThreshold => 'Lyhyen keskustelun kynnysarvo';
@@ -17590,4 +17591,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Poistaa myös $duration tallennettujen keskustelujen varmuuskopioita. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Yhteyshistoria ei ole käytettävissä';
 }
