@@ -73,6 +73,7 @@ from utils.executors import (
     erasure_executor,
 )
 from utils.executors import start_background_task
+from utils.batch_pipeline import go_paid_release
 from utils.batch_pipeline.realtime_webhooks import drain_batch_realtime_webhooks
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
 from utils.cloud_tasks import (
@@ -365,6 +366,9 @@ def _start_maintenance() -> None:
     start_background_task(
         _periodic_conversation_batch_purge_reconcile(), name='periodic_conversation_batch_purge_reconcile'
     )
+    # Only hosts that can reach workerd compete for this lease; elsewhere a won tick would do nothing.
+    if go_paid_release.session_log_configured():
+        start_background_task(_periodic_go_paid_release_reconcile(), name='periodic_go_paid_release_reconcile')
     if is_conversation_batch_purge_dispatch_configured():
         start_background_task(
             _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
@@ -431,6 +435,26 @@ def _reconcile_batch_erasure():
     except Exception as error:
         logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     return result
+
+
+def reconcile_go_paid_releases():
+    return {'answered': go_paid_release.reconcile()}
+
+
+async def _periodic_go_paid_release_reconcile(interval_seconds: int = go_paid_release.RECONCILE_INTERVAL_SECONDS):
+    """Retry owed paid-plan releases of parked Go chunks under their own lease."""
+    from utils.other.fsr_leader_lease import poll_delay
+
+    while True:
+        await asyncio.sleep(poll_delay(interval_seconds))
+        try:
+            result = await run_blocking(
+                db_executor, _run_fsr_loop, 'reconcile_go_paid_releases', reconcile_go_paid_releases, interval_seconds
+            )
+            if result.get('answered'):
+                logger.info(f"Periodic Go paid release reconciliation: {result}")
+        except Exception as e:
+            logger.error(f"Periodic Go paid release reconciliation failed: {e}")
 
 
 def _drain_conversation_batch_purges():
