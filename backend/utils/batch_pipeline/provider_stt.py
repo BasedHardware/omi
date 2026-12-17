@@ -1043,10 +1043,12 @@ class ProviderSttStage:
             current.reset(scope_token)
 
     async def _call_async(self, plan: _Call) -> dict | RecoveryFailure:
+        vendor_input = plan.vendor_input
         if (
             self.stt_async is None
             or plan.failure is not None
             or not plan.inspected
+            or vendor_input is None
             or plan.skip_vendor
             or not plan.inspected[2]
         ):
@@ -1069,7 +1071,7 @@ class ProviderSttStage:
             # The vendor call runs on this event loop (no executor thread), so the
             # permit's drain count ends only when the call itself has ended.
             with permit:
-                return await self.stt_async(plan.item, plan.route.language, plan.vendor_input, service=plan.service)
+                return await self.stt_async(plan.item, plan.route.language, vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
@@ -1175,6 +1177,11 @@ class ProviderSttStage:
                 self._log('failed_held', reason['reason'])
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
         skip_vendor = failure is None and _skips_vendor(inspected)
+        measurement, candidate_sliced = (
+            vendor_vad.plan(inspected, active=slice_allowed and any(s in ('soniox', 'modulate') for s in open_services))
+            if inspected is not None and not skip_vendor
+            else (None, None)
+        )
         if failure is not None or inspected is None or skip_vendor or not self._armed():
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
             # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
@@ -1186,12 +1193,10 @@ class ProviderSttStage:
             # the immediate failover delivery: another vendor, or vendor_held until the redrive.
             last = attempts[-1] if attempts else None
             refused = last if last and last.outcome in contracts.UNBILLED_OUTCOMES and not redriven else None
-            service = self._healthy(segment_id, job, open_services, slots, refused)
+            service = self._healthy(segment_id, job, open_services, slots, refused, sliced=candidate_sliced)
             if isinstance(service, UnitOutcome):
                 return service
-        measurement, sliced = None, None
-        if inspected is not None and not skip_vendor:
-            measurement, sliced = vendor_vad.plan(inspected, active=slice_allowed and service in ('soniox', 'modulate'))
+        measurement, sliced = vendor_vad.apply_service(service, measurement, candidate_sliced)
         token = uuid4().hex
         try:
             started = self.protocol.start(
@@ -1243,9 +1248,12 @@ class ProviderSttStage:
         if isinstance(response, dict):
             try:
                 result_outcome(response)
-                if plan.sliced:
+                if plan.sliced is not None:
+                    payload = response
                     response = at_stage(
-                        'response_validation', 'invalid_response', lambda: plan.sliced.restore(response, plan.inspected)
+                        'response_validation',
+                        'invalid_response',
+                        lambda: vendor_vad.restore_if_sliced(plan.sliced, payload, plan.inspected),
                     )
             except RecoveryFailure as error:
                 response = error
@@ -1339,6 +1347,8 @@ class ProviderSttStage:
         services: list[str],
         slots: dict[str, float],
         just_refused: VendorAttempt | None = None,
+        *,
+        sliced: vendor_vad.VendorSlice | None = None,
     ) -> str | UnitOutcome:
         """The first healthy service with a free in-flight slot; else wait for a slot, or park the
         unit in vendor_held waiting for the refused ones."""
@@ -1361,7 +1371,7 @@ class ProviderSttStage:
                         # before the mint (never inside a retried transaction body). A cap is
                         # unhealthy, not an error: try the next vendor, else hold. The slot is
                         # taken first, so a unit waiting for a slot never spends the cap.
-                        allowed, reason = reserve(service, float(job.get('duration_seconds') or 0.0))
+                        allowed, reason = reserve(service, vendor_vad.reserve_seconds(service, sliced, job))
                 except Exception:
                     allowed, reason = False, VendorHealthReason.STATE_UNAVAILABLE
             if allowed:

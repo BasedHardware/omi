@@ -15,13 +15,43 @@ def sent_seconds(intent: dict, duration: float) -> float:
     """Legacy and shadow-only attempts sent the full unit, even if the switch has since changed."""
     measurement = intent.get('attempt_vad')
     sent = measurement.get('sent') if isinstance(measurement, dict) else None
-    return sent if type(sent) in (int, float) and 0 < sent <= duration + AUDIO_DURATION_TOLERANCE_SECONDS else duration
+    if (
+        isinstance(sent, (int, float))
+        and not isinstance(sent, bool)
+        and 0 < sent <= duration + AUDIO_DURATION_TOLERANCE_SECONDS
+    ):
+        return float(sent)
+    return duration
+
+
+def reserve_seconds(service: str, sliced: 'VendorSlice | None', job: dict) -> float:
+    """Count sliced audio against vendor health caps when the chosen vendor will receive it."""
+    if sliced is not None and service in ('soniox', 'modulate'):
+        return float(sliced.inspected[1])
+    return float(job.get('duration_seconds') or 0.0)
+
+
+def apply_service(
+    service: str, measurement: dict | None, sliced: 'VendorSlice | None'
+) -> tuple[dict | None, 'VendorSlice | None']:
+    if sliced is not None and service in ('soniox', 'modulate'):
+        return measurement, sliced
+    if measurement is not None and 'sent' in measurement:
+        return {k: v for k, v in measurement.items() if k != 'sent'}, None
+    return measurement, None
+
+
+def restore_if_sliced(sliced: 'VendorSlice | None', response: dict, inspected: tuple | None) -> dict:
+    if sliced is None or inspected is None:
+        return response
+    return sliced.restore(response, inspected)
 
 
 def inspect_for_attempt(inspect, item, audio, route, job):
     """Retry a transient VAD fault once for the required acoustic proof, then send full audio."""
     active = (
         route.provider_reason == 'unsupported_language'
+        and not job.get('deliberate_finish')
         and not job.get('direct_finish')
         and not job.get('native_finish_identity')
         and vad_slicing_enabled()

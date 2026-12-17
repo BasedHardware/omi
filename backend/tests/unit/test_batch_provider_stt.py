@@ -2205,7 +2205,9 @@ def test_vendor_slice_one_wav_restores_all_tokens_and_splits_voice_at_seam(world
     assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 4
 
 
-@pytest.mark.parametrize('case', ['off', 'byok', 'overflow', 'direct_finish', 'native_finish_identity', 'vad_retry'])
+@pytest.mark.parametrize(
+    'case', ['off', 'byok', 'overflow', 'deliberate_finish', 'direct_finish', 'native_finish_identity', 'vad_retry']
+)
 def test_vendor_slice_full_audio_exclusions(world, monkeypatch, case):
     _, store = world
     route = SttRoute(
@@ -2214,7 +2216,7 @@ def test_vendor_slice_full_audio_exclusions(world, monkeypatch, case):
     admit(monkeypatch, store, [replace(item('p1', 10), duration_seconds=10.0)], 'content-p', route)
     if case == 'off':
         monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '0')
-    if case in ('direct_finish', 'native_finish_identity'):
+    if case in ('deliberate_finish', 'direct_finish', 'native_finish_identity'):
         store.run(lambda tx: tx.put('jobs', 'p1', {**tx.get('jobs', 'p1'), case: True}))
     original = _slice_input()
     inspect = Mock(
@@ -2224,6 +2226,26 @@ def test_vendor_slice_full_audio_exclusions(world, monkeypatch, case):
     stage(store, Artifacts(), vendor, inspect=inspect).run('p1')
     assert vendor.call_count == 1 and vendor.call_args.args[2] == original
     assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 10
+
+
+def test_vendor_slice_reserves_sliced_seconds_against_health_caps(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [replace(item('p1', 10), duration_seconds=10.0)], 'content-p', JA)
+    health = Mock()
+    health.allows.return_value = (True, None)
+    health.reserve.return_value = (True, None)
+    vendor = Mock(side_effect=Vendor())
+    ProviderSttStage(
+        store,
+        Artifacts(),
+        stt=vendor,
+        allowed=lambda *_: True,
+        inspect=lambda *_: _slice_input(),
+        clock=lambda: 200.0,
+        health=health,
+        armed=lambda: True,
+    ).run('p1')
+    health.reserve.assert_called_once_with('modulate', 4.0)
 
 
 @pytest.mark.parametrize('saved', [True, False])
