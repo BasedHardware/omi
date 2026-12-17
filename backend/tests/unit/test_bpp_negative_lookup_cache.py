@@ -502,7 +502,7 @@ def test_trip_stops_owner_and_generation_memos_across_replicas_with_bounded_expi
             json.dumps({'privacy_negative_lookup_cache': 0, 'bpp_owner_memo': 100, memo: 100}),
         )
         monkeypatch.setattr(cache, 'TRIPPED', threading.Event())
-        cache.reset_switch_poll_for_tests()
+        cache.reset_switch_poll_for_tests(clear_seen=False)
         db.rows[TOMBSTONE] = {}
         reads.clear()
         with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
@@ -512,8 +512,17 @@ def test_trip_stops_owner_and_generation_memos_across_replicas_with_bounded_expi
         # Once the bounded cooldown passes with the negative lever at 0, proven
         # memos automatically resume without manual operator cleanup.
         tripped_at[0] = datetime.now(timezone.utc) - timedelta(seconds=cache.MEMO_TRIP_WINDOW_SECONDS + 10)
-        cache.reset_switch_poll_for_tests()
+        cache.reset_switch_poll_for_tests(clear_seen=False)
         assert cache.memo_stopped() is False
+
+
+def test_memo_stopped_pays_zero_switch_reads_when_negative_lever_never_enabled(world, monkeypatch):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"privacy_negative_lookup_cache":0}')
+    cache.reset_switch_poll_for_tests()
+    calls = []
+    monkeypatch.setattr(cache, '_read_negative_switch', lambda: calls.append(1) or (None, None))
+    assert cache.memo_stopped() is False
+    assert calls == []
 
 
 @pytest.mark.parametrize('memo', ['bpp_generation_memo', 'bpp_owner_memo_enforce'])

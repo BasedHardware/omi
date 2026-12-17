@@ -24,6 +24,7 @@ _SWITCH = 'privacy_negative_lookup_cache'
 MEMO_TRIP_WINDOW_SECONDS = 900.0
 _switch_lock = threading.Lock()
 _switch_state: list[tuple[float, dict | None, datetime | None, bool]] = []  # [(next_poll_at, data, update_time, err)]
+_lever_seen_active = False
 
 
 class _NotFound:
@@ -65,17 +66,27 @@ def _poll_negative_switch() -> tuple[dict | None, datetime | None, bool]:
     return data, update_time, err
 
 
-def reset_switch_poll_for_tests():
+def reset_switch_poll_for_tests(*, clear_seen: bool = True):
+    global _lever_seen_active
     with _switch_lock:
         _switch_state.clear()
+        if clear_seen:
+            _lever_seen_active = False
 
 
 def memo_stopped(now_utc: datetime | None = None) -> bool:
     """True when local or shared negative-lookup trip must force live privacy reads."""
+    global _lever_seen_active
     if TRIPPED.is_set():
         return True
-    data, update_time, err = _poll_negative_switch()
     lever_active = lever_percent(_SWITCH) > 0
+    if lever_active:
+        _lever_seen_active = True
+    elif not _lever_seen_active:
+        # Process started with negative lookup off and never enabled it:
+        # zero warm negative-era memos exist here, so pay zero switch reads.
+        return False
+    data, update_time, err = _poll_negative_switch()
     if err:
         return lever_active
     if not data or data.get('disabled') is not True:
