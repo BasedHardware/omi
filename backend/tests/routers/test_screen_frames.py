@@ -363,6 +363,30 @@ class TestSharedScreenshotsRoute:
         screen_frames_mod.conversation_tombstones.is_deleted.assert_called_once_with(UID, CONVERSATION_ID)
         fake_enforcement.build_frame_set_response.assert_not_called()
 
+    def test_tombstone_read_failure_fails_closed(self, monkeypatch):
+        fake_redis_db = MagicMock()
+        fake_redis_db.get_conversation_uid.return_value = UID
+        monkeypatch.setattr(screen_frames_mod, "redis_db", fake_redis_db)
+        fake_conversations_db = MagicMock()
+        fake_conversations_db.get_conversation.return_value = _conversation(
+            visibility=ConversationVisibility.shared.value, screenshot_sharing_enabled=True
+        )
+        fake_conversations_db.is_soft_deleted.return_value = False
+        fake_conversations_db.get_conversation_screenshot_sharing_enabled.return_value = True
+        monkeypatch.setattr(screen_frames_mod, "conversations_db", fake_conversations_db)
+        monkeypatch.setattr(screen_frames_mod, "screen_frames_db", fake_conversations_db)
+        fake_users_db = MagicMock()
+        fake_users_db.get_meeting_note_screenshots_enabled.return_value = True
+        monkeypatch.setattr(screen_frames_mod, "users_db", fake_users_db)
+        screen_frames_mod.conversation_tombstones.is_deleted.side_effect = RuntimeError("firestore unavailable")
+        fake_enforcement = MagicMock()
+        monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
+
+        with pytest.raises(HTTPException) as exc_info:
+            screen_frames_mod.get_shared_conversation_screenshots(CONVERSATION_ID)
+        assert exc_info.value.status_code == 503
+        fake_enforcement.build_frame_set_response.assert_not_called()
+
     def test_empty_when_account_setting_off_even_if_publicly_shared(self, monkeypatch):
         """Contract §9 on the public route too: the owner turning the account gate off
         must hide the shared note's screenshots, not just the owner's own clients."""

@@ -3217,21 +3217,25 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
-    try:
-        conversation = _get_valid_conversation_by_id(uid, conversation_id)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    visibility = conversation.get('visibility', ConversationVisibility.private)
-    if not visibility or visibility == ConversationVisibility.private:
-        raise HTTPException(status_code=404, detail="Conversation is private")
     # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
+    # Checked before the full read, so a revoked link answers like a private one.
     try:
         tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
     if tombstoned:
+        raise HTTPException(status_code=404, detail="Conversation is private")
+
+    try:
+        conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Conversation is private") from exc
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+    visibility = conversation.get('visibility', ConversationVisibility.private)
+    if not visibility or visibility == ConversationVisibility.private:
         raise HTTPException(status_code=404, detail="Conversation is private")
     conversation = deserialize_conversation(transcribing_hold.project(conversation))
 
