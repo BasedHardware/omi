@@ -906,9 +906,10 @@ def start_serving_from_env():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                recover_inline = recovery_dispatch_interval_seconds() == 0
                 # Publishes the custody rows this pass already read, by lane; reads nothing itself.
                 await observe_stock_pass(
-                    service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                    service.reconcile_async(recover_quarantine=recover_inline, periodic=True, run_held_expiry=False)
                 )
             except Exception as error:
                 logging.getLogger(__name__).error(
