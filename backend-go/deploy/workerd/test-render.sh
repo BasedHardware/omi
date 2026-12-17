@@ -101,6 +101,14 @@ if bash "$transition" install "" "$on" "$off" >/dev/null 2>&1 ||
   exit 1
 fi
 
+# SCA-9488: the deploy workflow reads the Job through `kubectl create --dry-run=client` without -n,
+# which fills a missing namespace with "default" and then fails `kubectl -n prod-omi-backend create`.
+# kubectl keeps a namespace the manifest sets, so the Job must carry the release namespace itself.
+# (kubectl is not run here: client dry-run still needs API discovery from a live cluster.)
+migration="$(render --set migration.enabled=true --show-only templates/migration.yaml)"
+grep -qE '^  namespace: prod-omi-backend$' <<<"$migration" ||
+  { echo 'migration Job does not set metadata.namespace to the release namespace' >&2; exit 1; }
+
 for switch in migration.enabled; do
   if result="$(render --set-string "$switch=false" 2>&1)" ||
       [[ "$result" != *"$switch:"* || "$result" != *boolean* ]]; then
