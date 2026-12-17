@@ -231,8 +231,10 @@ recordSealRepair:
   rowSeconds: 270
   # Match live: eight row processes per pod. More processes in one 4-CPU pod regressed.
   workers: 8
-  shards: 5
-  # CPU-only pool can autoscale from zero; one pod per hostname, no GPU contention.
+  # SCA-3664: one pod. Five shards with hostname anti-affinity held 5 n2-standard-4 api-pool nodes
+  # ($22.4/d vs $4.5/d). Rollback: shards: 5 (restores the per-hostname spread).
+  shards: 1
+  # CPU-only pool can autoscale from zero; no GPU contention.
   nodePool: api-pool
   tolerations: []
   cpuRequest: "3"

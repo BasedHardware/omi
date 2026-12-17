@@ -86,9 +86,19 @@ def test_shards_use_separate_frontiers_without_overwriting_the_single_pod_cursor
     assert len({cursor.read(SweepBudget(10))['path'] for cursor in cursors}) == 5
 
 
+def test_prod_repair_is_one_pod_without_hostname_spread():
+    job = documents()['CronJob', 'record-seal-repair']['spec']['jobTemplate']['spec']
+    pod = job['template']['spec']
+    assert job['completions'] == job['parallelism'] == 1
+    assert 'podAntiAffinity' not in pod['affinity']
+    assert 'args' not in pod['containers'][0]
+
+
 def test_five_shards_are_cpu_only_spread_and_do_not_change_gpu_deployments():
     before = documents('--set', 'recordSealRepair.shards=1')
     after = documents(
+        '--set',
+        'recordSealRepair.shards=5',
         '--set-string',
         'recordSealRepair.imageRepository=synthetic/backend',
         '--set-string',
