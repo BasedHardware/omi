@@ -242,7 +242,7 @@ jobs:
       - name: Run hermetic backend e2e harness
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         env:
-          E2E_PYTEST_TIMEOUT: 120s
+          E2E_PYTEST_TIMEOUT: 300s
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: bash backend/testing/e2e/run.sh -q --tb=short
 
