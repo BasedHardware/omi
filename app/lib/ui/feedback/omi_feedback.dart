@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/omi_tokens.dart';
@@ -129,7 +130,7 @@ abstract final class OmiFeedback {
   /// [icon] replaces the delete glyph when the deferred action is not a delete (a label, a mark).
   ///
   /// A screen opened meanwhile can lift the toast above its own buttons ([OmiUndoAbove]); it is still
-  /// this one Undo, with its 5 s counted again there.
+  /// this one Undo, for what is left of its 5 s.
   static Future<bool> undo(BuildContext context, String message, {required VoidCallback onUndo, IconData? icon}) async {
     final open = _OpenUndo(message: message, icon: icon, onUndo: onUndo, clearance: _extraBottom(context));
     var controller = _show(
@@ -158,6 +159,7 @@ abstract final class OmiFeedback {
   static _OpenUndo? _openUndo;
 
   /// Shows an Undo that is still up again, [clearance] above the safe area; does nothing without one.
+  /// It keeps its own end: callers commit by themselves soon after it (memories after 8 s).
   static void _liftUndo(BuildContext context, double clearance) {
     final open = _openUndo;
     if (open == null || open.used || (open.clearance - clearance).abs() < 1) return;
@@ -165,12 +167,14 @@ abstract final class OmiFeedback {
     if (messenger == null) return;
     open.clearance = clearance;
     messenger.removeCurrentSnackBar();
+    final left = open.end.difference(clock.now());
+    if (left <= Duration.zero) return;
     open.lifted = messenger.showSnackBar(
       buildSnackBar(
         context,
         open.message,
         kind: OmiFeedbackKind.undo,
-        duration: OmiFeedbackTiming.undo,
+        duration: left,
         actionLabel: context.l10n.undo,
         onAction: open.use,
         icon: open.icon,
@@ -315,6 +319,9 @@ class _OpenUndo {
   final IconData? icon;
   final VoidCallback _onUndo;
   double clearance;
+
+  /// When the toast goes, wherever it is.
+  final DateTime end = clock.now().add(OmiFeedbackTiming.undo);
 
   /// Undo was tapped: the toast is on its way out and never shows again.
   bool used = false;

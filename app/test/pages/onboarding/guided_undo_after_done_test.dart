@@ -269,6 +269,22 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('moving on never stretches Undo past the moment Omi deletes for good', (tester) async {
+    await deleteThenDone(tester); // about 1.6 s of the bar's 5 s
+    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.tapAt(tester.getCenter(skipButton)); // about 4 s: the bar moves once more
+    await settle(tester);
+    expect(flow.currentState!.at, _Next.tools);
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      final showing = find.text(l10n(tester).memoryDeleted).evaluate().isNotEmpty;
+      if (showing) expect(deleted, isEmpty, reason: 'an Undo is offered for a memory already gone');
+    }
+    expect(find.text(l10n(tester).memoryDeleted), findsNothing, reason: 'the bar outstays its 5 s');
+    expect(deleted, ['m1']);
+    await close(tester);
+  });
+
   testWidgets('Undo tapped after the bar moved up brings the memory back', (tester) async {
     await deleteThenDone(tester);
     expectBarAbove(tester, continueButton);

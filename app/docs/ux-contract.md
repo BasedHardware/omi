@@ -185,6 +185,8 @@ One policy, and never neither:
   contrast). Floating, above the root screen's bottom controls (Home's chat bar, the sign-in buttons;
   `OmiFeedback.claimBottomClearance`). A pushed page with a pinned bottom action (conversation
   detail's Ask Omi bar) wraps its body in `OmiFeedbackClearance(bottom:)` so toasts float above it.
+  A screen that can open while an Undo is still up (onboarding steps) wraps its buttons in
+  `OmiUndoAbove`, which lifts that Undo above them for what is left of its 5 s.
 - Code without a `BuildContext` uses `AppSnackbar` (same toasts on the global navigator).
 - An informational toast has no "OK" action.
 

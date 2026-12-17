@@ -100,7 +100,7 @@ void main() {
       expect(restores, 1);
     });
 
-    testWidgets('a lifted Undo left alone resolves false, once its 5 s there are over', (tester) async {
+    testWidgets('a lifted Undo left alone resolves false once its own 5 s are over', (tester) async {
       bool? undone;
       late BuildContext captured;
       await tester.pumpWidget(feedbackHarness((context) async {
