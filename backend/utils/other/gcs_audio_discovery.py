@@ -92,6 +92,9 @@ def list_chunk_inventory(
                 if source_metadata and hasattr(blob, 'metadata'):
                     entry['metadata'] = dict(blob.metadata or {})
                     entry['metageneration'] = getattr(blob, 'metageneration', None)
+                    if require_archive:
+                        entry['source_metadata_reuse'] = True
+                        entry['storage_class'] = getattr(blob, 'storage_class', None)
                 append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo)
                 if remember_metadata and 'bucket' not in entry and len(pending_metadata) < 1024:
                     pending_metadata.append((blob, expires))

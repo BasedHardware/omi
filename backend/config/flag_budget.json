@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 147,
   "names": {
+    "K_SERVICE": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -80,6 +85,16 @@
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR C kill switch: lease-grant validity window (0, 15 or 60 s) for the GPU submit recheck; 0 or unset rechecks every submit, without an image roll."
+    },
+    "BATCH_ADMISSION_BATCHED_RECHECK_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR A ship-on kill switch: one shared read-only recheck fence per owner in authorize-compute; false restores the per-lease fence."
+    },
     "BATCH_ADMISSION_PARALLEL_CALLS": {
       "owner": "planscost",
       "review_by": "2026-12-06",
@@ -119,6 +134,18 @@
       "review_by": "2026-12-18",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_ADMISSION_API_URL": {
+      "owner": "margin / SCA-5987 Track 1A",
+      "review_by": "2027-01-15"
+    },
+    "BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
+    },
+    "BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
+    },
     "BATCH_PIPELINE_API_URL": {
       "seeded": "2026-10-25"
     },
@@ -144,6 +171,10 @@
     "BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS": {
       "owner": "quality-12h/Q12-BB",
       "review_by": "2026-12-16"
+    },
+    "BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15"
     },
     "BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR": {
       "owner": "quality-12h/Q12-BB",
@@ -1441,6 +1472,26 @@
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-31",
       "reason": "Per-owner Parakeet GPU phrase boosting kill switch: default off until vocabularies flow (PR 2) and a canary qualifies it; delete the switch once it is on at 100%"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: default off, scoped to listed owner tags/units or *; delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: default off, scoped to listed owner tags (sha256(uid)[:12]) or *; delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: default off, scoped to listed unit ids; delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked empty_asr drain: bounded hourly unpark rate cap (default 200, clamped 1..2000, 0 disables); delete with the pass once the parked empty_asr stock is recovered or past day 59"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

@@ -113,3 +113,32 @@ def test_the_lines_key_leaves_the_account_background_out():
     assert key == context.lines_key(group, messages, list(preceding))
     assert key != context.lines_key(group, messages, [])
     assert key != context.cache_key(group, [*messages, ('human', 'BACKGROUND CONTEXT'), *preceding])
+
+
+@pytest.mark.asyncio
+async def test_key_np_sends_the_same_prompts_as_key_and_only_skips_the_preceding_cascade(passes, monkeypatch):
+    """Paired hermetic parity: on the same passes, key_np asks the model with byte-identical prompts and skips
+    only the re-ask whose sole change is the preceding conversation's title."""
+    more = [{'text': 'speech for a synthetic plan and more of it', 'start': 0, 'end': 10}]
+    prompts = {}
+    for policy in ('key', 'key_np'):
+        monkeypatch.setenv(POLICY, policy)
+        run, calls, stored = passes
+        calls.clear()
+        stored.clear()
+        answers = iter(['A plan', 'A trip', 'A longer plan', 'A trip again'])
+
+        def model(uid, prompt, calls=calls, answers=answers):
+            calls.append(prompt)
+            title = next(answers)
+            return (
+                '{"conversations":[{"first_line":1,"title":"%s","line":"You talked.","kind":"conversation"}]}' % title
+            )
+
+        monkeypatch.setattr(service.models, 'outline', model)
+        await run({**morning(), **afternoon()})
+        await run({'morning': source('morning', transcript_segments=more), **afternoon()})
+        prompts[policy] = [list(prompt) for prompt in calls]
+
+    assert len(prompts['key']) == 4 and len(prompts['key_np']) == 3
+    assert prompts['key_np'] == prompts['key'][:3]

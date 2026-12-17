@@ -18,7 +18,7 @@ from llm_gateway.gateway.accounting import (
     ProviderResponseMetadata,
     UsageStatus,
 )
-from llm_gateway.gateway.cache_policy import apply_lane_cache_policy
+from llm_gateway.gateway.cache_policy import apply_lane_cache_policy, lane_service_tier, lanes_for_service_tier
 from llm_gateway.gateway.dream_lanes import DREAM_LANES, DREAM_MODEL
 from llm_gateway.gateway.credentials import CredentialContext, CredentialSource, is_byok_failure_class
 from llm_gateway.gateway.errors import (
@@ -168,7 +168,9 @@ async def execute_chat_completion(
         budget_ms = min(budget_ms, caller_budget_ms)
     deadline_monotonic = monotonic() + budget_ms / 1000.0
     flex_deadline = None
-    scoped_flex = serving_route.lane_id in BACKGROUND_FLEX_LANES and _enabled(BACKGROUND_FLEX_SWITCH)
+    scoped_flex = lane_service_tier(serving_route.lane_id) in {'flex', 'flex_first'} and _enabled(
+        BACKGROUND_FLEX_SWITCH
+    )
     if (
         has_background_budget
         and scoped_flex
@@ -528,7 +530,6 @@ PROVIDER_429_BACKOFF_CAP_SECONDS = 60.0
 # V3 summaries can use Flex only with authenticated background intent.
 FLEX_FIRST_LANES_ENV_VAR = 'LLM_GATEWAY_FLEX_FIRST_LANES'
 FLEX_FIRST_TIMEOUT_MS_ENV_VAR = 'LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS'
-DEFAULT_FLEX_FIRST_LANES = frozenset({'omi:auto:conv-structure', 'omi:auto:memory-l1'})
 DEFAULT_FLEX_FIRST_TIMEOUT_MS = 10_000
 FLEX_FIRST_LANE_TIMEOUT_MS = {'omi:auto:conv-structure': 15_000, 'omi:auto:memory-l1': 10_000}
 
@@ -536,7 +537,7 @@ FLEX_FIRST_LANE_TIMEOUT_MS = {'omi:auto:conv-structure': 15_000, 'omi:auto:memor
 def flex_first_lanes() -> frozenset[str]:
     raw = os.getenv(FLEX_FIRST_LANES_ENV_VAR)
     if raw is None:
-        return DEFAULT_FLEX_FIRST_LANES
+        return lanes_for_service_tier('flex_first')
     value = raw.strip()
     if value.lower() in {'', 'off', 'none', 'false', '0'}:
         return frozenset()
@@ -566,6 +567,7 @@ def _flex_first_applies(
         provider_ref.provider == 'openai'
         and route.lane_id in flex_first_lanes()
         and route.lane_id not in DREAM_LANES
+        and lane_service_tier(route.lane_id) != 'flex'
         and route.lane_id not in V3_SUMMARY_LANES
         and credential_context.mode != CredentialMode.BYOK
         and max_provider_attempts is None
@@ -578,7 +580,6 @@ def _flex_first_applies(
 
 V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
 V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
-BACKGROUND_FLEX_LANES = DEFAULT_FLEX_FIRST_LANES | {'omi:auto:conversation-v3-outline', V3_SUMMARY_LANE}
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
 BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
     'omi:auto:conv-structure': 40_000,
@@ -591,6 +592,10 @@ BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
+# A timed-out scoped Flex attempt on these lanes spends the Standard reserve instead of stopping, so a
+# background summary is still published. The timed-out Flex call may also bill (at Flex rates); that is
+# cheaper than dropping the summary to a later retry, which pays Standard anyway.
+FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE})
 
 
 def _enabled(name: str) -> bool:
@@ -608,7 +613,7 @@ def _background_flex_applies(resolved, route, credentials, max_attempts):
     elif route.lane_id == V3_SUMMARY_LANE:
         if not _switched_on(SUMMARY_FLEX_SWITCH):
             return False
-    elif route.lane_id not in flex_first_lanes():
+    elif lane_service_tier(route.lane_id) == 'flex_first' and route.lane_id not in flex_first_lanes():
         return False
     params = resolved.validated_request.forwarded_params
     return (
@@ -928,10 +933,15 @@ async def _attempt_provider(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
                     ).inc()
                     return None, error
+                timed_out = exc.failure_class == FailureClass.TIMEOUT_BEFORE_OUTPUT
                 # A timeout leaves usage indeterminate. Only a confirmed rejection
-                # can spend the scoped Standard reserve without paying twice.
-                if exc.failure_class == FailureClass.TIMEOUT_BEFORE_OUTPUT or (
-                    flex_deadline is not None and (exc.accounting is not None or not rejected)
+                # can spend the scoped Standard reserve without paying twice, except on
+                # lanes that accept that risk to keep publishing (FLEX_TIMEOUT_STANDARD_LANES).
+                timeout_fallback = (
+                    timed_out and flex_deadline is not None and route.lane_id in FLEX_TIMEOUT_STANDARD_LANES
+                )
+                if not timeout_fallback and (
+                    timed_out or (flex_deadline is not None and (exc.accounting is not None or not rejected))
                 ):
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
@@ -950,9 +960,13 @@ async def _attempt_provider(
                             continue
                 flex_deadline = None
                 reason = (
-                    ConvStructureFlexFallbackReason.HTTP_429
-                    if exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID
-                    else ConvStructureFlexFallbackReason.OTHER
+                    ConvStructureFlexFallbackReason.TIMEOUT
+                    if timed_out
+                    else (
+                        ConvStructureFlexFallbackReason.HTTP_429
+                        if exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID
+                        else ConvStructureFlexFallbackReason.OTHER
+                    )
                 )
                 FLEX_FIRST_TOTAL.labels(lane_id=route.lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
                 FLEX_FALLBACK_REASON_TOTAL.labels(

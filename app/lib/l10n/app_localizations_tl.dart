@@ -12674,7 +12674,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Wala pang pass';
 
   @override
-  String get dreamReportEmptyBody => 'Tinitingnan ng Dream ang mga nagbago sa account mo mga isang beses kada oras.';
+  String get dreamReportEmptyBody =>
+      'Nagsasagawa ang Dream ng isang pass sa background kapag naiipon na ang bagong aktibidad, o tuwing tina-tap mo ang Patakbuhin Ngayon.';
 
   @override
   String get dreamReportScheduled => 'Naka-iskedyul';
@@ -15552,6 +15553,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Mga upload na naghihintay sa server';
 
   @override
+  String get syncSectionUploaded => 'Na-upload';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ligtas ang iyong audio sa iyong device o phone';
 
   @override
@@ -17831,4 +17835,80 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Sa device lamang';
+
+  @override
+  String get dreamReportExplainer =>
+      'Inaayos ng Dream ang iyong account sa background. Tinatama nito ang mga typo at mga pangalang narinig nang mali sa iyong mga conversation, pinagsasama ang mga duplicate, at ginagawang mga alaala at mga mungkahing gawain ang iyong mga pinag-uusapan.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Ang bawat run ay isang pass: isang pag-check kung ano ang nagbago sa iyong account mula noong huli. Maaari mong i-undo sa Mga Kamakailang Pagbabago ang anumang pagbabagong ginawa ng Dream.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ang iyong mga gawain ay naka-sync sa iyong Google Tasks account. Pinapanatili ng Google Tasks ang due date ngunit hindi ang oras, kaya patuloy na mag-aalerto sa iyo ang mga reminder ng mismong Omi sa oras na itinakda mo.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Mga recording sa device';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pumili ng mga recording na ise-transcribe sa cloud. Walang ipapadala hanggang kumpirmahin mo.';
+
+  @override
+  String get phoneRecordingsSearch => 'Maghanap ayon sa araw o oras';
+
+  @override
+  String get phoneRecordingFromOmi => 'Mula sa Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recording ang napili',
+      one: '1 recording ang napili',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Ipadala ang $duration sa Cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ipapadala ba ang $count recording sa cloud?',
+      one: 'Ipapadala ba ang 1 recording sa cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Mga backup ng naka-save na pag-uusap';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Naka-save na ang mga pag-uusap mo. Ang pagtanggal sa mga kopyang ito sa phone ay magpapalaya ng espasyo, pero hindi na maibabalik ang mga maikling bahaging hindi nahuli ng on-device transcription.';
+
+  @override
+  String get storageDeleteBackups => 'Tanggalin ang mga backup sa phone na ito';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Tanggalin ang $duration na backup ng pag-uusap?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Mananatili ang mga naka-save mong pag-uusap. Hindi na maibabalik mula sa mga kopyang ito ang mga maikling bahaging hindi nahuli ng on-device transcription. Hihinto muna ang pag-sync habang tinatanggal ang mga ito.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Tatanggalin din nito ang $duration na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.';
+  }
 }

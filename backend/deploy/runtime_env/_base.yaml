@@ -119,7 +119,7 @@ environment_shared:
             name: '{env}-omi-backend-config'
             key: RECORD_TOKEN_LEASE_DEPLOYED_AT
           category: rollout
-        BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+        BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
         BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
         BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
         BATCH_PIPELINE_SERVING_ENABLED:
@@ -969,7 +969,7 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
@@ -1040,7 +1040,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -1280,6 +1280,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
             value: '0.01'
             category: rollout
@@ -1404,7 +1410,7 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
@@ -1455,7 +1461,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -1652,6 +1658,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             provisional: true
             value: '2592000'
@@ -1789,7 +1801,7 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
@@ -1840,7 +1852,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -2033,6 +2045,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             provisional: true
             value: '2592000'
@@ -2150,7 +2168,7 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
@@ -2200,7 +2218,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -2382,6 +2400,12 @@ environment_shared:
             value: gateway
             category: rollout
           ACCOUNT_CUTOVER_ENFORCEMENT:
+            value: 'off'
+            category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
           MEMORY_TYPESENSE_COLLECTION:
@@ -2860,7 +2884,7 @@ firestore_read_lever_policy:
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-12'
+        expires: '2026-12-19'
     runtime/prod/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
@@ -2880,7 +2904,7 @@ firestore_read_lever_policy:
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-12'
+        expires: '2026-12-19'
     runtime/prod/cloud_run/jobs/notifications-job:
       lifecycle_record_pending_head:
         value: 5

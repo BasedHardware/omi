@@ -2068,13 +2068,13 @@
       "budget_p50_minutes": 2,
       "display_name": "batch-pager-receipt",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 1.8,
-      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''",
+      "expected_runs_per_day": 1.79,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Planning estimate for one protected Grafana read before and one after a production monitoring rollout. The manual pager dispatch skips both write jobs. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-8856 narrows the condition: dispatches with adapter_only or adapter_rollback_revision skip this job (adapter work runs only in prometheus-adapter), so expected runs drop slightly.",
+      "rationale": "Planning estimate for one protected Grafana read before and one after a production monitoring rollout. The manual pager dispatch skips both write jobs. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-8856 narrows the condition: dispatches with adapter_only or adapter_rollback_revision skip this job (adapter work runs only in prometheus-adapter), so expected runs drop slightly. SCA-9227 excludes this job from scoped census dispatches, slightly reducing expected runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2086,13 +2086,13 @@
       "budget_p50_minutes": 16,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.9,
-      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''",
+      "expected_runs_per_day": 1.0,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Planning budget increased from 15 to 16 minutes: the trigger now also spans verify_pusher_live_alert_route.py and mute-timings.json so import-path fixes re-provision alerts on main; pinned base/candidate render verification, operator-created replica validation, frontend rollout and authenticated query probes unchanged; main/dev or explicit prod only, not a measured p50. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json so a Firestore alert edit re-provisions on main in addition to the one prod dispatch per monitoring release (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-8856 narrows the condition: dispatches with adapter_only or adapter_rollback_revision skip this job (adapter work runs only in prometheus-adapter), so expected runs drop slightly.",
+      "rationale": "Planning budget increased from 15 to 16 minutes: the trigger now also spans verify_pusher_live_alert_route.py and mute-timings.json so import-path fixes re-provision alerts on main; pinned base/candidate render verification, operator-created replica validation, frontend rollout and authenticated query probes unchanged; main/dev or explicit prod only, not a measured p50. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json so a Firestore alert edit re-provisions on main in addition to the one prod dispatch per monitoring release (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-8856 narrows the condition: dispatches with adapter_only or adapter_rollback_revision skip this job (adapter work runs only in prometheus-adapter), so expected runs drop slightly. SCA-9227 allows three additional manual sync exporter runs per month for comparison, apply and possible rollback.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2104,13 +2104,13 @@
       "budget_p50_minutes": 15,
       "display_name": "prometheus-adapter",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0.2,
-      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '')",
+      "expected_runs_per_day": 0.19,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '') && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-8856: manual prod-only prometheus-adapter upgrade or rollback, dispatched by Release on an adapter change (a few per month); never runs on PRs or pushes. Planning estimate, not a measured p50: capture and two comparator gates (~3 min), helm upgrade --atomic --wait up to 10 min, readback with metric relist retries (~2 min).",
+      "rationale": "SCA-8856: manual prod-only prometheus-adapter upgrade or rollback, dispatched by Release on an adapter change (a few per month); never runs on PRs or pushes. Planning estimate, not a measured p50: capture and two comparator gates (~3 min), helm upgrade --atomic --wait up to 10 min, readback with metric relist retries (~2 min). SCA-9227 excludes this job from scoped census dispatches, slightly reducing expected runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2122,13 +2122,13 @@
       "budget_p50_minutes": 8,
       "display_name": "provision-live-alerts",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0.9,
-      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && github.event.inputs.import_grafana != 'false'",
+      "expected_runs_per_day": 0.89,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && github.event.inputs.import_grafana != 'false' && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Planning budget increased from 7 to 8 minutes: the import now ensures referenced mute timings exist before any rule write (dev Grafana froze qualification on 2026-10-25 without it) and the trigger spans verify_pusher_live_alert_route.py and mute-timings.json; canary-first import/readback and live-STT coverage unchanged; no PR execution and no new runner. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json, so a Firestore alert edit imports on main in addition to the one import per prod dispatch that leaves import_grafana at its default (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-8856 narrows the condition: dispatches with adapter_only or adapter_rollback_revision skip this job (adapter work runs only in prometheus-adapter), so expected runs drop slightly.",
+      "rationale": "Planning budget increased from 7 to 8 minutes: the import now ensures referenced mute timings exist before any rule write (dev Grafana froze qualification on 2026-10-25 without it) and the trigger spans verify_pusher_live_alert_route.py and mute-timings.json; canary-first import/readback and live-STT coverage unchanged; no PR execution and no new runner. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json, so a Firestore alert edit imports on main in addition to the one import per prod dispatch that leaves import_grafana at its default (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-8856 narrows the condition: dispatches with adapter_only or adapter_rollback_revision skip this job (adapter work runs only in prometheus-adapter), so expected runs drop slightly. SCA-9227 excludes this job from scoped census dispatches, slightly reducing expected runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3425,17 +3425,16 @@
     "mobile-app-checks.yml/analyze-and-test-merge-group": {
       "budget_p50_minutes": 17.5,
       "display_name": "Dart Analyze & Tests (merge group)",
-      "expected_merge_group_noop_runs_per_day": 51.68,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 8.32,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_dart != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 8.32 selected runs/day use the existing 17-minute p50 plus 0.5 minute for local scope resolution; 51.68 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 8.32 selected runs/day use the existing 17-minute p50 plus 0.5 minute for local scope resolution; 51.68 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3466,17 +3465,16 @@
     "mobile-app-checks.yml/android-compile-smoke-merge-group": {
       "budget_p50_minutes": 13.5,
       "display_name": "Android Compile Smoke (merge group)",
-      "expected_merge_group_noop_runs_per_day": 56.41,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 3.59,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 13-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 13-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3507,17 +3505,16 @@
     "mobile-app-checks.yml/android-emulator-checks-merge-group": {
       "budget_p50_minutes": 20.5,
       "display_name": "Android Emulator Acceptance (merge group)",
-      "expected_merge_group_noop_runs_per_day": 56.41,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 3.59,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 20-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 20-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3548,17 +3545,16 @@
     "mobile-app-checks.yml/android-unit-tests-merge-group": {
       "budget_p50_minutes": 7.5,
       "display_name": "Android JVM Unit Tests (merge group)",
-      "expected_merge_group_noop_runs_per_day": 56.41,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 3.59,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 7-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 7-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3649,17 +3645,16 @@
     "mobile-app-checks.yml/generated-files-merge-group": {
       "budget_p50_minutes": 4.5,
       "display_name": "Generated Files (merge group)",
-      "expected_merge_group_noop_runs_per_day": 53.89,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 6.11,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_generated != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 6.11 selected runs/day use the existing 4-minute p50 plus 0.5 minute for local scope resolution; 53.89 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 6.11 selected runs/day use the existing 4-minute p50 plus 0.5 minute for local scope resolution; 53.89 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3690,17 +3685,16 @@
     "mobile-app-checks.yml/ios-compile-check-merge-group": {
       "budget_p50_minutes": 19.5,
       "display_name": "iOS Compile Check (merge group)",
-      "expected_merge_group_noop_runs_per_day": 53.06,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 6.94,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_ios != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 6.94 selected runs/day use the existing 19-minute iOS check p50 plus 0.5 minute for local scope resolution. The selected path fetches full history only when iOS applies, matching the existing PR p50; 53.06 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 6.94 selected runs/day use the existing 19-minute iOS check p50 plus 0.5 minute for local scope resolution. The selected path fetches full history only when iOS applies, matching the existing PR p50; 53.06 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -3731,23 +3725,41 @@
     "mobile-app-checks.yml/journeys-hermetic-merge-group": {
       "budget_p50_minutes": 9.5,
       "display_name": "Seeded Journeys (hermetic) (merge group)",
-      "expected_merge_group_noop_runs_per_day": 58.31,
+      "expected_merge_group_noop_runs_per_day": 0,
       "expected_merge_group_runs_per_day": 1.69,
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_journeys != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
-      "merge_group_noop_p50_minutes": 0.5,
-      "needs": [],
+      "needs": "merge-group-scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 1.69 selected runs/day use the existing 9-minute p50 plus 0.5 minute for local scope resolution; 58.31 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
+      "rationale": "2026-12-03 merge-group flattening: 1.69 selected runs/day use the existing 9-minute p50 plus 0.5 minute for local scope resolution; 58.31 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
       "runs_on": "ubuntu-latest"
+    },
+    "mobile-app-checks.yml/merge-group-scope": {
+      "budget_p50_minutes": 1,
+      "display_name": "Resolve Mobile Merge-Group Scope",
+      "expected_merge_group_runs_per_day": 60,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "2026-12-15 (SCA-9202): one ubuntu-slim job per merge group replaces seven lane-local scope runs (six ubuntu-latest, one macos-26) that each held a runner ~3 minutes p50 to skip all work in 96 of 120 groups. Depth-one blobless sparse checkout plus a depth-one base fetch; local emulation resolved scope in 0-4 s, so 1 minute covers runner setup. The 60/day forecast matches the lane rows.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "mobile-app-checks.yml/mobile-release-eligibility": {
       "budget_p50_minutes": 1,
@@ -3771,6 +3783,7 @@
         "ios-compile-check",
         "dart-tests-kiritimati",
         "dart-tests-pago-pago",
+        "merge-group-scope",
         "generated-files-merge-group",
         "analyze-and-test-merge-group",
         "journeys-hermetic-merge-group",
@@ -3780,7 +3793,7 @@
         "ios-compile-check-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path. 2026-12-15 (SCA-9202): the gate also needs merge-group-scope and accepts a skipped lane only when that job excluded it; runner use is unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3932,13 +3945,13 @@
       "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 51,
-      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
+      "expected_runs_per_day": 5,
+      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&\n    !(vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||\n      (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&\n       (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day on the Codemagic route. Busy polls yield before dispatch. The queue timeout is separate from median runtime.",
+      "rationale": "With ios-cycle selected, four regular train windows and one beta promotion remain on Codemagic. Reverting to all Codemagic moves the 48 iOS polls back here.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3950,13 +3963,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 51,
-      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
+      "expected_runs_per_day": 48,
+      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&\n    (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||\n      (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&\n       (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day when direct execution replaces Codemagic. iOS-only polls skip Play setup.",
+      "rationale": "With ios-cycle selected, the 48 scheduled iOS checks can use GitHub Actions without waiting for a build machine. Busy checks still yield and the other five daily slots stay on Codemagic.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3986,13 +3999,13 @@
       "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 7,
+      "expected_runs_per_day": 13,
       "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six scheduled advances and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
+      "rationale": "SCA-6956: twelve scheduled checks and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4004,13 +4017,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 7,
+      "expected_runs_per_day": 13,
       "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six four-hourly advances and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
+      "rationale": "SCA-6956: twelve two-hourly checks and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4604,13 +4617,13 @@
       "display_name": "Evaluate UI author approval",
       "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 650,
+      "expected_runs_per_day": 100,
       "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Nov 25 measured median was 48 seconds before dispatch. Budget 66 seconds for the trusted checkout and status lock calls. Forecast up to 650 evaluations from 450 lifecycle events (lowered from 530 by SCA-6325, 2026-12-03) and 200 prior heads; pending workers for the same SHA coalesce. Queue forecast (2026-12-02): 0 merge-group runs/day because this dispatch-only worker is excluded by its job condition.",
+      "rationale": "Nov 25 measured median was 48 seconds before dispatch. Budget 66 seconds for the trusted checkout and status lock calls. Forecast up to 650 evaluations from 450 lifecycle events (lowered from 530 by SCA-6325, 2026-12-03) and 200 prior heads; pending workers for the same SHA coalesce. Queue forecast (2026-12-02): 0 merge-group runs/day because this dispatch-only worker is excluded by its job condition. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): the request job now concludes inline when no same-head PR needs approval (exempt author, Git-on-my-level not involved, or no gated UI file), so only Git-on-my-level UI heads, failed inline checks and checks over 40 s dispatch this worker. Measured 257 worker runs on 2026-12-14 (UTC day, Actions runs API). A replay of the new classifier leaves 29 of at least 757 Git-on-my-level PRs merged 2026-12-01..15 needing the worker (about 4%); forecast 100 keeps headroom for multi-push UI heads and fallbacks until a post-rollout measurement.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4623,13 +4636,13 @@
       "display_name": "Select UI approval runner",
       "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 120,
-      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252) && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
+      "expected_runs_per_day": 125,
+      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252 || github.event.comment.user.id == 106255197) && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve.",
+      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve. 2026-12-15: Aryan's (106255197) approval comments also select the priority runner on priority authors' PRs (+5/day); the priority-author policy stays the one shared with the mobile workflows.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4642,13 +4655,13 @@
       "display_name": "Request UI approval evaluation",
       "expected_merge_group_runs_per_day": 60,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 150,
-      "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui '))))",
+      "expected_runs_per_day": 155,
+      "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui '))))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "priority",
       "owner": "CI maintainers",
-      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume.",
+      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): Aryan (106255197) joins the approver IDs, so his /approve-ui and /reject-ui comments request an evaluation; forecast raised by 5/day for them. GitHub reviews are read at each evaluation and trigger nothing (pull_request_review would run the PR merge ref's workflow definition with write access). The job reads PR evidence inline (one Compare call, one GraphQL query per 50 commits, bounded parallel source reads; 1-4 s in a replay of 83 December PRs) and stops at 40 s, so the 30-second p50 budget is kept; timeout raised from 2 to 3 minutes for that bound.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6514,7 +6527,7 @@
     "gcp_cloud_run_metrics_egress.yml": {
       "name": "Deploy Cloud Run Metrics Egress",
       "owner": "CI maintainers",
-      "rationale": "Existing main/dev and explicit protected prod workflow; triggers now also span verify_pusher_live_alert_route.py, mute-timings.json and alerts/firestore.json so alert-import fixes and Firestore alert edits re-provision Grafana on main; render/query-path gates add work without adding runners or PR events. import_grafana (default true) lets an operator deploy the Helm and exporter changes with the Grafana import skipped; the provision-live-alerts row is gated on it. SCA-3640 adds a protected manual pager-only dispatch that skips both write jobs. SCA-8856 adds manual adapter_only and adapter_rollback_revision inputs that run only the prometheus-adapter job; no new event or PR execution. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only.",
+      "rationale": "Existing main/dev and explicit protected prod workflow; triggers now also span verify_pusher_live_alert_route.py, mute-timings.json and alerts/firestore.json so alert-import fixes and Firestore alert edits re-provision Grafana on main; render/query-path gates add work without adding runners or PR events. import_grafana (default true) lets an operator deploy the Helm and exporter changes with the Grafana import skipped; the provision-live-alerts row is gated on it. SCA-3640 adds a protected manual pager-only dispatch that skips both write jobs. SCA-8856 adds manual adapter_only and adapter_rollback_revision inputs that run only the prometheus-adapter job; no new event or PR execution. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-9227 adds manual sync census preflight, apply and rollback using the existing deploy job.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6550,6 +6563,35 @@
               "description": "Read the nine production batch pager rules. Select prod. Skips Helm deploy and Grafana import.",
               "required": "false",
               "type": "boolean"
+            },
+            "scope": {
+              "default": "all",
+              "description": "Use sync-exporter only for the isolated production census prefix.",
+              "options": [
+                "all",
+                "sync-exporter"
+              ],
+              "type": "choice"
+            },
+            "sync_mode": {
+              "default": "preflight",
+              "description": "Preflight is read-only. Apply and rollback require the same preflight baseline revision.",
+              "options": [
+                "preflight",
+                "apply",
+                "rollback"
+              ],
+              "type": "choice"
+            },
+            "sync_revision": {
+              "default": "",
+              "description": "Helm revision before the census change. Leave blank for preflight.",
+              "type": "string"
+            },
+            "sync_sha": {
+              "default": "",
+              "description": "Full reviewed main SHA required for each sync-exporter dispatch.",
+              "type": "string"
             }
           }
         }
@@ -7635,14 +7677,14 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and Tue/Thu train, and allow a scoped urgent iOS declaration.",
+      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and run the guarded store train every six hours, and allow a scoped urgent iOS declaration.",
       "triggers": {
         "schedule": [
           {
             "cron": "17,47 * * * *"
           },
           {
-            "cron": "30 13 * * 2,4"
+            "cron": "30 1,7,13,19 * * *"
           },
           {
             "cron": "0 14 * * *"
@@ -7728,11 +7770,11 @@
     "mobile_rollout_watch.yml": {
       "name": "Mobile rollout watch",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956): 4-hourly intraday rollout advance + auto-brake. Evaluates Play Vitals + capture health directly on active iOS/Android rollouts (auto-halting/auto-pausing on confirmed regression; holding on API error; advancing clean rollouts). Removes the 26h ladder freeze and gate_freeze_override; adds platform and dry_run manual inputs.",
+      "rationale": "Check every two hours to catch publication and recover from transient data gaps sooner. Keep the four-hour Android and six-hour iOS minimums. Six additional scheduled checks per day.",
       "triggers": {
         "schedule": [
           {
-            "cron": "0 1,5,9,13,17,21 * * *"
+            "cron": "0 1-23/2 * * *"
           }
         ],
         "workflow_dispatch": {

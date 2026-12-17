@@ -212,7 +212,7 @@ def test_stage2_credit_refusal_does_not_replace_a_user_edited_profile(wired, mon
 
     llm = FakeLLM()
     monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', REAL_PROFILE_SYNTHESIZE)
-    monkeypatch.setattr(refresh.profile_llm, 'get_llm', lambda feature: llm)
+    monkeypatch.setattr(refresh.profile_llm, 'get_llm', lambda feature, *, request_timeout: llm)
     monkeypatch.setattr(refresh.profile_llm, 'track_usage', lambda *args, **kwargs: nullcontext())
 
     outcome = refresh.refresh_if_stale(UID)

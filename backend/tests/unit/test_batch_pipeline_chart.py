@@ -550,6 +550,44 @@ def worker_envs(result):
     return envs
 
 
+def test_production_workers_send_only_admission_to_the_integration_audience_it_serves():
+    # SCA-5987 Track 1A: authorize-compute on backend-integration, whose admission audience is its own URL;
+    # every other worker RPC stays on backend-sync.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load((CHART.parents[1] / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
+    integration = overlay['cloud_run']['services']['backend-integration']['env']
+    admission = 'https://backend-integration-hhibjajaja-uc.a.run.app'
+    for name, env in worker_envs(result).items():
+        assert env['BATCH_PIPELINE_ADMISSION_API_URL'] == admission, name
+        assert env['BATCH_PIPELINE_API_URL'] == 'https://backend-sync-hhibjajaja-uc.a.run.app', name
+    assert integration['BATCH_PIPELINE_ADMISSION_AUDIENCE']['value'] == admission
+    unset = render_prod('--set-string', 'admissionApiUrl=')
+    assert unset.returncode == 0, unset.stderr
+    assert all(not env['BATCH_PIPELINE_ADMISSION_API_URL'] for env in worker_envs(unset).values())
+    plain = render_prod('--set-string', 'admissionApiUrl=http://backend-integration.invalid')
+    assert plain.returncode != 0 and 'admissionApiUrl must be an HTTPS service base' in plain.stderr
+
+
+def test_dispatch_grant_window_reviewed_at_60_in_production_and_only_the_cas_writer_moves_it():
+    # SCA-5987 PR C: David's recorded window is 60 s. A fresh render carries it; a live Deployment keeps
+    # its own value (preserveLiveEnv), so only worker-env-primary moves it. Unset rechecks every submit.
+    key = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    assert {env[key] for env in worker_envs(result).values()} == {'60'}
+    unset = render_prod('--set-string', 'dispatchGrantMaxAgeSeconds=')
+    assert unset.returncode == 0, unset.stderr
+    assert {env[key] for env in worker_envs(unset).values()} == {''}
+    base = yaml.safe_load((CHART / 'values.yaml').read_text())
+    assert base['dispatchGrantMaxAgeSeconds'] == ''
+    prod = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
+    assert prod['dispatchGrantMaxAgeSeconds'] == '60'
+    assert key in prod['worker']['preserveLiveEnv']
+    template = (CHART / 'templates/deployment.yaml').read_text()
+    assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}' in template
+
+
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
     # commit_wake is decided per owner on the worker and on the serving backend: both must read one store.
     result = render_prod()
@@ -1333,6 +1371,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': {'value': 'true'},
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
+    'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS': {'value': '0'},
 }
 
 

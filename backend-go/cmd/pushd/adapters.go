@@ -29,9 +29,7 @@ const (
 // start while it is non-empty, the way Python's _validate_static_capabilities refuses a
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
-	return []string{
-		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
-	}
+	return nil
 }
 
 // adapterConfig selects the production adapters and says how to reach their stores.
@@ -50,6 +48,8 @@ type adapterConfig struct {
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
 	encryptionSecret string
+	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
+	record recordSettings
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -280,5 +280,13 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
-	return checkCustodyGates(lookup)
+	if err := checkCustodyGates(lookup); err != nil {
+		return err
+	}
+	record, err := readRecordSettings(lookup)
+	if err != nil {
+		return err
+	}
+	a.record = record
+	return nil
 }

@@ -17,46 +17,69 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	jobs           *queue.Store
-	audioPool      *pgxpool.Pool
-	mode           SelectionMode
-	secret         string
-	cursorKey      string
-	unsubscribe    []byte
-	docs, flagDocs *docstore.Store
-	redis          *redisx.Client
-	redisRequired  bool
-	metrics        *prometheus.Registry
-	flags          *edgestore.Flags
-	github         *githubreleases.Client
-	githubConfig   githubreleases.Config
-	jwks           http.RoundTripper // Firebase key transport (see localAuth)
-	namespace      string
-	drain          <-chan struct{}
-	loops          []func(context.Context)
-	probes         map[string]func(context.Context) error // readiness of mounted units
+	jobs          *queue.Store
+	audioPool     *pgxpool.Pool
+	uploadReady   bool
+	uploadPool    *pgxpool.Pool
+	uploadObjects session.ObjectStore
+	mode          SelectionMode
+	secret        string
+	// cursorKey and cursorTTL sign the canonical graph's cursors as Python does.
+	cursorKey string
+	cursorTTL time.Duration
+	// conversationList and conversationReads are the conversation list's config and counters.
+	conversationList  conversationviews.ListConfig
+	conversationReads *conversationviews.ReadMetrics
+	unsubscribe       []byte
+	docs, flagDocs    *docstore.Store
+	primary           docstore.Config            // the plane docs reads, for the marker cache's key
+	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
+	redis             *redisx.Client
+	redisRequired     bool
+	metrics           *prometheus.Registry
+	flags             *edgestore.Flags
+	github            *githubreleases.Client
+	githubConfig      githubreleases.Config
+	jwks              http.RoundTripper // Firebase key transport (see localAuth)
+	namespace         string
+	boost             float64 // RATE_LIMIT_BOOST of the incumbent (--rate-limit-boost); zero is 1.0
+	drain             <-chan struct{}
+	loops             []func(context.Context)
+	probes            map[string]func(context.Context) error // readiness of mounted units
+	loginTokens       oauth2.TokenSource                     // IAM database login; nil until opened (tests preset it)
+	iamLogin          bool
 }
 
 func (b *batch) close() error {
+	if b.uploadPool != nil {
+		b.uploadPool.Close()
+	}
 	if b.audioPool != nil {
 		b.audioPool.Close()
 	}
@@ -98,10 +121,11 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
 	var err error
+	b.boost = opt.boost
 	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
 		return nil, err
 	}
-	selected, err := reg.resolve(opt.mode, opt.names)
+	selected, err := reg.resolveRoutes(opt.mode, opt.names, opt.writes)
 	if err != nil {
 		return nil, err
 	}
@@ -118,18 +142,37 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	var records func(method, pattern string) bool
+	if readOnlyRecordingOn(opt.mode, os.Getenv) {
+		if records, err = b.readOnlyRecording(); err != nil {
+			return nil, err
+		}
+	}
+	// Only listed routes, and read-only routes that record, are counted; every other
+	// request passes through unscoped.
+	effects := writeEffects(opt.writes)
+	recordingEffects(effects, selected, records)
+	meter, err := writeacct.New(b.metrics, effects)
+	if err != nil {
+		return nil, err
+	}
+	if b.docs != nil {
+		// APID_DELETION_MARKER_CACHE=off is the rollback: one Firestore read per gated request.
+		markerRedis := b.redis
+		if os.Getenv("APID_DELETION_MARKER_CACHE") == "off" {
+			markerRedis = nil
+		}
+		// The same TTL pin as Python's: an apid entry never outlives Python's own.
+		ttl := deletionmarkercache.TTLSeconds(os.LookupEnv("FSR_DELETION_NEGATIVE_TTL_SECONDS"))
+		if b.markers, err = deletionmarkercache.New(b.docs, markerRedis, b.primary.Project, b.primary.Database, ttl, clock.System{}, b.metrics); err != nil {
+			return nil, err
+		}
+	}
 	salt := make([]byte, 32)
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	// In the local full-mode proof, count admissions without persisting user hints.
-	var hook apix.ActivityHook
-	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
-		b.metrics.MustRegister(counter)
-		hook = func(context.Context, apix.Activity) { counter.Inc() }
-	}
-	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -137,7 +180,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.readiness(server); err != nil {
 		return nil, err
 	}
-	if err = reg.mount(b, server, opt.mode, opt.names); err != nil {
+	if err = reg.mount(b, server, opt.mode, opt.names, opt.writes); err != nil {
 		return nil, err
 	}
 	for name, ask := range b.probes {
@@ -148,16 +191,46 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	return server, nil
 }
 
+// writeEffects lists what each listed route writes, primary effect first. Every route
+// records activity, which may create users/{uid} and so rotate its batch privacy token.
+func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
+	own := map[string][]writeacct.Effect{
+		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
+		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
+		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
+	}
+	effects := make(map[string][]writeacct.Effect, len(routes))
+	for key := range routes {
+		route := key.Method + " " + key.Pattern
+		effects[route] = append(slices.Clone(own[route]),
+			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
+	}
+	return effects
+}
+
+// admitted is an admitted request's liveness for the activity hook, which runs before
+// the handler and so has no apix.Call. err is the request context's Err.
+type admitted struct {
+	err    func() error
+	tenant string
+}
+
+func (a admitted) Err() error     { return a.err() }
+func (a admitted) Tenant() string { return a.tenant }
+
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
-		case "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
 			}
+			if name == "conversations" {
+				b.conversationList = conversationListConfig(b.secret)
+			}
 		case "insights":
-			b.cursorKey = rand.Text()
+			b.cursorKey, b.cursorTTL = canonicalCursor(os.Getenv)
 		case "telemetry":
 			if opts.mode == ModeFull {
 				b.unsubscribe = []byte(os.Getenv("LIFECYCLE_EMAIL_SIGNING_SECRET"))
@@ -183,7 +256,9 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	}
 	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
 	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-	if b.redisRequired || (host != "" && port != "" && slices.ContainsFunc(selected, usesRateLimiter)) {
+	// The conversation list's Home negotiation reads Python's client markers when Redis is set.
+	optional := slices.ContainsFunc(selected, usesRateLimiter) || slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == "conversations" })
+	if b.redisRequired || (host != "" && port != "" && optional) {
 		if host == "" || port == "" {
 			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
 		}
@@ -197,24 +272,31 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
+	// A unit selected with full wiring (--mode=all, or owning a listed route) gets its queue.
 	// receipts/wait and the status poll read Go Batch session status from the same tables as
-	// userstail, in either mode.
-	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") ||
-		slices.Contains(opt.names, synchttp.ReceiptsWaitName) || slices.Contains(opt.names, synchttp.StatusPollName)
-	if audio || opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
+	// userstail, in any mode.
+	fullUnit := func(name string) bool {
+		return slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == name && d.Mode == ModeFull })
+	}
+	audio := fullUnit("userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName) ||
+		slices.Contains(opt.names, synchttp.StatusPollName)
+	if fullUnit(synchttp.UploadName) {
+		return b.openUploads(startup)
+	}
+	if audio || fullUnit("action-items") {
 		return b.openQueue(startup, audio)
 	}
 	return nil
 }
 
 func (b *batch) openQueue(startup context.Context, audio bool) error {
-	var err error
-	url := os.Getenv("APID_DATABASE_URL")
-	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait or synchttp-status-poll")
+	url, login, err := b.databaseLogin(startup)
+	if err != nil {
+		return err
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
-		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
+		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour,
+		BeforeConnect: login}
 	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
 	if err != nil {
 		return fmt.Errorf("cannot open API queue: %w", err)
@@ -222,7 +304,12 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 	if !audio {
 		return nil
 	}
-	b.audioPool, err = pgxpool.New(startup, url)
+	pool, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return errors.New("APID_DATABASE_URL does not parse")
+	}
+	pool.BeforeConnect = login
+	b.audioPool, err = pgxpool.NewWithConfig(startup, pool)
 	if err != nil {
 		return err
 	}
@@ -232,6 +319,12 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 func (b *batch) readiness(server *apix.Server) error {
 	if b.jobs != nil {
 		if err := server.AddReadiness("postgres", b.jobs.Ping); err != nil {
+			return err
+		}
+	}
+	// Pooled connections outlive their login token; a new one needs a token now.
+	if b.iamLogin {
+		if err := server.AddReadiness("postgres-login", b.loginReady); err != nil {
 			return err
 		}
 	}
@@ -270,7 +363,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}
-	b.docs = docs
+	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
+	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
 	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
@@ -293,6 +387,15 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
 	return b.configureAuth(auth, project)
+}
+
+// privacyCommits invalidates Python's batch privacy decision cache after every commit that
+// rotates an owner's token, as Python's writers do, on the same Redis. None without Redis.
+func privacyCommits(redis *redisx.Client, project, database string) docstore.PrivacyCommits {
+	if redis == nil {
+		return nil
+	}
+	return privacywindow.New(redis, clock.System{}, project, database).Invalidate
 }
 
 func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
@@ -350,10 +453,10 @@ func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {
-	if b.docs == nil {
+	if b.markers == nil {
 		return apix.Marker{}, errors.New("deletion gate unavailable")
 	}
-	fields, err := b.docs.ReadDeletionMarker(ctx, tenant)
+	fields, err := b.markers.ReadDeletionMarker(ctx, tenant)
 	return apix.Marker{Exists: fields != nil, Status: fields["wipe_status"]}, err
 }
 
@@ -372,5 +475,20 @@ func (b *batch) Take(ctx context.Context, limit apix.RateLimit, key string) (api
 	if err != nil || len(v.Items) != 2 {
 		return apix.Count{}, errors.New("rate counter unavailable")
 	}
-	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: int64(limit.Max)}, nil
+	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: b.effectiveMax(limit)}, nil
+}
+
+// canonicalCursor reads Python's cursor settings (backend/utils/memory/canonical_graph.py):
+// the shared MEMORY_V3_CURSOR_SECRET, so a cursor either side issued pages on the other, and
+// MEMORY_V3_CURSOR_TTL_SECONDS, unset or invalid meaning 600 and at least 1. With no secret
+// the canonical graph answers 503 canonical_graph_unavailable, as Python's
+// missing_cursor_secret does.
+func canonicalCursor(getenv func(string) string) (string, time.Duration) {
+	ttl := 600
+	if raw := strings.TrimSpace(getenv("MEMORY_V3_CURSOR_TTL_SECONDS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			ttl = max(1, n)
+		}
+	}
+	return getenv("MEMORY_V3_CURSOR_SECRET"), time.Duration(ttl) * time.Second
 }

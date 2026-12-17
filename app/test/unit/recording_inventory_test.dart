@@ -6,6 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 
+Future<FileStat> _addReferenceAfterListing(File file) async {
+  await File('${file.parent.path}/wals_backup.json').writeAsString('{"wals":[]}');
+  return file.stat();
+}
+
 Future<FileStat> _workerStat(File file) async {
   if (Isolate.current.debugName != 'recording_census') throw StateError('wrong isolate');
   return file.stat();
@@ -139,6 +144,18 @@ void main() {
     expect(await File('${dir.path}/wals.json.corrupt-123').exists(), true);
     expect(jsonEncode(result), isNot(contains('private')));
   });
+  for (final bounded in [false, true]) {
+    test('new same-tick reference during listing breaks the source fence, bounded=$bounded', () async {
+      await file('audio_fixture.bin', [1]);
+      final census = await captureRecordingCensus(
+          documents: dir.path,
+          phoneSeconds: now,
+          memoryBuckets: {'active': []},
+          bounded: bounded,
+          statForTesting: _addReferenceAfterListing);
+      expect(census.sourcesUnchanged(), isFalse);
+    });
+  }
   test('large 16000-row index decode and summaries run off UI with no fallback', () async {
     await json('wals.json', {'wals': List.generate(16000, (i) => row('audio_private-$i.bin'))});
     final census = await captureRecordingCensus(

@@ -215,6 +215,15 @@ class StrictFirestoreDocument:
                 ],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', 'sync_batch_session_id'],
+                [
+                    'external_data',
+                    'created_at',
+                    'deleted',
+                    'sync_merged_from',
+                    'sync_merged_into',
+                    'status',
+                    'sync_batch_session_id',
+                ],
                 ['sync_batch_session_id'],
                 [
                     'discarded',

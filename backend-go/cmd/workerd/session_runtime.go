@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
+	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
@@ -85,8 +86,15 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	registry.MustRegister(custodyFailures)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
+	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
+		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
+		Buckets: []float64{1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180, 300, 600, 1800, 3600, 86400},
+	})
+	registry.MustRegister(ambientText)
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
-		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		ObserveAmbientText: ambientText.Observe,
+		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
@@ -122,19 +130,24 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
+	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
+	if err != nil {
+		closeRuntime()
+		return nil, err
+	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
-		Help: "Go Batch workerd admission RPCs with a success or service error."}, []string{"outcome"})
+		Help: "Go Batch workerd admission RPCs with a success, a service error, or expired: refused because the owner proof expired before the admission could commit."}, []string{"outcome"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error"} {
+	for _, outcome := range []string{"ok", "error", "expired"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {
@@ -167,6 +180,16 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
+	if stall := cfg.postFenceStall; stall > 0 {
+		store.AfterFence = func(ctx context.Context, handle string) {
+			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
+			select {
+			case <-time.After(stall):
+			case <-ctx.Done():
+			}
+		}
+	}
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
 	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
@@ -199,15 +222,21 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	return store, privacy, docs, closeRuntime, nil
 }
 
-func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
+func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {
 	outbox := batchfollow.SessionOutbox{Docs: writer.Docs, Count: writer.Count}
 	if dispatch.Queue != "" {
-		client, err := cloudtasks.NewService(ctx)
+		// Active Python outbox rows retain their short queue names. Resolve
+		// them in the same project and location as the configured queue.
+		parts := summaryQueuePath.FindStringSubmatch(dispatch.Queue)
+		if parts == nil {
+			return outbox, batchfollow.ErrConfiguration
+		}
+		client, err := cloudtasks.NewService(ctx, opts...)
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
 		outbox.Policy.Default = dispatch
-		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
+		outbox.Tasks = &batchfollow.NamedTasks{Client: client, Project: parts[1], Location: parts[2]}
 	}
 	return outbox, nil
 }

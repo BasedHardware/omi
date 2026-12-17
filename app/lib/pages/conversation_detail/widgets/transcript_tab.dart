@@ -399,11 +399,12 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     final canPlayClips = widget.playbackController != null &&
         conversation.hasAudio() &&
         conversation.v3?.tileState != ConversationTileState.live;
+    final voiceLines = provider.voiceSegmentsFor(segmentId, speakerId);
     showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
-      segments: provider.voiceSegmentsFor(segmentId, speakerId),
+      segments: voiceLines,
       wholeRecording: true,
       recordingCoverageComplete: () =>
           provider.recordingCoverageComplete && provider.recordingVoiceFor(segmentId) != null,
@@ -414,7 +415,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
       clipPlayback: canPlayClips ? widget.playbackController : null,
       playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
-      defaultApplyToSpeaker: false,
+      // An unnamed line whose voice no one else is named on starts on the whole voice.
+      defaultApplyToSpeaker: wholeVoiceByDefault(voiceLines, segmentId),
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         return _startSpeakerAssignment(
           provider,
@@ -424,6 +426,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           personName,
           segmentIds,
           applyToSpeaker,
+          tappedSegmentId: segmentId,
         );
       },
       onSpeakerRejected: (kind) async {
@@ -487,8 +490,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     String personId,
     String personName,
     List<String> segmentIds,
-    bool applyToSpeaker,
-  ) {
+    bool applyToSpeaker, {
+    String? tappedSegmentId,
+  }) {
     final peopleProvider = context.read<PeopleProvider>();
     if (provider.conversationOrNull?.id != conversationId) return false;
     // Every label joins a labeling pass, so the summary updates once at Done, not after each pause.
@@ -506,6 +510,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       temporaryId ?? personId,
       speakerId: applyToSpeaker ? speakerId : null,
       expectedConversationId: conversationId,
+      tappedSegmentId: tappedSegmentId,
       createPerson: newPerson ? () async => (await peopleProvider.createPersonProvider(personName))?.id : null,
       onReconciled: (id) {
         resolvedId = id;
@@ -538,6 +543,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             personName,
             segmentIds,
             applyToSpeaker,
+            tappedSegmentId: tappedSegmentId,
           ),
         );
       },

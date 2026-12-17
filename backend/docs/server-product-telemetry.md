@@ -25,21 +25,30 @@ present invalid value such as `disabled` keeps the mark off even where a product
 key exists. GKE listen and pusher need no new setting: they admit the mark
 through their product token.
 
-Server-assigned experiment events work the same way with
-`POSTHOG_EXPERIMENT_CAPTURE_TOKEN`: it admits `$feature_flag_called`,
-`First Week Silence Day Recorded` and `First Week Recording Days`
-(`utils/other/first_week_silence_push.py`), `Skip Day Silence Day Recorded` and
-`Skip Day Recording Days` (`utils/other/skip_day_silence_push.py`) and nothing else, read ahead of the
-product keys, valid or not. It exists because the prod notifications job has the
-product family off (its `POSTHOG_PROJECT_API_KEY` secret holds `disabled`) and
-must not start sending its other product events. These events are synchronous:
-no push goes for a due moment whose exposure PostHog did not take.
+Server experiments use `POSTHOG_EXPERIMENT_CAPTURE_TOKEN` ahead of product keys.
+On the Cloud Run `backend` service it admits only the five `Subscription Auto Monthly`
+events below. The notifications job uses the same experiment transport for deferred
+notices and skips. It also records `$feature_flag_called`, `First Week Silence Day Recorded`,
+`First Week Recording Days`, `Skip Day Silence Day Recorded` and `Skip Day Recording Days`.
+The silence experiments require successful synchronous capture before sending a push.
+The yearly decline experiment never gates payment or notice behavior on analytics.
+
+| Event suffix | Properties | Source |
+|---|---|---|
+| Assigned | arm | First successful arm write for either group. Stable event UUID per account and experiment. |
+| Notice Sent | deferred | Accepted notification, immediate or deferred. |
+| Paid | attempt | Confirmed monthly move. |
+| Declined | decline_class | Declined monthly move. |
+| Skipped | reason | Skipped move or unavailable notice. |
+
+These five events carry `experiment=yearly-decline-step-down`. Only the app reports
+the payment row impression. See the [experiment protocol](../../product/experiments/yearly-decline-step-down.md).
 
 Each SDK retains its own construction-time key; no capture mutates credentials
 or holds a process-wide lock over network I/O. Key rotation requires a process
 restart. Flag SDKs stay read-only with their separate admission contracts.
-Billing alone uses synchronous capture, in its existing post-response worker:
-its durable webhook delivery record must observe capture acceptance/failure
+Billing uses synchronous capture in its existing post-response worker.
+Its durable webhook delivery record must observe capture acceptance/failure
 before settling or retrying. Its deterministic insert ID and timestamp remain
 unchanged. Product and MCP queued acceptance is not proof of ingestion; queues
 are best effort and can lose pending events on process termination.

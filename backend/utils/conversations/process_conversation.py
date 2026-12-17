@@ -16,6 +16,7 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
+from contextlib import AbstractContextManager, nullcontext
 import re
 import sys
 import uuid
@@ -70,6 +71,7 @@ from database.vector_db import (
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
 from database.vector_db import upsert_vector2, update_vector_metadata
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
 from models.memories import MemoryCaptureContext, MemoryDB, Memory, MemoryCategory, SubjectAttribution
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
@@ -891,7 +893,9 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
-    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
+    structured.title = quality_levers.synthesized_title(
+        conversation, structured.title, proposed_title, overview=structured.overview
+    )
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -2501,6 +2505,8 @@ def _save_action_items(
 
 
 def save_structured_vector(uid: str, conversation: Conversation, update_only: bool = False) -> bool:
+    if is_pre_pairing_quarantined(conversation):
+        return False
     if v3_policy.flag(conversation, 'recording'):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_recording').inc()
         return True
@@ -2945,6 +2951,7 @@ def _process_conversation_steps(
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
+    memory_flex: Callable[[], AbstractContextManager[Any]] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3556,7 +3563,9 @@ def _process_conversation_steps(
                 # unobserved future while reporting finalization as successful.
                 yield
                 try:
-                    _extract_memories(uid, conversation, **effect_kwargs)
+                    # A durable background caller may let inline memory extraction try Flex first.
+                    with memory_flex() if memory_flex is not None else nullcontext():
+                        _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True

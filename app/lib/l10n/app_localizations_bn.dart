@@ -12570,7 +12570,8 @@ class AppLocalizationsBn extends AppLocalizations {
   String get dreamReportEmptyTitle => 'এখনও কোনো পাস নেই';
 
   @override
-  String get dreamReportEmptyBody => 'Dream প্রায় প্রতি ঘণ্টায় দেখে আপনার অ্যাকাউন্টে কী বদলেছে।';
+  String get dreamReportEmptyBody =>
+      'নতুন কার্যকলাপ জমা হলে বা যখনই আপনি ‘এখনই চালান’ ট্যাপ করেন, Dream ব্যাকগ্রাউন্ডে একটি পাস চালায়।';
 
   @override
   String get dreamReportScheduled => 'নির্ধারিত';
@@ -15425,6 +15426,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'সার্ভারে অপেক্ষায় থাকা আপলোড';
 
   @override
+  String get syncSectionUploaded => 'আপলোড হয়েছে';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'আপনার অডিও আপনার ডিভাইস বা ফোনে নিরাপদ আছে';
 
   @override
@@ -17665,4 +17669,80 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'শুধু ডিভাইসে';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream আপনার অ্যাকাউন্ট ব্যাকগ্রাউন্ডে গুছিয়ে রাখে। এটি আপনার কথোপকথনের ভুল বানান ও ভুল শোনা নাম ঠিক করে, ডুপ্লিকেটগুলি একত্রিত করে এবং আপনি যা নিয়ে কথা বলেন তা স্মৃতি ও প্রস্তাবিত কাজে রূপান্তরিত করে।';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'প্রতিটি রান হলো একটি পাস: গত পাসের পর থেকে আপনার অ্যাকাউন্টে কী পরিবর্তন হয়েছে তার একটি পরীক্ষা। Dream-এর করা যেকোনো পরিবর্তন আপনি ‘সাম্প্রতিক পরিবর্তন’-এ পূর্বাবস্থায় ফিরিয়ে আনতে পারেন।';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'আপনার কাজগুলি আপনার Google Tasks অ্যাকাউন্টে সিঙ্ক হয়। Google Tasks শুধু শেষ তারিখ রাখে, সময় রাখে না, তাই Omi-র নিজস্ব রিমাইন্ডার আপনার সেট করা সময়েই আপনাকে মনে করিয়ে দেবে।';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'ডিভাইসে থাকা রেকর্ডিং';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'ক্লাউডে ট্রান্সক্রাইব করার জন্য রেকর্ডিং বেছে নিন। আপনি নিশ্চিত না করা পর্যন্ত কিছুই পাঠানো হবে না।';
+
+  @override
+  String get phoneRecordingsSearch => 'দিন বা সময় দিয়ে খুঁজুন';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi থেকে';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি রেকর্ডিং নির্বাচিত',
+      one: '১টি রেকর্ডিং নির্বাচিত',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'ক্লাউডে $duration পাঠান';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি রেকর্ডিং ক্লাউডে পাঠাবেন?',
+      one: '১টি রেকর্ডিং ক্লাউডে পাঠাবেন?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'সংরক্ষিত কথোপকথনের ব্যাকআপ';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'আপনার কথোপকথনগুলো ইতিমধ্যেই সংরক্ষিত আছে। এই ফোন কপিগুলো মুছে ফেললে স্টোরেজ খালি হবে, কিন্তু ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো আর উদ্ধার করা যাবে না।';
+
+  @override
+  String get storageDeleteBackups => 'এই ফোন থেকে ব্যাকআপ মুছুন';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration সময়ের কথোপকথন ব্যাকআপ মুছে ফেলুন?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'আপনার সংরক্ষিত কথোপকথনগুলো থেকে যাবে। এই কপিগুলো মুছে ফেলার পর ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো আর উদ্ধার করা যাবে না। মুছে ফেলার সময় সিঙ্কিং সাময়িকভাবে থেমে যায়।';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'এছাড়াও $duration সময়ের সংরক্ষিত কথোপকথন ব্যাকআপ মুছে ফেলা হবে। ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো পরে আর উদ্ধার করা যাবে না।';
+  }
 }

@@ -12668,7 +12668,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Noch keine Durchläufe';
 
   @override
-  String get dreamReportEmptyBody => 'Dream prüft etwa einmal pro Stunde, was sich in deinem Konto geändert hat.';
+  String get dreamReportEmptyBody =>
+      'Dream führt im Hintergrund einen Durchgang aus, sobald sich neue Aktivität angesammelt hat, oder wenn Sie auf Jetzt ausführen tippen.';
 
   @override
   String get dreamReportScheduled => 'Geplant';
@@ -15546,6 +15547,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads, die auf dem Server warten';
 
   @override
+  String get syncSectionUploaded => 'Hochgeladen';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ihr Audio ist auf Ihrem Gerät oder Telefon sicher';
 
   @override
@@ -17823,4 +17827,80 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Nur auf dem Gerät';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream räumt Ihr Konto im Hintergrund auf. Dabei korrigiert es Tippfehler und falsch gehörte Namen in Ihren Unterhaltungen, führt Duplikate zusammen und wandelt das, worüber Sie sprechen, in Erinnerungen und vorgeschlagene Aufgaben um.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Jeder Lauf ist ein Durchgang: eine Prüfung dessen, was sich seit dem letzten Durchgang in Ihrem Konto geändert hat. Jede Änderung von Dream können Sie unter Letzte Änderungen rückgängig machen.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ihre Aufgaben werden mit Ihrem Google Tasks-Konto synchronisiert. Google Tasks behält zwar das Fälligkeitsdatum, aber nicht die Uhrzeit, deshalb erinnert Sie Omi mit eigenen Erinnerungen weiterhin zu der von Ihnen festgelegten Zeit.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Aufnahmen auf dem Gerät';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Wählen Sie die Aufnahmen aus, die in der Cloud transkribiert werden sollen. Es wird nichts gesendet, bis Sie bestätigen.';
+
+  @override
+  String get phoneRecordingsSearch => 'Nach Tag oder Uhrzeit suchen';
+
+  @override
+  String get phoneRecordingFromOmi => 'Von Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen ausgewählt',
+      one: '1 Aufnahme ausgewählt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration an die Cloud senden';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen an die Cloud senden?',
+      one: '1 Aufnahme an die Cloud senden?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Backups gespeicherter Unterhaltungen';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Ihre Unterhaltungen sind bereits gespeichert. Wenn Sie diese Kopien auf dem Telefon löschen, geben Sie Speicherplatz frei. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich jedoch nicht wiederherstellen.';
+
+  @override
+  String get storageDeleteBackups => 'Backups von diesem Telefon löschen';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration an Unterhaltungs-Backups löschen?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Ihre gespeicherten Unterhaltungen bleiben erhalten. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht mehr aus diesen Kopien wiederherstellen. Die Synchronisierung wird beim Löschen angehalten.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Löscht auch $duration an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.';
+  }
 }

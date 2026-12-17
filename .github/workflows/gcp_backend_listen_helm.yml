@@ -142,14 +142,9 @@ on:
         default: false
         type: boolean
 
-# This path mutates backend-listen, the production NEG coverage exporter, and
-# shared backend-secrets, which are also applied by the full backend deploy.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Listen shares backend-config with full Pusher and backend-secrets with gateway deploys.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}
   cancel-in-progress: false
 
 env:
@@ -196,14 +191,19 @@ jobs:
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
-      - name: Read Listen URL map, backend and NEG permissions
+      - name: Read Listen Compute and decision bucket permissions
         working-directory: .github/listen-canary-control/backend
+        env:
+          LISTEN_CANARY_DECISION_BUCKET: ${{ vars.LISTEN_CANARY_DECISION_BUCKET }}
         run: |
           set -euo pipefail
           code=0
           python3 -m scripts.listen_canary_permissions > "$RUNNER_TEMP/listen-canary-permissions.json" || code=$?
           {
             echo 'Production Listen canary IAM readback'
+            echo
+            echo 'The bucket-scoped row tests list and create. Unconditional grants appear there. Use the reviewed IAM bindings to assess object-prefix conditions.'
+            echo 'Overwrite requires create at bucket scope and delete at object scope. Use the operator records around the run to verify fixture existence.'
             echo
             echo '```json'
             cat "$RUNNER_TEMP/listen-canary-permissions.json"
@@ -435,7 +435,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=9d9c3af96747c26cf1aed059c9748c77feed9c60
+          reviewed_listen_scripts=f3d3cbd6e55d616d8b9432262e1802ee489f225e
           listen_scripts=(.github/scripts/{listen_helm_env_overrides.py,listen_overlay_evidence.py,listen_runtime.py,listen_runtime_manifest.json})
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- "${listen_scripts[@]}" | git hash-object --stdin)" = "$reviewed_listen_scripts"
@@ -680,6 +680,8 @@ jobs:
       - name: Set up Docker Buildx for the listen-edge image read
         if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Admit listen-edge image digest
         if: ${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy' && github.event.inputs.listen_edge_image_digest != '') }}
@@ -959,6 +961,26 @@ jobs:
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
             --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_ACTIVE_RELEASE:-${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}}" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
+
+      # The jittered preStop drain closes Listen sockets over 20..260 s; the LB
+      # must keep a leaving endpoint's sockets that long (chart values comment,
+      # listen_canary_cloud.MIN_LB_DRAINING_SECONDS). Raise, never lower, the
+      # drain on both slots before any pod rolls: the weighted rollout requires
+      # slot B's settings to equal slot A's, and creates slot B from slot A.
+      # Every mode that rolls Listen pods runs it; rollback only warns, so a
+      # rollback gains no new failure mode.
+      - name: Enforce prod listen LB connection draining timeout
+        if: ${{ inputs.mode != 'evidence' && github.event.inputs.environment == 'prod' && ((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' || inputs.mode == 'image-only' || inputs.mode == 'rollback') }}
+        continue-on-error: ${{ inputs.mode == 'rollback' }}
+        env:
+          DRAINING_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-49a4-be
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-slot-b-49a4-be \
+            --allow-missing
 
       - name: Load the pinned artifact action for in-job requests
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}

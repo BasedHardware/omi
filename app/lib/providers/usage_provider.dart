@@ -761,6 +761,7 @@ class UsageProvider with ChangeNotifier {
 
     final generation = _sessionGeneration;
     final mutationGeneration = _subscriptionMutationGeneration;
+    final allowanceOwner = PhoneFirst.captureAllowanceOwner();
     final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
@@ -784,7 +785,13 @@ class UsageProvider with ChangeNotifier {
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
-      unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
+      if (allowanceOwner != null) {
+        unawaited(PhoneFirst.recordAllowance(
+          owner: allowanceOwner,
+          freeOutOfMinutes: freeOutOfCloudMinutes(subscription),
+          at: _now(),
+        ));
+      }
       unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
       PlatformManager.instance.analytics.setSubscriptionTier(subscription.subscription.plan.name);
     } catch (e) {
@@ -1133,6 +1140,7 @@ class UsageProvider with ChangeNotifier {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     if (_isPaymentLoading) return null;
 
@@ -1142,7 +1150,11 @@ class UsageProvider with ChangeNotifier {
 
     try {
       final sessionData = await createCheckoutSession(
-          priceId: priceId, promotionCode: promotionCode, trialDays: trialDays, currency: currency);
+          priceId: priceId,
+          promotionCode: promotionCode,
+          trialDays: trialDays,
+          currency: currency,
+          superwallPaywall: superwallPaywall);
       return sessionData;
     } catch (e) {
       _error = 'Failed to create checkout session. Please try again later.';

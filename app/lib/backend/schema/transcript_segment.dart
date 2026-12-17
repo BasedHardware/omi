@@ -41,6 +41,16 @@ class TranscriptSegment {
       ? other.recordingVoice == null && speakerId == other.speakerId
       : recordingVoice == other.recordingVoice;
 
+  String? get _nameLabel => isUser ? 'user' : (personId?.isEmpty ?? true ? null : personId);
+
+  /// Whether a whole-voice save from [tapped] naming [newPersonId] relabels this line, as the server
+  /// decides with `tapped_line`: the tapped line, unnamed lines, and lines with its label or the new one.
+  bool wholeVoiceRelabels(TranscriptSegment tapped, String newPersonId) =>
+      id == tapped.id ||
+      _nameLabel == null ||
+      _nameLabel == tapped._nameLabel ||
+      _nameLabel == (newPersonId.isEmpty ? null : newPersonId);
+
   /// Speech the batch diarizer could not place with any voice. The server gives every such stretch a
   /// label of its own, so the label says nothing about who spoke: it is never a speaker to count.
   bool get isUnplacedSpeech => speaker?.startsWith('BATCH_UNASSIGNED_') ?? false;

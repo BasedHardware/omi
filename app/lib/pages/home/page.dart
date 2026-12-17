@@ -5,8 +5,6 @@
 // state rather than the stored flag (the OS may have revoked a granted
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
-import 'package:omi/pages/paywall/paywall_router.dart';
-import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
@@ -21,7 +19,6 @@ import 'package:flutter/material.dart';
 
 import 'package:clock/clock.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
-import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -71,7 +68,6 @@ import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
 import 'package:omi/services/integrations/device_calendar_service.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
-import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/services/announcement_service.dart';
@@ -102,6 +98,7 @@ import 'package:omi/ui/ui.dart';
 import 'home_deep_links.dart';
 import 'home_navigation.dart';
 import 'home_prompt_gate.dart';
+import 'home_trial_sheet_on_launch.dart';
 import 'widgets/battery_info_widget.dart';
 
 class HomePageWrapper extends StatefulWidget {
@@ -134,38 +131,6 @@ class _HomePageProduct extends StatefulWidget {
 
 class _HomePageProductState extends State<_HomePageProduct> {
   String? _navigateToRoute;
-  // Never in the launch that ran onboarding: the reader has just seen the sign-up offers.
-  bool _homeTrialSheetArmed = SharedPreferencesUtil().homeTrialSheetPending && !FirstRunLaunch.deferred;
-  bool _homeTrialSheetChecking = false;
-
-  /// Pocket's placement: the trial paywall once more, when Home opens on the next app launch after
-  /// onboarding, for a reader who declined both sign-up offers. It opens on its own rather than on a
-  /// tap, so it never replaces what the reader tapped. Fires at most once per device; a paid or
-  /// ineligible reader never sees it.
-  Future<void> _showHomeTrialSheetOnce() async {
-    if (!_homeTrialSheetArmed || _homeTrialSheetChecking) return;
-    final usage = context.read<UsageProvider>();
-    if (usage.subscription == null) {
-      // Eligibility is unknown until the subscription loads: wait for it rather than spend the offer.
-      _homeTrialSheetChecking = true;
-      await usage.fetchSubscription().timeout(const Duration(seconds: 6), onTimeout: () {});
-      _homeTrialSheetChecking = false;
-      if (!mounted) return;
-      // Still unknown (the request failed or is slow): stay armed so the next tap tries again.
-      if (usage.subscription == null) return;
-    }
-    setState(() => _homeTrialSheetArmed = false);
-    SharedPreferencesUtil().homeTrialSheetPending = false;
-    if (!usage.showSubscriptionUI) return;
-    if (usage.subscription?.subscription.plan.isPaid == true) return;
-    if (usage.subscription?.trialEligible != true) return;
-    PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
-    if (!mounted) return;
-    if (await PaywallRouter.openSuperwallInstead(context, source: 'home_next_launch')) return;
-    if (!mounted) return;
-    final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
-    if (bought != true && mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'home_next_launch');
-  }
 
   @override
   void initState() {
@@ -187,18 +152,14 @@ class _HomePageProductState extends State<_HomePageProduct> {
       }
     });
     _navigateToRoute = widget.navigateToRoute;
-    if (_homeTrialSheetArmed) {
-      // Let Home settle first, so the sheet arrives over it rather than instead of it.
-      Future<void>.delayed(const Duration(milliseconds: 1500), () {
-        if (mounted) unawaited(_showHomeTrialSheetOnce());
-      });
-    }
     super.initState();
   }
 
   @override
   Widget build(BuildContext context) {
-    return HomePage(navigateToRoute: _navigateToRoute);
+    final home = HomePage(navigateToRoute: _navigateToRoute);
+    // A cold-start link can still be resolving when the launch prompt becomes due.
+    return HomeDeepLink.parse(_navigateToRoute) == null ? HomeTrialSheetOnLaunch(child: home) : home;
   }
 }
 

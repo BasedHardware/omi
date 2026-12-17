@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncjobs"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -36,9 +37,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) == 1 && args[0] == "preflight" {
 		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
 	}
+	if len(args) == 1 && (args[0] == "migration-plan" || args[0] == "migrate-additive") {
+		return installSchema(ctx, args[0], os.LookupEnv, os.Stdout)
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|preflight]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
@@ -142,6 +146,9 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+		if cfg.syncJobs != nil {
+			mux.Handle("POST "+syncjobs.Path, cfg.syncJobs)
+		}
 	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 

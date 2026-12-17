@@ -83,16 +83,17 @@ def test_terms_put_explicit_overrides_first_dedupe_casefold_and_cap(sources):
     assert all(len(term) <= vocab.MAX_TERM_CHARACTERS for term in many.terms())
 
 
-def test_notes_block_reads_the_same_sources(sources):
+def test_notes_block_uses_dream_and_people_without_extra_firestore_reads(sources):
     block = vocab.conversation_known_spellings(UID)
-    for spelling in ('Vesper Line', 'Multica', 'Multicast', 'Aryan Gupta', 'Quorbi Line'):
+    for spelling in ('Multica', 'Multicast', 'Aryan Gupta'):
         assert spelling in block
-    sources.preferences.assert_called_once_with(UID)
+    sources.preferences.assert_not_called()
+    sources.memories.assert_not_called()
 
 
 def test_notes_block_keeps_the_explicit_spelling_over_the_same_people_name(sources):
     # The renderer interleaves sources: without resolving first, People 'Nik' would beat explicit 'NIK'.
-    sources.preferences.return_value = {'vocabulary': ['Omi', 'NIK']}
+    sources.dream.return_value = [{'spelling': 'Omi'}, {'spelling': 'NIK'}]
     sources.people.return_value = [{'name': 'Nik'}, {'name': 'Aryan Gupta'}]
     block = vocab.conversation_known_spellings(UID)
     assert '"NIK"' in block and '"Nik"' not in block and 'Aryan Gupta' in block

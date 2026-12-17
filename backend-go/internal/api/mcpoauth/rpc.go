@@ -195,7 +195,7 @@ func (p Ports) dispatch(ctx context.Context, c apix.Call, m object, path string,
 	method := str(m, "method")
 	switch method {
 	case "initialize", "server/discover":
-		d := object{"capabilities": object{"tools": object{}}, "serverInfo": serverInfo(), "instructions": instructions}
+		d := object{"capabilities": object{"tools": object{}}, "serverInfo": serverInfo(), "instructions": p.registry.Instructions}
 		if method == "initialize" {
 			v := str(params, "protocolVersion")
 			if !slices.Contains(versions()[1:], v) {
@@ -213,7 +213,7 @@ func (p Ports) dispatch(ctx context.Context, c apix.Call, m object, path string,
 			return result(id, object{}, false)
 		}
 	case "tools/list":
-		list := toolList(c.Principal().Scopes)
+		list := p.registry.list(c.Principal().Scopes)
 		return result(id, object{"tools": list, "ttlMs": 3600000, "cacheScope": "private"}, modern)
 	case "tools/call":
 		return p.callTool(ctx, c, id, params, path, modern)
@@ -243,7 +243,7 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 	if name == "" {
 		return failure(id, -32602, "Tool name is required")
 	}
-	scope := tools()[name]
+	scope := p.registry.scope(name)
 	if scope == "" {
 		return failure(id, -32601, "Unknown tool: "+name)
 	}
@@ -261,15 +261,6 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 		return productError(id, err, modern)
 	}
 	return toolPayload(id, r.Body, "", "", modern)
-}
-
-func toolList(scopes []string) []object {
-	var entries []object
-	if err := json.Unmarshal([]byte(registry), &entries); err != nil {
-		return []object{}
-	}
-	policy := tools()
-	return slices.DeleteFunc(entries, func(entry object) bool { return !slices.Contains(scopes, policy[str(entry, "name")]) })
 }
 
 func productError(id any, err error, modern bool) object {

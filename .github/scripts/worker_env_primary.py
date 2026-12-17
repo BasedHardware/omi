@@ -31,6 +31,19 @@ ALLOWLIST = {
         "- {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.audioDerivedBucket | quote }}}",
         re.compile(r"[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]"),
     ),
+    # SCA-5987 Track 1A: GPU spend admission host; only backend-integration or backend-sync.
+    "BATCH_PIPELINE_ADMISSION_API_URL": (
+        "admissionApiUrl",
+        "- {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}",
+        re.compile(r"https://backend-(?:integration|sync)-hhibjajaja-uc\.a\.run\.app"),
+    ),
+    # SCA-5987 PR C: lease-grant validity window for the GPU submit recheck. Only 0, 15 and 60; the
+    # reviewed production value is David's 60 (2026-12-16). Activation and rollback without an image roll.
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": (
+        "dispatchGrantMaxAgeSeconds",
+        "- {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}",
+        re.compile(r"0|15|60"),
+    ),
 }
 # Budget left in the 115-minute workflow step after a full forward wait: the inverse is written under CAS
 # and this wait reports whether its roll finished. Kubernetes keeps rolling after the step ends.

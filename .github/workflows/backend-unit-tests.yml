@@ -420,6 +420,11 @@ jobs:
           uv pip sync pylock.toml --python .venv/bin/python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Verify production LLM cache policies and prefix floors
+        if: matrix.shard == 1
+        working-directory: backend
+        run: python -m scripts.check_gateway_cache_contract
+
       - name: Identify native audio package cache
         id: native-audio-image
         run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
@@ -511,6 +516,8 @@ jobs:
       - name: Run authoritative backend unit contract
         working-directory: backend
         env:
+          # On an audio cache miss, sudo install can create ~/.cache as root.
+          GOCACHE: ${{ runner.temp }}/go-build
           # Publish failing node IDs in this shard's summary when it finishes.
           BACKEND_UNIT_SHARD_SUMMARY: "1"
           # Regression budget: a shard carries its weighted LPT share and
@@ -562,6 +569,10 @@ jobs:
           UNIT_SHARD_COUNT: ${{ needs.ci-tier.outputs.unit_shard_count }}
           UNIT_SHARD: ${{ matrix.shard }}
         run: |
+          if ! go_cache=$(go env GOCACHE) || ! mkdir -p "$go_cache" 2>/dev/null || [[ ! -w "$go_cache" || ! -x "$go_cache" ]]; then
+            echo "::error::Go build cache is not writable (GOCACHE=${go_cache:-$GOCACHE})" >&2
+            exit 1
+          fi
           step_started=$SECONDS
           if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]] || [[ "$UNIT_MODE" == "merge_group" && "${{ github.event_name }}" == "merge_group" ]]; then
             bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"

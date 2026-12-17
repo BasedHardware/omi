@@ -1,50 +1,163 @@
-# Applies after route resolution, before provider translation. Unknown lanes
-# retain provider implicit caching; no persistent explicit owner cache by default.
+# Exact declarations are required for every configured production route.
+# The fallback is for compatibility surfaces without a configured route.
 default: implicit
-prefixes:
-  omi:auto:desktop-vertex-: implicit
+prefixes: {}
 providers:
   openai:
-    prefixes:
-      omi:auto:desktop-vertex-: explicit
+    lanes:
+      omi:auto:desktop-vertex-flash: legacy_explicit
+      omi:auto:desktop-vertex-flash-38: legacy_explicit
+      omi:auto:desktop-vertex-flash-lite: legacy_explicit
+      omi:auto:desktop-vertex-pro: legacy_explicit
+      omi:auto:desktop-vertex-target: legacy_explicit
 lanes:
-  omi:auto:dream-reasoning: implicit
-  omi:auto:dream-verify: implicit
-  omi:auto:chat-agent: explicit
-  omi:auto:chat-graph: explicit
-  omi:auto:chat-responses: explicit
-  omi:auto:chat-structured: explicit
-  omi:auto:public-shared-conversation-chat: 'off'
-  omi:auto:persona-chat: explicit
-  omi:auto:persona-chat-premium: explicit
-  omi:auto:file-chat-vision: explicit
-  omi:auto:file-chat-documents: explicit
-  omi:auto:memory-l2: explicit
-  omi:auto:memory-l2-flex: explicit
-  # Callers that send their own breakpoint or cache options keep them; the lane
-  # default now places an explicit breakpoint on the shared outline prefix.
+  omi:auto:app-generator: legacy_explicit
+  omi:auto:app-integration: implicit
+  omi:auto:chat-agent: legacy_explicit
+  omi:auto:chat-extraction: implicit
+  omi:auto:chat-graph: legacy_explicit
+  omi:auto:chat-responses: legacy_explicit
+  omi:auto:chat-structured: legacy_explicit
+  omi:auto:conv-action-items: legacy_explicit
+  omi:auto:conv-app-result: legacy_explicit
+  omi:auto:conv-app-select: legacy_explicit
+  omi:auto:conv-discard: implicit
+  omi:auto:conv-folder: implicit
+  omi:auto:conv-structure: explicit
+  omi:auto:conversation-v3-live-title: implicit
   omi:auto:conversation-v3-outline: explicit
-  # Cache the stable system instructions and schema before the user transcript.
   omi:auto:conversation-v3-summary: explicit
   omi:auto:conversation-v3-summary-open: explicit
-  omi:auto:conv-structure: explicit
-  omi:auto:conv-app-result: explicit
-  omi:auto:memory-l1: explicit
-  omi:auto:proactive-notification: explicit
-  omi:auto:app-generator: explicit
+  omi:auto:daily-summary: legacy_explicit
+  omi:auto:daily-summary-simple: legacy_explicit
+  omi:auto:desktop-luna: implicit
+  omi:auto:desktop-vertex-flash: implicit
+  omi:auto:desktop-vertex-flash-38: implicit
+  omi:auto:desktop-vertex-flash-lite: implicit
+  omi:auto:desktop-vertex-pro: implicit
+  omi:auto:desktop-vertex-target: implicit
+  omi:auto:dream-reasoning: implicit
+  omi:auto:dream-verify: implicit
+  omi:auto:episode-composer: implicit
+  omi:auto:episode-incremental: implicit
+  omi:auto:external-structure: legacy_explicit
   omi:auto:fair-use: 'off'
+  omi:auto:file-chat-documents: legacy_explicit
+  omi:auto:file-chat-vision: legacy_explicit
+  omi:auto:followup: implicit
+  omi:auto:gemini-embeddings: implicit
+  omi:auto:goals: implicit
+  omi:auto:goals-advice: implicit
+  omi:auto:jev-decisions: implicit
+  omi:auto:jev-screen-task: implicit
+  omi:auto:knowledge-graph: legacy_explicit
+  omi:auto:learnings: legacy_explicit
+  omi:auto:memories: legacy_explicit
+  omi:auto:memory-category: implicit
+  omi:auto:memory-conflict-flex: legacy_explicit
+  omi:auto:memory-l1: legacy_explicit
+  omi:auto:memory-l2: legacy_explicit
+  omi:auto:memory-l2-flex: legacy_explicit
+  omi:auto:notifications: legacy_explicit
+  omi:auto:onboarding: implicit
+  omi:auto:open-loop-card: implicit
+  omi:auto:open-loop-daily: implicit
+  omi:auto:openai-embeddings: implicit
+  omi:auto:openglass: implicit
+  omi:auto:persona-chat: legacy_explicit
+  omi:auto:persona-chat-premium: legacy_explicit
+  omi:auto:persona-clone: implicit
+  omi:auto:proactive-notification: legacy_explicit
+  omi:auto:public-shared-conversation-chat: 'off'
+  omi:auto:screen-frame-judge: implicit
   omi:auto:session-titles: 'off'
+  omi:auto:smart-glasses: implicit
+  omi:auto:sync-redrive-title: implicit
+  omi:auto:translation: legacy_explicit
+  omi:auto:trends: legacy_explicit
+  omi:auto:wake-word-adjudication: implicit
   omi:auto:web-search: 'off'
-  omi:auto:conv-action-items: explicit
-  omi:auto:conv-app-select: explicit
-  omi:auto:external-structure: explicit
-  omi:auto:daily-summary: explicit
-  omi:auto:daily-summary-simple: explicit
-  omi:auto:knowledge-graph: explicit
-  omi:auto:memories: explicit
-  omi:auto:learnings: explicit
-  omi:auto:memory-conflict: explicit
-  omi:auto:memory-conflict-flex: explicit
-  omi:auto:notifications: explicit
-  omi:auto:translation: explicit
-  omi:auto:trends: explicit
+  omi:auto:what-matters-now: implicit
+  omi:auto:wrapped-analysis: implicit
+  omi:auto:x-memory-extraction-flex: implicit
+
+# These lanes use bounded, authenticated background Flex with a Standard reserve.
+# flex_first also preserves the existing foreground-capable Flex-first behavior.
+# caller_flex uses the caller-owned admission and retry path.
+service_tiers:
+  omi:auto:app-generator: standard
+  omi:auto:app-integration: standard
+  omi:auto:chat-agent: standard
+  omi:auto:chat-extraction: standard
+  omi:auto:chat-graph: standard
+  omi:auto:chat-responses: standard
+  omi:auto:chat-structured: standard
+  omi:auto:conv-action-items: standard
+  omi:auto:conv-app-result: standard
+  omi:auto:conv-app-select: standard
+  omi:auto:conv-discard: standard
+  omi:auto:conv-folder: standard
+  omi:auto:conv-structure: flex_first
+  omi:auto:conversation-v3-live-title: standard
+  omi:auto:conversation-v3-outline: flex
+  omi:auto:conversation-v3-summary: flex
+  omi:auto:conversation-v3-summary-open: standard
+  omi:auto:daily-summary: standard
+  omi:auto:daily-summary-simple: standard
+  omi:auto:desktop-luna: standard
+  omi:auto:desktop-vertex-flash: standard
+  omi:auto:desktop-vertex-flash-38: standard
+  omi:auto:desktop-vertex-flash-lite: standard
+  omi:auto:desktop-vertex-pro: standard
+  omi:auto:desktop-vertex-target: standard
+  omi:auto:dream-reasoning: standard
+  omi:auto:dream-verify: standard
+  omi:auto:episode-composer: standard
+  omi:auto:episode-incremental: standard
+  omi:auto:external-structure: standard
+  omi:auto:fair-use: standard
+  omi:auto:file-chat-documents: standard
+  omi:auto:file-chat-vision: standard
+  omi:auto:followup: standard
+  omi:auto:gemini-embeddings: standard
+  omi:auto:goals: standard
+  omi:auto:goals-advice: standard
+  omi:auto:jev-decisions: standard
+  omi:auto:jev-screen-task: standard
+  omi:auto:knowledge-graph: standard
+  omi:auto:learnings: standard
+  omi:auto:memories: standard
+  omi:auto:memory-category: standard
+  omi:auto:memory-conflict-flex: caller_flex
+  omi:auto:memory-l1: flex_first
+  omi:auto:memory-l2: standard
+  omi:auto:memory-l2-flex: caller_flex
+  omi:auto:notifications: standard
+  omi:auto:onboarding: standard
+  omi:auto:open-loop-card: standard
+  omi:auto:open-loop-daily: standard
+  omi:auto:openai-embeddings: standard
+  omi:auto:openglass: standard
+  omi:auto:persona-chat: standard
+  omi:auto:persona-chat-premium: standard
+  omi:auto:persona-clone: standard
+  omi:auto:proactive-notification: standard
+  omi:auto:public-shared-conversation-chat: standard
+  omi:auto:screen-frame-judge: standard
+  omi:auto:session-titles: standard
+  omi:auto:smart-glasses: standard
+  omi:auto:sync-redrive-title: standard
+  omi:auto:translation: standard
+  omi:auto:trends: standard
+  omi:auto:wake-word-adjudication: standard
+  omi:auto:web-search: standard
+  omi:auto:what-matters-now: standard
+  omi:auto:wrapped-analysis: standard
+  omi:auto:x-memory-extraction-flex: caller_flex
+
+# Production prefix probes exercise source text, never fixture padding or transcript tokens.
+prefix_probes:
+  omi:auto:conv-structure: conversation_notes
+  omi:auto:conversation-v3-outline: conversation_outline
+  omi:auto:conversation-v3-summary: conversation_notes
+  omi:auto:conversation-v3-summary-open: conversation_notes

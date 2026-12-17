@@ -12609,7 +12609,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Brak przebiegów';
 
   @override
-  String get dreamReportEmptyBody => 'Dream sprawdza zmiany na Twoim koncie mniej więcej raz na godzinę.';
+  String get dreamReportEmptyBody =>
+      'Dream wykonuje przebieg w tle, gdy nagromadzi się wystarczająco dużo nowej aktywności, albo zawsze, gdy dotkniesz Uruchom teraz.';
 
   @override
   String get dreamReportScheduled => 'Zaplanowany';
@@ -15473,6 +15474,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Wysłane pliki oczekujące na serwerze';
 
   @override
+  String get syncSectionUploaded => 'Przesłane';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Twoje nagrania są bezpieczne na urządzeniu lub telefonie';
 
   @override
@@ -17731,4 +17735,80 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Tylko na urządzeniu';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream porządkuje Twoje konto w tle. Poprawia literówki i źle usłyszane imiona w Twoich rozmowach, scala duplikaty i zamienia to, o czym rozmawiasz, na wspomnienia i sugerowane zadania.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Każde uruchomienie to jeden przebieg: pojedyncze sprawdzenie tego, co zmieniło się w Twoim koncie od ostatniego przebiegu. Każdą zmianę wprowadzoną przez Dream możesz cofnąć w Ostatnich zmianach.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Nagrania na urządzeniu';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Wybierz nagrania do transkrypcji w chmurze. Nic nie zostanie wysłane, dopóki nie potwierdzisz.';
+
+  @override
+  String get phoneRecordingsSearch => 'Szukaj według dnia lub godziny';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Wybrano nagrań: $count',
+      one: 'Wybrano 1 nagranie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Wyślij $duration do chmury';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Wysłać nagrania ($count) do chmury?',
+      one: 'Wysłać 1 nagranie do chmury?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Zapisane kopie rozmów';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Twoje rozmowy są już zapisane. Usunięcie tych kopii na telefonie zwolni miejsce, ale krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można odzyskać.';
+
+  @override
+  String get storageDeleteBackups => 'Usuń kopie z tego telefonu';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Usunąć kopie rozmów ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Twoje zapisane rozmowy pozostaną. Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać z tych kopii. Synchronizacja jest wstrzymywana na czas usuwania.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Spowoduje to również usunięcie zapisanych kopii rozmów ($duration). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.';
+  }
 }

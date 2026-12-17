@@ -200,18 +200,18 @@ checks:
     reason: "2026-10-13 absent-rule audit: retired proactive metric and kube_endpoint_address_available could never evaluate; fingerprinted legacy debt cannot admit new dead selectors or edited rules"
   - id: ui-author-approval-tests
     command: ["node", "--test", ".github/scripts/tests/ui-author-approval.test.cjs"]
-    triggers: [".github/scripts/ui-author-approval.cjs", ".github/scripts/tests/ui-author-approval.test.cjs", ".github/workflows/ui-author-approval.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/ui-author-approval.cjs", ".github/scripts/ui-paths.json", ".github/scripts/tests/ui-author-approval.test.cjs", ".github/workflows/ui-author-approval.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "#24477 and #25309: exempt only the five API generator outputs; other Swift files retain complete immutable source evidence, and Nik or David must approve current-head UI changes"
+    reason: "#24477 and #25309: exempt only the five API generator outputs; other Swift files retain complete immutable source evidence, and Nik, Aryan or David must approve current-head UI changes (comment or GitHub review)"
   - id: ui-evidence
     command: ["python3", ".github/scripts/check_ui_evidence.py", "--changed-files", "{changed_files}", "--base", "{target_base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
-    triggers: ["app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", "desktop/windows/src/renderer/**", "web/frontend/src/**", "web/admin/app/**", ".github/scripts/check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: ["app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", "desktop/windows/src/renderer/**", "web/frontend/src/**", ".github/scripts/check_ui_evidence.py", ".github/scripts/ui-paths.json", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     requires_pr_body: true
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
   - id: ui-evidence-tests
     command: ["python3", ".github/scripts/test_check_ui_evidence.py"]
-    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/ui-paths.json", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
   - id: issue-pr-duplicates-tests
@@ -807,6 +807,11 @@ checks:
     triggers: [".github/scripts/maven-central-mirror.init.gradle", ".github/scripts/test_android_maven_mirror.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Runs 47567234494 job 145821981299 and 47689365217 job 146209601359 failed Android checks on HTTP 429 from repo.maven.apache.org for different artifacts (Kotlin plugin classpath, then a Robolectric runtime dependency); both passed on a rerun, and the checked-in retry window (#27429) either spent 26 minutes on retries or ran out, so every Android Gradle job must resolve Maven Central through Google's mirror, including Flutter's included build"
+  - id: android-gradle-wrapper-distribution-contract
+    command: ["python3", ".github/scripts/test_install_gradle_wrapper_distribution.py"]
+    triggers: [".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/gradle/wrapper/gradle-wrapper.properties", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) failed Android JVM Unit Tests on HTTP 504 fetching gradle-8.14.2-all.zip from the gradle-distributions GitHub release before any test ran, and attempt 2 of the same commit fetched it in 5.5 s and passed; the wrapper's download retries nothing, so the fetch is retried and verified ahead of the build while the build itself is never retried"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -845,7 +850,7 @@ checks:
     reason: "unified deterministic health gate evaluates Play Vitals crash/ANR, Crashlytics BQ hook, and reweighted capture health with thin-sample admission and halt-vs-hold separation"
   - id: mobile-daily-train-dispatch
     command: ["python3", ".github/scripts/test_dispatch_mobile_daily_train.py"]
-    triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/ios_cycle_idle.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Codemagic drops a variables object holding an empty string, so the daily dispatch must always send a non-empty TRAIN_DRY_RUN and target the train workflow on main"
   - id: mobile-rollout-advance-dispatch
@@ -997,6 +1002,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
+  - id: ios-apple-reminders-due-alarm
+    command: ["ruby", "app/ios/test/apple_reminders_due_alarm_test.rb"]
+    triggers: ["app/ios/Runner/AppleRemindersService.swift", "app/ios/test/apple_reminders_due_alarm_test.*", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "2026-12-15 incident: an exported task appeared in Apple Reminders at 12:02 AM without an alarm at the due time"
   - id: ios-push-registration-channel
     command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]
@@ -1438,6 +1449,11 @@ checks:
     triggers: ["backend/**/*.py", "backend/**/Dockerfile*", "backend/charts/**/*.yaml", "backend/charts/**/*.yml", "backend/runtime_images.json", "backend/logging_rollout_pending.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#21677/#21681: every backend launch surface must retain shared logging and correct severity; ordered migration exceptions only shrink"
+  - id: backend-test-fidelity
+    command: ["python3", "backend/scripts/check_test_fidelity_diff.py", "--base", "{base}"]
+    triggers: ["backend/tests/**/*.py", "backend/scripts/check_test_fidelity_diff.py"]
+    lanes: ["local", "ci"]
+    reason: "#26824 checked a metric by reading Python source. Exercise behavior in new tests and limit patching."
   - id: backend-module-isolation
     command: ["python3", "backend/scripts/check_module_stub_pollution.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
     triggers: ["backend/tests/**/*.py", "backend/testing/**/*.py", "backend/tests/.module_stub_legacy_allowlist", "backend/scripts/check_module_stub_pollution.py"]
@@ -1527,7 +1543,7 @@ checks:
     reason: "2026-12-02 merge-queue admission: Mobile App Checks now supplies exact-SHA release evidence from merge_group, keeps workflow_dispatch for manual re-minting, and removes its redundant main-push run; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
-    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-10-21 infra flakes: every Gradle-configuring mobile job auto-downloaded the pinned NDK inside Gradle configure with no retry (corrupt dl.google.com archive, runs 39506049904/39469917718/39626150998), and iOS Compile Check's 40-min ceiling sat below the measured cold path (39:25 real steps + ~1 min post-job cache save, run 39634604539 attempt 1); the NDK pin must stay equal to build.gradle's fallback, be preinstalled through install_android_ndk.py under one cache writer, and the iOS ceiling must stay above the cold path. 2026-12-13: the moving subosito/flutter-action v2 tag is briefly unresolved on each release (Repo Checks/Formatting and Mobile PR Checks failed in action setup, 49169047347/49169047549 attempt 1), so every use must name a full commit SHA"
   - id: mobile-ci-ndk-installer
@@ -1625,6 +1641,11 @@ checks:
     triggers: ["app/scripts/mobile_store_version.py", "app/scripts/mobile_store_version_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "store lookup failures and malformed responses must not be treated as empty history or build zero"
+  - id: mobile-patch-candidate
+    command: ["python3", ".github/scripts/test_prepare_mobile_patch.py"]
+    triggers: [".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_prepare_mobile_patch.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Replaying #28521 against iOS 1762 must exclude the intervening native changes and stop on conflicts."
   - id: mobile-release-admission
     command: ["python3", ".github/scripts/test_verify_mobile_release_admission.py"]
     triggers: ["app/scripts/admit_android_source.sh", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/collect_mobile_release_admission.py", ".github/scripts/test_collect_mobile_release_admission.py", ".github/workflows/mobile-app-checks.yml", "codemagic.yaml", ".github/checks-manifest.yaml"]
@@ -2251,7 +2272,7 @@ checks:
     reason: "a merge-forward helper that claims to union keyed registry entries must not land new checks inside exempt: or revert main's edit to a shared id"
   - id: mobile-event-registry
     command: ["python3", "scripts/check_event_registry.py", "--base", "{base}", "--posthog-tests"]
-    triggers: ["app/lib/**/*.dart", "contracts/analytics/**", "scripts/check_event_registry.py", "scripts/check_posthog_config.py", "scripts/test_check_posthog_config.py", "scripts/posthog/**", ".github/checks-manifest.yaml"]
+    triggers: ["app/lib/**/*.dart", "backend/**/*.py", "desktop/macos/Desktop/Sources/**/*.swift", "web/**/*.ts", "web/**/*.tsx", "contracts/analytics/**", "scripts/check_event_registry.py", "scripts/check_posthog_config.py", "scripts/test_check_posthog_config.py", "scripts/posthog/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#12271 restored silently missing instrumentation; immutable wire names, executable consumers and adopted-file raw-call checks keep migrated mobile signals usable. SCA-3665: PostHog drifted from about $500 to $2.8k/mo through API-only sampling changes with 2-6x low estimates; contracts/analytics/posthog.json is the source of truth and the guard prints each PR's cost and rejects unread 100% events, debug events above 2% without a David waiver, over-budget configs and large full-refresh syncs"
   - id: mobile-client-compat-catalog

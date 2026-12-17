@@ -234,11 +234,26 @@ def active_target(reader):
     hosts = [row for row in snapshot['hostRules'] if 'api.omi.me' in row['hosts']]
     require(len(hosts) == 1 and hosts[0]['hosts'] == ['api.omi.me'], 'listen_route')
     matchers = [row for row in snapshot['pathMatchers'] if row['name'] == hosts[0]['pathMatcher']]
-    require(len(matchers) == 1 and not matchers[0].get('routeRules'), 'listen_route')
+    require(len(matchers) == 1 and not (matchers[0].get('routeRules') and matchers[0].get('pathRules')),
+            'listen_route')
     paths = {'/v3/listen', '/v4/listen', '/v4/web/listen'}
-    rules = [row for row in matchers[0]['pathRules'] if paths.intersection(row['paths'])]
     # Keep these in sync with PATHS and RULE_PATHS in backend/scripts/listen_canary_routes.py.
     reviewed_paths = paths | {'/v4/live-words'}
+    if matchers[0].get('routeRules'):
+        # Route rules (SCA-9172): every rule a Listen path reaches is one exact Listen path, all routed alike.
+        def reaches(m):
+            return m.get('fullPathMatch') in reviewed_paths or any(
+                'prefixMatch' in m and path.startswith(m['prefixMatch']) for path in reviewed_paths)
+        reach = [row for row in matchers[0]['routeRules'] if any(reaches(m) for m in row['matchRules'])]
+        require(all(len(row['matchRules']) == 1 and set(row['matchRules'][0]) == {'fullPathMatch'}
+                    for row in reach), 'listen_route')
+        found = [row['matchRules'][0]['fullPathMatch'] for row in reach]
+        routing = {json.dumps({k: v for k, v in row.items() if k not in ('matchRules', 'priority', 'description')},
+                              sort_keys=True) for row in reach}
+        require(paths <= set(found) and len(found) == len(set(found)) and len(routing) == 1, 'listen_route')
+        rules = [{**reach[0], 'paths': found}]
+    else:
+        rules = [row for row in matchers[0]['pathRules'] if paths.intersection(row['paths'])]
     require(len(rules) == 1 and paths <= set(rules[0]['paths']) <= reviewed_paths
             and len(rules[0]['paths']) == len(set(rules[0]['paths']))
             and not rules[0].get('urlRedirect')
@@ -256,6 +271,18 @@ def version(doc):
             and (m.get('generation') is None or type(m['generation']) is int and m['generation'] > 0),
             'live_identity_missing')
     return {k: m.get(k) for k in ('uid', 'generation', 'resourceVersion')}
+
+
+def image_only_version(doc):
+    if doc is None or doc['kind'] != 'HorizontalPodAutoscaler':
+        return version(doc)
+    meta = doc['metadata']
+    require(doc['apiVersion'] == 'autoscaling/v2'
+            and isinstance(meta.get('uid'), str) and re.fullmatch('[A-Za-z0-9-]+', meta['uid'])
+            and not meta.get('deletionTimestamp') and isinstance(doc.get('spec'), dict) and doc['spec'],
+            'live_identity_missing')
+    # Status writes advance resourceVersion. HPA generation tracking is feature gated.
+    return {'uid': meta['uid'], 'spec_sha256': sha(canonical(doc['spec']))}
 
 
 def release_revision(reader):
@@ -313,7 +340,7 @@ def body(doc):
                      if k not in {'uid', 'resourceVersion', 'generation', 'creationTimestamp', 'managedFields'}}}
 
 
-def compare(desired, live, baseline, private_names, *, references=False):
+def compare(desired, live, baseline, private_names, *, references=False, image_only=False):
     """No raw value crosses the comparison boundary, including public-looking data."""
     require(set(desired) == set(baseline), 'overlay_document_set')
     deployments = [k for k in desired if k[1] == 'Deployment']
@@ -355,7 +382,8 @@ def compare(desired, live, baseline, private_names, *, references=False):
         if key != ident:
             require(d == baseline.get(key), 'overlay_non_env_effect')
         docs.append({'apiVersion': key[0], 'kind': key[1], 'namespace': key[2], 'name': key[3],
-                     'effect': effect(without_env(old), without_env(d)), 'live_version': version(old),
+                     'effect': effect(without_env(old), without_env(d)),
+                     'live_version': image_only_version(old) if image_only else version(old),
                      'changes': changed_paths(without_env(old), without_env(d))})
     # Full deployment/HPA bodies are compared in memory, not an env-only projection.
     return {'documents': docs, 'containers': sorted(want), 'env': rows,
@@ -509,8 +537,8 @@ def image_only_plan(reader, revision, old_image, new_image, *, attestation=None,
         preview(attestation['inverse'])
         serving_pods(reader, deployment, 'backend-listen', attestation['baseline'], check_endpoints=True)
     require(other_workloads() == outside, 'image_only_scope_moved')
-    require({k: version(v) for k, v in reader.reference_objects(sorted(desired)).items()} ==
-            {k: version(v) for k, v in live.items()}, 'live_moved')
+    require({k: image_only_version(v) for k, v in reader.reference_objects(sorted(desired)).items()} ==
+            {k: image_only_version(v) for k, v in live.items()}, 'live_moved')
     require(release_revision(reader) == revision, 'release_revision_moved')
     proof = {'path': IMAGE_PATH, 'before': old_image, 'after': new_image,
              'before_manifest_sha256': sha(previous.encode()), 'after_manifest_sha256': sha(rendered.encode())}
@@ -1157,7 +1185,7 @@ def produce(request, reader, environ, root, private_file, overrides, now):
                     and (BACKEND_IMAGE_TAG.fullmatch(request['image_only_from'])
                          or request['image_only_from'].endswith('@' + prior_digest)), 'image_digest_mismatch')
             serving_pods(reader, deployment, 'backend-listen', 'gcr.io/based-hardware/backend@' + prior_digest)
-        coverage = compare(desired, live, desired, set(private_spec['keys']), references=True)
+        coverage = compare(desired, live, desired, set(private_spec['keys']), references=True, image_only=True)
         for doc in coverage['documents']:
             changed = doc['kind'] == 'Deployment' and doc['name'] == TARGET
             doc.update(effect='changed' if changed else 'same', changes=[IMAGE_PATH] if changed else [])

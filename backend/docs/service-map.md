@@ -74,6 +74,7 @@ backend/
 Shared: Firestore, Redis
 
 backend (main.py)
+  ├── ws ──► pushd /v1/trigger/mirror (private-cloud custody comparison, off by default)
   ├── ws ──► pusher (pusher/) or the gated pushd candidate (backend-go/cmd/pushd)
   ├── ──────► diarizer (diarizer/)
   ├── ──────► vad (modal/; prod: zero)

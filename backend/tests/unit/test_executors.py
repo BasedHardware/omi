@@ -398,13 +398,14 @@ def test_submit_with_context_logs_byok_quota_halt_without_traceback(caplog):
     assert not any('openrouter.ai/settings/credits' in record.message for record in caplog.records)
 
 
-def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog):
+def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog, monkeypatch):
     """Raw OpenRouter 404 restriction and 402 in-flight budget halts stay WARNING with no traceback."""
     import httpx
     import openai
 
     from utils.byok import set_byok_uid, set_validated_byok_keys
 
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
     workspace_body = {
         'error': {
@@ -434,7 +435,7 @@ def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_tr
 
     set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid_byok_executors')
     try:
-        for err, expected_class in ((workspace_err, 'byok_invalid_key'), (in_flight_err, 'byok_rate_limit')):
+        for err, expected_class in ((workspace_err, 'byok_route_unavailable'), (in_flight_err, 'byok_rate_limit')):
             caplog.clear()
             with caplog.at_level(logging.INFO, logger='utils.executors'):
                 future = submit_with_context(_test_executor, lambda e=err: (_ for _ in ()).throw(e))

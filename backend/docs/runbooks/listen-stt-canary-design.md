@@ -62,7 +62,8 @@ the snapshot fingerprint and preserves unrelated path matchers.
 The protected Listen workflow's `canary-permissions` mode runs only
 the readback job, with the pinned main SHA and existing prod WIF identity.
 The standalone readback checks the named map, slot A's backend and zonal
-NEGs, and whether the job identity can create a backend in the project.
+NEGs, whether the job identity can create a backend in the project, and
+permission boundaries on `LISTEN_CANARY_DECISION_BUCKET`.
 The first weighted stage brings up slot B with zero route weight and waits
 for its standalone zonal NEGs. If its backend is absent, the job creates it
 with the slot A settings, attaches the four slot B NEGs, and applies and
@@ -73,6 +74,17 @@ and refuses all unresolved results. The release owner can dispatch it
 after workflow review and merge by setting `environment=prod` and
 `expected_sha` to the exact current main SHA. A successful readback only
 establishes the tested permissions.
+
+Before the separately authorized permissions dispatch, Release seeds
+`listen-canary/admission/v1/permission-probe.json` and
+`listen-canary/permission-probe.json` in the decision bucket and records their
+names, generations, sizes, hashes and creation times. After the run Release
+verifies the outside fixture's generation again, posts that evidence with the
+receipt, and removes both fixtures. The job uses only `TestIamPermissions`
+for storage. Its object rows report grants for the named fixtures and leave
+existence to Release's evidence. Its bucket row tests list and create and
+catches unconditional grants. Security uses the reviewed bindings to assess
+object-prefix conditions. Overwrite requires both create and delete.
 
 The zero-replica slot B overlay is
 `backend/deploy/listen-canary-slot-b.values.yaml`. Render the existing chart

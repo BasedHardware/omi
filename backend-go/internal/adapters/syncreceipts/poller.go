@@ -18,8 +18,8 @@ const PollEvery = 2 * time.Second
 // Session names one waited Go Batch session upload.
 type Session struct{ Owner, Handle string }
 
-// Poller wakes long polls on Go Batch session handles. Workerd settles them in Postgres
-// and leaves no Redis note or wake, so one loop per instance batches every waited handle
+// Poller covers older workers, lost hints and other terminal transitions.
+// One loop per instance batches every waited Go Batch session handle
 // into a single Finished read per tick. It reads nothing while no wait names a session
 // handle.
 type Poller struct {

@@ -20,22 +20,34 @@ func (x *exchange) admit(ctx context.Context, body []byte) *reply {
 	if refusal := x.checkFences(ctx); refusal != nil {
 		return refusal
 	}
+	if x.m.records && x.gated && (x.principal.Class == AuthFirebaseUser || x.principal.Class == AuthAdminKeyUID) {
+		// Python's get_current_user_uid records here, before with_rate_limit counts.
+		if stopped := x.recordActivity(ctx); stopped != nil {
+			return stopped
+		}
+	}
 	if refusal := x.limit(ctx); refusal != nil {
 		return refusal
 	}
 	if x.m.route.Policy.AuthActivity == AuthWithActivityHooks {
-		if stopped := x.interrupted(ctx); stopped != nil {
-			return stopped
-		}
-		x.s.cfg.ActivityHook(ctx, Activity{
-			Tenant: x.principal.Tenant, Method: x.r.Method, Pattern: x.m.route.Pattern,
-			AppPlatform:  x.r.Header.Get("X-App-Platform"),
-			DeviceIDHash: x.r.Header.Get("X-Device-Id-Hash"),
-			AppVersion:   x.r.Header.Get("X-App-Version"),
-		})
-		return x.interrupted(ctx)
+		return x.recordActivity(ctx)
 	}
 	return nil
+}
+
+// recordActivity runs the server's activity hook; it can only stop a request that is
+// already interrupted.
+func (x *exchange) recordActivity(ctx context.Context) *reply {
+	if stopped := x.interrupted(ctx); stopped != nil {
+		return stopped
+	}
+	x.s.cfg.ActivityHook(ctx, Activity{
+		Tenant: x.principal.Tenant, Method: x.r.Method, Pattern: x.m.route.Pattern,
+		AppPlatform:  x.r.Header.Get("X-App-Platform"),
+		DeviceIDHash: x.r.Header.Get("X-Device-Id-Hash"),
+		AppVersion:   x.r.Header.Get("X-App-Version"),
+	})
+	return x.interrupted(ctx)
 }
 
 // authenticate tries the route's mechanisms in order. The first that accepts wins; when
@@ -106,6 +118,7 @@ func (x *exchange) gate(ctx context.Context) *reply {
 	}
 	decision := rules.Gate(marker.Exists, marker.Status)
 	if !decision.Blocked {
+		x.gated = true
 		return nil
 	}
 	refused := fromRules(rules.GateRefused(decision))

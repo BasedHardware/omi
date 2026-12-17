@@ -12,16 +12,18 @@ import ast
 import inspect
 import logging
 import re
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from prometheus_client import REGISTRY
 
 from tests.unit.test_sync_backfill_day_cap_upload import cap  # noqa: F401
 from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filename  # noqa: F401
 from routers import sync as router
 from database import record_custody_append, sync_jobs
-from utils.sync import designed_refusal
+from utils.sync import designed_refusal, upload_response_attribution
 from utils.sync import record_token_lease as custody_lease
 
 DAY = 86400
@@ -210,6 +212,33 @@ def test_only_an_explicitly_configured_fence_standby_is_a_designed_refusal(
     assert bool(invalid) == (not recorded)
 
 
+def test_repaired_clock_batch_decline_records_one_traced_retry(client, monkeypatch, caplog):
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'true')
+    monkeypatch.setenv(upload_response_attribution.SWITCH, 'true')
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    decline = AsyncMock(return_value=None)
+    monkeypatch.setattr(router, 'accept_batch_upload', decline)
+    labels = {
+        'route': '/v2/sync-local-files',
+        'status': '503',
+        'reason': 'sync_batch_unavailable',
+        'branch': 'repaired_clock_batch_declined',
+        'memo': '-',
+    }
+    before = REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) or 0
+    stamp = int(router.time.time()) - 10
+    with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
+        response = _post(client, f'audio_omi_pcm16_16000_clkerequeued_{stamp}.bin')
+    decline.assert_awaited_once()
+    assert response.status_code == 503, response.text
+    assert response.json()['code'] == 'sync_batch_unavailable'
+    assert response.headers['Retry-After'] == '30'
+    assert REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) == before + 1
+    assert _records(caplog) == [
+        f'sync_upload_refused status=503 class=designed reason=repaired_clock_batch_declined trace={TRACE}'
+    ]
+
+
 def _mark_sites(tree):
     """Yield (reason, statement after the mark) for every mark, including one guarded by an ``if``."""
 
@@ -238,6 +267,9 @@ def test_each_designed_refusal_is_marked_once_right_before_its_503():
     for reason, following in _mark_sites(ast.parse(source.lstrip())):
         reasons.append(reason)
         text = ast.unparse(following) if following is not None else ''
+        if reason == 'repaired_clock_batch_declined':
+            assert text == "return sync_unavailable_response('repaired_clock_batch_declined')"
+            continue
         assert text.startswith(('return JSONResponse(', 'raise HTTPException(503')), text
         assert 'status_code=503' in text or text.startswith('raise HTTPException(503')
     assert sorted(reasons) == sorted(DESIGNED_REASONS)

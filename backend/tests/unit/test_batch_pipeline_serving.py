@@ -1253,9 +1253,12 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.merge.reoffer_marked.assert_called_once()
 
 
-def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
+@pytest.mark.parametrize('idle', [True, False])
+def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch, idle):
     from utils.batch_pipeline import serving
 
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'on' if idle else 'off')
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'on')
     service = Serving(MemoryStore())
     controller = SimpleNamespace(tick=Mock())
     factory = Mock(return_value=controller)
@@ -1266,9 +1269,10 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     assert service.tick_allowance_holds() == controller.tick.return_value
     assert service.tick_allowance_holds() == 0
 
-    # Idle backlog is off here, so no idle window is open (SCA-6157 D).
+    # An empty store opens an idle window only while the controller is enabled.
+    assert (service.idle_sample_due > 0) is idle
     factory.assert_called_once_with(
-        service.store, serving.entitlement, idle_until=0.0, grace=service.allowance_grace.offer
+        service.store, serving.entitlement, idle_until=service.idle_sample_due, grace=service.allowance_grace.offer
     )
     assert service._maintenance_leader.call_count == 2
     assert service._leads.call_count == 2
@@ -1571,3 +1575,54 @@ def test_prod_runtime_env_serves_gpu_admission_on_integration_with_sync_policy()
     assert 'BATCH_PIPELINE_ADMISSION_AUDIENCE' not in sync
     assert integration['BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS'] == sync['BATCH_ALLOWANCE_HOLD_RETRY_SECONDS']
     assert integration['SYNC_BACKFILL_GLOBAL_DAILY_HOURS'] == sync['SYNC_BACKFILL_GLOBAL_DAILY_HOURS']
+
+
+@pytest.mark.asyncio
+async def test_artifact_cleanup_runs_on_its_own_tick_not_the_maintenance_cycle(monkeypatch):
+    """SCA-8001: inside maintenance alone a pass ran once per 200-460 s cycle with a one-tick budget (~2 rows/s)."""
+    from utils.batch_pipeline import serving
+
+    stop = asyncio.Event()
+    passes, waits = [], []
+    service = SimpleNamespace(clean_artifacts=Mock(side_effect=lambda: passes.append(1)))
+
+    async def run_on(executor, fn, *args, **kwargs):
+        assert executor is serving.sync_executor  # never storage_executor: the pass waits on that pool
+        return fn(*args, **kwargs)
+
+    async def tick(awaitable, timeout):
+        waits.append(timeout)
+        awaitable.close()
+        if len(waits) == 3:
+            stop.set()
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda stage: service)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'run_blocking', run_on)
+    monkeypatch.setattr(serving.asyncio, 'wait_for', tick)
+
+    await serving._supervise_artifact_cleanup(stop)
+
+    assert len(passes) == 3
+    assert all(0 < timeout <= serving.CLEANUP_TICK_SECONDS for timeout in waits)
+
+
+def test_clean_artifacts_keeps_a_cleanup_error_inside_the_pass():
+    store = MemoryStore()
+    service = Serving(store, cleanup=Mock(side_effect=TimeoutError('synthetic')))
+    service.clean_artifacts()  # logged, not raised: the loop and maintenance go on
+    service.cleanup.assert_called_once()
+
+
+def test_serving_reads_every_legal_hold_document_for_cleanup(monkeypatch):
+    """SCA-8001: serving passes cleanup its hold reader, so the batch worker never imports database.legal_holds."""
+    from database import legal_holds
+    from utils.batch_pipeline import serving
+
+    calls = []
+    monkeypatch.setattr(
+        legal_holds, 'list_legal_holds', lambda **kwargs: calls.append(kwargs) or [{'uid': 'u', 'active': True}]
+    )
+    assert serving._read_legal_holds(7) == [{'uid': 'u', 'active': True}]
+    assert calls == [{'active_only': False, 'limit': 7}]
