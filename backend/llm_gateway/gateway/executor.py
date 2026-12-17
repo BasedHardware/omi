@@ -582,9 +582,13 @@ def _flex_first_applies(
 V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
 V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
+# Each reserve stays above the lane's 7d Standard p99 (prod 2026-12-17: memory-l1 17.9s, memories 12.6s,
+# memory-l2 10.0s); backend utils/llm/background_flex._MIN_BUDGET_MS mirrors the memories/memory-l2 values.
 BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
     'omi:auto:conv-structure': 40_000,
     'omi:auto:memory-l1': 24_000,
+    'omi:auto:memories': 20_000,
+    'omi:auto:memory-l2': 20_000,
     V3_SUMMARY_LANE: 42_000,
 }
 BACKGROUND_FLEX_MIN_ATTEMPT_MS = 12_000
@@ -595,9 +599,10 @@ OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
 # A timed-out scoped Flex attempt on these lanes spends the Standard reserve instead of stopping, so a
-# background summary is still published. The timed-out Flex call may also bill (at Flex rates); that is
-# cheaper than dropping the summary to a later retry, which pays Standard anyway.
-FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE})
+# background summary or memory extraction still completes. The timed-out Flex call may also bill (at Flex
+# rates); that is cheaper than dropping the work to a later retry, which pays Standard anyway.
+MEMORY_FLEX_LANES = frozenset({'omi:auto:memory-l1', 'omi:auto:memories', 'omi:auto:memory-l2'})
+FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE}) | MEMORY_FLEX_LANES
 
 
 def _enabled(name: str) -> bool:

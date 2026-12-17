@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from config import historical_tier
 from config.batch_pipeline import RecordOwnerContention
 from config.merge_before_processing import enabled as merge_before_processing_enabled
-from utils.llm.background_flex import background_flex
+from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
@@ -689,7 +689,7 @@ async def _finalize_admitted_conversation(
         elif derived_effects:
             with background_flex(
                 conversation.finished_at if background_flex_eligible else None,
-                features=frozenset({'memory_l1'}),
+                features=MEMORY_FEATURES,
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
@@ -700,7 +700,7 @@ async def _finalize_admitted_conversation(
             stage = 'memory_extraction'
             with background_flex(
                 conversation.finished_at if background_flex_eligible else None,
-                features=frozenset({'memory_l1'}),
+                features=MEMORY_FEATURES,
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
