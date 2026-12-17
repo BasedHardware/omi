@@ -34,7 +34,7 @@ import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:collection';
-import 'package:collection/collection.dart' show HeapPriorityQueue;
+import 'package:collection/collection.dart' show HeapPriorityQueue, equalsIgnoreAsciiCase;
 import 'dart:io';
 import 'dart:convert';
 import 'package:uuid/uuid.dart';
@@ -256,6 +256,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;
   DateTime? _orphanReclaimDue;
+  // What a file-reference count read: ledger membership, every row's file path, and the cold set.
+  Object get _referenceRevision => (
+        _coldBefore,
+        _coldHistoryRevision,
+        _activeWals,
+        _activeWals.revision,
+        _retiredWals.revision,
+        _foreignWals.revision,
+        Wal.filePathWrites,
+      );
   // The census already took the full memory snapshot. Invalidate it on any
   // membership or persisted field change instead of copying it per unlink.
   Object get _retentionRevision => (
@@ -487,12 +497,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// Manage Storage reads the cold rows a clear of [scope] targets into the
   /// ledger first, so its targets, deletes and read-back see all of them.
+  /// Holds the retention lock ([_retentionSweepInFlight]) while it reads: it waits out a running
+  /// sweep, and a sweep triggered meanwhile joins the read and is skipped.
   Future<void> prepareStorageClear(StorageClearScope scope) async {
     if (_coldBefore == null || scope.isNotUploaded) return;
-    await _hydrateCold(WalColdQuery(
+    for (var sweep = _retentionSweepInFlight; sweep != null; sweep = _retentionSweepInFlight) {
+      await sweep.then((_) {}, onError: (Object _) {});
+    }
+    final read = _hydrateCold(WalColdQuery(
       owners: _sessionOwners,
       statuses: scope == StorageClearScope.uploaded ? const ['synced'] : null,
     ));
+    _retentionSweepInFlight =
+        read.then((_) => 0, onError: (Object _) => 0).whenComplete(() => _retentionSweepInFlight = null);
+    await read;
   }
 
   /// Drops clean history read in for an operation back out of RAM.
@@ -2760,9 +2778,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return result.removed;
   }
 
-  /// Deletes retained recordings in one pass: one file-reference census, one list rebuild, one
-  /// index save, a yield every 200 files. Each row is re-checked with [stillDeletable] at delete
-  /// time. A file another row still names is kept; a file already gone counts as deleted.
+  /// Deletes retained recordings in one pass: one reference count, one list rebuild, one index
+  /// save. Each row is re-checked with [stillDeletable] at delete time. A file another row still
+  /// names is kept, and the last row naming it unlinks it; a file already gone counts as deleted.
   Future<({int removed, int bytes})> _deleteRetainedBatch(
     List<Wal> doomed,
     int generation, {
@@ -2770,55 +2788,57 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     int Function(Wal wal)? sizeOf,
     void Function(Wal wal)? onRemoved,
   }) async {
-    String nameOf(Wal wal) {
-      final path = wal.filePath;
-      return (path != null && path.isNotEmpty) ? path.split('/').last : wal.getFileName();
-    }
-
-    final references = <String, int>{};
-    for (final wal in [..._retiredWals, ..._foreignWals, ..._wals]) {
-      references.update(nameOf(wal), (n) => n + 1, ifAbsent: () => 1);
-    }
-    // Cold rows naming a doomed file keep it, as a warm row would.
-    final doomedNames = doomed.map(nameOf).toSet();
-    if (_coldBefore != null) {
-      await _prefetchColdReferences(doomedNames);
-      if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
-    }
-    for (final name in doomedNames) {
-      if (_coldBefore == null) break;
-      final cold = _coldReferenceCache[name.toLowerCase()];
-      // Unknown is not zero: defer the whole pass to the next sweep.
-      if (cold == null) return (removed: 0, bytes: 0);
-      if (cold > 0) references.update(name, (n) => n + cold, ifAbsent: () => cold);
-    }
+    String nameOf(Wal wal) => wal.fileBasename.toLowerCase();
     final documents = (await getApplicationDocumentsDirectory()).path;
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
+    final names = doomed.map(nameOf).toSet();
     final gone = HashSet<Wal>.identity();
     var bytes = 0;
+    var references = <String, int>{};
+    Object? countedAt;
     // O(1) membership through the tracked lists' identity maps; `_isTrackedWal` scans.
     bool inList(List<Wal> list, Wal wal) =>
         list is WalTrackedList ? list.containsIdentity(wal) : list.any((w) => identical(w, wal));
     bool tracked(Wal wal) => inList(_wals, wal) || inList(_retiredWals, wal) || inList(_foreignWals, wal);
+    void claim(Wal wal, String name) {
+      references.update(name, (n) => n - 1, ifAbsent: () => 0);
+      gone.add(wal);
+      bytes += sizeOf?.call(wal) ?? 0;
+    }
 
-    /// Deletes one row's file; true when the row may go (deleted, already gone, or shared).
-    Future<bool> deleteFile(Wal wal, String name) async {
+    /// Unlinks the row's file, or only retires its live-write receipt when another row still names
+    /// the file. True when the row may go.
+    Future<bool> release(Wal wal, {required bool shared}) async {
       final filePath = wal.filePath;
-      if (filePath == null || filePath.isEmpty || (references[name] ?? 0) > 1) return true;
-      final fullPath =
-          wal.playbackCopy ? await (_playbackCopyPathOverride ?? Wal.getFilePath)(filePath) : '$documents/$name';
+      if (filePath == null || filePath.isEmpty) return true;
+      final fullPath = wal.playbackCopy
+          ? await (_playbackCopyPathOverride ?? Wal.getFilePath)(filePath)
+          : '$documents/${wal.fileBasename}';
       if (fullPath == null) return false;
+      final file = File(fullPath);
+      if (shared) {
+        try {
+          return wal.liveFileWriteId == null || await LiveWalReceipt.retireForSharedDeletion(file, wal);
+        } catch (e) {
+          // A malformed receipt keeps this row and its file; the pass goes on.
+          Logger.debug('Retention receipt retire failed for ${wal.id}: $e');
+          return false;
+        }
+      }
+      // After the last await: the counts hold only at their revision, and a lease may be new.
+      if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
       try {
-        await File(fullPath).delete();
+        await file.delete();
+        if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
       } on PathNotFoundException {
         // Already gone (the OS cleared the cache, or an earlier pass): the row goes too.
       } catch (e) {
         Logger.debug('Retention delete failed: $e');
         return false;
       }
-      if (name.contains('omibatch')) {
+      if (wal.fileBasename.contains('omibatch')) {
         final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
         try {
           if (await sidecar.exists()) await sidecar.delete();
@@ -2827,51 +2847,69 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return true;
     }
 
+    // Rows naming each doomed file, cold and warm, at one [_referenceRevision]: the cold read, then
+    // the warm rows with no await in between. Unknown is not zero. A change to what the counts read
+    // (during the cold read or mid-pass) recounts at once, at most 3 times a trigger; then the
+    // completed work is saved and the next trigger continues.
     // Small concurrent batches: file I/O overlaps, and the isolate yields between batches and
     // every ~4 ms of single-row deletes, so a long sweep never holds a frame.
     const batchSize = 25;
     final slice = Stopwatch()..start();
-    for (var start = 0; start < doomed.length; start += batchSize) {
-      if (start > 0) await Future<void>.delayed(Duration.zero);
-      // An account purge waits for this sweep: stop at the next row and let it run.
-      if (!_isCurrent(generation) || _accountPurges > 0) break;
-      final batch = <(Wal, String)>[];
-      for (final wal in doomed.skip(start).take(batchSize)) {
-        if (slice.elapsedMilliseconds >= 4) {
-          await Future<void>.delayed(Duration.zero);
-          slice.reset();
-        }
-        if (_accountPurges > 0) break;
-        if (!stillDeletable(wal) || !tracked(wal)) continue;
-        // Live-write receipts own their own retirement protocol: keep the single-row path for them.
-        if (wal.liveFileWriteId != null) {
-          if (await _deleteWal(wal, generation: generation)) {
-            gone.add(wal);
-            bytes += sizeOf?.call(wal) ?? 0;
-          }
-          continue;
-        }
+    for (var count = 0; count < 4; count++) {
+      final pending = doomed.where((wal) => !gone.contains(wal)).toList();
+      if (pending.isEmpty || !_isCurrent(generation) || _accountPurges > 0) break;
+      final revision = _referenceRevision, before = _coldBefore;
+      references = <String, int>{};
+      if (before != null) {
+        if (!_coldScansAllowed) break;
+        final cold = await WalFileManager.coldFileReferences(names, exclude: _coldShadowKeys(before));
+        if (!_isCurrent(generation)) break;
+        if (revision != _referenceRevision) continue;
+        references.addAll(cold);
+      }
+      for (final wal in _ledgerRows) {
+        walReferenceCheckVisitsForTesting++;
         final name = nameOf(wal);
-        // Claim the reference now so two rows naming one file never both delete it.
-        if ((references[name] ?? 0) > 1) {
-          references.update(name, (n) => n - 1);
-          gone.add(wal);
-          bytes += sizeOf?.call(wal) ?? 0;
-          continue;
+        // Rows this pass already let go no longer name their file.
+        if (names.contains(name) && !gone.contains(wal)) references.update(name, (n) => n + 1, ifAbsent: () => 1);
+      }
+      countedAt = revision;
+      var changed = false;
+      for (var start = 0; start < pending.length && !changed; start += batchSize) {
+        if (start > 0) await Future<void>.delayed(Duration.zero);
+        // An account purge waits for this sweep: stop at the next row and let it run.
+        if (!_isCurrent(generation) || _accountPurges > 0) break;
+        final batch = <(Wal, String)>[];
+        for (final wal in pending.skip(start).take(batchSize)) {
+          if (slice.elapsedMilliseconds >= 4) {
+            await Future<void>.delayed(Duration.zero);
+            slice.reset();
+          }
+          changed = _referenceRevision != countedAt;
+          if (changed || _accountPurges > 0) break;
+          if (!stillDeletable(wal) || !tracked(wal)) continue;
+          walReferenceCheckVisitsForTesting++;
+          final name = nameOf(wal);
+          final shared = (references[name] ?? 0) > 1;
+          // A live-write receipt is retired in row order, so the last reference is known.
+          if (wal.liveFileWriteId != null) {
+            if (await release(wal, shared: shared)) claim(wal, name);
+          } else if (shared) {
+            claim(wal, name);
+          } else {
+            batch.add((wal, name));
+          }
         }
-        batch.add((wal, name));
+        final results = await Future.wait([
+          for (final (wal, _) in batch) release(wal, shared: false),
+        ]);
+        if (!_isCurrent(generation)) break;
+        for (var i = 0; i < batch.length; i++) {
+          if (results[i]) claim(batch[i].$1, batch[i].$2);
+        }
+        changed = changed || _referenceRevision != countedAt;
       }
-      final results = await Future.wait([
-        for (final (wal, name) in batch) deleteFile(wal, name),
-      ]);
-      if (!_isCurrent(generation)) break;
-      for (var i = 0; i < batch.length; i++) {
-        if (!results[i]) continue;
-        final (wal, name) = batch[i];
-        references.update(name, (n) => n - 1, ifAbsent: () => 0);
-        gone.add(wal);
-        bytes += sizeOf?.call(wal) ?? 0;
-      }
+      if (!changed) break;
     }
     if (gone.isEmpty) return (removed: 0, bytes: 0);
     if (onRemoved != null) gone.forEach(onRemoved);
@@ -3358,11 +3396,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           }
           final fileName = fullPath.split('/').last;
           // Null: the cold count is unknown. Keep the file and the row; the delete can be retried.
-          final shared = _fileReferencedByOtherWal(wal, fileName)
-              ? true
-              : _coldBefore == null
-                  ? false
-                  : await _coldFileReferenced(fileName);
+          bool? shared = _fileReferencedByOtherWal(wal, fileName);
+          if (!shared && _coldBefore != null) {
+            final cold = await _coldFileReferenced(fileName);
+            // Warm rows again after the read: a row it raced into the ledger was excluded from it.
+            // Nothing awaits between this check and the unlink.
+            shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
+          }
           if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;

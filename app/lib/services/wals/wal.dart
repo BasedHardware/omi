@@ -436,8 +436,12 @@ class Wal implements CustodyIndexRow {
     return _basename;
   }
 
+  /// Bumped on any row's [filePath] change: file-reference counts are only good until then.
+  static int filePathWrites = 0;
+
   set filePath(String? value) {
     if (_filePath == value) return;
+    filePathWrites++;
     _changing();
     _audioReclaimed = false;
     _filePath = value;

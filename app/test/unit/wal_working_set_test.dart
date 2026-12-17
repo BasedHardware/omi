@@ -673,6 +673,84 @@ void main() {
       expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'the cold row still names it');
     });
 
+    test('a user delete keeps a file whose other row is read in during its cold count (r3 #1)', () async {
+      const shared = 'audio_shared_user_delete.bin';
+      final rows = [_row(0, file: shared, owner: 'owner-b'), for (var i = 1; i < 30; i++) _row(i)];
+      final warm = _row(41, status: WalStatus.miss, file: shared);
+      await seed([...rows, warm], files: true);
+      final sync = await startLedger();
+      expect(sync.testWals.any((w) => w.ownerUid == 'owner-b'), isFalse, reason: 'B starts cold');
+      final target = sync.testWals.singleWhere((w) => w.timerStart == warm.timerStart);
+      var readIn = false;
+      WalFileManager.afterColdReferenceRead = () async {
+        if (readIn) return;
+        readIn = true;
+        await sync.readNativeFilesFromHistory([shared]);
+      };
+      await sync.deleteWal(target);
+      WalFileManager.afterColdReferenceRead = null;
+      expect(readIn, isTrue, reason: 'B was read in during the cold count');
+      expect(sync.testWals.any((w) => identical(w, target)), isFalse, reason: 'A is deleted');
+      expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'B still names it');
+    });
+
+    test('account purge keeps a file another row names in different case (r3 #2)', () async {
+      // Case-insensitive volumes (iOS) store both names as one file.
+      final mine = _row(41, status: WalStatus.miss, file: 'audio_case_r3.bin');
+      final theirs = _row(42, status: WalStatus.miss, file: 'AUDIO_CASE_R3.bin', owner: 'owner-b');
+      await seed([mine, theirs], files: true);
+      final sync = await startLedger();
+      expect(await sync.purgeAccountWals(_owner), 1);
+      expect(stored(theirs), isTrue);
+      expect(onDisk(mine), isTrue, reason: 'one file on iOS; on a case-sensitive volume it is orphaned bytes');
+    });
+
+    // R3 (Astra, final review of #28889): a row moves from cold to warm between the two halves of the
+    // retention reference count. B's row is kept and must keep its audio.
+    for (final storageClear in [false, true]) {
+      test(
+          'a row read in during the cold reference count keeps its file '
+          '(${storageClear ? 'Free up space' : 'native history read'}, R3)', () async {
+        SharedPreferences.setMockInitialValues({'uid': 'owner-b', 'autoRemoveSyncedCopies': false});
+        await SharedPreferencesUtil.init();
+        const shared = 'audio_shared_r3.bin';
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        Wal at(Wal wal, {required int start, required int synced}) => Wal.fromJson(wal.toJson()
+          ..['timer_start'] = start
+          ..['synced_at'] = synced);
+        // Captured 35 days ago; A confirmed 34 days ago (expired), B yesterday (kept).
+        final a = at(_row(0, owner: 'owner-a', file: shared), start: now - 86400 * 35, synced: now - 86400 * 34);
+        final b = at(_row(1, owner: 'owner-b', file: shared), start: now - 86400 * 35 + 60, synced: now - 86400);
+        final recent = [
+          for (var i = 0; i < 12; i++)
+            at(_row(10 + i, owner: 'owner-b'), start: now - 86400 + i * 60, synced: now - 600),
+        ];
+        await seed([a, b, ...recent], files: true);
+        // Existing-install retention off: the legacy 30-day sweep runs.
+        final sync = await startLedger(existingRetentionOff: () async => true);
+        expect(sync.testWals.any((w) => w.filePath == shared), isFalse, reason: 'A and B start cold');
+
+        Future<void>? readIn;
+        WalFileManager.afterColdReferenceRead = () async {
+          if (readIn != null) return;
+          readIn = storageClear
+              ? sync.prepareStorageClear(StorageClearScope.uploaded)
+              : sync.readNativeFilesFromHistory([shared]);
+          // Free up space may wait for the sweep; it must not deadlock it.
+          await Future.any([readIn!, Future<void>.delayed(const Duration(seconds: 1))]);
+        };
+        SharedPreferencesUtil().autoRemoveSyncedCopies = true; // the legacy 30-day sweep, from here on only
+        await sync.applySyncedCopyRetention();
+        expect(readIn, isNotNull, reason: 'the read-in ran during the count');
+        await readIn;
+        WalFileManager.afterColdReferenceRead = null;
+
+        expect(store((s) => s.byFilePath(shared)).map((r) => r['owner_uid']), ['owner-b'],
+            reason: 'A expired and went; B is kept');
+        expect(File('${dir.path}/$shared').readAsBytesSync(), [1, 2, 3], reason: 'B keeps its audio');
+      });
+    }
+
     test('an ownerless twin of an account\'s cold row goes to no other account, even after a restart (F2)', () async {
       // The same file under no owner and under A: stamping the first would collide with the second.
       final twin = _row(0, owner: null, file: 'audio_twin.bin');
