@@ -13,6 +13,8 @@ from config import listen_background_stt
 from routers.listen import receiver as receiver_module
 from routers.listen.contracts import ListenSessionState
 from routers.listen.receiver import ListenReceiver
+from utils.other import audio_outbox_metrics
+from utils.pusher_protocol import AudioBackpressure
 from utils.stt import live_session
 from utils.stt.live_session import LiveLegSocket
 from utils.stt.replay_delivery import raw_transport
@@ -306,7 +308,7 @@ def test_exported_background_metrics_are_declared_for_gmp():
         for sample in metric.samples
         if sample.name.startswith('omi_listen_background_stt_') and not sample.name.endswith('_created')
     }
-    assert exported == declared and len(declared) == 6
+    assert exported == declared and len(declared) == 8
 
 
 def test_managed_pause_does_not_record_provider_no_text(make_receiver, monkeypatch):
@@ -399,3 +401,71 @@ async def test_cancelled_deepgram_dial_closes_late_connection(monkeypatch):
             break
         await asyncio.sleep(0.02)
     assert late_socket.finished == 1
+
+
+@pytest.mark.anyio
+async def test_ramp_risk_requires_real_exposure_and_survives_resume(make_receiver, monkeypatch):
+    fleet, exposed = Mock(), Mock()
+    monkeypatch.setattr(audio_outbox_metrics.LAST_RISK, 'set', fleet)
+    monkeypatch.setattr(audio_outbox_metrics.BACKGROUND_STT_LAST_RISK, 'set', exposed)
+    for percent in ('0', '100'):
+        control, _ = make_receiver(percent)
+        control.raw_archive._disable('upload_failed')
+    assert fleet.called
+    exposed.assert_not_called()
+
+    receiver, _ = make_receiver()
+    await report(receiver, BACKGROUND)
+    await settle(receiver)
+    assert receiver.background_stt.paused
+    await report(receiver, FOREGROUND)
+    await settle(receiver)
+    assert not receiver.background_stt.paused
+    # The upload dispatched while paused can fail after foreground returns.
+    receiver.raw_archive._write = AsyncMock(side_effect=RuntimeError('synthetic'))
+    with pytest.raises(RuntimeError):
+        await receiver.raw_archive._commit(object(), 0)
+    exposed.assert_called_once()
+    assert exposed.call_args.args[0] > 0
+    other, _ = make_receiver()
+    other.raw_archive._disable('upload_failed')
+    exposed.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_relay_backpressure_while_paused_trips_ramp_guard(make_receiver, monkeypatch):
+    exposed = Mock()
+    monkeypatch.setattr(audio_outbox_metrics.BACKGROUND_STT_LAST_RISK, 'set', exposed)
+    receiver, _ = make_receiver()
+    await report(receiver, BACKGROUND)
+    await settle(receiver)
+    receiver.host.request.websocket.receive = AsyncMock(
+        side_effect=[{'bytes': b'\x01\x00' * 4000}, {'type': 'websocket.disconnect', 'code': 1000}]
+    )
+
+    def raise_pressure(*_args, **_kwargs):
+        raise AudioBackpressure('listen_budget')
+
+    receiver.host.audio_bytes_send.side_effect = raise_pressure
+    await receiver.receive_data()
+    exposed.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_admission_counts_selected_sessions_once_without_weakening_coverage(make_receiver):
+    def counts():
+        return [
+            REGISTRY.get_sample_value('omi_listen_background_stt_sessions_total', {'stage': stage})
+            for stage in ('selected', 'background', 'batch_owner', 'covered', 'eligible')
+        ]
+
+    before = counts()
+    make_receiver('0')
+    assert counts() == before
+    receiver, _ = make_receiver()
+    # The fixture supplies one covered row before this incomplete replacement.
+    for _ in range(2):
+        receiver.background_stt.note_coverage(RECORDING, {'record_lane_owner': 'batch_live_v1'})
+        await report(receiver, BACKGROUND)
+    assert [a - b for a, b in zip(counts(), before)] == [1, 1, 1, 1, 0]
+    assert not receiver.background_stt.paused

@@ -1045,6 +1045,12 @@ FIELD_SITES = {
             "'quarantined'",
             ('empty_asr_unparked_at', 'held_deadline_at', 'recovery_state', 'state'),
         ),
+        (
+            'RecoveryStore.unpark_language.commit',
+            'state',
+            "'quarantined'",
+            ('held_deadline_at', 'language_unparked_at', 'recovery_state', 'state'),
+        ),
         ('SilenceDispositionStore.complete_silence.commit', 'state', "'completed'", ('completed_at', 'state')),
         (
             'SilenceDispositionStore.complete_silence.commit',

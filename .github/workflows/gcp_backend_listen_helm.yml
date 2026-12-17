@@ -864,6 +864,20 @@ jobs:
           path: ${{ runner.temp }}/listen-canary-receipt.json
           if-no-files-found: warn
 
+      # Helm removes a field only when the previous release manifest carried it, so
+      # a probe handler written to the live Deployment outside the release (a
+      # rollout undo, a manual edit, a restored cluster) survives every upgrade and
+      # the API server rejects the whole object: "may not specify more than 1
+      # handler type". Every retry fails the same way. Reconcile the probe handlers
+      # from this run's chart render before the upgrade applies.
+      - name: Reconcile live probe handlers with the chart render
+        if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install -q pyyaml
+          python3 .github/scripts/reconcile_listen_probe.py reconcile \
+            --argv-file "$RUNNER_TEMP/listen-deploy.argv"
+
       - name: Upgrade backend-listen Helm chart
         if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         run: |

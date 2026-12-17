@@ -361,7 +361,6 @@ extension _CaptureUplinkPolicy on CaptureController {
       // batch grant. Revoke it here: the open batch file ends before native owns the audio, and no later
       // Dart frame can extend it past the native interval. A new socket grants a new batch.
       final batch = _mobileStandardBatch;
-      _mobileStandardBatchAllowed = false;
       batch?.authorize(false);
       await batch?.buffer.pending;
       if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');

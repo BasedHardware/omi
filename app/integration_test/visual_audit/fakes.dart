@@ -201,6 +201,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   String get latestStableFirmwareVersion => '';
   @override
+  bool get offersStableFirmwareRollback => false;
+  @override
   String get currentFirmwareVersion => 'Unknown';
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
