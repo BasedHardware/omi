@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -115,7 +116,9 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
 	// No transport retry around this paid POST, even if its reply is lost.
-	if sendErr := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), &transcription); sendErr != nil {
+	// Only an explicit unbilled 429 rate-limit refusal may retry within the call budget.
+	sendErr := s.createTranscription(call, payload, &transcription)
+	if sendErr != nil {
 		return Transcript{}, sendErr
 	}
 	id, err := uuid.Parse(transcription.ID)
@@ -132,7 +135,33 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	return out, nil
 }
 
+type rateLimitedError struct{ error }
+
+func (e rateLimitedError) Unwrap() error { return e.error }
+
+func isRateLimited(err error) bool {
+	var rl rateLimitedError
+	return errors.As(err, &rl)
+}
+
+func (s *ReservedSoniox) createTranscription(call context.Context, payload []byte, dst *sonioxState) error {
+	delay := time.Second
+	for {
+		err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), dst)
+		if err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) {
+			return err
+		}
+		select {
+		case <-call.Done():
+			return unbilledSendError{call.Err()}
+		case <-s.clock.After(delay):
+			delay = min(2*delay, 4*time.Second)
+		}
+	}
+}
+
 func (s *ReservedSoniox) readTranscript(call context.Context, path string, transcription sonioxState, language string) (Transcript, error) {
+	delay := 500 * time.Millisecond
 	for transcription.Status != "completed" {
 		if transcription.Status != "queued" && transcription.Status != "processing" {
 			return Transcript{}, failure(CauseInvalidReply)
@@ -140,17 +169,32 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 		select {
 		case <-call.Done():
 			return Transcript{}, call.Err()
-		case <-s.clock.After(2 * time.Second):
+		case <-s.clock.After(delay):
+			delay = min(2*delay, 2*time.Second)
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
+			if isRateLimited(err) {
+				continue
+			}
 			return Transcript{}, err
 		}
 	}
 	var result sonioxReply
-	if err := s.call(call, http.MethodGet, path+"/transcript", "", nil, &result); err != nil {
-		return Transcript{}, err
+	for {
+		err := s.call(call, http.MethodGet, path+"/transcript", "", nil, &result)
+		if err == nil {
+			return sonioxTranscript(result, language)
+		}
+		if !isRateLimited(err) {
+			return Transcript{}, err
+		}
+		select {
+		case <-call.Done():
+			return Transcript{}, call.Err()
+		case <-s.clock.After(delay):
+			delay = min(2*delay, 2*time.Second)
+		}
 	}
-	return sonioxTranscript(result, language)
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {
@@ -174,7 +218,11 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		err := failure(rejection(resp.StatusCode, raw, false))
+		cause := rejection(resp.StatusCode, raw, false)
+		err := failure(cause)
+		if cause == CauseProviderRateLimit {
+			err = rateLimitedError{err}
+		}
 		if path == "/transcriptions" && method == http.MethodPost &&
 			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {
 			err = unbilledSendError{err}
