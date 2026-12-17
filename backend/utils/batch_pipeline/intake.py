@@ -679,7 +679,7 @@ async def _upload_languages(
     sampled: bool,
     mode: LegacySyncMode,
     evidence: IntakeRouteEvidence | None,
-) -> tuple[str, str, str | None] | None:
+) -> tuple[str, str, str | None, bool] | None:
     """Resolve upload-level language and apply legacy eligibility before staging."""
     # Experiment declared_unsupported_language_route: a multilingual-profile user's declared language that
     # Parakeet cannot serve stays the declaration, so the route below is the vendor's from admission.
@@ -703,11 +703,13 @@ async def _upload_languages(
         language = input_language = 'multi'
     if admission_language is not None:
         language = input_language = admission_language
+        keep_unsupported = False
     if sampled or admission_language == 'multi':
         # The user's declared language (or a multilingual profile's supported pin, admitted unsampled
         # while legacy drains or is dark) is not capability proof without single-language mode.
         inherited = None
         language = input_language = 'multi'
+        keep_unsupported = False
     if (
         mode is LegacySyncMode.ON
         and target.get('record_lane_owner') != 'batch_sync_v1'
@@ -743,7 +745,7 @@ async def _upload_languages(
         return None
     if inherited:
         input_language = inherited
-    return language, input_language, inherited
+    return language, input_language, inherited, keep_unsupported
 
 
 def _upload_route_inputs(
@@ -1057,7 +1059,7 @@ async def accept_upload(
         upload_languages = await _upload_languages(target, user, uid, admission_language, sampled, mode, evidence)
         if upload_languages is None:
             return None
-        language, input_language, inherited = upload_languages
+        language, input_language, inherited, keep_unsupported = upload_languages
         route, provider, overflow_language = select_intake_route(
             language,
             uid=uid,
@@ -1070,6 +1072,8 @@ async def accept_upload(
             sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
             batch_owned=target.get('record_lane_owner') == 'batch_sync_v1',
         )
+        if provider and keep_unsupported:
+            route = replace(route, language_hint=False)
         route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch

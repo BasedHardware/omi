@@ -36,7 +36,7 @@ provider-stage delivery, which frees a slot, and from the enrichment maintenance
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 import logging
 import time
 from typing import Any, Callable, cast
@@ -184,7 +184,7 @@ def move_in_transaction(
     job.update(
         {
             'state': PENDING,
-            'stt_route': asdict(route),
+            'stt_route': route.to_dict(),
             'policy': replace(
                 policy, stt_route='provider', provider_reason=route.provider_reason, provider_service=service
             ).to_dict(),

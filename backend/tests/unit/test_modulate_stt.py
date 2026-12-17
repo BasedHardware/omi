@@ -1579,9 +1579,14 @@ class TestPrerecordedProviderFactory(unittest.TestCase):
 
         svc, lang, model = get_prerecorded_service('hi')
         self.assertEqual(svc, PrerecordedSTTService.MODULATE)
-        self.assertEqual(lang, 'multi')
+        self.assertEqual(lang, 'hi')
         self.assertEqual(model, 'velma-2')
         self.assertIsInstance(get_prerecorded_provider('hi'), ModulatePrerecordedProvider)
+
+        svc_unmapped, lang_unmapped, model_unmapped = get_prerecorded_service('xx')
+        self.assertEqual(
+            (svc_unmapped, lang_unmapped, model_unmapped), (PrerecordedSTTService.MODULATE, 'multi', 'velma-2')
+        )
 
     def test_providers_implement_abc(self):
         from utils.stt.pre_recorded import (

@@ -334,9 +334,7 @@ def soniox_accepts_language_hint(language: str | None) -> bool:
 # (docs.modulate.ai/api/velma_2_stt_batch.yaml) and reject invalid codes with
 # HTTP 400 (or WS close 1003). Keep a closed ISO 639-1 allowlist plus legacy
 # client aliases so unmapped values omit the hint and fall back to auto-detect.
-MODULATE_SUPPORTED_LANGUAGE_HINTS: Final[frozenset[str]] = (MODULATE_SUPPORTED_LANGUAGES - {'multi'}) | frozenset(
-    {'mt'}
-)
+MODULATE_SUPPORTED_LANGUAGE_HINTS: Final[frozenset[str]] = MODULATE_SUPPORTED_LANGUAGES - {'multi'}
 MODULATE_LANGUAGE_HINT_ALIASES: Final[Mapping[str, str]] = {
     'iw': 'he',  # Legacy ISO 639-1 Hebrew (Android Locale)
     'in': 'id',  # Legacy ISO 639-1 Indonesian
