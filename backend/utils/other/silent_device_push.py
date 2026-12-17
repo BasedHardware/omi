@@ -22,9 +22,10 @@ server form of the same trigger:
   The server keeps no pairing record, and a client that names no source is tagged as a pendant
   by default, so the source alone is not proof of a paired Omi. An unproven one gets nothing.
 
-The server experiment wear-trial-morning-v1 uses this same pass and dispatch. During
-the trial its test arm replaces the silence window with a daily morning tip.
-Afterwards, the test arm also requires a full missed local day. See wear_morning.py.
+The trial education sequence (wear_morning.py) uses this same pass and dispatch. A trial owner
+on its roster gets one lesson every trial morning in place of this push, silent or not, outside
+this push's daily cap; its control arm keeps this push. After the trial the owner is an ordinary
+account here.
 
 Everything above is read at the start of the pass. Just before the push is taken, the account
 is read again and its plan, period, cancellation, notification setting, local hour and silence
@@ -208,16 +209,8 @@ class _PassClock:
         return self._now + timedelta(seconds=at - self._started)
 
 
-def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, clock: _PassClock) -> str:
-    """Decide and act for one account that passed ``account_refusal``. Returns the outcome."""
-    newest = notification_db.get_newest_conversation(uid)
-    member = morning.member(clock.members, uid, user, now)
-    daily = member is not None and member.daily(now)
-    if member and not daily and not claims.morning_assigned(uid):
-        member = None
-    refusal = silence_refusal(newest, now)
-    if newest is None or (refusal and not daily):
-        return refusal or 'no_conversation'
+def _proof_refusal(uid: str, newest: notification_db.NewestConversation) -> Optional[str]:
+    """Why the newest conversation proves no paired pendant; None when the phone app vouches for it."""
     if newest.source not in notification_db.OMI_DEVICE_SOURCES:
         return 'last_recording_not_omi'
     # The phone app's own word on this capture, or on the recording the server cut it from.
@@ -225,6 +218,23 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         proven = [notification_db.recording_relayed_by_phone_app(uid, rid) for rid in newest.recording_ids]
         if not proven or not all(proven):
             return 'no_pendant_proof'
+    return None
+
+
+def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, clock: _PassClock) -> str:
+    """Decide and act for one account that passed ``account_refusal``. Returns the outcome."""
+    newest = notification_db.get_newest_conversation(uid)
+    # A trial owner on the roster. Its admission proved the pendant and a lesson does not wait
+    # for silence, so the newest conversation is not asked for either here: a conversation still
+    # being recorded names no platform yet, and that used to cost an owner wearing it the lesson.
+    member = morning.member(clock.members, uid, user, now)
+    if member is None:
+        refusal = silence_refusal(newest, now)
+        if newest is None or refusal:
+            return refusal or 'no_conversation'
+        refusal = _proof_refusal(uid, newest)
+        if refusal:
+            return refusal
     if account_deletion_blocks_user_work(uid):
         return 'account_deletion'
     legacy_token = user.get('fcm_token')
@@ -233,7 +243,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     )
     if not tokens:
         return 'no_push_token'
-    if not daily and claims.account_claimed(uid):
+    if member is None and claims.account_claimed(uid):
         return 'already_sent'
     # Admission. The reads above can be a minute old (longer for a worker held up in one), so the
     # account is read again and everything is judged on the clock after that read: the pass must
@@ -244,10 +254,9 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     if at is None:
         return PAST_CUTOFF
     refusal = account_refusal(fresh, at)
-    if not refusal and member is not None:
-        if morning.member(clock.members, uid, fresh, at) != member or daily != member.daily(at):
-            return 'eligibility_changed'
-    if not refusal and not daily:
+    if not refusal and member is not None and morning.member(clock.members, uid, fresh, at) != member:
+        return 'eligibility_changed'
+    if not refusal and member is None:
         refusal = silence_refusal(newest, at)
     if refusal is not None:
         return refusal
@@ -258,34 +267,41 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # Likewise a test-arm account of the skip-day experiment that rule serves today.
     if skip_day.handles(uid, at):
         return 'skip_day_rule'
-    silent_for = at - newest.last_activity_at
     if dry_run:
         logger.info(
             'silent_device_push dry_run would_send uid=%s silent_hours=%d time_zone=%s',
             uid,
-            silent_for.total_seconds() // 3600,
+            (at - newest.last_activity_at).total_seconds() // 3600 if newest is not None else -1,
             fresh.get('time_zone'),
         )
         return WOULD_SEND
-    treatment = False
+    lesson: Optional[morning.Lesson] = None
     zone = fresh['time_zone']
     if member is not None:
+        # Both arms are exposed at the same moment, before the arm decides anything.
         if not member.record(uid, at, zone):
             return 'morning_not_assigned'
-        treatment = member.arm == 'test'
-        if treatment and not daily and not morning.missed_yesterday(uid, newest.last_activity_at, at, zone):
-            return 'morning_no_missed_day'
-        if not treatment:
+        if member.arm == morning.TEST:
+            lesson = morning.lesson_for(member.start, at, zone)
+            if lesson is None:
+                return 'lesson_not_started'
+        else:
+            # Control keeps this push under its usual rules.
             refusal = silence_refusal(newest, at)
+            if refusal is None and newest is not None:
+                refusal = _proof_refusal(uid, newest)
             if refusal or claims.account_claimed(uid):
                 return refusal or 'already_sent'
+    if lesson is None and newest is None:
+        return 'no_conversation'
     # The cap is counted against the UTC date now, not the date the pass started on: a pass that
     # runs over midnight takes from the new day's pushes. The day's push is taken before the
     # account's claim: an account the cap leaves out keeps its claim free for its next 10:00.
     day = _utc_day(at)
-    if treatment and daily:
+    if lesson is not None:
+        # Lessons have their own day count, so the cap on usual reminders never starves them.
         local_day = at.astimezone(pytz.timezone(zone)).date().isoformat()
-        if not claims.claim_morning(uid, local_day, day, cap=515):
+        if not claims.claim_morning(uid, local_day, day, cap=morning.MAX_LESSONS_PER_DAY):
             return 'morning_claim_declined'
     else:
         if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
@@ -308,43 +324,61 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == SEND_LOCAL_HOUR
         )
         if admitted and member is not None and last is not None:
-            admitted = member.daily(last) == daily
+            admitted = member.in_trial(last)
         if not admitted:
             declined.append(True)
         return admitted
 
-    title, body = morning.copy_for(at, zone, daily) if treatment else (push_title(silent_for), PUSH_BODY)
+    # Only a usual reminder names the silence, and it always has a newest conversation.
+    silent_for = at - newest.last_activity_at if newest is not None else timedelta(0)
+    if lesson is not None:
+        title, body = lesson.title, lesson.body
+        data = {'type': 'wear_lesson', 'navigate_to': lesson.navigate_to, '_wear_morning': '1'}
+    else:
+        title, body, data = push_title(silent_for), PUSH_BODY, PUSH_DATA
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
             title=title,
             body=body,
-            source='wear_morning' if treatment else 'silent_device_push',
+            source='wear_morning' if lesson is not None else 'silent_device_push',
             kind=NotificationKind.SILENT_DEVICE,
-            data={**PUSH_DATA, '_wear_morning': '1'} if treatment else PUSH_DATA,
+            data=data,
             before_send=still_admitted,
         )
     )
+    result = PAST_CUTOFF if declined else SENT if outcome.delivered else NOT_DELIVERED
     if member is not None:
         reported = morning.emit_product_event(
             uid=uid,
             event=morning.RESULT,
             properties={
-                f'$feature/{morning.MORNING_FLAG_KEY}': member.arm,
+                f'$feature/{member.key}': member.arm,
+                'experiment': member.key,
                 'arm': member.arm,
                 'accepted': bool(outcome.delivered),
-                'treatment': treatment,
-                'daily': treatment and daily,
+                'outcome': result,
+                'treatment': lesson is not None,
+                'daily': lesson is not None,
+                'lesson': lesson.number if lesson is not None else None,
+                'lesson_id': lesson.slug if lesson is not None else None,
             },
         )
-        logger.info('wear_morning arm=%s accepted=%s reported=%s', member.arm, bool(outcome.delivered), reported)
-    if declined:
-        return PAST_CUTOFF
-    if not outcome.delivered:
-        return NOT_DELIVERED
+        logger.info(
+            'wear_morning experiment=%s arm=%s lesson=%s outcome=%s reported=%s',
+            member.key,
+            member.arm,
+            lesson.number if lesson is not None else None,
+            result,
+            reported,
+        )
+    if result != SENT:
+        return result
     SENT_TOTAL.inc()
+    if lesson is not None:
+        return 'morning_sent'
     logger.info('silent_device_push sent uid=%s silent_hours=%d', uid, silent_for.total_seconds() // 3600)
-    return 'morning_sent' if treatment and daily else SENT
+    return SENT
 
 
 def _utc_day(at: datetime) -> str:
@@ -361,10 +395,15 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     deadline = started + PASS_BUDGET_SECONDS
     clock = _PassClock(now, started)
     outcomes: Counter[str] = Counter()
+    dry_run = current_mode != MODE_ON
     day = _utc_day(now)
     # A Redis error here ends the pass: no confirmed room under the cap, no push.
     room = MAX_SENDS_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
-    if room <= 0:
+    # The trial roster is read before the cap is judged: lessons have their own day count, so a
+    # day that has used up its usual reminders still owes the trial owners theirs.
+    if not dry_run:
+        clock.members = await run_blocking(db_executor, morning.roster, now)
+    if room <= 0 and not clock.members:
         logger.info('silent_device_push pass mode=%s skipped reason=daily_cap day=%s', current_mode, day)
         outcomes['daily_cap_reached'] = 1
         return outcomes
@@ -372,20 +411,54 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     if len(users) >= MAX_PAID_ACCOUNTS_PER_PASS:
         # The read is cut off, so some paid accounts are not considered: raise the ceiling.
         logger.error('silent_device_push paid_accounts_truncated limit=%d', MAX_PAID_ACCOUNTS_PER_PASS)
+    trial: List[Tuple[str, Mapping[str, Any]]] = []
     due: List[Tuple[str, Mapping[str, Any]]] = []
     for uid, user in users:
         refusal = account_refusal(user, now)
-        if refusal is None:
-            due.append((uid, user))
-        else:
+        if refusal is not None:
             outcomes[refusal] += 1
+        elif morning.member(clock.members, uid, user, now) is not None:
+            trial.append((uid, user))
+        else:
+            due.append((uid, user))
+
+    async def consider(batch: List[Tuple[str, Mapping[str, Any]]]) -> int:
+        """Run one batch; returns how many of the day's usual reminders it spent (the cap's worth when it hit the cap)."""
+        results = await asyncio.gather(
+            *[run_blocking(db_executor, _consider, uid, user, now, dry_run, clock) for uid, user in batch],
+            return_exceptions=True,
+        )
+        spent = 0
+        for (uid, _user), result in zip(batch, results):
+            if isinstance(result, BaseException):
+                logger.error('silent_device_push failed uid=%s error_type=%s', uid, type(result).__name__)
+                outcomes['error'] += 1
+                continue
+            outcomes[result] += 1
+            if result == DAILY_CAP:
+                spent = MAX_SENDS_PER_DAY
+            elif result in _SPENDS_A_PUSH:
+                spent += 1
+        return spent
+
     # Each 15-minute tick of the send hour starts a quarter further in, so a tick that runs out
     # of budget does not leave the same accounts unreached every time.
-    start_at = (now.minute // 15) * len(due) // 4
-    due = due[start_at:] + due[:start_at]
-    dry_run = current_mode != MODE_ON
-    if due and not dry_run:
-        clock.members = await run_blocking(db_executor, morning.roster, now)
+    def rotated(accounts: List[Tuple[str, Mapping[str, Any]]]) -> List[Tuple[str, Mapping[str, Any]]]:
+        start_at = (now.minute // 15) * len(accounts) // 4
+        return accounts[start_at:] + accounts[:start_at]
+
+    # Trial owners first and outside the cap: a lesson takes no usual reminder's slot, and a
+    # control owner's reminder still takes its slot atomically in ``_consider``.
+    trial = rotated(trial)
+    start = 0
+    while start < len(trial):
+        if monotonic() >= deadline:
+            outcomes['trial_deferred_budget'] += len(trial) - start
+            break
+        batch = trial[start : start + _BATCH_SIZE]
+        start += len(batch)
+        room -= await consider(batch)
+    due = rotated(due)
     start = 0
     while start < len(due):
         at = monotonic()
@@ -406,25 +479,14 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
         # exactly as a live pass does.
         batch = due[start : start + min(_BATCH_SIZE, room)]
         start += len(batch)
-        results = await asyncio.gather(
-            *[run_blocking(db_executor, _consider, uid, user, now, dry_run, clock) for uid, user in batch],
-            return_exceptions=True,
-        )
-        for (uid, _user), result in zip(batch, results):
-            if isinstance(result, BaseException):
-                logger.error('silent_device_push failed uid=%s error_type=%s', uid, type(result).__name__)
-                outcomes['error'] += 1
-                continue
-            outcomes[result] += 1
-            if result == DAILY_CAP:
-                room = 0
-            elif result in _SPENDS_A_PUSH:
-                room -= 1
+        room -= await consider(batch)
     logger.info(
-        'silent_device_push pass mode=%s paid_accounts=%d due=%d outcomes=%s',
+        'silent_device_push pass mode=%s paid_accounts=%d due=%d trial_roster=%d trial_due=%d outcomes=%s',
         current_mode,
         len(users),
         len(due),
+        len(clock.members),
+        len(trial),
         dict(sorted(outcomes.items())),
     )
     return outcomes

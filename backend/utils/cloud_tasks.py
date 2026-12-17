@@ -429,7 +429,12 @@ def get_listen_finalization_tasks_max_attempts() -> int:
 
 
 class TaskBindingError(RuntimeError):
-    """A missing binding prevented the task creation request from being sent."""
+    """An incomplete or invalid binding prevented a Cloud Tasks request."""
+
+
+def _require_queue_name(queue: str) -> None:
+    if '/' in queue:
+        raise TaskBindingError('Cloud Tasks requires a bare queue name')
 
 
 def enqueue_named_task(
@@ -453,6 +458,7 @@ def enqueue_named_task(
     selected_invoker_sa = invoker_sa or _invoker_sa()
     if not all([project, location, queue, url, selected_invoker_sa]):
         raise TaskBindingError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+    _require_queue_name(queue)
 
     client = _get_tasks_client()
     parent = client.queue_path(project, location, queue)
@@ -489,6 +495,7 @@ def named_task_exists(queue: str, task_id: str) -> bool:
     project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
     if not all((project, location, queue, task_id)):
         raise RuntimeError('Cloud Tasks watchdog binding is incomplete')
+    _require_queue_name(queue)
     client = _get_tasks_client()
     try:
         client.get_task(

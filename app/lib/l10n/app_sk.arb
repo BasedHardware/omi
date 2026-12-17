@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kontrolujte, ktoré konverzácie sa zobrazia vo vašom zozname",
     "showShortConversations": "Zobraziť krátke konverzácie",
     "showShortConversationsDesc": "Zobraziť konverzácie kratšie ako hranica",
-    "showDiscardedConversations": "Zobraziť zahodené konverzácie",
-    "showDiscardedConversationsDesc": "Zahrnúť konverzácie označené ako zahodené",
+    "showDiscardedConversations": "Zobraziť odfiltrované konverzácie",
+    "showDiscardedConversationsDesc": "Zahrnúť na domovskej obrazovke odfiltrované konverzácie a konverzácie so šumom na pozadí",
     "shortConversationThreshold": "Hranica krátkej konverzácie",
     "shortConversationThresholdSubtitle": "Konverzácie kratšie ako toto budú skryté, pokiaľ nie sú povolené vyššie",
     "durationThreshold": "Hranica trvania",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Odstrániť zálohy z tohto telefónu",
     "storageDeleteBackupsTitle": "Odstrániť zálohy konverzácií ({duration})?",
     "storageDeleteBackupsMessage": "Uložené konverzácie zostanú. Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné z týchto kópií obnoviť. Počas odstraňovania sa synchronizácia pozastaví.",
-    "storageDeleteAllBackupsNote": "Tým sa tiež odstránia uložené zálohy konverzácií ({duration}). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť."
+    "storageDeleteAllBackupsNote": "Tým sa tiež odstránia uložené zálohy konverzácií ({duration}). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.",
+    "diagnosticsHistoryUnavailable": "História pripojení nie je k dispozícii"
 }

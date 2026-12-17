@@ -83,6 +83,7 @@ from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
 from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
+from config.llm_spend import pinecone_enabled
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
 from config.background_llm_switches import auto_folder_enabled, goals_background_llm_enabled
@@ -2501,6 +2502,10 @@ def _save_action_items(
 def save_structured_vector(uid: str, conversation: Conversation, update_only: bool = False) -> bool:
     if is_pre_pairing_quarantined(conversation):
         return False
+    # Pinecone Exit: no summary embedding and no ns1 metadata (chat_extraction) LLM call.
+    if not pinecone_enabled():
+        OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_pinecone_disabled').inc()
+        return True
     if v3_policy.flag(conversation, 'recording'):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_recording').inc()
         return True

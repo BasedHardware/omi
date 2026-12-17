@@ -7,6 +7,7 @@ dry diff, and canary.py / wave_plan.py in both matcher modes.
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -960,6 +961,40 @@ def test_status_poll_refuses_a_regex_in_another_matcher():
         wave_plan.plan(snap, "status-poll", 0, 10)
 
 
+@pytest.mark.parametrize("poll_weight", [0, 10, 100])
+def test_detail_and_poll_share_a_template_and_roll_back_independently(poll_weight):
+    start = converted(live())
+    if poll_weight:
+        start = apply(start, wave_plan.plan(start, "P2", 0, 10))
+    if poll_weight == 100:
+        start = apply(start, wave_plan.plan(start, "P2", 10, 100))
+    path = "/v1/conversations/abc"
+    explicit = (("x-omi-recording-detail", "1"),)
+    py = {"service": canary.INCUMBENT}
+    poll = urlmap.resolve(api(start), "GET", path + "?status_poll=1")
+    for weight, snap in walk(start, "D1"):
+        m = api(snap)
+        assert wave_plan.current_weight(snap, "P2") == poll_weight
+        assert wave_plan.current_weight(snap, "D1") == weight
+        assert "conversations" in wave_plan.routed_units(snap)
+        target = urlmap.target(next(r for r in m["routeRules"] if r.get("description") == "apid wave D1"))
+        assert urlmap.resolve(m, "GET", path + "?source=omi&include_discarded=1") == target
+        assert urlmap.resolve(m, "GET", path, explicit) == py
+        assert urlmap.resolve(m, "GET", path, (("X-Omi-Recording-Detail", "0"),)) == target
+        assert urlmap.resolve(m, "GET", path + "?status_poll=1", explicit) == poll
+        for suffix in ("count", "hidden-noise-counts", "live", "abc?status_poll=0", "abc?status_poll=",
+                       "abc?include_translations=false", "abc?translation_cursor=", "abc?status_poll=1&translation_cursor=x"):
+            assert urlmap.resolve(m, "GET", "/v1/conversations/" + suffix) == py
+        assert apply(snap, wave_plan.plan(snap, "D1", weight, 0))["pathMatchers"] == start["pathMatchers"]
+        without_poll = apply(snap, wave_plan.plan(snap, "P2", poll_weight, 0))
+        assert wave_plan.current_weight(without_poll, "D1") == weight
+        assert urlmap.resolve(api(without_poll), "GET", path + "?status_poll=1") == py
+        broken = deepcopy(snap)
+        api(broken)["routeRules"] = [r for r in api(broken)["routeRules"] if "before P2" not in r.get("description", "")]
+        with pytest.raises(ValueError, match="before P2"):
+            wave_plan.current_weight(broken, "D1")
+
+
 def test_migration_keeps_sync_rule_and_only_splits_post():
     path = "/v1/users/migration/batch-requests"
     start = converted(live())
@@ -998,3 +1033,44 @@ def test_wave_2e_preserves_2b_rollback_and_guard_with_all_earlier_waves_at_100()
                      "/v1/announcements/all", "/v1/announcements/changelogs",
                      "/v1/announcements/features", "/v1/announcements/general"):
             assert urlmap.resolve(api(rolled), "GET", path) == {"service": canary.INCUMBENT}
+
+
+def _concrete(r):
+    """A request the contract route or guard `r` selects: templates filled, predicates satisfied."""
+    path = re.sub(r"\{[^}]+\}", "bp_go_" + "a" * 64, r["pattern"])
+    query = "&".join(f'{q["name"]}={q.get("exactMatch", "1")}' for q in r.get("queryParameterMatches", []))
+    headers = tuple((h["headerName"], h["exactMatch"]) for h in r.get("headerMatches", []))
+    return r["method"], path + ("?" + query if query else ""), headers
+
+
+def test_d1_rolls_back_independently_and_captures_no_earlier_wave_with_all_earlier_waves_at_100():
+    earlier = [n for n in wave_plan.WAVES if n != "D1"]
+    assert "2E" in earlier and "2B" in earlier
+    base = converted(live())
+    for name in earlier:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for frm, to in zip(st, st[1:]):
+            base = apply(base, wave_plan.plan(base, name, frm, to))
+    requests = [_concrete(r) for n in earlier for r in (*wave_plan.wave(n)["routes"], *wave_plan.wave(n).get("guards", []))]
+    fallback_2b = ("/v1/goals/all", "/v1/candidates/control", "/v1/announcements/all",
+                   "/v1/announcements/changelogs", "/v1/announcements/features", "/v1/announcements/general")
+    snap = base
+    for weight, snap in walk(base, "D1"):
+        assert wave_plan.current_weight(snap, "D1") == weight
+        for name in earlier:
+            top = wave_plan.stages(wave_plan.wave(name))[-1]
+            assert wave_plan.current_weight(snap, name) == top
+            rolled = apply(snap, wave_plan.plan(snap, name, top, 0))
+            base_rolled = apply(base, wave_plan.plan(base, name, top, 0))
+            assert wave_plan.current_weight(rolled, name) == 0
+            assert wave_plan.current_weight(rolled, "D1") == weight
+            # Zero template capture: D1 changes no earlier wave's request, live or rolled back.
+            for method, url, headers in requests:
+                assert urlmap.resolve(api(snap), method, url, headers) == urlmap.resolve(api(base), method, url, headers), (weight, url)
+                assert urlmap.resolve(api(rolled), method, url, headers) == urlmap.resolve(api(base_rolled), method, url, headers), (weight, name, url)
+            if name == "2B":
+                for path in fallback_2b:
+                    assert urlmap.resolve(api(rolled), "GET", path) == {"service": canary.INCUMBENT}
+            # And rolling D1 back afterwards restores that wave's rolled-back map exactly.
+            assert apply(rolled, wave_plan.plan(rolled, "D1", weight, 0))["pathMatchers"] == base_rolled["pathMatchers"]
+    assert apply(snap, wave_plan.plan(snap, "D1", 100, 0))["pathMatchers"] == base["pathMatchers"]

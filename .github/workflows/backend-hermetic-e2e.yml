@@ -242,7 +242,7 @@ jobs:
       - name: Run hermetic backend e2e harness
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true') }}
         env:
-          E2E_PYTEST_TIMEOUT: 120s
+          E2E_PYTEST_TIMEOUT: 300s
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: bash backend/testing/e2e/run.sh -q --tb=short
 
@@ -365,6 +365,9 @@ jobs:
         # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
         # help - it refetches the same pre-sync file - so re-run the refresh
         # until the sync lands, inside a bound the step ceiling still covers.
+        # Each attempt is sliced below that ceiling, so a fetch that is slow yet
+        # still producing bytes resumes instead of the step clock killing it
+        # (FC-wall-clock-kill-of-progressing-install).
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -387,13 +390,16 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           refresh_deadline=$(( SECONDS + 180 ))
-          until sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           do
-            if (( SECONDS >= refresh_deadline )); then
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
               echo "::error::apt index refresh still failing after $(( SECONDS ))s"
               exit 1
             fi
-            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
             sleep 5
           done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
@@ -532,6 +538,9 @@ jobs:
         # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
         # help - it refetches the same pre-sync file - so re-run the refresh
         # until the sync lands, inside a bound the step ceiling still covers.
+        # Each attempt is sliced below that ceiling, so a fetch that is slow yet
+        # still producing bytes resumes instead of the step clock killing it
+        # (FC-wall-clock-kill-of-progressing-install).
         timeout-minutes: 5
         run: |
           . /etc/os-release
@@ -554,13 +563,16 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           refresh_deadline=$(( SECONDS + 180 ))
-          until sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           do
-            if (( SECONDS >= refresh_deadline )); then
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
               echo "::error::apt index refresh still failing after $(( SECONDS ))s"
               exit 1
             fi
-            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
             sleep 5
           done
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server

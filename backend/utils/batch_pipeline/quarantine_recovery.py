@@ -69,6 +69,7 @@ from database.batch_pipeline_quarantine_recovery import (
     checkpoint_empty_asr_parked_walk,
     RECOVERY_PARK_CURSOR,
     RECOVERY_PARKED_EMPTY_ASR_CURSOR,
+    RECOVERY_PARKED_LANGUAGE_CURSOR,
     empty_asr_recovery_unattempted,
     parked_empty_asr_candidates,
     fresh_recovery_candidates,
@@ -326,8 +327,8 @@ class QuarantineRecovery:
         self._empty_asr_hour_bucket: int | None = None
         self._empty_asr_hour_count = 0
         self._empty_asr_hour_exhausted: tuple[int, int] | None = None
-        # Parked language pass (#28410): owner page cursor and unit-list offset, per instance.
-        self._parked_cursor: tuple[int, str | None] = (0, None)
+        # Parked language pass (#28410): unit-list offset, per instance. The owner page cursor is
+        # durable (control/quarantine_recovery_parked_language) so a new leader resumes it.
         self._parked_unit_offset = 0
         self._fresh_skip: dict[str, float] = {}
         # Candidates of one window pass are handed over side by side (Serving.dispatch_fresh_recovery).
@@ -1103,7 +1104,6 @@ class QuarantineRecovery:
         try:
             self._recover_parked_language(now, budget)
         except Exception as error:
-            self._parked_cursor = (0, None)
             logger.warning(
                 'event=batch_quarantine_recovery action=parked_language outcome=retry exception_type=%s',
                 type(error).__name__,
@@ -1327,13 +1327,20 @@ class QuarantineRecovery:
         owners, units = scope
         limit = max(1, budget // CATCHUP_SHARE_DIVISOR)
         candidates = self._parked_units(units, limit)
+        cursor = position = None
         if owners and len(candidates) < limit:
-            candidates += self._parked_owner_page(owners, limit - len(candidates))
+            cursor = recovery_walk_cursor(self.store, RECOVERY_PARKED_LANGUAGE_CURSOR)
+            rows, position = self._parked_owner_page(owners, limit - len(candidates), cursor.get('after'))
+            candidates += rows
         outcomes = []
         for segment_id, owner_id in candidates:
             outcome = self._recover_parked(segment_id, owner_id, now)
             count_parked_language('parked', outcome)
             outcomes.append(outcome)
+        # Checkpoint only after the page has been handled, like the walk: a crash replays the page,
+        # and every row it already took reads as ineligible.
+        if cursor is not None and position != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, position, RECOVERY_PARKED_LANGUAGE_CURSOR)
         return self.tally(outcomes)
 
     def _parked_units(self, units, limit):
@@ -1345,12 +1352,19 @@ class QuarantineRecovery:
         self._parked_unit_offset = (start + len(taken)) % len(units)
         return [(segment_id, None) for segment_id in taken]
 
-    def _parked_owner_page(self, owners, limit):
-        """Up to ``limit`` parked rows of the scoped owners, continuing after this instance's last page."""
-        scope = [None] if ALL_OWNERS in owners else list(owners)
-        index, after = self._parked_cursor
-        if index >= len(scope):
-            index, after = 0, None
+    def _parked_owner_page(self, owners, limit, stored):
+        """Up to ``limit`` parked rows of the scoped owners after the stored position, and the next one.
+
+        The position names its owner scope; a different scope starts from its first owner and row.
+        """
+        listed = [ALL_OWNERS] if ALL_OWNERS in owners else sorted(set(owners))
+        scope = [None] if listed == [ALL_OWNERS] else listed
+        scope_key = hashlib.sha256(','.join(listed).encode()).hexdigest()[:16]
+        index, after = 0, None
+        if isinstance(stored, dict) and stored.get('scope') == scope_key and type(stored.get('index')) is int:
+            stored_id = stored.get('id')
+            if 0 <= stored['index'] < len(scope) and (stored_id is None or (isinstance(stored_id, str) and stored_id)):
+                index, after = stored['index'], stored_id
         rows = []
         for _ in range(min(len(scope), WINDOW_PAGES_PER_PASS)):
             want = limit - len(rows)
@@ -1362,8 +1376,7 @@ class QuarantineRecovery:
                 after = page[-1][0]
                 break
             index, after = (index + 1) % len(scope), None
-        self._parked_cursor = (index, after)
-        return rows
+        return rows, {'scope': scope_key, 'index': index, 'id': after}
 
     def _recover_parked(self, segment_id, owner_id, now):
         """Unpark one never-attempted language hold and dispatch it as the sweep would. Never raises."""

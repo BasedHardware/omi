@@ -165,8 +165,12 @@ def _call_shared(conversation: Conversation, people_data=None):
         conv_router, 'deserialize_conversation', return_value=conversation
     ), patch.object(
         conv_router.users_db, 'get_people_by_ids', return_value=people_data or []
-    ):
-        return conv_router.get_shared_conversation_by_id('c1', Response())
+    ), patch.object(
+        conv_router.conversation_tombstones, 'is_deleted', return_value=False
+    ) as tombstone:
+        result = conv_router.get_shared_conversation_by_id('c1', Response())
+    tombstone.assert_called_once_with('owner-uid', 'c1')
+    return result
 
 
 def _payload(response: SharedConversationResponse) -> dict:
@@ -204,12 +208,58 @@ def test_new_arbitrary_field_on_stored_document_does_not_appear():
 def test_pending_owner_cannot_read_an_existing_public_conversation_link():
     with patch.object(conv_router.redis_db, 'get_conversation_uid', return_value='owner-uid'), patch.object(
         conv_router, 'account_deletion_blocks_user_work', return_value=True
-    ), patch.object(conv_router, '_get_valid_conversation_by_id') as read_conversation:
+    ), patch.object(conv_router, '_get_valid_conversation_by_id') as read_conversation, patch.object(
+        conv_router.conversation_tombstones, 'is_deleted'
+    ) as tombstone:
         with pytest.raises(HTTPException) as error:
             conv_router.get_shared_conversation_by_id('c1', Response())
 
     assert error.value.status_code == 404
     read_conversation.assert_not_called()
+    tombstone.assert_not_called()
+
+
+def _call_shared_with_tombstone(**tombstone):
+    with patch.object(conv_router.redis_db, 'get_conversation_uid', return_value='owner-uid'), patch.object(
+        conv_router, 'account_deletion_blocks_user_work', return_value=False
+    ), patch.object(
+        conv_router, '_get_valid_conversation_by_id', return_value={'visibility': 'shared'}
+    ) as read_conversation, patch.object(
+        conv_router.conversation_tombstones, 'is_deleted', **tombstone
+    ), patch.object(
+        conv_router, 'deserialize_conversation'
+    ) as project:
+        with pytest.raises(HTTPException) as error:
+            conv_router.get_shared_conversation_by_id('c1', Response())
+    # The tombstone answers before the full read, so a revoked link costs what a private one does.
+    read_conversation.assert_not_called()
+    project.assert_not_called()
+    return error.value
+
+
+def test_deleted_conversation_still_shared_404s_like_a_private_link():
+    # The owner's delete wrote the tombstone but the row (still shared) was never removed.
+    error = _call_shared_with_tombstone(return_value=True)
+    assert (error.status_code, error.detail) == (404, 'Conversation is private')
+
+
+def test_tombstone_read_failure_fails_closed():
+    error = _call_shared_with_tombstone(side_effect=RuntimeError('firestore unavailable'))
+    assert error.status_code == 503
+
+
+def test_unreadable_row_behind_a_live_link_404s_like_a_private_link():
+    # A delete that stopped part-way can leave the row with its transcript blob gone.
+    with patch.object(conv_router.redis_db, 'get_conversation_uid', return_value='owner-uid'), patch.object(
+        conv_router, 'account_deletion_blocks_user_work', return_value=False
+    ), patch.object(conv_router.conversation_tombstones, 'is_deleted', return_value=False), patch.object(
+        conv_router,
+        '_get_valid_conversation_by_id',
+        side_effect=HTTPException(status_code=404, detail='Conversation not found'),
+    ):
+        with pytest.raises(HTTPException) as error:
+            conv_router.get_shared_conversation_by_id('c1', Response())
+    assert (error.value.status_code, error.value.detail) == (404, 'Conversation is private')
 
 
 def test_people_projection_is_id_and_name_only():
@@ -325,7 +375,9 @@ def test_email_shaped_action_owner_is_not_public():
 def test_private_conversation_still_404s():
     with patch.object(conv_router.redis_db, 'get_conversation_uid', return_value='owner-uid'), patch.object(
         conv_router, '_get_valid_conversation_by_id', return_value={'visibility': 'private'}
-    ), patch.object(conv_router, 'account_deletion_blocks_user_work', return_value=False):
+    ), patch.object(conv_router, 'account_deletion_blocks_user_work', return_value=False), patch.object(
+        conv_router.conversation_tombstones, 'is_deleted', return_value=False
+    ):
         with pytest.raises(HTTPException) as exc:
             conv_router.get_shared_conversation_by_id('c1', Response())
     assert exc.value.status_code == 404

@@ -34,7 +34,7 @@ from utils.conversations.render import populate_speaker_names
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
-from utils.memory.memory_service import fetch_memory_dict
+from utils.memory.memory_service import fetch_memory_dict, mcp_keyword_budget
 from dependencies import (
     ApiKeyAuth,
     require_mcp_scope,
@@ -412,6 +412,7 @@ def search_memories(
     query: str,
     limit: int = 10,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_read_context),
+    request: Request = None,
 ):
     app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
     if not app_key_grant.allowed:
@@ -422,8 +423,13 @@ def search_memories(
 
     uid = auth_context.uid
     logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
-    result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
-    return result["memories"]
+    budget = list_read_budget_for_request(request, route='historical-search', owner_uid=uid, context=auth_context)
+    token = mcp_keyword_budget.set(budget)
+    try:
+        result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
+        return result["memories"]
+    finally:
+        mcp_keyword_budget.reset(token)
 
 
 @router.get("/v1/mcp/memories", tags=["mcp"], response_model=List[CleanerMemory])

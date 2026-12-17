@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 )
 
-var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/[a-zA-Z0-9_-]+$`)
+var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {
 	receipts                          receiptConfig
@@ -18,6 +18,7 @@ type sessionConfig struct {
 	modulateKey, sonioxKey            string
 	byok, nativeRecord                bool
 	disableAmbientIdleOnly            bool
+	routeMetrics                      bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
 }
@@ -30,6 +31,8 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	}
 	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
 	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
+	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
+	s.routeMetrics = metrics == "true"
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil
