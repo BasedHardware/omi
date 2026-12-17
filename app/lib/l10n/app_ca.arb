@@ -5250,5 +5250,5 @@
     "shopifyClaimInvalid": "Aquest enllaç no és vàlid. Consulteu el correu de la comanda per obtenir l'enllaç original.",
     "shopifyClaimFailed": "No s'ha pogut obtenir Omi Pro. Torneu-ho a provar.",
     "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "El vostre Omi ve amb Omi Pro? Introduïu el codi"
 }

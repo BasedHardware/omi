@@ -17357,5 +17357,5 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get onboardingEnterProCode => 'Did your Omi come with Omi Pro? Enter code';
+  String get onboardingEnterProCode => 'Omi에 Omi Pro가 포함되어 있나요? 코드 입력';
 }

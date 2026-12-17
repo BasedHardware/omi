@@ -12724,5 +12724,5 @@
     "shopifyClaimInvalid": "Ovaj link je nevažeći. Provjerite email o porudžbi za originalni link.",
     "shopifyClaimFailed": "Nije bilo moguće aktivirati Omi Pro. Pokušajte ponovo.",
     "shopifyClaimSuccess": "Omi Pro je aktivan do {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Je li vaš Omi došao s Omi Pro? Unesite kod"
 }

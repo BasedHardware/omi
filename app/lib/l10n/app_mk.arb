@@ -12724,5 +12724,5 @@
     "shopifyClaimInvalid": "Овој линк е неважечки. Проверете ја е-поштата од нарачката за оригиналниот линк.",
     "shopifyClaimFailed": "Не успеавме да го активираме Omi Pro. Обидете се повторно.",
     "shopifyClaimSuccess": "Omi Pro е активен до {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Дали со вашиот Omi е вклучен Omi Pro? Внесете код"
 }

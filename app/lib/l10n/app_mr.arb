@@ -12724,5 +12724,5 @@
     "shopifyClaimInvalid": "हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.",
     "shopifyClaimFailed": "Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.",
     "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "तुमच्या Omi सह Omi Pro आहे का? कोड एंटर करा"
 }

@@ -5285,5 +5285,5 @@
     "shopifyClaimInvalid": "Эта ссылка недействительна. Оригинальную ссылку можно найти в письме с заказом.",
     "shopifyClaimFailed": "Не удалось активировать Omi Pro. Пожалуйста, попробуйте снова.",
     "shopifyClaimSuccess": "Omi Pro активен до {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Ваш Omi шёл с Omi Pro? Введите код"
 }

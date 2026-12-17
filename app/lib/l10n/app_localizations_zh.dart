@@ -17315,5 +17315,5 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get onboardingEnterProCode => 'Did your Omi come with Omi Pro? Enter code';
+  String get onboardingEnterProCode => '您的 Omi 是否附带 Omi Pro？输入激活码';
 }

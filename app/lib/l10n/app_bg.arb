@@ -5250,5 +5250,5 @@
     "shopifyClaimInvalid": "Тази връзка е невалидна. Проверете имейла с поръчката за оригиналната връзка.",
     "shopifyClaimFailed": "Неуспешно активиране на Omi Pro. Моля, опитайте отново.",
     "shopifyClaimSuccess": "Omi Pro е активен до {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Вашият Omi дойде ли с Omi Pro? Въведете кода"
 }

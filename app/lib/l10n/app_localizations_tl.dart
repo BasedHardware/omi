@@ -17757,5 +17757,5 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get onboardingEnterProCode => 'Did your Omi come with Omi Pro? Enter code';
+  String get onboardingEnterProCode => 'May kasamang Omi Pro ang Omi mo? Ilagay ang code';
 }

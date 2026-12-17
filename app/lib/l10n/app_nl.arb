@@ -5250,5 +5250,5 @@
     "shopifyClaimInvalid": "Deze link is ongeldig. Kijk in je bestel-e-mail voor de originele link.",
     "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
     "shopifyClaimSuccess": "Omi Pro is actief tot {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Kwam je Omi met Omi Pro? Voer de code in"
 }

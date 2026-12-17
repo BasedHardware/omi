@@ -5250,5 +5250,5 @@
     "shopifyClaimInvalid": "Tento odkaz je neplatný. Pôvodný odkaz nájdete v e-maile s objednávkou.",
     "shopifyClaimFailed": "Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.",
     "shopifyClaimSuccess": "Omi Pro je aktívny do {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Vaše Omi prišlo s Omi Pro? Zadajte kód"
 }

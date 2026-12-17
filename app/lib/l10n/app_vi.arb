@@ -5250,5 +5250,5 @@
     "shopifyClaimInvalid": "Liên kết này không hợp lệ. Hãy kiểm tra email đơn hàng để xem liên kết gốc.",
     "shopifyClaimFailed": "Không thể nhận Omi Pro. Vui lòng thử lại.",
     "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Omi của bạn có đi kèm Omi Pro không? Nhập mã"
 }

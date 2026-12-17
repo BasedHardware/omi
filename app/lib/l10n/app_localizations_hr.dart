@@ -17656,5 +17656,5 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get onboardingEnterProCode => 'Did your Omi come with Omi Pro? Enter code';
+  String get onboardingEnterProCode => 'Je li tvoj Omi došao s Omi Pro? Unesi kôd';
 }

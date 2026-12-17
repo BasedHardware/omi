@@ -5343,5 +5343,5 @@
     "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
     "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Az Omid Omi Pro-val jött? Add meg a kódot"
 }

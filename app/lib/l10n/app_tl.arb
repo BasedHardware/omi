@@ -12724,5 +12724,5 @@
     "shopifyClaimInvalid": "Invalid ang link na ito. Tingnan ang iyong order email para sa original na link.",
     "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
     "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "May kasamang Omi Pro ang Omi mo? Ilagay ang code"
 }

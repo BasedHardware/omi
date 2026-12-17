@@ -5250,5 +5250,5 @@
     "shopifyClaimInvalid": "Dieser Link ist ungültig. Prüfen Sie Ihre Bestell-E-Mail auf den ursprünglichen Link.",
     "shopifyClaimFailed": "Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.",
     "shopifyClaimSuccess": "Omi Pro ist bis {date} aktiv.",
-    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
+    "onboardingEnterProCode": "Wurde Ihr Omi mit Omi Pro geliefert? Code eingeben"
 }

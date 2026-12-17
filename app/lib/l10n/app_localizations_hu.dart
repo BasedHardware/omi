@@ -17672,5 +17672,5 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get onboardingEnterProCode => 'Did your Omi come with Omi Pro? Enter code';
+  String get onboardingEnterProCode => 'Az Omid Omi Pro-val jött? Add meg a kódot';
 }
