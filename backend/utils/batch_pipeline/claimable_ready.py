@@ -283,7 +283,6 @@ def classify(tx, jobs, queue, control, now, ceiling, protect):
 
 
 def _census(view, budget, now):
-    budget.bounded = False  # a snapshot retry re-decides from its own count
     rows = due_rows(view.client, view.namespace, now, view.transaction, budget.timeout(TIMEOUT))
     try:
         first = next(rows, None)
