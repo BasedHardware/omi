@@ -53,7 +53,6 @@ import {
   SAAS_MONTHLY_USD,
   sonioxBalanceInputs,
   SONIOX_GAP_FLAG,
-  SONIOX_UNAVAILABLE_REASON,
   sonioxSeriesBroken,
   STT_MONTHLY_USD,
   STT_SOURCE,
@@ -829,7 +828,7 @@ export async function computeWall(
           // missing lines; the stack keeps its labelled fallbacks.
           const sonioxUnavailable =
             vendorBalanceResult.status === "rejected"
-              ? SONIOX_UNAVAILABLE_REASON
+              ? wallFailure("Soniox vendorBalance", vendorBalanceResult.reason)
               : null;
           const modulateUnavailable =
             modulateResult.status === "rejected"

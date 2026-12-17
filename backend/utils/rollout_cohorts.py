@@ -141,10 +141,6 @@ def _in_rollout_cohort(
         if name == 'dream-agent':
             _dream_cohort_degraded('unavailable')
             raise policy.RolloutCohortUnavailable('dream cohort membership unavailable')
-        if name == 'go-finalization':
-            # The caller (utils/rollout/go_finalization_admission.py) fails closed and records
-            # the fallback; a silent False would hide a membership-store outage during a ramp.
-            raise policy.RolloutCohortUnavailable('go finalization membership unavailable')
         if name == policy.V3_HOLDOUT_COHORT:
             # config.conversations_v3 admits (fails open) and records the fallback.
             raise policy.RolloutCohortUnavailable('conversations v3 holdout membership unavailable')

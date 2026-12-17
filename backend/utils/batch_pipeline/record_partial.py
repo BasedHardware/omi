@@ -8,6 +8,7 @@ from prometheus_client import Counter
 
 from config import record_partial as config
 from config.record_audio import require_record_audio_barrier
+from utils.batch_pipeline import live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
 from database.record_partial import update_run, continuation_refusal
@@ -101,14 +102,17 @@ def unit_coverage(units):
 
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
-    chunks = await run_blocking(
-        storage_executor,
-        list_audio_chunks,
-        pending['owner_id'],
-        pending['conversation_id'],
-        max_count=config.MAX_SOURCES,
-        require_archive=True,
-    )
+
+    def list_partial_chunks():
+        return list_audio_chunks(
+            pending['owner_id'],
+            pending['conversation_id'],
+            max_count=config.MAX_SOURCES,
+            require_archive=True,
+            source_metadata=True,
+        )
+
+    chunks = await run_blocking(storage_executor, list_partial_chunks)
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
@@ -379,6 +383,11 @@ async def admit_page(
         **({'language_receipts': language_receipts} if language_receipts else {}),
         **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
     }
+    live_receipt_proof = None
+    if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(row, binding):
+        staged, live_receipt_proof = await run_blocking(
+            storage_executor, live_receipt_overlap.prepare, store, artifacts, staged, binding, now, kind='live'
+        )
     await run_blocking(
         db_executor,
         admit_record_units,
@@ -390,6 +399,7 @@ async def admit_page(
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
         require_artifacts=True,
+        **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=barrier,
         intake=intake,
     )

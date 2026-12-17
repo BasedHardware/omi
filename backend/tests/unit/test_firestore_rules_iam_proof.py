@@ -67,6 +67,17 @@ def test_memory_firestore_rules_iam_proof_runner_exists_and_is_read_only():
     for forbidden in FORBIDDEN_MUTATING_TERMS:
         assert forbidden not in commands
 
+    prod_cfg = module.build_config(module.parse_args(["--project", "based-hardware"]))
+    assert prod_cfg.database == "omi-uc1"
+    dev_cfg = module.build_config(module.parse_args(["--project", "based-hardware-dev"]))
+    assert dev_cfg.database == "(default)"
+    try:
+        module.build_config(module.parse_args(["--project", "based-hardware", "--database", "(default)"]))
+    except ValueError as exc:
+        assert "omi-uc1" in str(exc)
+    else:
+        raise AssertionError("based-hardware with --database (default) must raise ValueError")
+
 
 def test_memory_firestore_rules_iam_doc_references_proof_runner_and_pass_fail_gates():
     root = Path(__file__).resolve().parents[2].parent

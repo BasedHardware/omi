@@ -180,3 +180,51 @@ def test_shipped_local_budget_survives_contention_inflation(monkeypatch):
         f'{at_target_under_contention:.2f}s under {_MEASURED_CONTENTION_FACTOR}x contention, '
         f'which the shipped {fail_limit}s local budget fails'
     )
+
+
+_DEFINITION = re.compile(r'^\s*(?:async\s+def|def|class)\s+(\w+)', re.MULTILINE)
+
+
+def _stale_duration_allowlist_entries(entries, backend_dir):
+    """Entries whose test file is gone or that name a function or class the file no longer defines."""
+    definitions: dict[Path, set[str]] = {}
+    stale = []
+    for entry in sorted(entries):
+        test_file, *names = entry.split('::')
+        path = backend_dir / test_file
+        if not path.is_file():
+            stale.append(entry)
+            continue
+        if path not in definitions:
+            definitions[path] = set(_DEFINITION.findall(path.read_text(encoding='utf-8')))
+        if any(name.split('[', 1)[0] not in definitions[path] for name in names):
+            stale.append(entry)
+    return stale
+
+
+def test_stale_duration_allowlist_detection(tmp_path):
+    (tmp_path / 'tests').mkdir()
+    (tmp_path / 'tests' / 'test_kept.py').write_text(
+        'class TestGroup:\n    async def test_method(self):\n        pass\n\ndef test_param(value):\n    pass\n'
+    )
+    entries = {
+        'tests/test_kept.py',
+        'tests/test_kept.py::TestGroup::test_method',
+        'tests/test_kept.py::test_param[a-b]',
+        'tests/test_kept.py::test_renamed',
+        'tests/test_gone.py::test_anything',
+    }
+    assert _stale_duration_allowlist_entries(entries, tmp_path) == [
+        'tests/test_gone.py::test_anything',
+        'tests/test_kept.py::test_renamed',
+    ]
+
+
+def test_duration_allowlist_has_no_stale_entries():
+    stale = _stale_duration_allowlist_entries(
+        backend_conftest._read_duration_allowlist(), backend_conftest._FAST_UNIT_ALLOWLIST.parents[1]
+    )
+    assert not stale, (
+        'These fast_unit_duration_allowlist.txt entries no longer match a test; delete them so the list only '
+        'shrinks:\n  ' + '\n  '.join(stale)
+    )

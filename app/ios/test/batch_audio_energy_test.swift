@@ -21,6 +21,7 @@ struct BatchAudioEnergyTests {
     }
 
     static func main() throws {
+        try testLockedPark()
         try testFrameWrites()
         try testCapturePolicyFixture()
         try testCapturePolicyAdmission()
@@ -28,8 +29,78 @@ struct BatchAudioEnergyTests {
         try testIngressPolicyDecodeEconomy()
         try testRevisionRetiresQueuedBleWrites()
         try testConfigChanges()
+        try testSilentDeviceClosesTheFile()
         try testLocationSnapshot()
         print("PASS: capture policy, revision retirement, single writes, partial failures, config changes, and location lifecycle")
+    }
+
+    static func testLockedPark() throws {
+        let dir = try directory()
+        let suite = "locked-park-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        defaults.set("owner", forKey: "flutter.uid")
+        let config: [String: Any] = ["deviceId": "device", "serviceUuid": "svc", "characteristicUuid": "audio",
+                                     "codec": "opus_fs320", "sampleRate": 16000, "deviceType": "omi",
+                                     "dir": dir.path, "uid": "owner", "recordingSessionId": "session"]
+        func packet(_ writer: OmiBatchAudioWriter, _ value: UInt8 = 5) -> Bool {
+            writer.handle(peripheralUuid: "DEVICE", serviceUuid: "svc", characteristicUuid: "audio",
+                          value: Data([0, 0, 0, value]))
+        }
+
+        let writer = OmiBatchAudioWriter(defaults: defaults)
+        defaults.set(true, forKey: "flutter.batchModeEnabled")
+        check(!writer.enterLockedPark(config))
+        defaults.set(false, forKey: "flutter.batchModeEnabled")
+        check(writer.enterLockedPark(config))
+        var forwards = 0
+        for _ in 0..<10 where !packet(writer) { forwards += 1 }
+        defaults.set(true, forKey: "flutter.deviceMuted")
+        check(packet(writer, 7))
+        defaults.set(false, forKey: "flutter.deviceMuted")
+        check(forwards == 0)
+        writer.stop("disconnected")
+        writer.queue.sync {}
+        check(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".bin") }.count == 1)
+        check(packet(writer, 8))
+        let files = writer.exitLockedPark()
+        check(files.count == 2 && !packet(writer))
+        check(try Data(contentsOf: files[0]) == Data(Array(repeating: [UInt8(1), 0, 0, 0, 5], count: 10).flatMap { $0 }))
+        check(try Data(contentsOf: files[1]) == Data([1, 0, 0, 0, 8]))
+        check(try String(contentsOf: files[0].appendingPathExtension("park.json"), encoding: .utf8).contains("owner"))
+
+        let silent = OmiBatchAudioWriter(defaults: defaults, gapMs: 40)
+        check(silent.enterLockedPark(config))
+        check(packet(silent, 6))
+        Thread.sleep(forTimeInterval: 0.25)
+        check(silent.queue.sync { !silent.isOpen })
+        check(silent.exitLockedPark().count == 1)
+
+        var writes = 0
+        let faulty = OmiBatchAudioWriter(defaults: defaults, writeData: { handle, data in
+            writes += 1
+            if writes > 1 { throw CocoaError(.fileWriteOutOfSpace) }
+            try handle.write(contentsOf: data)
+        })
+        check(faulty.enterLockedPark(config))
+        check(packet(faulty))
+        check(!packet(faulty, 9) && !faulty.lockedParkActive && !packet(faulty))
+        check(try Data(contentsOf: faulty.exitLockedPark()[0]) == Data([1, 0, 0, 0, 5]))
+
+        let body = Data(#"{"job_id":"bp_good"}"#.utf8)
+        let digest = OmiLockedParkUploader.digest(Data("abc".utf8))
+        check(digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        for code in [0, 401, 503] {
+            check(OmiLockedParkUploader.receipt(status: code, body: body, sha256: digest) == nil)
+        }
+        check(OmiLockedParkUploader.receipt(status: 202, body: Data("{}".utf8), sha256: digest) == nil)
+        for code in [200, 202] {
+            let receipt = OmiLockedParkUploader.receipt(status: code, body: body, sha256: digest)
+            check(receipt?["syncJobId"] as? String == "bp_good" && receipt?["sha256"] as? String == digest)
+        }
     }
 
     // Exercise the same decoder injected into the BLE ingress owner. Authorization
@@ -344,6 +415,44 @@ struct BatchAudioEnergyTests {
             precondition(!writer.writeFramesLocked([Data([1, 2])]))
             precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("test_empty.bin").path))
         }
+    }
+
+    /// A device that stops sending leaves no next packet to close the file on: the file is
+    /// closed by the clock, and stays open for as long as packets keep coming.
+    static func testSilentDeviceClosesTheFile() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "omi.batch.gap.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = OmiBatchAudioWriter(defaults: defaults, gapMs: 500)
+        defaults.set(true, forKey: "flutter.batchModeEnabled")
+        defaults.set(dir.path, forKey: "flutter.batchAudioDir")
+        defaults.set("{\"version\":1,\"revision\":1,\"muted\":false}", forKey: CaptureAdmissionPolicy.defaultsKey)
+        defaults.set("{\"deviceId\":\"device\",\"serviceUuid\":\"service\",\"characteristicUuid\":\"char\"}", forKey: "flutter.nativeBleStreamConfig")
+        func enqueue(_ byte: UInt8) {
+            precondition(writer.handle(
+                peripheralUuid: "device", serviceUuid: "service", characteristicUuid: "char",
+                value: Data([0, 0, 0, byte])
+            ))
+        }
+        func names(_ suffix: String) -> [String] {
+            writer.queue.sync {}
+            return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(suffix) }
+        }
+        for _ in 0 ..< 6 {
+            enqueue(0x22)
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        // 600 ms of packets, each within the gap of the last: one file, still open.
+        precondition(names(".part").count == 1 && names(".bin").isEmpty)
+        Thread.sleep(forTimeInterval: 1.0)
+        precondition(names(".part").isEmpty && names(".bin").count == 1)
+        // The next sound opens a new file.
+        enqueue(0x33)
+        precondition(names(".part").count == 1 && names(".bin").count == 1)
+        writer.stop("test")
+        precondition(names(".bin").count == 2)
     }
 
     static func testConfigChanges() throws {

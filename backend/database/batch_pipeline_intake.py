@@ -3,6 +3,7 @@
 from database import batch_privacy_cert
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
+from config import batch_pipeline_ambient as ambient
 
 from collections import Counter
 from dataclasses import asdict, replace
@@ -15,10 +16,19 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline import require_record_protocol_ready
 from config.record_audio import record_identity, require_record_audio_barrier, restore_pending
 from config.record_seal_rules import token_lease_mode
+from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
+from database.batch_pipeline_record_lease_recovery import recovery_segment
 from database.batch_pipeline_store import Store
+from database.batch_engine_pin import require_python_admission
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
+from database.batch_pipeline_staging import (
+    artifact_id,
+    check_result_generation,
+    check_result_reservation,
+    result_attach_retirement_enabled,
+    retire_upload_reservation,
+)
 from database import batch_pipeline_coalescing_completion as coalescing_completion
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
@@ -28,12 +38,15 @@ from utils.batch_pipeline.contracts import (
     TAIL_PRIORITY_ARM,
     TAIL_PRIORITY_SERVED,
     WorkItem,
+    WorkResult,
 )
 from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
 from utils.batch_pipeline.fresh_class import ended_inside_bar
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
+from utils.batch_pipeline.retention import ARTIFACT_RETENTION
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_STOP
 from database import native_finish_transcript
@@ -56,9 +69,11 @@ def admit(
     namespace: str,
     intake: dict | None = None,
     require_artifacts: bool = False,
+    live_receipt_proof=None,
     policy: BatchUnitPolicy | None = None,
     enqueue: Callable[..., bool] | None = None,
     unit_enqueues: dict[str, Callable[..., bool]] | None = None,
+    silent_results: dict[str, WorkResult] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
     coalescing_group: dict | None = None,
@@ -78,6 +93,7 @@ def admit(
     record the admission ``policy`` on the job as the ring does. ``adopt`` lets a caller take over a
     non-batch ledger row it has re-validated inside this transaction (a legacy
     row legacy can no longer finish); the batch ledger write below replaces it.
+    ``silent_results`` attaches staged strict-silence results directly to ordered merge.
     A verified intake refusal can park new GPU units before they reach the ring.
     ``overflow_language`` stamps every new GPU-ring unit a vendor may take after it waits past the
     overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
@@ -86,9 +102,11 @@ def admit(
     ``fresh_unit_priority`` is that class for an upload whose oldest audio is past the fresh bar: only the
     new units whose own audio ended inside the bar are served with it.
     ``tail_capture_received_at`` carries the sync router's verified clock provenance.
+    ``live_receipt_proof`` fences cross-path PCM ownership and publishes job-dependent hints.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
     unit_enqueues = unit_enqueues or {}
+    silent_results = silent_results or {}
     # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
     ring: dict[str, Any] = (
         {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
@@ -118,9 +136,12 @@ def admit(
     # throughout the roll. Only partial work requires the new field/readers.
     if not binding.partial_record:
         serialized_binding.pop('partial_record')
+    result_retirement = bool(source_aliases) and result_attach_retirement_enabled()
 
     def commit(tx) -> dict[str, Any]:
         created_units = 0
+        silence_drops = 0
+        overlap_units = overlap_samples = 0
         if coalescing_group is not None:
             from database.batch_pipeline_coalescing import guard
 
@@ -225,6 +246,32 @@ def admit(
             if row.get('record_lane_owner') != expected:
                 tx.patch('conversations', key, {'record_lane_owner': expected})
             record_lane_owner = expected
+        # The reservation, barrier and ledger must agree in this transaction.
+        # record_origin alone also describes ordinary desktop sync uploads.
+        native_reservation = False
+        if binding.native_record and binding.record_origin and reserved_recording and binding.target_conversation_id:
+            parent_content, parent_segment = record_identity(binding.owner_id, binding.target_conversation_id)
+            # Late frames after publication use a separate coordinator so the
+            # original unit and its projection binding stay immutable.
+            if partial_parent and pending.get('lease_recovery') is True:
+                parent_segment = recovery_segment(binding.owner_id, binding.target_conversation_id)
+            native_reservation = (
+                (partial_parent or binding.segment_ids[0]) == parent_segment
+                and pending.get('record_content_id') == parent_content
+                and pending.get('privacy_generation') == binding.privacy_generation
+                and all(item.conversation_id == binding.target_conversation_id for item in items)
+            )
+        if native_reservation and partial_parent:
+            # A page has its own content ID. Its parent may have been claimed
+            # by Go since the drain checked the coordinator.
+            parent = tx.get('content', f"{binding.owner_id}/{pending['record_content_id']}")
+            if parent.get('engine') == 'go' or 'batch_go' in parent:
+                return {'outcome': 'busy', 'job_id': parent.get('job_id')}
+        if binding.native_record and enqueue is not None:
+            # The provider outbox bypasses the GPU ring.
+            require_python_admission(
+                tx.get('owners', owner_key(binding.owner_id)), reserved_recording=native_reservation
+            )
         park_allowance = (
             intake_refusal is not None
             and enqueue is None
@@ -236,10 +283,14 @@ def admit(
             and allowance_hold.intake_enabled()
             and intake_refusal.current(tx.get(allowance_hold.OWNERS, owner_key(binding.owner_id)), time.time())
         )
+        if live_receipt_proof is not None:
+            live_receipt_proof.commit(tx, record_row=row)
         parked = 0
         priority_assignments: Counter[tuple[str, str]] = Counter()
         created_tail_candidate = False
+        silence_deadline = datetime.fromtimestamp(now, timezone.utc) + ARTIFACT_RETENTION
         for item in items:
+            silence = silent_results.get(item.segment_id)
             candidate = item.segment_id == tail_candidate and not park_allowance
             promoted = candidate and arm == TAIL_PRIORITY_SERVED
             by_end = bool(fresh_units) and ended_inside_bar(item, now)
@@ -256,41 +307,74 @@ def admit(
                 ):
                     raise ValueError('audio staging reservation missing or reclaimed')
                 retire_upload_reservation(artifact)
+                if silence is not None:
+                    result_key = artifact_id(item.segment_id, silence.result_uri)
+                    result_artifact = tx.get('artifacts', result_key)
+                    check_result_reservation(
+                        result_artifact, item.segment_id, silence.result_uri, item.owner_id, item.privacy_generation
+                    )
+                    if result_artifact.get('intake_silence_result') is not True:
+                        raise ValueError('intake silence result reservation missing or reclaimed')
+                    if result_artifact.get('result_reservation_id'):
+                        check_result_generation(result_artifact, silence.result_uri)
+                    retire_upload_reservation(result_artifact)
+                    tx.put('artifacts', result_key, result_artifact)
+                    artifact.update(intake_silence_audio=True, cleanup_after=silence_deadline)
                 tx.put('artifacts', key, artifact)
             proposal = (source_aliases or {}).get(item.segment_id)
             unit_enqueue = unit_enqueues.get(item.segment_id)
-            ring_unit = enqueue is None and proposal is None and unit_enqueue is None
+            ring_unit = enqueue is None and proposal is None and unit_enqueue is None and silence is None
             unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else item_ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
-                attach_alias_artifacts(tx, item, proposal)
+                attach_alias_artifacts(tx, item, proposal, retirement=result_retirement)
             else:
-                if unit_enqueue is not None:
+                if silence is not None:
+                    created = Scheduler.enqueue_in_transaction(
+                        tx, item, now, policy=admission, reserved_recording=native_reservation, silence_result=silence
+                    )
+                    silence_drops += int(created)
+                elif unit_enqueue is not None:
                     created = unit_enqueue(tx, item, now, policy=admission)
                 elif park_allowance:
                     created = Scheduler.enqueue_in_transaction(
                         tx, item, now, policy=admission, park_allowance=True, **item_ring
                     )
                 else:
+                    if native_reservation and enqueue is None:
+                        unit_ring = {**unit_ring, 'reserved_recording': True}
+                    if binding.native_record and enqueue is None:
+                        unit_ring = {
+                            **unit_ring,
+                            'recording_end': ambient.seconds(row.get('finished_at')),
+                            'deliberate_finish': ambient.deliberate(row),
+                        }
                     created = enqueue_item(tx, item, now, policy=admission, **unit_ring)
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)
                     stamp(marked, 'source_reuse_version')
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
+            ranges = getattr(item, 'live_receipt_overlap_samples', ())
+            if created and ranges:
+                overlap_units += 1
+                overlap_samples += sum(end - start for start, end in zip(ranges[::2], ranges[1::2]))
+            job = tx.get('jobs', item.segment_id)
             if created and sync_gpu and ring_unit:
                 rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
-                # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
-                # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
-                # A unit on the allowance-park path is counted in the class of its upload, never by its own end.
                 served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
+                if not park_allowance:
+                    assigned = Priority(job['priority'])
                 priority_assignments[rule, assigned.name.lower()] += 1
                 created_tail_candidate |= candidate
-            job = tx.get('jobs', item.segment_id)
+            if created and not item.shadow and intake and 'silence_arm' in intake:
+                # One immutable observation per admitted segment, never per HTTP attempt.
+                job['silence_arm'] = context_fields(intake)['silence_arm']
+                job['silence_admitted_at'] = now
             if created and candidate:
                 job[TAIL_PRIORITY_ARM] = arm
             if park_allowance and created and job.get('state') == allowance_hold.STATE:
@@ -324,25 +408,36 @@ def admit(
                 finished = row.get('finished_at')
                 if isinstance(finished, datetime):
                     finished = finished.timestamp()
-                if recent_record_end(finished, now):
+                if ambient.deliberate(row):
+                    job['deliberate_finish'] = True
+                if ambient.seconds(finished):
                     job['record_finished_at'] = finished
+                if recent_record_end(finished, now):
                     # All siblings retain this dispatch owner even if the
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
                         job['record_notes_after_complete'] = True
-                    if record_fresh_merge_enabled():
-                        # Seal/staging latency must not demote a new recording
-                        # behind this owner's unresolved historical captures.
-                        # All siblings use the recording end, not unit ends.
+                    # A sealed recording with one GPU unit has no sibling to
+                    # reorder, even if a merge writer still has its guard off.
+                    single_gpu_unit = (
+                        not binding.partial_record
+                        and len(binding.segment_ids) == 1
+                        and enqueue is None
+                        and proposal is None
+                        and item.priority == Priority.FRESH
+                        and record_intake_extended_fresh_enabled()
+                    )
+                    if single_gpu_unit or record_fresh_merge_enabled():
                         job['fresh_capture'] = True
             if binding.native_record and record_barrier is not None and token_lease_mode() != 'off':
                 job['record_input_upload_revision'] = record_barrier.get('record_upload_revision')
             if partial_metadata.get('release'):
                 # Readers (hard-3, the 2h alarm) split released backfill from fresh audio per row.
                 job['release'] = partial_metadata['release']
-            if overflow_language and created and ring_unit:
+            if overflow_language and created and ring_unit and not ambient.late(job):
                 job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
+            sync_input_age_deleted(job)
             tx.put('jobs', item.segment_id, job)
         if intake is not None:
             tx.put('intakes', binding.job_id, {**intake, 'accepted_at': now})
@@ -377,6 +472,8 @@ def admit(
             '_admitted_seconds': sum(i.duration_seconds for i in items),
             '_reused_seconds': sum(i.duration_seconds for i in items if i.segment_id in (source_aliases or {})),
             '_created_units': created_units,
+            '_silence_drops': silence_drops,
+            '_overlap': (overlap_units, overlap_samples),
             '_priority_assignments': priority_assignments,
             '_created_tail_candidate': created_tail_candidate,
             '_allowance_parked': parked,
@@ -386,6 +483,17 @@ def admit(
     # even when an admission runs inside a post-intake scope.
     with batch_privacy_cert.intake_scope():
         outcome = store.run(commit)
+    silence_drops = outcome.pop('_silence_drops', 0)
+    if silence_drops:
+        upload_metrics.INTAKE_SILENCE_DROPS.inc(silence_drops)
+    overlap_units, overlap_samples = outcome.pop('_overlap', (0, 0))
+    if overlap_units:
+        logger.info(
+            'event=batch_ios_live_receipt_overlap outcome=admitted path=%s units=%d samples=%d',
+            'live' if binding.native_record else 'receipt',
+            overlap_units,
+            overlap_samples,
+        )
     created_units = int(outcome.pop('_created_units', 0) or 0)
     if created_units:
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(

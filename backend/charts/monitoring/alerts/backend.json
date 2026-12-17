@@ -739,19 +739,19 @@
         "refId": "A",
         "queryType": "",
         "relativeTimeRange": {
-          "from": 300,
+          "from": 600,
           "to": 0
         },
-        "datasourceUid": "deuxlwt1d569sb",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
-            "type": "googlecloud-logging-datasource",
-            "uid": "deuxlwt1d569sb"
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
           },
-          "intervalMs": 1000,
+          "expr": "sum by (service_name) (sum_over_time(logging_googleapis_com:user_omi_cloud_run_instance_start_failures{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",service_name!=\"omi-grafana\"}[5m]))",
+          "instant": true,
+          "intervalMs": 60000,
           "maxDataPoints": 43200,
-          "projectId": "based-hardware",
-          "queryText": "resource.type=\"cloud_run_revision\" AND (textPayload:\"STARTUP TCP probe failed\" OR textPayload:\"instance could not start successfully\")",
           "refId": "A"
         }
       },
@@ -768,12 +768,11 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "expression": "A",
+          "expression": "$A > 0",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
-          "reducer": "count",
           "refId": "B",
-          "type": "reduce"
+          "type": "math"
         }
       },
       {
@@ -785,29 +784,6 @@
         },
         "datasourceUid": "__expr__",
         "model": {
-          "conditions": [
-            {
-              "evaluator": {
-                "params": [
-                  0
-                ],
-                "type": "gt"
-              },
-              "operator": {
-                "type": "and"
-              },
-              "query": {
-                "params": [
-                  "C"
-                ]
-              },
-              "reducer": {
-                "params": [],
-                "type": "last"
-              },
-              "type": "query"
-            }
-          ],
           "datasource": {
             "type": "__expr__",
             "uid": "__expr__"
@@ -815,14 +791,15 @@
           "expression": "B",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
+          "reducer": "last",
           "refId": "C",
-          "type": "threshold"
+          "type": "reduce"
         }
       }
     ],
-    "updated": "2026-09-01T18:44:52Z",
+    "updated": "2026-12-03T00:00:00Z",
     "noDataState": "OK",
-    "execErrState": "OK",
+    "execErrState": "KeepLast",
     "for": "5m",
     "isPaused": false,
     "keep_firing_for": "0s",
@@ -839,11 +816,11 @@
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/d2d782ef-f537-46b8-969d-f73561ec7d07",
       "safe_next_action": "Do not deploy a new Cloud Run revision (starts will fail). Check GCP status for us-central1. Wait for instance starts to succeed.",
-      "scope": "Cloud Run revisions in based-hardware matching STARTUP TCP probe failed or instance could not start successfully.",
-      "summary": "Cloud Run instances are failing to start (STARTUP TCP probe / instance could not start).",
-      "threshold": "> 0 matching log lines in 5m (zero baseline)",
+      "scope": "Cloud Run revisions in based-hardware, per service_name, counted by the log-based metric omi_cloud_run_instance_start_failures (cloud-run-start-failures.log-metric.json: STARTUP TCP probe failed or instance could not start successfully). omi-grafana is excluded: its retired Cloud Run revision omi-grafana-00022-hap fails to start about 3,000 times a day (measured 2026-11-26 to 2026-12-03) and serves no product traffic.",
+      "summary": "Cloud Run instances of one service keep failing to start (STARTUP TCP probe / instance could not start).",
+      "threshold": "> 0 start failures in the trailing 5m, held for 5m: start failures must continue for more than five minutes; a single short burst resolves before it fires. 7-day baseline without omi-grafana: 2 entries (backend-sync, 2026-12-03 15:04Z).",
       "user_impact": "New requests queue or hang while warm minScale instances can still return /health 200. This is the 2026-09-01 us-central1 failure mode.",
-      "verification": "Cloud Logging: resource.type=cloud_run_revision AND textPayload:STARTUP TCP probe failed. Contrast api.omi.me vs a warm instance."
+      "verification": "Cloud Logging: resource.type=cloud_run_revision AND resource.labels.service_name=<alerting service_name> AND textPayload:\"STARTUP TCP probe failed\". Contrast api.omi.me vs a warm instance."
     },
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",

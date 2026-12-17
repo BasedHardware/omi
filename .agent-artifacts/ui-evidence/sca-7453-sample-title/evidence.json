@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-sample-tagalog-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Before at f4a52e85ea: Flutter Home at 3.2× with the full Tagalog title and the tile centred against the full text block. The tile shows the test font's fallback glyph.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-sample-english-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "After f4a52e85ea: Flutter Home at 3.2× with the full English sample title and the tile aligned with its first line. The tile shows the test font's fallback glyph.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-home-sample-tagalog-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "After f4a52e85ea: Flutter Home at 3.2× with the full Tagalog sample title and the tile aligned with its first line. The tile shows the test font's fallback glyph.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

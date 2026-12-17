@@ -194,41 +194,15 @@ def test_v2_messages_normal_answer_still_emits_single_done_frame(chat_environmen
         _cleanup(saved)
 
 
-def test_rejected_chat_session_releases_turn_for_next_client(chat_environment, monkeypatch):
-    leases = {}
-
-    def acquire(uid, surface):
-        key = (uid, surface)
-        if key in leases:
-            return None
-        leases[key] = 'test-turn'
-        return leases[key]
-
-    def release(uid, surface, token):
-        assert leases[(uid, surface)] == token
-        del leases[(uid, surface)]
-
-    _exercise_chat_preparation_recovery(
-        chat_environment, monkeypatch, SimpleNamespace(acquire=acquire, release=release)
-    )
-
-
-def _exercise_chat_preparation_recovery(chat_environment, monkeypatch, store):
+def test_rejected_chat_session_allows_next_request(chat_environment, monkeypatch):
     client, _, _, chat_db, _ = chat_environment
     turn = sys.modules['utils.chat_turn']
-
-    def acquire(uid):
-        token = store.acquire(uid, 'app')
-        if token is None:
-            raise RuntimeError('App surface already has an active turn')
-        return store, token
 
     async def answer(*args, **kwargs):
         kwargs['callback_data']['answer'] = 'Recovered reply'
         yield None
 
     monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
-    monkeypatch.setattr(turn.app_awareness, 'acquire', acquire, raising=False)
     monkeypatch.setattr(turn, 'execute_chat_stream', answer)
 
     rejected = client.post(
@@ -247,10 +221,47 @@ def _exercise_chat_preparation_recovery(chat_environment, monkeypatch, store):
     assert reply['text'] == 'Recovered reply'
     ai_writes = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
     assert [message['id'] for message in ai_writes] == [reply['id']]
-    uid = chat_db.add_message.call_args.args[0]
-    next_token = store.acquire(uid, 'app')
-    assert next_token
-    store.release(uid, 'app', next_token)
+
+
+def test_app_awareness_setup_error_releases_charged_chat_quota(chat_environment, monkeypatch):
+    from datetime import datetime, timezone
+
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    llm_usage_db = sys.modules['database.llm_usage']
+    released = []
+
+    async def unavailable_prepare(*args, **kwargs):
+        raise RuntimeError('Firestore unavailable')
+
+    chat_db.get_chat_session_by_id.return_value = {
+        'id': 'sess-1',
+        'created_at': datetime.now(timezone.utc),
+        'app_id': None,
+        'message_ids': [],
+        'file_ids': [],
+    }
+    monkeypatch.setattr(chat_db, 'add_files_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(chat_db, 'add_message_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn.app_awareness, 'prepare', unavailable_prepare, raising=False)
+    monkeypatch.setattr(
+        llm_usage_db,
+        'release_chat_quota_question',
+        lambda uid, idempotency_key: released.append((uid, idempotency_key)),
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match='Firestore unavailable'):
+        client.post(
+            '/v2/messages',
+            params={'chat_session_id': 'sess-1'},
+            json={'text': 'Question'},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+    assert len(released) == 1
+    assert released[0][1].startswith('v2_messages:')
 
 
 def _collect_voice_frames(chat_utils):
@@ -292,6 +303,8 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         chat_utils.emit_stream_error_fallback = spy_emit
 
         frames = _collect_voice_frames(chat_utils)
+        human = next(call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human')
+        sys.modules['database.voice_chat_wake'].publish_voice_message.assert_awaited_once_with('test-uid', human['id'])
 
         # Prove the error path actually ran -- a stale patch can never go green.
         assert stub_calls, 'failing_graph_stream was never called (binding was stale)'
@@ -564,3 +577,57 @@ def chat_environment():
         yield environment
     finally:
         _cleanup(environment[-1])
+
+
+def test_voice_stream_binds_the_stored_voice_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_graph_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        chat_utils.execute_graph_chat_stream = answering_graph_stream
+
+        _collect_voice_frames(chat_utils)
+
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['voice_message_id'] == human_writes[0]['id']
+        assert 'typed_message_id' not in seen
+    finally:
+        _cleanup(saved)
+
+
+def test_typed_stream_binds_the_stored_typed_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        sys.modules['utils.chat_turn'].execute_chat_stream = answering_stream
+
+        response = client.post(
+            '/v2/messages',
+            json={'text': 'Ask infrastructure to check the test Samsung', 'device_tools': ['search_contacts']},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+        assert response.status_code == 200
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['typed_message_id'] == human_writes[0]['id']
+        assert seen.get('voice_message_id') is None
+        assert seen['device_tool_names'] == {'search_contacts'}
+    finally:
+        _cleanup(saved)

@@ -416,7 +416,7 @@ Widget? onDeviceRecordingChip(BuildContext context, OnDeviceTranscriptionControl
     return OnDeviceStatusChip(icon: Icons.graphic_eq, label: l10n.onDeviceTranscribing);
   }
   if (settings.schedule == OnDeviceSchedule.whileCharging) return null;
-  return OnDeviceStatusChip(icon: Icons.schedule, label: l10n.onDeviceWaitingToTranscribe, color: OmiColors.warning);
+  return OnDeviceStatusChip(icon: Icons.schedule, label: l10n.onDeviceWaitingToTranscribe);
 }
 
 /// Offline Sync's quiet status line while on-device recordings wait for a charger; renders nothing

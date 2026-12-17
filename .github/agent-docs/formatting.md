@@ -31,3 +31,15 @@ environments) or when you are formatting files you have not staged.
   excluded from the formatter's own scope.
 
 Regenerate these through their codegen step instead; see the component guide.
+
+## Desktop Swift wrappers (moved from `desktop/macos/AGENTS.md`)
+
+Swift formatting uses a pinned `swift-format` and SwiftLint a SHA-256-verified
+0.65.0 release, each driven by its wrapper: `./scripts/swift-format-wrapper.sh
+bootstrap`, then `lint -r $(./scripts/swift-format-wrapper.sh scope)`; and
+`./scripts/swiftlint-wrapper.sh lint`. The wrappers own their pins, scope, and
+usage. Format config lives at `Desktop/.swift-format` (2-space indent, 120-column
+limit); generated sources under `Desktop/Sources/Generated/` and test fixtures
+are excluded from both. The committed SwiftLint baseline is down-only; the
+wrapper materializes a temporary baseline rooted at the current checkout before
+linting — do not hand-edit those paths to match a specific machine.

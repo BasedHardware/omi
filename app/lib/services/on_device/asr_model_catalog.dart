@@ -167,7 +167,10 @@ AsrModelId? asrModelIdFromStorage(String? raw) {
 /// What the phone can run.
 @immutable
 class AsrDevice {
-  const AsrDevice({required this.arm64, required this.ramMiB});
+  const AsrDevice({required this.androidSdk, required this.arm64, required this.ramMiB});
+
+  /// Unknown until the Android version can be read.
+  final int? androidSdk;
 
   /// The phone lists arm64-v8a. The app ships sherpa-onnx for arm64 only.
   final bool arm64;
@@ -175,13 +178,18 @@ class AsrDevice {
   /// `ActivityManager.MemoryInfo.totalMem` in MiB, or null when unknown (treated as small).
   final int? ramMiB;
 
+  // On Android 17 the native offline decoder can abort the process before Dart can recover.
+  // All four models share that entry point. Do not guess the OS from cached hardware data.
+  bool get supportsSherpa => arm64 && androidSdk != null && androidSdk != 37;
+
   bool get runsLargeModels => ramMiB != null && ramMiB! >= asrLargeModelMinRamMiB;
 
   @override
-  bool operator ==(Object other) => other is AsrDevice && other.arm64 == arm64 && other.ramMiB == ramMiB;
+  bool operator ==(Object other) =>
+      other is AsrDevice && other.androidSdk == androidSdk && other.arm64 == arm64 && other.ramMiB == ramMiB;
 
   @override
-  int get hashCode => Object.hash(arm64, ramMiB);
+  int get hashCode => Object.hash(androidSdk, arm64, ramMiB);
 }
 
 enum AsrChoiceReason {
@@ -194,15 +202,15 @@ enum AsrChoiceReason {
   /// The language's (or picked) model needs more memory; Whisper base runs instead.
   lowMemory,
 
-  /// Not an arm64 phone: no on-device model.
-  unsupportedAbi,
+  /// The OS or process ABI cannot run the offline decoder.
+  unsupportedDevice,
 }
 
 @immutable
 class AsrChoice {
   const AsrChoice(this.spec, this.reason, {required this.language});
 
-  /// Null only for [AsrChoiceReason.unsupportedAbi].
+  /// Null only for [AsrChoiceReason.unsupportedDevice].
   final AsrModelSpec? spec;
   final AsrChoiceReason reason;
 
@@ -233,7 +241,7 @@ String normalizeAsrLanguage(String raw, {String deviceLocale = ''}) {
 /// The model this phone uses for [language] (a normalized base code), honouring a picked model
 /// ([picked] is [asrModelAuto] or an [AsrModelId] name).
 AsrChoice chooseAsrModel({required String language, required String picked, required AsrDevice device}) {
-  if (!device.arm64) return AsrChoice(null, AsrChoiceReason.unsupportedAbi, language: language);
+  if (!device.supportsSherpa) return AsrChoice(null, AsrChoiceReason.unsupportedDevice, language: language);
   final pickedId = asrModelIdFromStorage(picked);
   final AsrModelSpec preferred;
   if (pickedId != null) {
@@ -253,7 +261,7 @@ AsrChoice chooseAsrModel({required String language, required String picked, requ
 
 /// The models a reader may pick on [device] (large ones are hidden on small phones).
 List<AsrModelSpec> pickableAsrModels(AsrDevice device) =>
-    device.arm64 ? asrModels.where((m) => !m.needsLargeRam || device.runsLargeModels).toList() : const [];
+    device.supportsSherpa ? asrModels.where((m) => !m.needsLargeRam || device.runsLargeModels).toList() : const [];
 
 /// Language hint for SenseVoice: its own codes, otherwise auto-detect.
 String senseVoiceLanguageHint(String language) => senseVoiceHints.contains(language) ? language : 'auto';

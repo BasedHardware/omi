@@ -93,6 +93,8 @@ def run_summary(reader: Reader, run: Mapping[str, Any]) -> dict[str, Any]:
             'start_state',
         )
     }
+    if quality := reader.quality(run['run_id']):
+        out['quality'] = quality
     out['stt'] = run.get('stt')
     out['engine'] = run.get('chain_engine')
     out['pipeline'] = pipeline_of(run)

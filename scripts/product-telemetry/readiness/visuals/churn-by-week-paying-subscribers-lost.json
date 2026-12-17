@@ -2,7 +2,7 @@
   "display": "ActionsLineGraph",
   "chartSettings": {
     "xAxis": {
-      "column": "week"
+      "column": "period"
     },
     "yAxis": [
       {
@@ -10,7 +10,7 @@
         "settings": {
           "display": {
             "color": "#2a78d6",
-            "label": "Churn in the week",
+            "label": "Paying subscribers lost",
             "displayType": "line"
           },
           "formatting": {
@@ -19,15 +19,24 @@
             "decimalPlaces": 1
           }
         }
-      }
-    ],
-    "goalLines": [
+      },
       {
-        "label": "Target: 1.93% a week (8% a month)",
-        "value": 1.93
+        "column": "target_pct",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Target (8% per month)",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
       }
     ],
-    "showLegend": false,
+    "showLegend": true,
     "showAnnotations": true,
     "leftYAxisSettings": {
       "label": "% of paying subscribers",

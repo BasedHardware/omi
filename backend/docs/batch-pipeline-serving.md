@@ -35,8 +35,9 @@ it. At a new sync upload or recording reservation with `0 < percent < 100`,
 `config/policy/ramp.py` excludes an owner with more than 30 open items or
 more than 21,600 seconds of waiting audio. Explicit canaries follow the same
 rule. Open items are recent (six-hour) unfinished, non-quarantined batch units
-plus waiting `sync_backfill_pending` jobs and the sequencer's active legacy
-payload, deduplicated by job ID across the dispatch transition. Audio includes their known durations
+(the legacy `sync_backfill_pending` and sequencer collections were retired in
+Plan C C10/C11, so `read_owner_load` no longer counts legacy pending stock).
+Audio includes their known durations
 and the incoming upload's declared span. This catches both run 24's one 20-hour
 upload and run 25's 42 open units before they enter a typical-user ramp.
 Missing or invalid incoming WAL bounds are unknown audio, never zero. New
@@ -163,7 +164,12 @@ RPC gates, so already accepted work drains after rollback.
   retry_after:{segment_id:seconds}}`. Rechecks current fresh restrictions or
   reserves the full-content audio upper bound with the existing stable-content
   backfill quota guard, immediately before GPU compute. The seal is lease-token
-  fenced and required for completion.
+  fenced and required for completion. A worker with Parakeet phrase boosting armed
+  sends `X-Omi-Phrase-Vocabulary: 1` and may also get
+  `vocabularies:{owner_id:{hash,phrases[<=100]}}` for owners with an allowed lease
+  (SCA-9157). It is a hint, never part of the receipt: loads run off the admission
+  executor, wait at most 0.25 s after every decision is final, and a miss omits the
+  owner. Without the header the response and its reads are unchanged.
 - `POST /complete`: `{stage,token,result:{segment_id,result_uri,outcome}}`;
   returns `{accepted:bool}`. Exact duplicate completion is idempotent.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
@@ -241,17 +247,18 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
 capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
-failover-only. `failover_only` is a per-table choice; since 2026-11-27 the prod table starts languages
-Parakeet cannot serve on Soniox. If no capable route is healthy, the unit still takes its first capable vendor
+failover-only. `failover_only` is a per-table choice. Since 2026-12-14 (`cjk-soniox-1214`, SCA-4917) the
+prod table starts CJK and code-switched audio (`und`, which is how `multi`/unknown units reach vendor selection,
+plus `zh`, `ja`, `ko`, `yue`, `vi`, `th`) on Soniox, and every other language Parakeet cannot serve on Modulate
+(the provider stage's strict-VAD speech floor applies to both vendors). If no capable route is healthy, the unit still takes its first capable vendor
 route and the provider stage holds it with its audio. Selection never mints a vendor intent.
 
 | Lever | Effect |
 | --- | --- |
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
-| `BATCH_VENDOR_ROUTING_UID_ALLOWLIST` | Explicit owners for a ramp step. |
-| `BATCH_VENDOR_ROUTING_SHADOW_PERCENT` | Decision computed and logged (`event=batch_vendor_route_shadow`), routing unchanged. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
+| `BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false` | Serves `BATCH_VENDOR_ROUTE_TABLE_PREVIOUS` (`soniox-unsupported-1127`: every language Parakeet cannot serve on Soniox) instead of the table; unset previous keeps the table. |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
 whole document and serves last-known-good (legacy mode `on` on a cold start). Write that ramp
@@ -997,6 +1004,15 @@ commit body:
   `fresh_first: true` and logs `event=batch_merge outcome=fresh_first` with the
   head state only.
 
+With the default-on `BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED`, a
+due GPU head can keep its original fresh stamp while queued. When the normal
+after-wait attempt holds a catch-up result at the depth cap, the transactional
+fresh gate may commit a later fresh result that has also waited long enough.
+The fresh transaction rechecks the queued head and the projection depth cap
+before selecting fresh work. If projection has freed capacity, the next
+drain resumes the normal after-wait order. Native recording siblings retain
+capture order. Set the switch to `false` to disable this retry.
+
 At a full depth cap, an aged GPU catch-up row may pass after it has waited at
 least six hours from `ready_at` (or `enqueued_at` for legacy rows without a
 ready clock). The default-on `BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED`
@@ -1012,6 +1028,14 @@ successful fresh-work check showing no ready fresh row; probe errors keep aged
 rows held. The hold and successful-release age metrics are scoped by worker
 release and namespace; their `age_source` label distinguishes `ready_at` from
 the legacy `enqueued_at` fallback.
+
+Rule `gpu_past_held_head` (reliability-experiments flag store, per account, off by default): when an owner's
+head is a ready vendor-route result held as provider backlog, a ready GPU result that has waited the head wait
+commits past it through the dead-head bypass transaction, which re-reads every earlier pending row and requires each
+to be dead or held provider backlog. It runs only after a successful fresh check found no fresh result to commit
+first; a failed or unfinished fresh check defers it. Depth cap, record siblings, engine pin and privacy fence still
+apply, and passed rows append later as `late_capture`. It does not use the fleet `backlog_release` bucket, so ramp
+it per account. Change note: `listen_pusher_pipeline/changes/2026-12-09-gpu-past-held-head.md`.
 
 The `merge_fresh` job index backs the fresh probe; without it the merge logs
 `outcome=fresh_first_unavailable` and keeps the plain order (no hold, since a
@@ -1292,9 +1316,9 @@ below have their own switches; all three off is the pre-drain behaviour):
   assignment transaction replays it exactly as the check would have.
 - A recovery wake that stops at its 64-row or 30 s bound hands the owner to
   the drain. Owed follow-ups join behind follow-up discovery, as before.
-- Log lines: `event=batch_projection action=owner_drain outcome=turn steps=
-  advanced= more= elapsed_ms=` per turn, and `action=owner_chain
-  outcome=claim_busy`.
+- Log lines (DEBUG; prod uses counters): `event=batch_projection
+  action=owner_drain outcome=turn steps= advanced= more= elapsed_ms=` and
+  `action=owner_chain outcome=claim_busy`.
 
 ### Follow-up desync (2026-11-05)
 

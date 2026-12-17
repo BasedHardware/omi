@@ -39,7 +39,7 @@ Cuts 1 and 3 default on. Cuts 2 and 4 default off in code and have explicit fals
 
 All four accept false/off/0/no as rollback. Turning off fresh classification
 only affects new admissions; already-stamped jobs keep their immutable class.
-See the [post-seal scheduling contract](../../listen_pusher_pipeline.mdx#recent-record-post-seal-scheduling).
+See the [post-seal scheduling contract](../record-seal-and-scheduling.md#recent-record-post-seal-scheduling).
 
 With cuts 2 and 4 off there are no new queries, timers, scans, or shorter polling cadences: zero new
 periodic Firestore reads/hour. The same reads/writes perform admission and

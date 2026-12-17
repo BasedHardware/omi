@@ -9,10 +9,11 @@ import 'package:omi/services/capture/capture_wedge_monitor.dart';
 
 import '../../support/typed_conversation_screen.dart';
 
-/// Home has no capture banner at all. Acute link failures speak on the live page (a status
-/// line under the header) and light the Activity bell's warning dot; slow-burn problems
-/// (storage at risk, upload silence) are Needs attention rows in Activity (see
-/// needs_attention_capture_test.dart).
+/// Home has no capture banner. Acute link failures speak on the live page (a status line under
+/// the header); slow-burn problems (storage at risk, upload silence) are rows in the Activity log
+/// (see needs_attention_capture_test.dart). The one exception is a full phone that paused
+/// recording: it is one of the phone-only alert card's triggers in Home's prompt slot (David,
+/// 2026-12-05), with its × and snooze, not a banner.
 void main() {
   setUp(() => VisibilityDetectorController.instance.updateInterval = Duration.zero);
 
@@ -69,7 +70,7 @@ void main() {
     final monitor = swapInMonitor();
     final conversations = await seedConversations();
     // Three zero-byte capture sessions: the acute link failure that used to keep a
-    // Home banner. It now reaches a Home reader through the bell's dot instead.
+    // Home banner. It speaks on the live page and in the Activity log instead.
     for (var i = 0; i < 3; i++) {
       final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
       monitor.onCaptureSessionEnded(handle, binaryBytesSent: 0);
@@ -80,14 +81,12 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(monitor.acuteEpisode, isNotNull, reason: 'the seeded episode is acute and visible');
     expect(find.byKey(const Key('capture_recovery_status')), findsNothing);
-    expect(find.text('Omi isn\'t sending audio'), findsNothing,
-        reason: 'Home carries no capture banner; the bell dot is the signal');
-    expect(monitor.hasUnseenCaptureAttention.value, isTrue, reason: 'the bell warns instead');
+    expect(find.text('Omi isn\'t sending audio'), findsNothing, reason: 'Home carries no capture banner');
     expect(find.text('Capture banner check'), findsOneWidget, reason: 'the page itself still renders');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Home shows no banner for the slow-burn storage episode', (tester) async {
+  testWidgets('a storage episode that paused recording is the prompt-slot alert card, not a banner', (tester) async {
     tester.view.physicalSize = const Size(800, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -107,8 +106,9 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('capture_recovery_status')), findsNothing);
-    expect(find.text('Phone storage full'), findsNothing,
-        reason: 'storage at risk is slow-burn and lives in Activity, not on Home');
+    expect(find.byKey(const ValueKey('phone_only_alert_card')), findsOneWidget,
+        reason: 'recording paused for storage is the alert card in the prompt slot');
+    expect(find.text('Phone storage full'), findsOneWidget);
     expect(find.text('Capture banner check'), findsOneWidget, reason: 'the page itself still renders');
     await tester.pumpWidget(const SizedBox.shrink());
   });

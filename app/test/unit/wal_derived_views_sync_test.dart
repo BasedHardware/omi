@@ -26,6 +26,9 @@ Wal _random(Random r, int n) => _CountedWal(
       ..retryCount = r.nextInt(walMaxAutoRetries + 1)
       ..isSyncing = r.nextInt(5) == 0
       ..originalStorage = r.nextInt(4) == 0 ? WalStorage.sdcard : null
+      ..onDeviceOnly = r.nextBool()
+      ..keptForAllowance = r.nextBool()
+      ..conversationId = r.nextInt(4) == 0 ? 'conv-$n' : null
       ..seconds = r.nextInt(120) - 1
       ..device = r.nextInt(6) == 0 ? 'dev-$n' : 'phone';
 
@@ -46,6 +49,14 @@ Object _snapshot(WalDerivedViews v, int now) => {
       'pendingWork': v.pendingWork,
       'forward': v.hasForwardMoving,
       'counts': [v.legacyPendingCount, v.corruptedCount, v.deletableCount],
+      'phone': [
+        v.phoneOnlyPendingSeconds,
+        v.phoneKeptSeconds,
+        v.phoneBackupSeconds,
+        v.hasPhoneOnlyPending,
+        v.hasPhoneKeptWaiting,
+        v.hasReviewCandidates
+      ],
       'byDay': v.pendingSecondsByDayAt(nowSeconds: now),
       'refusals': [v.refusalSummary(nowSeconds: now).count, v.refusalSummary(nowSeconds: now).seconds],
     };

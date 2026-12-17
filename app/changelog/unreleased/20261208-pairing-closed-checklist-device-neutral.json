@@ -1,0 +1,4 @@
+{
+  "change": "The what-to-check list after the pairing window closes now fits every supported device",
+  "platforms": ["ios"]
+}

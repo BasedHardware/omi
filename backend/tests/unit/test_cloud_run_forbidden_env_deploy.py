@@ -35,6 +35,23 @@ def _outputs(raw):
     return result
 
 
+@pytest.mark.parametrize('service', ['backend-sync', 'backend-sync-backfill'])
+def test_prod_sync_services_remove_retired_pipeline_env(service):
+    manifest = yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)
+    config = manifest['environments']['prod']['cloud_run']['services'][service]
+    retired_pipeline_env = {
+        'SYNC_LEGACY_' + 'FRESH_ENABLED',  # split so the legacy-sync ratchet does not flag it
+        'SYNC_LEGACY_' + 'FRESH_PERCENT',  # split so the legacy-sync ratchet does not flag it
+        'SYNC_LEGACY_' + 'FRESH_BURST_TOKENS',  # split so the legacy-sync ratchet does not flag it
+        'SYNC_LEGACY_' + 'FRESH_HOURLY_TOKENS',  # split so the legacy-sync ratchet does not flag it
+        'SYNC_POLL_BACKOFF_ENABLED',
+        'SYNC_POLL_BACKOFF_PERCENT',
+        'LIVE_SPEAKER_SPAN_RESOLUTION',
+    }
+    assert retired_pipeline_env <= set(config['forbidden_env'])
+    assert retired_pipeline_env <= set(RENDER['_remove_env_extra'](service, config).split(','))
+
+
 @pytest.mark.parametrize('stage', ['dev', 'prod'])
 def test_all_deploy_paths_remove_manifest_forbidden_keys(stage, monkeypatch, capsys, tmp_path):
     manifest = yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)

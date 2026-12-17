@@ -22,6 +22,10 @@ MERGE_GROUP_WORKFLOW = WORKFLOW.replace(
     "  pull_request:\n    branches: main\n",
     "  pull_request:\n    branches: main\n  merge_group:\n    types: [checks_requested]\n",
 )
+PUSH_WORKFLOW = WORKFLOW.replace(
+    "  pull_request:\n    branches: main\n",
+    "  pull_request:\n    branches: main\n  push:\n    branches: main\n",
+)
 
 
 class BudgetTests(unittest.TestCase):
@@ -53,6 +57,231 @@ class BudgetTests(unittest.TestCase):
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
 
+    def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
+        workflow = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  workflow_dispatch:\n    inputs:\n      flag:\n        description: Old help\n"
+            "        type: boolean\n        default: false",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        inventory_path = self.root / ".github/ci-budget.yaml"
+        base = json.loads(inventory_path.read_text())
+        updated = workflow.replace("Old help", "New help")
+        self.path.write_text(updated)
+        self.assertIn("stale triggers", " ".join(validate(self.root, base)))
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads(inventory_path.read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Updated help for the manual flag."
+            self.save(data)
+            return validate(self.root, base)
+
+        self.assertEqual(check(updated), [])
+        for change in (updated.replace("false", "true"), updated.replace("flag:", "other:")):
+            self.assertIn("trigger change needs explicit budget", " ".join(check(change)))
+
+    def test_dispatch_modes_only_charge_jobs_that_can_receive_the_new_mode(self):
+        workflow = """name: Fixture
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        default: standard
+        options: [standard, env, env-inverse]
+      dry_run:
+        type: boolean
+        default: 'false'
+jobs:
+  test:
+    if: inputs.mode == 'env' || inputs.mode == 'env-inverse'
+    runs-on: ubuntu-latest
+    steps: []
+  deploy:
+    if: inputs.mode != 'env' && inputs.mode != 'env-inverse'
+    runs-on: ubuntu-latest
+    steps: []
+"""
+        self.path.write_text(workflow)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        expanded = workflow.replace(
+            "options: [standard, env, env-inverse]",
+            "options: [standard, env, env-inverse, t4]\n      t4_operation:\n        type: choice\n        default: plan\n        options: [plan, apply]",
+        )
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Manual T4 plan and apply use only the deploy job"
+            self.save(data)
+            return validate(self.root, self.base)
+
+        errors = check(expanded)
+        self.assertEqual(errors, ["fixture.yml/deploy: trigger change needs explicit budget or expected-runs change"])
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/deploy"]["expected_runs_per_day"] += 2
+        data["jobs"]["fixture.yml/deploy"]["rationale"] = "Reserve manual T4 plan and apply"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Ambiguous or changed guards, input semantics and indirect input reads
+        # retain the existing numerical-budget requirement.
+        rejected = {
+            "changed guard": expanded.replace("inputs.mode == 'env-inverse'", "inputs.mode == 't4'"),
+            "negative guard": expanded.replace("inputs.mode == 'env' || inputs.mode == 'env-inverse'", "inputs.mode != 'standard'"),
+            "default changed": expanded.replace("default: standard", "default: t4"),
+            "other input semantics": expanded.replace("default: 'false'", "default: 'true'"),
+            "required input": expanded.replace("t4_operation:\n", "t4_operation:\n        required: true\n"),
+            "direct new input": expanded.replace("    steps: []", "    env:\n      OP: ${{ inputs.t4_operation }}\n    steps: []", 1),
+            "case-insensitive new input": expanded.replace("    steps: []", "    env:\n      OP: ${{ INPUTS.T4_OPERATION }}\n    steps: []", 1),
+            "unwrapped step condition": expanded.replace("    steps: []", "    steps:\n      - if: inputs.t4_operation == 'apply'\n        run: echo selected", 1),
+            "workflow env input": expanded.replace("jobs:\n", "env:\n  OP: ${{ inputs.t4_operation }}\njobs:\n"),
+            "indexed input": expanded.replace("    steps: []", "    env:\n      OP: ${{ inputs['t4_operation'] }}\n    steps: []", 1),
+            "serialized inputs": expanded.replace("    steps: []", "    env:\n      OP: ${{ toJSON(inputs) }}\n    steps: []", 1),
+            "serialized event": expanded.replace("    steps: []", "    env:\n      OP: ${{ tojson(github.event) }}\n    steps: []", 1),
+            "raw event file": expanded.replace("    steps: []", "    steps:\n      - run: cat \"$GITHUB_EVENT_PATH\"", 1),
+            "event path context": expanded.replace("    steps: []", "    env:\n      EVENT: ${{ github.event_path }}\n    steps: []", 1),
+            "additional event": expanded.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1),
+            "new mode matches case-insensitively": expanded.replace("options: [standard, env, env-inverse, t4]", "options: [standard, env, env-inverse, t4, ENV]"),
+        }
+        for name, source in rejected.items():
+            with self.subTest(name=name):
+                self.assertIn("fixture.yml/test: trigger change needs explicit budget or expected-runs change", check(source))
+
+    def test_push_path_widening_does_not_raise_pr_day_budget(self):
+        workflow = WORKFLOW.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: [main]\n    paths: ['src/**']\n",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        widened = workflow.replace("    paths: ['src/**']", "    paths: ['src/**', '.github/actions/**']")
+        self.path.write_text(widened)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "Push paths cover another reviewed source without changing PR traffic"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_push_path_widening_is_budgeted_when_pr_scope_reads_it(self):
+        workflow = WORKFLOW.replace(
+            "  test:\n    runs-on:",
+            "  test:\n    if: needs.ci-tier.outputs.applies == 'true'\n    runs-on:",
+        ).replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: [main]\n    paths: ['src/**']\n",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        baseline = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        baseline["workflows"]["fixture.yml"]["pr_scope_uses_push_paths"] = True
+        self.save(baseline)
+        self.base = baseline
+
+        widened = workflow.replace("paths: ['src/**']", "paths: ['src/**', '.github/actions/**']")
+        self.path.write_text(widened)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "The PR applicability resolver reads push paths"
+        self.save(data)
+        self.assertIn(
+            "push path widening changes PR scope",
+            " ".join(validate(self.root, self.base)),
+        )
+
+        data["jobs"]["fixture.yml/test"]["expected_runs_per_day"] += 1
+        data["jobs"]["fixture.yml/test"]["rationale"] = "One extra daily PR is reserved for the new scoped path"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_push_trigger_with_guarded_existing_job_does_not_add_pr_budget(self):
+        baseline = WORKFLOW.replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n"
+            "    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(baseline)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+
+        updated = baseline.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: [main]\n",
+        ).replace(
+            "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft",
+            "    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) "
+            "&& github.event_name != 'push'",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "A dedicated push-only job owns the added trigger"
+        data["jobs"]["fixture.yml/test"]["rationale"] = "The existing job explicitly excludes new push events"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_draft_guard_defers_heavy_check_until_ready_without_budget_expansion(self):
+        updated = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  pull_request:\n    branches: main\n    types: [opened, synchronize, reopened, ready_for_review]",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "Draft PRs defer the same check until ready_for_review"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_draft_guard_does_not_hide_matrix_expansion(self):
+        updated = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  pull_request:\n    branches: main\n    types: [opened, synchronize, reopened, ready_for_review]",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n"
+            "    strategy:\n      matrix:\n        shard: [1, 2]\n    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        self.assertIn("expanded job needs explicit budget", " ".join(validate(self.root, self.base)))
+
+    def test_draft_guard_does_not_hide_budget_raise_without_rationale(self):
+        updated = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  pull_request:\n    branches: main\n    types: [opened, synchronize, reopened, ready_for_review]",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n"
+            "    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["budget_p50_minutes"] += 1
+        self.save(data)
+        self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
+
+    def test_ready_event_without_draft_guard_still_needs_budget_change(self):
+        updated = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  pull_request:\n    branches: main\n    types: [opened, synchronize, reopened, ready_for_review]",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: always()\n    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        self.assertIn("explicit budget or expected-runs change", " ".join(validate(self.root, self.base)))
+
     def test_matrix_expansion_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("    steps: []", "    strategy:\n      matrix:\n        shard: [1, 2]\n    steps: []"))
         refresh(self.root)
@@ -74,6 +303,16 @@ class BudgetTests(unittest.TestCase):
         job = inventory(self.root)["jobs"]["fixture.yml/test"]
         self.assertEqual(job["matrix_size"], 8)
         self.assertEqual(job["runner_counts"], {"linux": 8})
+
+    def test_move_to_slim_runner_needs_rationale_but_no_budget_change(self):
+        slim = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+        self.path.write_text(WORKFLOW.replace("ubuntu-latest", slim))
+        refresh(self.root)
+        self.assertEqual(validate(self.root, self.base), ["fixture.yml/test: structural or budget change needs rationale change"])
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Moved to ubuntu-slim."
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
 
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))
@@ -181,6 +420,135 @@ jobs:
         self.assertEqual(totals(data)[0]["linux"], row["budget_p50_minutes"] * 5)
         self.assertEqual(refresh(self.root)["jobs"]["fixture.yml/test"]["expected_merge_group_runs_per_day"], 4)
 
+    def test_fail_fast_merge_group_gate_preserves_existing_run_forecast(self):
+        old_if = "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}"
+        fail_fast_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        self.path = self.path.rename(self.path.with_name("backend-hermetic-e2e.yml"))
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(
+            job, f"  merge-gate:\n    if: {old_if}\n    runs-on: ubuntu-latest\n"
+        )
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "backend-hermetic-e2e.yml/merge-gate"
+        base["jobs"][key]["rationale"] = "Required gate runs once for each existing workflow event"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        fail_fast_workflow = old_workflow.replace(f"if: {old_if}", f"if: {fail_fast_if}")
+        self.path.write_text(fail_fast_workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = (
+            "Required gate survives merge-group fail-fast cancellation without adding workflow runs"
+        )
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Keep the exception narrow: an unrelated always-on broadening still
+        # needs an explicit run or budget forecast.
+        self.path.write_text(fail_fast_workflow.replace(fail_fast_if, "${{ always() }}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unconditionally active gate"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
+    def test_fail_fast_merge_group_budget_exception_does_not_cover_other_jobs(self):
+        old_if = "${{ !cancelled() }}"
+        fail_fast_if = "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(job, f"  test:\n    if: {old_if}\n    runs-on: ubuntu-latest\n")
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "fixture.yml/test"
+        base["jobs"][key]["rationale"] = "Required test job retains its existing run forecast"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        self.path.write_text(old_workflow.replace(f"if: {old_if}", f"if: {fail_fast_if}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unrelated test job condition was widened"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
+    def test_failure_only_merge_group_job_can_have_no_pr_frequency(self):
+        fail_if = "${{ failure() && github.event_name == 'merge_group' }}"
+        workflow = MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n    runs-on: ubuntu-latest\n",
+            f"  test:\n    if: {fail_if}\n    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "fixture.yml/test"
+        data["jobs"][key]["expected_runs_per_day"] = 0
+        data["jobs"][key]["expected_runs_class"] = "merge-group-only"
+        data["jobs"][key]["expected_merge_group_runs_per_day"] = 2
+        data["jobs"][key]["budget_p50_minutes"] = 1
+        data["jobs"][key]["rationale"] = "Failure-only coordinator has a reviewed merge-group forecast"
+        self.save(data)
+        self.base = copy.deepcopy(data)
+
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_merge_group_selected_and_noop_forecasts_have_separate_costs(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["budget_p50_minutes"] = 5
+        row["expected_merge_group_runs_per_day"] = 4
+        row["expected_merge_group_noop_runs_per_day"] = 6
+        row["merge_group_noop_p50_minutes"] = 0.5
+        row["merge_group_p50_minutes"] = 6
+        row["rationale"] = "Four selected and six short no-op merge-group runs are budgeted separately"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow with selected and no-op merge-group forecasts"
+        self.save(data)
+
+        self.assertEqual(validate(self.root, self.base), [])
+        # One PR run at five minutes, four selected queue runs at six minutes,
+        # and six short no-op queue runs at half a minute.
+        self.assertEqual(totals(data)[0]["linux"], 32)
+        refreshed = refresh(self.root)["jobs"]["fixture.yml/test"]
+        self.assertEqual(refreshed["expected_merge_group_noop_runs_per_day"], 6)
+        self.assertEqual(refreshed["merge_group_noop_p50_minutes"], 0.5)
+        self.assertEqual(refreshed["merge_group_p50_minutes"], 6)
+
+    def test_merge_group_only_job_has_no_pr_run_budget(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n", "  test:\n    if: github.event_name == 'merge_group'\n"
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_runs_per_day"] = 0
+        row["expected_runs_class"] = "merge-group-only"
+        row["expected_merge_group_runs_per_day"] = 60
+        row["rationale"] = "This job is scheduled only for merge groups, not PRs"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow forecasts one daily merge-group-only job"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_merge_group_noop_forecast_requires_nonnegative_runs_and_positive_p50(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_merge_group_noop_runs_per_day"] = 2
+        row["merge_group_noop_p50_minutes"] = 0
+        self.save(data)
+        self.assertIn("positive merge-group no-op p50", " ".join(validate(self.root, self.base)))
+
     def test_queue_inactive_job_can_record_zero_merge_group_runs(self):
         manual_workflow = WORKFLOW.replace(
             "    steps: []", "    if: github.event_name == 'workflow_dispatch'\n    steps: []"
@@ -223,6 +591,144 @@ jobs:
             data["jobs"]["fixture.yml/test"]["expected_nightly_runs_per_day"] = value
             self.save(data)
             self.assertIn("nightly frequency", " ".join(validate(self.root, self.base)))
+
+    def test_removed_push_trigger_is_a_narrowing_when_other_triggers_are_unchanged(self):
+        self.path.write_text(PUSH_WORKFLOW)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(WORKFLOW)
+        refresh(self.root)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_trigger_exemption_rejects_a_schedule_change(self):
+        before = PUSH_WORKFLOW.replace(
+            "  push:\n    branches: main\n",
+            "  push:\n    branches: main\n  schedule:\n    - cron: '0 0 * * *'\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+
+        after = before.replace("  push:\n    branches: main\n", "").replace("'0 0 * * *'", "'0 * * * *'")
+        self.path.write_text(after)
+        refresh(self.root)
+
+        errors = validate(self.root, self.base)
+        self.assertIn("structural or budget change needs rationale change", " ".join(errors))
+
+    def test_dormant_push_only_job_can_have_zero_frequency_after_trigger_removal(self):
+        push_only = WORKFLOW.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: main\n",
+        ).replace(
+            "  test:\n    runs-on:",
+            "  test:\n    if: github.event_name == 'push'\n    runs-on:",
+        )
+        self.path.write_text(push_only)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(push_only.replace("  push:\n    branches: main\n", ""))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_runs_per_day"] = 0
+        row["expected_runs_class"] = "disabled-push-trigger"
+        row["rationale"] = "The workflow no longer triggers on push, so this push-only job is dormant"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_job_condition_is_a_narrowing(self):
+        before = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ inputs.nightly || github.event_name == 'push' || github.event_name == 'schedule' }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        after = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ inputs.nightly || github.event_name == 'schedule' }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Removed the main push route; schedule and nightly remain"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_job_branch_with_push_specific_predicate_is_a_narrowing(self):
+        before = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'push' && needs.publisher.outputs.go_changed == 'true') || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        after = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Removed the push-specific publisher dependency"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_job_branch_and_dependency_are_a_narrowing(self):
+        before = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    needs: [publisher, tests]\n"
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'push' && needs.publisher.outputs.go_changed == 'true') || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        after = WORKFLOW.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    needs: [tests]\n"
+            "    if: ${{ !cancelled() && (github.event_name == 'workflow_call' || "
+            "(github.event_name == 'pull_request' && needs.tests.outputs.go_changed == 'true')) }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["rationale"] = "Removed the push publisher and dependency"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+    def test_draft_deferral_rejects_widened_remainder_condition(self):
+        before = MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n    runs-on: ubuntu-latest\n",
+            "  test:\n    if: github.event_name == 'merge_group'\n    runs-on: ubuntu-latest\n",
+        )
+        after = MERGE_GROUP_WORKFLOW.replace(
+            "  pull_request:\n",
+            "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest\n",
+            "  test:\n    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
+            "(github.event_name == 'merge_group' || github.event_name == 'pull_request') }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        errors = " ".join(validate(self.root, self.base))
+        self.assertIn("expanded job needs explicit budget or expected-runs change", errors)
 
 
 if __name__ == "__main__":

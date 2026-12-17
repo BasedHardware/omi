@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only: the Home discovery widget tests now run on their fixed day instead of the real clock. No app behavior changes."
+}

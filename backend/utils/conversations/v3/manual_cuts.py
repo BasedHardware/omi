@@ -113,11 +113,16 @@ def wake(uid, cut_id, *, now=None) -> bool:
     if not cut_id:
         return False
     try:
-        triggers.enqueue(uid, manual_end_id=cut_id)
+        triggers.enqueue(uid, source='manual_end', manual_end_id=cut_id)
         if reliability_experiments.enabled(RETRY_EXPERIMENT, uid):
             at = now or datetime.now(timezone.utc)
             for index, delay in enumerate(RETRY_WAKES_SECONDS, 1):
-                triggers.enqueue(uid, at=at + timedelta(seconds=delay), manual_end_id=f'{cut_id}:retry{index}')
+                triggers.enqueue(
+                    uid,
+                    source='manual_end_retry',
+                    at=at + timedelta(seconds=delay),
+                    manual_end_id=f'{cut_id}:retry{index}',
+                )
         return True
     except Exception as error:
         logger.warning('event=v3_manual_cut outcome=wake_error exception_type=%s', type(error).__name__)

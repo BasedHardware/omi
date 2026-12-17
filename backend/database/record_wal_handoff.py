@@ -9,10 +9,12 @@ import json
 import time
 from uuid import uuid4
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
+from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
 from database.batch_pipeline_privacy import (
@@ -135,7 +137,7 @@ def begin(client, namespace, uid, cid, files, source, device):
     ref = _ref(client, namespace, job_id)
     token = uuid4().hex
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def acquire(tx):
         generation, protection, row = check_owner_authority(client, tx, uid, cid, source, device)
         previous = ref.get(transaction=tx).to_dict() or {}
@@ -152,9 +154,13 @@ def begin(client, namespace, uid, cid, files, source, device):
         for entry in files:
             file_id = file_identity(uid, cid, generation, entry)
             prior = _file_ref(client, namespace, file_id).get(transaction=tx).to_dict() or {}
-            file_rows.append({'file_id': file_id, **entry, 'receipt': prior.get('receipt')})
+            # Existing reservations without a route already belong to the private bucket.
+            # Rebundled files use the first reservation, independent of rollout changes.
+            route = prior.get('archive_bucket') if prior else new_record_wal_route(uid)
+            destination = {'archive_bucket': route} if route else {}
+            file_rows.append({'file_id': file_id, **entry, 'receipt': prior.get('receipt'), **destination})
             if not prior:
-                new_files.append((file_id, entry))
+                new_files.append((file_id, {**entry, **destination}))
         fence = {
             'schema': SCHEMA,
             'version': VERSION,
@@ -190,9 +196,11 @@ def begin(client, namespace, uid, cid, files, source, device):
                     'file_id': file_id,
                     'quota_bytes': entry['size'] + capacity.ENCRYPTION_OVERHEAD,
                     'wal_pending_since': time.time(),
+                    **({'archive_bucket': entry['archive_bucket']} if entry.get('archive_bucket') else {}),
                 },
             )
         tx.set(ref, fence)
+        stage_queue_rows(tx, 'record_wal_handoff', 'in', len(new_files))
         return fence
 
     return run_transactional(client, acquire, transient=True)
@@ -235,6 +243,11 @@ def commit(client, namespace, fence, receipts):
                 raise HandoffConflict('unverified original file')
             file_ref = _file_ref(client, namespace, entry['file_id'])
             prior = file_ref.get(transaction=tx).to_dict() or {}
+            route = entry.get('archive_bucket')
+            if route != prior.get('archive_bucket') or (
+                route and not receipt['uri'].startswith(f'gs://{route}/record-wal/{uid}/{cid}/{entry["file_id"]}/')
+            ):
+                raise HandoffConflict('immutable WAL route conflict')
             if prior.get('receipt') and prior['receipt'] != receipt:
                 raise HandoffConflict('immutable file receipt conflict')
             entries.append((entry, receipt, file_ref, prior))
@@ -273,6 +286,7 @@ def commit(client, namespace, fence, receipts):
                     'obligation': work,
                     'outbox': work,
                     'wal_pending_since': prior.get('wal_pending_since', now),
+                    **({'archive_bucket': entry['archive_bucket']} if entry.get('archive_bucket') else {}),
                     **({'quota_bytes': prior['quota_bytes']} if 'quota_bytes' in prior else {}),
                 },
             )
@@ -327,7 +341,7 @@ def settle(client, namespace, uid, job_id, method):
     """
     ref = _ref(client, namespace, job_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def run(tx):
         bundle = ref.get(transaction=tx).to_dict() or {}
         if bundle.get('owner_id') != uid or bundle.get('state') != 'accepted':
@@ -367,6 +381,7 @@ def settle(client, namespace, uid, job_id, method):
             kept = {k: v for k, v in data.items() if k not in {'outbox', 'wal_pending_since', 'quota_bytes'}}
             obligation = {**data['obligation'], 'state': 'settled', 'settled_at': now, 'settlement': method}
             tx.set(file_ref, {**kept, 'obligation': obligation})
+            stage_queue_rows(tx, 'record_wal_handoff', 'done', accepted_at=data.get('wal_pending_since'))
         if ledgers is not None:
             capacity.write_release(tx, *ledgers, charges)
         settled = {**bundle, 'settled_at': now, 'settlement': method}
@@ -442,5 +457,5 @@ def pending_sample(client, namespace):
     query = intake_collection(client, namespace)
     # Single-field indexes only. pending_since exists exactly while unsettled.
     oldest = list(query.order_by('wal_pending_since').limit(1).stream(timeout=10, retry=None))
-    count = query.where('wal_pending_since', '>=', 0).limit(10001).count().get(timeout=10, retry=None)[0][0].value
+    count = query.where('wal_pending_since', '>=', 0).count().get(timeout=10, retry=None)[0][0].value
     return int(count), (oldest[0].to_dict()['wal_pending_since'] if oldest else None)

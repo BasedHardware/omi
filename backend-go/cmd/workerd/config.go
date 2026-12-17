@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -21,8 +23,11 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
+	syncJobs                             http.Handler
+	sessionHandler                       http.Handler
 	policy                               queue.Config
 	erase                                eraseConfig
+	intake                               intakeConfig
 	gateway                              llmgateway.Config
 	databaseURL                          string
 	firestoreProject                     string
@@ -34,10 +39,18 @@ type config struct {
 	quietRecovery                        bool
 	summaryRepair                        bool
 	notesDedupe                          bool
+	identityStage                        string
+	summaryLedgerTTL                     time.Duration
 	summaryMaxAge                        time.Duration
 	privateArchive, derivedArchive       string
 	objectBucket, objectKMSKey           string
 	retractionOrigin, retractionAudience string
+	referenceOrigin, referenceAudience   string
+	statusAudience, statusCaller         string
+	syncControlAudience                  string
+	syncAdmissionCaller, syncOperator    string
+	session                              sessionConfig
+	postFenceStall                       time.Duration
 }
 
 type lookupEnv func(string) (string, bool)
@@ -51,16 +64,20 @@ const prodFirestoreProject = "based-hardware"
 
 var prodNamedDatabases = map[string]bool{"omi-uc1": true}
 
-// readFirestoreDatabase returns the finalization docstore's database. Empty and "(default)"
-// keep the default database; docstore.Open treats an empty id as the default.
+// readFirestoreDatabase requires a named database for the production project on real Firestore.
+// docstore.Open treats an empty ID as the default database.
 func readFirestoreDatabase(lookup lookupEnv, project string) (string, error) {
 	raw, _ := lookup("FIRESTORE_DATABASE_ID")
 	database := strings.TrimSpace(raw)
 	if database == "" || database == "(default)" {
+		emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
+		if project == prodFirestoreProject && emulator == "" {
+			return "", errors.New("FIRESTORE_DATABASE_ID must name a listed production database in based-hardware")
+		}
 		return "", nil
 	}
 	if !prodNamedDatabases[database] || project != prodFirestoreProject {
-		return "", errors.New("FIRESTORE_DATABASE_ID must be (default), or a listed production database in the production project")
+		return "", errors.New("FIRESTORE_DATABASE_ID names an unsupported database for FIRESTORE_PROJECT")
 	}
 	return database, nil
 }
@@ -80,10 +97,20 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 	if migrate {
 		return cfg, nil
 	}
+	// Live consumers stay unbound until their native settlement paths exist.
+	if err := cfg.readSyncJobs(lookup, idtoken.Validate); err != nil {
+		return config{}, err
+	}
 	if err := cfg.readWorkerConfig(lookup); err != nil {
 		return config{}, err
 	}
 	if err := cfg.readEraseConfig(lookup); err != nil {
+		return config{}, err
+	}
+	if err := cfg.session.read(lookup); err != nil {
+		return config{}, err
+	}
+	if err := cfg.readIntakeConfig(lookup); err != nil {
 		return config{}, err
 	}
 	return cfg, nil
@@ -91,6 +118,8 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
+	stage, _ := lookup("OMI_ENV_STAGE")
+	c.identityStage = strings.ToLower(strings.TrimSpace(stage))
 	c.encryptionSecret, _ = lookup("ENCRYPTION_SECRET")
 	if !projectID.MatchString(c.firestoreProject) {
 		return errors.New("FIRESTORE_PROJECT must be a Google Cloud project ID")
@@ -100,6 +129,9 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 		return dbErr
 	}
 	c.firestoreDatabase = database
+	if err := c.readPostFenceStall(lookup); err != nil {
+		return err
+	}
 	if err := crypt.Check(c.encryptionSecret); err != nil {
 		return fmt.Errorf("ENCRYPTION_SECRET: %w", err)
 	}
@@ -112,10 +144,44 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	if err := c.readFinalizationGateway(lookup); err != nil {
 		return err
 	}
-	return c.readFinalizationAdapters(lookup)
+	if err := c.readFinalizationAdapters(lookup); err != nil {
+		return err
+	}
+	if err := c.readFinalizationReference(lookup); err != nil {
+		return err
+	}
+	if err := c.readFinalizationStatus(lookup); err != nil {
+		return err
+	}
+	return c.readSyncFinalizationControls(lookup)
+}
+
+// faultProject is the only project in which the post-fence stall may be set.
+const faultProject = "based-hardware-dev"
+
+// readPostFenceStall reads a staging-only fault for the SCA-9064 close-drill
+// rehearsal: an admission that passed the store's acceptance fence waits this
+// long before COMMIT. workerd refuses to start when the variable is set at all,
+// even empty, unless FIRESTORE_PROJECT is the dev project, so no production
+// configuration can activate it.
+func (c *config) readPostFenceStall(lookup lookupEnv) error {
+	raw, set := lookup("GO_BATCH_FAULT_POST_FENCE_STALL")
+	if !set {
+		return nil
+	}
+	if c.firestoreProject != faultProject {
+		return errors.New("GO_BATCH_FAULT_POST_FENCE_STALL is allowed only with FIRESTORE_PROJECT=" + faultProject)
+	}
+	stall, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || stall <= 0 || stall > 5*time.Minute {
+		return errors.New("GO_BATCH_FAULT_POST_FENCE_STALL must be a duration in (0, 5m]")
+	}
+	c.postFenceStall = stall
+	return nil
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
+	c.summaryLedgerTTL = pipelineLedgerTTL(lookup)
 	if raw, set := lookup("WORKER_QUIET_RECOVERY_ENABLED"); set {
 		enabled, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -175,6 +241,22 @@ func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
 	}
 	c.retractionOrigin, c.retractionAudience = origin, audience
 	return nil
+}
+
+// Match the Python pipeline ledger kill switch and terminal retention bounds.
+func pipelineLedgerTTL(lookup lookupEnv) time.Duration {
+	flag, _ := lookup("PIPELINE_LEDGER")
+	switch strings.ToLower(strings.TrimSpace(flag)) {
+	case "0", "false", "off", "no":
+		return 0
+	}
+	const minimum, maximum = 26 * 60 * 60, 7 * 24 * 60 * 60
+	raw, _ := lookup("PIPELINE_LEDGER_TERMINAL_TTL_SECONDS")
+	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		seconds = minimum
+	}
+	return time.Duration(max(minimum, min(maximum, seconds))) * time.Second
 }
 
 func (c *config) readObjectLake(lookup lookupEnv) error {

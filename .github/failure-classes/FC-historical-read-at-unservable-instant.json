@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-historical-read-at-unservable-instant",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A Firestore read_time is servable at microsecond precision only inside the one-hour version window; past it, point-in-time recovery serves whole-minute read times only and answers any other with FailedPrecondition. batch_privacy_late_sweeps read each intent's scope at its exact Commit time, so every intent the consumer did not reach within an hour could never be certified: 49k intents retried toward dead-letter and none was ever scope_verified.",
+  "canonical_prevention": "Read at the exact time only inside the version window and at a whole minute outside it, and accept the whole-minute snapshot as the Commit's state only when its update_time proves no later write (or an immutable field proves the outcome); refuse visibly otherwise. A hermetic test pins the read_time chosen on each side of the window.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_privacy_late_sweep_history.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/database/batch_privacy_late_sweeps.py"
+  ],
+  "status": "open"
+}

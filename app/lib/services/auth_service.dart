@@ -21,6 +21,7 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/siri_integration.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -275,6 +276,11 @@ class AuthService {
         _sessionGeneration == snapshot.generation;
   }
 
+  /// Profile data belongs to this exact authenticated session, not a cache left by another account.
+  AuthUserSnapshot? userForSession(AuthSessionSnapshot snapshot) {
+    return isSessionSnapshotCurrent(snapshot) ? _tokenGateway.currentUser : null;
+  }
+
   static void _recordProductionTelemetry(String eventName, Map<String, dynamic> properties) {
     PlatformManager.instance.analytics.track(eventName, properties: properties);
   }
@@ -416,17 +422,19 @@ class AuthService {
         await _tokenGateway.signOut();
       });
 
-  void _invalidateRefreshes() {
+  void _invalidateRefreshes({bool clearPhoneFirstAllowance = true}) {
     PendingWorkStore.instance.reset();
     _sessionGeneration++;
+    unawaited(PhoneFirst.resetSession(clearAllowance: clearPhoneFirstAllowance));
     _refreshInFlight = null;
     _sessionGenerationController.add(_sessionGeneration);
   }
 
   void handleAuthUserChanged(String? uid) {
     if (_refreshUserUid == uid) return;
+    final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
     _refreshUserUid = uid;
-    _invalidateRefreshes();
+    _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
@@ -569,10 +577,7 @@ class AuthService {
       return Future<AuthTokenResult>.value(const AuthTokenMissingUser());
     }
     final currentUid = _tokenGateway.currentUser?.uid;
-    if (_refreshUserUid != currentUid) {
-      _refreshUserUid = currentUid;
-      _invalidateRefreshes();
-    }
+    handleAuthUserChanged(currentUid);
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
 
@@ -719,7 +724,9 @@ class AuthService {
       await runAccountMutation(() async {
         if (_sessionGeneration != generation ||
             _tokenGateway.currentUser?.uid != ownerUid ||
-            !identical(_expirationOwner, owner)) return;
+            !identical(_expirationOwner, owner)) {
+          return;
+        }
         await _tokenGateway.signOut();
       });
     } catch (e) {
@@ -1035,10 +1042,20 @@ class AuthService {
   Future<void> _restoreOnboardingState() async {
     try {
       OnboardingSyncRuntime.wake();
-      final session = captureSessionSnapshot();
+      final prefs = SharedPreferencesUtil();
+      final session = captureSessionSnapshot(expectedUid: prefs.uid);
       if (session == null) return;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
-      final localSourceAtStart = SharedPreferencesUtil().foundOmiSource;
+      final localSourceAtStart = prefs.foundOmiSource;
+      final pendingLanguage = prefs.pendingPrimaryLanguage;
+      // Session expiry clears the display cache while retaining pending choices.
+      // Restore this account's local selection even if the server is unavailable.
+      if (pendingLanguage.isNotEmpty &&
+          (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != pendingLanguage)) {
+        await prefs.savePrimaryLanguage(pendingLanguage);
+        if (!isSessionSnapshotCurrent(session)) return;
+      }
+      final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
         if (state['completed'] == true) {
@@ -1053,11 +1070,19 @@ class AuthService {
             SharedPreferencesUtil().foundOmiSource == localSourceAtStart) {
           SharedPreferencesUtil().foundOmiSource = acquisitionSource;
         }
-        // Restore language from server if not already set locally
+        // A stale GET can return after the pending choice has already synced.
+        bool canRestoreLanguage() =>
+            pendingLanguage.isEmpty &&
+            prefs.pendingPrimaryLanguage.isEmpty &&
+            prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
+        if (!canRestoreLanguage()) return;
         final serverLanguage = await getUserPrimaryLanguage();
-        if (serverLanguage != null && serverLanguage.isNotEmpty && isSessionSnapshotCurrent(session)) {
-          SharedPreferencesUtil().userPrimaryLanguage = serverLanguage;
-          SharedPreferencesUtil().hasSetPrimaryLanguage = true;
+        if (serverLanguage != null &&
+            serverLanguage.isNotEmpty &&
+            isSessionSnapshotCurrent(session) &&
+            canRestoreLanguage()) {
+          prefs.userPrimaryLanguage = serverLanguage;
+          prefs.hasSetPrimaryLanguage = true;
         }
       }
     } catch (e) {

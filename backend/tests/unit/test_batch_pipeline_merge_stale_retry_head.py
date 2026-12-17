@@ -245,7 +245,11 @@ def test_continued_owners_are_lru_capped_and_expire(monkeypatch):
     'age,expected',
     [(300, Priority.FRESH), (2 * 3600, Priority.RECENT), (6 * DAY, Priority.RECENT), (8 * DAY, Priority.DEEP)],
 )
-def test_promoted_priority_drops_by_capture_age_and_keeps_its_admission_identity(age, expected):
+@pytest.mark.parametrize('keep_fresh', [True, False])
+def test_fresh_retry_keeps_its_admission_identity_and_only_ages_on_rollback(age, expected, keep_fresh, monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', str(keep_fresh).lower())
+    if keep_fresh:
+        expected = Priority.FRESH
     capture = NOW - age - 10
     store, queue, leases = admitted({'a': capture, 'b': NOW - 100})
     fail(queue, leases['a'], NOW)
@@ -321,9 +325,12 @@ class FencedStore(MemoryStore):
         return super().run(body)
 
     def quarantine_fenced(self, segment_id, now):
-        # FirestoreStore's disposition (store conformance): detach the retry, keep its identity.
+        # FirestoreStore's disposition (store conformance): detach the retry, keep its identity, and
+        # release the owner's merge (privacy_blocked is terminal; nothing resurrects it).
         self.fenced.append(segment_id)
-        self.rows['jobs', segment_id].update(state='privacy_blocked', token='', lease_until=0.0, privacy_blocked_at=now)
+        self.rows['jobs', segment_id].update(
+            state='privacy_blocked', token='', lease_until=0.0, privacy_blocked_at=now, merge_pending=False
+        )
         return True
 
 
@@ -340,11 +347,12 @@ def test_a_privacy_fenced_head_is_quarantined_like_recovery_does(monkeypatch, ca
     assert fenced.fenced == ['a'] and job(fenced, 'a')['state'] == 'privacy_blocked'
     assert 'outcome=stale_head_promoted action=privacy_fenced source=ordered_merge count=1' in caplog.text
     assert 'stale_head_promote_retry' not in caplog.text
-    # Erasure owns it now; later drains neither re-read nor retry it, and the head wait applies as before.
-    reads = len(calls)
-    for offset in (2, 3):
-        assert merge.commit_next('heavy', due_at + offset) is None
-    assert len(calls) == reads and fenced.fenced == ['a'] and not merge._stale_pending('heavy')
+    # The fenced unit left the owner's merge: the next drain commits the later capture instead of
+    # holding it behind a terminal head, and never re-reads or retries the fenced row.
+    assert job(fenced, 'a')['merge_pending'] is False
+    assert merge.commit_next('heavy', due_at + 2)['segment_id'] == 'b'
+    assert merge.commit_next('heavy', due_at + 3) is None
+    assert fenced.fenced == ['a'] and not merge._stale_pending('heavy')
 
 
 def test_a_failed_promotion_leaves_the_row_to_recovery_and_the_drain_continues(monkeypatch, caplog):

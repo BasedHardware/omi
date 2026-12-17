@@ -147,7 +147,7 @@ def test_service_identity_and_sample_ceiling_are_preserved():
     endpoint = config['spec']['endpoints'][0]
     # Service identity: the collector stamps the Cloud Run service on every sample.
     assert config['spec']['targetLabels'] == {'metadata': ['service']}
-    assert endpoint['interval'] == '60s'
+    assert endpoint['interval'] == '120s'
     # GMP drops the whole scrape above the ceiling; the addition must fit inside it.
     assert config['spec']['limits'] == {
         'samples': 15000,

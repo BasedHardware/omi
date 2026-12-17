@@ -15,17 +15,20 @@ from html import escape
 from datetime import datetime, timezone
 
 import httpx
+import jwt
 from typing import List, Mapping, Optional
 from urllib.parse import urlparse
-from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, ValidationError
+from redis.exceptions import RedisError
+from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
 
 from langchain_core.messages import SystemMessage, HumanMessage
+from utils.admin_key import has_valid_admin_key
 from utils.apps import _clamp_review_score, fetch_app_chat_tools_from_manifest
 from utils.executors import (
     critical_executor,
@@ -42,9 +45,20 @@ from utils.http_client import (
     safe_request_targets,
 )
 from utils.multipart import APP_IMAGE_MAX_PART_SIZE, MultipartMaxPartSizeRoute, max_part_size
-from utils.plugin_transport import authorize_app_setup, plugin_transport, strip_launch_credentials
+from utils.plugin_transport import (
+    ZAPIER_CONNECTION,
+    authorize_app_setup,
+    opaque_connection_token,
+    plugin_transport,
+    replace_query_params,
+    strip_launch_credentials,
+)
+from utils.plugin_transport_wire import nonce_key, nonce_ttl, single_header
 from utils.plugin_backup_audio import backup_audio_manifest
+from utils.log_sanitizer import sanitize
 from utils.mcp_client import (
+    McpAuthenticationRequired,
+    build_refreshed_oauth_payload,
     discover_oauth_metadata,
     register_oauth_client,
     build_authorization_url,
@@ -59,6 +73,7 @@ from utils.mcp_client import (
 
 from database.apps import (
     change_app_approval_status,
+    commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
     get_app_by_id_db,
     add_app_to_db,
@@ -84,6 +99,7 @@ from database.apps import (
 from database.webhook_health import clear_app_webhook_health
 from database.auth import get_user_from_uid
 from database.redis_db import (
+    request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
     get_specific_user_review,
@@ -160,6 +176,9 @@ from models.app import (
     AppBaseModel,
     AppReview,
     AppCatalogItem,
+    ChatTool,
+    has_mcp_integration,
+    redact_app_credentials,
 )
 from utils.other.storage import upload_app_logo, delete_app_logo, upload_app_thumbnail, get_app_thumbnail_url
 from utils.social import (
@@ -173,6 +192,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
+_PUBLICATION_REVIEW = {'approved': False, 'status': 'under-review'}
+_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
+
 
 def _safe_app_from_dict(app: Optional[dict]) -> Optional[App]:
     if not isinstance(app, dict):
@@ -181,6 +203,70 @@ def _safe_app_from_dict(app: Optional[dict]) -> Optional[App]:
         return App(**app)
     except (ValidationError, TypeError):
         return None
+
+
+def _chat_tools_changed(app: dict, updates: dict) -> bool:
+    if 'chat_tools' not in updates:
+        return False
+    try:
+        stored = _CHAT_TOOL_LIST.validate_python(app.get('chat_tools') or [])
+    except ValidationError:
+        return True
+    proposed = _CHAT_TOOL_LIST.validate_python(updates['chat_tools'] or [])
+    return json.dumps(_CHAT_TOOL_LIST.dump_python(stored, mode='json'), sort_keys=True) != json.dumps(
+        _CHAT_TOOL_LIST.dump_python(proposed, mode='json'), sort_keys=True
+    )
+
+
+def _prepare_owner_app_update(app: dict, updates: dict) -> None:
+    if has_mcp_integration(app):
+        # The MCP endpoints manage the registered connection. A catalog payload used
+        # for a metadata edit cannot replace its stored integration or credentials.
+        updates.pop('external_integration', None)
+        private = updates.get('private')
+        if private is None:
+            updates.pop('private', None)
+            private = app.get('private')
+        if not private and (app.get('private') or _chat_tools_changed(app, updates)):
+            updates.update(_PUBLICATION_REVIEW)
+    elif has_mcp_integration(updates):
+        updates.update(_PUBLICATION_REVIEW)
+
+
+def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
+    """Compare the final tool definitions after resolving any manifest endpoints."""
+    if not app.get('approved') or updates.get('private', app.get('private')) or 'approved' in updates:
+        return
+    if _chat_tools_changed(app, updates):
+        updates.update(_PUBLICATION_REVIEW)
+
+
+def _invalidate_catalog_update(app: dict, updates: dict) -> None:
+    if app.get('approved') and not app.get('private'):
+        invalidate_approved_apps_cache()
+    if app.get('is_popular') and (
+        'approved' in updates or 'is_popular' in updates or ('private' in updates and has_mcp_integration(app))
+    ):
+        invalidate_popular_apps_cache()
+    delete_app_cache_by_id(updates['id'])
+
+
+def _unlist_private_popular(app: dict, updates: dict) -> None:
+    """A popular app that becomes private leaves the popular list."""
+    if updates.get('private') is True and app.get('is_popular'):
+        updates['is_popular'] = False
+
+
+async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
+    """Write re-discovered tools; a changed list on a public app goes back to review."""
+    review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
+    if review:
+        update_dict.update(_PUBLICATION_REVIEW)
+    await run_blocking(db_executor, update_app_in_db, update_dict)
+    await run_blocking(db_executor, delete_app_cache_by_id, update_dict['id'])
+    if review:
+        await run_blocking(db_executor, invalidate_approved_apps_cache)
+        await run_blocking(db_executor, invalidate_popular_apps_cache)
 
 
 class AppSelectOption(PydanticBaseModel):
@@ -485,32 +571,31 @@ def _process_chat_tools_manifest(external_integration: dict, app_dict: dict) -> 
     if not manifest_result:
         return app_dict
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        # Resolve relative endpoints to absolute URLs
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        app_dict['chat_tools'] = fetched_tools
-
-    # Store chat_messages config in external_integration
-    chat_messages = manifest_result.get('chat_messages')
-    if 'external_integration' not in app_dict:
-        app_dict['external_integration'] = {}
-    if chat_messages:
-        app_dict['external_integration']['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        app_dict['external_integration']['chat_messages_target'] = chat_messages.get('target', 'app')
-        app_dict['external_integration']['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        # Reset all chat_messages fields to defaults when not in manifest
-        app_dict['external_integration']['chat_messages_enabled'] = False
-        app_dict['external_integration']['chat_messages_target'] = 'app'
-        app_dict['external_integration']['chat_messages_notify'] = False
-
+    _apply_manifest_tools(external_integration, manifest_result, app_dict)
+    app_dict.setdefault('external_integration', {}).update(_manifest_message_settings(manifest_result))
     return app_dict
+
+
+def _apply_manifest_tools(external_integration: dict, manifest_result: dict, updates: dict) -> None:
+    tools = manifest_result.get('tools')
+    if not tools:
+        return
+    base_url = (external_integration.get('app_home_url') or '').rstrip('/')
+    if base_url:
+        for tool in tools:
+            endpoint = tool.get('endpoint', '')
+            if endpoint.startswith('/') and not endpoint.startswith('//'):
+                tool['endpoint'] = f"{base_url}{endpoint}"
+    updates['chat_tools'] = tools
+
+
+def _manifest_message_settings(manifest_result: dict) -> dict:
+    messages = manifest_result.get('chat_messages') or {}
+    return {
+        'chat_messages_enabled': messages.get('enabled', False),
+        'chat_messages_target': messages.get('target', 'app'),
+        'chat_messages_notify': messages.get('notify', False),
+    }
 
 
 def _get_categories():
@@ -1072,10 +1157,14 @@ async def update_persona(
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
-    await run_blocking(db_executor, update_app_in_db, update_app.model_dump(exclude_unset=True))
+    update_dict = update_app.model_dump(exclude_unset=True)
+    _prepare_owner_app_update(persona, update_dict)
+    await run_blocking(db_executor, update_app_in_db, update_dict)
 
     if persona['approved'] and (persona['private'] is None or persona['private'] is False):
         await run_blocking(db_executor, invalidate_approved_apps_cache)
+        if 'approved' in update_dict and persona.get('is_popular') and has_mcp_integration(persona):
+            await run_blocking(db_executor, invalidate_popular_apps_cache)
     await run_blocking(db_executor, delete_app_cache_by_id, persona_id)
     username = data.get('username', persona.get('username'))
     return {'status': 'ok', 'app_id': persona_id, 'username': username}
@@ -1199,9 +1288,10 @@ def update_app(
 
     # Build update dict
     update_dict = update_app.model_dump(exclude_unset=True)
+    _prepare_owner_app_update(app, update_dict)
 
-    # Fetch chat tools from manifest URL (only way to add/update chat tools)
-    if external_integration := data.get('external_integration'):
+    # Fetch chat tools from manifest (only way to add/update chat tools)
+    if 'external_integration' in update_dict and (external_integration := data.get('external_integration')):
         update_dict = _process_chat_tools_manifest(external_integration, update_dict)
 
     if update_dict.get('disabled') is False and app.get('disabled'):
@@ -1212,21 +1302,21 @@ def update_app(
         update_dict.setdefault('disabled_at', '')
         update_dict.setdefault('disabled_failure_duration_hours', 0)
 
+    _prepare_catalog_tool_review(app, update_dict)
+    _unlist_private_popular(app, update_dict)
     update_app_in_db(update_dict)
+    try:
+        upsert_app_payment_link(
+            app_id,
+            data.get('is_paid', False),
+            data.get('price'),
+            data.get('payment_plan'),
+            uid,
+            previous_price=app.get("price", 0),
+        )
+    finally:
+        _invalidate_catalog_update(app, update_dict)
 
-    # payment link
-    upsert_app_payment_link(
-        app_id,
-        data.get('is_paid', False),
-        data.get('price'),
-        data.get('payment_plan'),
-        uid,
-        previous_price=app.get("price", 0),
-    )
-
-    if app['approved'] and (app['private'] is None or app['private'] is False):
-        invalidate_approved_apps_cache()
-    delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
 
@@ -1257,37 +1347,15 @@ def refresh_app_manifest(app_id: str, uid: str = Depends(auth.get_current_user_u
         raise HTTPException(status_code=502, detail='Failed to fetch manifest from external URL')
 
     update_dict = {'id': app_id, 'updated_at': datetime.now(timezone.utc)}
+    _apply_manifest_tools(external_integration, manifest_result, update_dict)
+    for key, value in _manifest_message_settings(manifest_result).items():
+        update_dict[f'external_integration.{key}'] = value
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        update_dict['chat_tools'] = fetched_tools
-
-    chat_messages = manifest_result.get('chat_messages')
-    ext_int_update = {}
-    if chat_messages:
-        ext_int_update['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        ext_int_update['chat_messages_target'] = chat_messages.get('target', 'app')
-        ext_int_update['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        ext_int_update['chat_messages_enabled'] = False
-        ext_int_update['chat_messages_target'] = 'app'
-        ext_int_update['chat_messages_notify'] = False
-    update_dict.update({f'external_integration.{key}': value for key, value in ext_int_update.items()})
-
+    _prepare_catalog_tool_review(app, update_dict)
     update_app_in_db(update_dict)
+    _invalidate_catalog_update(app, update_dict)
 
-    if app['approved'] and (app['private'] is None or app['private'] is False):
-        invalidate_approved_apps_cache()
-    delete_app_cache_by_id(app_id)
-
-    tools_count = len(fetched_tools) if fetched_tools else 0
-    return {'status': 'ok', 'tools_count': tools_count}
+    return {'status': 'ok', 'tools_count': len(update_dict.get('chat_tools', []))}
 
 
 @router.delete('/v1/apps/{app_id}', tags=['v1'], response_model=AppMutationResponse)
@@ -1302,6 +1370,18 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
         invalidate_approved_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
+
+
+# Fields only the app owner may read; other viewers get None. Chat and persona
+# prompts stay readable: the desktop client applies them when chatting with the app.
+_OWNER_ONLY_APP_FIELDS = (
+    'email',
+    'memory_prompt',
+    'money_made',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
 
 
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
@@ -1319,6 +1399,9 @@ def get_app_details(
     if app.private is not None:
         if app.private and app.uid != uid:
             raise HTTPException(status_code=403, detail='You are not authorized to view this app')
+    if app.uid != uid:
+        for field in _OWNER_ONLY_APP_FIELDS:
+            setattr(app, field, None)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1344,9 +1427,60 @@ def get_app_details(
 
 @router.get('/v1/apps/{app_id}/backup-audio/{conversation_id}', include_in_schema=False)
 @router.head('/v1/apps/{app_id}/backup-audio/{conversation_id}', include_in_schema=False)
-def get_plugin_backup_audio(app_id: str, conversation_id: str, request: Request, authorization: str = Header('')):
-    """Internal, conversation-scoped plugin read; never accepts a query UID."""
-    return backup_audio_manifest(app_id, conversation_id, authorization, include_audio=request.method == 'GET')
+def get_plugin_backup_audio(app_id: str, conversation_id: str, request: Request):
+    """Internal, conversation-scoped plugin read."""
+    return backup_audio_manifest(
+        app_id, conversation_id, _plugin_bearer(request), include_audio=request.method == 'GET'
+    )
+
+
+def _plugin_bearer(request: Request) -> str:
+    try:
+        return single_header(request, 'Authorization') or ''
+    except ValueError:
+        raise HTTPException(status_code=401, detail='Expected one plugin credential') from None
+
+
+@router.post('/v1/apps/{app_id}/zapier-connection', include_in_schema=False)
+def issue_zapier_connection(app_id: str, request: Request):
+    """Exchange a one-use launch grant for a Zapier connection credential."""
+    try:
+        transport = plugin_transport(app_id)
+    except ValueError:
+        transport = None
+    if transport is None:
+        raise HTTPException(status_code=503, detail='Zapier transport is unavailable')
+    if ZAPIER_CONNECTION not in transport.capabilities:
+        raise HTTPException(status_code=403, detail='App cannot issue Zapier credentials')
+
+    scheme, _, setup_token = _plugin_bearer(request).partition(' ')
+    if scheme.lower() != 'bearer' or not setup_token:
+        raise HTTPException(status_code=401, detail='Zapier setup credential is required')
+    try:
+        claims = transport.decode(setup_token, 'setup')
+        uid = claims['sub']
+        auth.enforce_account_deletion_http_access(uid)
+        app_data = get_available_app_by_id(app_id, uid)
+        integration = (app_data or {}).get('external_integration') or {}
+        urls = [
+            integration.get('app_home_url'),
+            *(step.get('url') for step in integration.get('auth_steps') or [] if isinstance(step, dict)),
+        ]
+        if not any(url and all(claims.get(k) == v for k, v in transport.launch_binding(url).items()) for url in urls):
+            raise ValueError('Grant does not match the app setup URL')
+    except (ValueError, jwt.PyJWTError):
+        raise HTTPException(status_code=401, detail='Invalid or expired Zapier setup credential') from None
+
+    ttl = nonce_ttl(claims)
+    if ttl <= 0:
+        raise HTTPException(status_code=401, detail='Zapier setup credential expired')
+    try:
+        consumed = request_deadline_redis_client().set(nonce_key(claims), '1', nx=True, ex=ttl)
+    except RedisError:
+        raise HTTPException(status_code=503, detail='Zapier exchange is unavailable') from None
+    if not consumed:
+        raise HTTPException(status_code=401, detail='Zapier setup credential was already used')
+    return JSONResponse({'token': opaque_connection_token(uid)}, headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/v1/app-categories', tags=['v1'], response_model=List[AppSelectOption])
@@ -1499,19 +1633,28 @@ def app_reviews(app_id: str):
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)
 def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
-    app = _safe_app_from_dict(app)
+    app_data = get_available_app_by_id(app_id, uid)
+    app = _safe_app_from_dict(app_data)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
     if app.uid != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    update_app_visibility_in_db(app_id, private)
+    if app_data and has_mcp_integration(app_data) and app.private and not private:
+        # Older registrations marked private connections approved. Submit those
+        # connections for review in the same write that changes their visibility.
+        update_app_in_db({'id': app_id, 'private': False, **_PUBLICATION_REVIEW})
+    elif private and app.is_popular is True:
+        update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
+    else:
+        update_app_visibility_in_db(app_id, private)
     # Toggling visibility of an approved app changes whether it appears in the public marketplace
     # list, so invalidate that cache too (mirrors approve/reject/delete). Otherwise a newly public
     # app does not show, and a newly private one keeps showing, until the list cache TTL expires
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
+    if app.is_popular is True and (private or (app_data and has_mcp_integration(app_data))):
+        invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
@@ -1867,17 +2010,22 @@ async def verify_twitter_ownership_tweet(
         handle = handle[1:]
     if username.startswith('@'):
         username = username[1:]
-    persona = None
     res = await verify_latest_tweet(username, handle)
     if res['verified']:
         if not ('google.com' in provider_data or 'apple.com' in provider_data):
             persona = await upsert_persona_from_twitter_profile(username, handle, uid)
-        else:
-            if persona_id:
-                persona = await add_twitter_to_persona(handle, persona_id)
-
-    if persona:
-        res['persona_id'] = persona['id']
+            if persona is None:
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona['id']
+        elif persona_id:
+            existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
+            if not existing:
+                raise HTTPException(status_code=404, detail='Persona not found')
+            if existing.get('uid') != uid:
+                raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
+            if not await add_twitter_to_persona(handle, persona_id, uid):
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona_id
 
     return res
 
@@ -2083,7 +2231,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'author': user.get('display_name', ''),
             'email': user.get('email', ''),
             'private': True,
-            'approved': True,
+            'approved': False,
             'status': 'pending_mcp_auth',
             'category': 'utilities-and-tools',
             'capabilities': ['chat'],
@@ -2112,6 +2260,8 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
         # No OAuth — discover tools directly
         try:
             tools = await discover_mcp_tools(server_url)
+        except McpAuthenticationRequired as e:
+            raise HTTPException(status_code=422, detail='MCP server requires authentication') from e
         except HTTPException:
             raise
         except Exception as e:
@@ -2133,7 +2283,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'author': user.get('display_name', ''),
             'email': user.get('email', ''),
             'private': True,
-            'approved': True,
+            'approved': False,
             'status': 'approved',
             'category': 'utilities-and-tools',
             'capabilities': ['chat'],
@@ -2233,6 +2383,9 @@ async def mcp_oauth_callback(code: str, state: str):
             status_code=409,
         )
     await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+    # The commit may have sent a public app back to review; drop catalog copies.
+    await run_blocking(db_executor, invalidate_approved_apps_cache)
+    await run_blocking(db_executor, invalidate_popular_apps_cache)
 
     # Auto-enable the app for the user
     await run_blocking(db_executor, enable_app, uid, app_id)
@@ -2312,56 +2465,114 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
 
-    ext = app_data.get('external_integration', {})
+    ext = app_data.get('external_integration') or {}
     server_url = ext.get('mcp_server_url')
     if not server_url:
         raise HTTPException(status_code=422, detail='App is not an MCP server app')
 
-    oauth_tokens = ext.get('mcp_oauth_tokens')
+    raw_oauth_tokens = ext.get('mcp_oauth_tokens')
+    oauth_tokens = raw_oauth_tokens if isinstance(raw_oauth_tokens, dict) else None
     access_token = oauth_tokens.get('access_token') if oauth_tokens else None
 
     try:
         tools = await discover_mcp_tools(server_url, access_token)
     except PermissionError:
         # Try token refresh
-        if oauth_tokens and oauth_tokens.get('refresh_token'):
-            new_tokens = await refresh_oauth_token(
-                oauth_tokens['token_endpoint'],
-                oauth_tokens['refresh_token'],
-                oauth_tokens['client_id'],
-                oauth_tokens.get('client_secret'),
-            )
-            oauth_tokens['access_token'] = new_tokens['access_token']
-            if new_tokens.get('refresh_token'):
-                oauth_tokens['refresh_token'] = new_tokens['refresh_token']
+        if (
+            oauth_tokens
+            and isinstance(oauth_tokens.get('refresh_token'), str)
+            and oauth_tokens['refresh_token'].strip()
+            and oauth_tokens.get('token_endpoint')
+            and oauth_tokens.get('client_id')
+        ):
+            old_refresh_token = oauth_tokens['refresh_token']
+            effective_access_token: Optional[str] = None
+            try:
+                new_tokens = await refresh_oauth_token(
+                    oauth_tokens['token_endpoint'],
+                    old_refresh_token,
+                    oauth_tokens['client_id'],
+                    oauth_tokens.get('client_secret'),
+                )
+            except (httpx.HTTPError, UnsafeWebhookURLError, ValueError, KeyError) as refresh_err:
+                status_part = (
+                    f' status={refresh_err.response.status_code}'
+                    if isinstance(refresh_err, httpx.HTTPStatusError)
+                    else ''
+                )
+                logger.warning(
+                    '[MCP OAuth] Token refresh failed during tool refresh for app %s: %s%s',
+                    app_id,
+                    type(refresh_err).__name__,
+                    status_part,
+                )
+                fresh_app = await run_blocking(db_executor, get_app_by_id_db, app_id)
+                fresh_ext = fresh_app.get('external_integration') if isinstance(fresh_app, dict) else None
+                raw_fresh_tokens = (
+                    fresh_ext.get('mcp_oauth_tokens')
+                    if isinstance(fresh_app, dict) and fresh_app.get('uid') == uid and isinstance(fresh_ext, dict)
+                    else None
+                )
+                fresh_tokens = raw_fresh_tokens if isinstance(raw_fresh_tokens, dict) else {}
+                fresh_access = fresh_tokens.get('access_token')
+                fresh_refresh = fresh_tokens.get('refresh_token')
+                if (
+                    isinstance(fresh_access, str)
+                    and fresh_access
+                    and (
+                        fresh_access != access_token
+                        or (isinstance(fresh_refresh, str) and fresh_refresh and fresh_refresh != old_refresh_token)
+                    )
+                ):
+                    effective_access_token = fresh_access
+                else:
+                    raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            else:
+                refresh_payload = build_refreshed_oauth_payload(new_tokens)
+                committed, persisted_tokens = await run_blocking(
+                    db_executor,
+                    commit_mcp_oauth_token_refresh,
+                    app_id,
+                    old_refresh_token,
+                    refresh_payload,
+                    expected_uid=uid,
+                )
+                await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+                if committed:
+                    effective_access_token = (
+                        persisted_tokens.get('access_token')
+                        if isinstance(persisted_tokens, dict) and persisted_tokens.get('access_token')
+                        else refresh_payload['access_token']
+                    )
+                elif persisted_tokens is None:
+                    raise HTTPException(status_code=409, detail='Authorization superseded')
+                elif isinstance(persisted_tokens.get('access_token'), str) and persisted_tokens['access_token']:
+                    effective_access_token = persisted_tokens['access_token']
+                else:
+                    raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
 
-            tools = await discover_mcp_tools(server_url, new_tokens['access_token'])
-
-            update_dict = {
-                'id': app_id,
-                'external_integration': {
-                    'mcp_server_url': server_url,
-                    'mcp_oauth_tokens': oauth_tokens,
-                },
-                'chat_tools': _serialize_chat_tools_for_firestore(tools),
-            }
-            await run_blocking(db_executor, update_app_in_db, update_dict)
-            await run_blocking(db_executor, delete_app_cache_by_id, app_id)
-
-            return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
-        raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            try:
+                tools = await discover_mcp_tools(server_url, effective_access_token)
+            except PermissionError:
+                raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error(f'Failed to discover tools after token refresh: {sanitize(str(e))}')
+                raise HTTPException(status_code=502, detail='Failed to discover tools')
+        else:
+            raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to discover tools: {e}")
+        logger.error(f'Failed to discover tools: {sanitize(str(e))}')
         raise HTTPException(status_code=502, detail='Failed to discover tools')
 
     update_dict = {
         'id': app_id,
         'chat_tools': _serialize_chat_tools_for_firestore(tools),
     }
-    await run_blocking(db_executor, update_app_in_db, update_dict)
-    await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+    await _apply_discovered_tools(app_data, update_dict)
 
     return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
 
@@ -2436,8 +2647,11 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
             setup_url = app.external_integration.setup_completed_url
             try:
                 transport = plugin_transport(app.id)
-                if transport:
-                    setup_url = transport.setup_url(setup_url, uid, 'status')
+                setup_url = (
+                    transport.setup_url(setup_url, uid, 'status')
+                    if transport
+                    else replace_query_params(setup_url, uid=uid)
+                )
             except ValueError:
                 raise HTTPException(
                     status_code=503, detail='This app connection is not configured correctly. Please try later.'
@@ -2459,11 +2673,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 )
             res = None
             for pinned_url, pin_kwargs in pinned_targets:
-                separator = '&' if '?' in pinned_url else '?'
                 try:
                     async with get_webhook_semaphore():
                         res = await client.get(
-                            f'{pinned_url}{separator}uid={uid}',
+                            pinned_url,
                             headers=pin_kwargs['headers'],
                             extensions=pin_kwargs['extensions'],
                             follow_redirects=False,
@@ -2547,14 +2760,12 @@ def disable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.
     raise HTTPException(status_code=404, detail='App not found')
 
 
-# ******************************************************
-# ******************* TEAM ENDPOINTS *******************
-# ******************************************************
+# Team endpoints.
 
 
 @router.post('/v1/apps/tester', tags=['v1'], response_model=AppMutationResponse)
 def add_new_tester(data: AddTesterRequest, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if not data.uid:
         raise HTTPException(status_code=422, detail='uid is required')
@@ -2568,7 +2779,7 @@ def add_new_tester(data: AddTesterRequest, secret_key: str = Header(...)):
 
 @router.post('/v1/apps/tester/access', tags=['v1'], response_model=AppMutationResponse)
 def add_app_access_tester(data: TesterAccessRequest, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if not data.uid:
         raise HTTPException(status_code=422, detail='uid is required')
@@ -2580,7 +2791,7 @@ def add_app_access_tester(data: TesterAccessRequest, secret_key: str = Header(..
 
 @router.delete('/v1/apps/tester/access', tags=['v1'], response_model=AppMutationResponse)
 def remove_app_access_tester(data: TesterAccessRequest, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if not data.uid:
         raise HTTPException(status_code=422, detail='uid is required')
@@ -2599,15 +2810,14 @@ def check_is_tester(uid: str = Depends(auth.get_current_user_uid)):
 
 @router.get('/v1/apps/public/unapproved', tags=['v1'], response_model=List[UnapprovedPublicAppResponse])
 def get_unapproved_public_apps(secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    apps = get_unapproved_public_apps_db()
-    return apps
+    return [redact_app_credentials(app) for app in get_unapproved_public_apps_db()]
 
 
 @router.patch('/v1/apps/{app_id}/popular', tags=['v1'], response_model=AppMutationResponse)
 def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     set_app_popular_db(app_id, value)
     delete_app_cache_by_id(app_id)
@@ -2617,10 +2827,11 @@ def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Hea
 
 @router.post('/v1/apps/{app_id}/approve', tags=['v1'], response_model=AppMutationResponse)
 def approve_app(app_id: str, uid: str, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     change_app_approval_status(app_id, True)
-    invalidate_approved_apps_cache()  # App is now public, invalidate cache
+    invalidate_approved_apps_cache()
+    invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     app = get_available_app_by_id(app_id, uid)
     send_notification(
@@ -2633,10 +2844,11 @@ def approve_app(app_id: str, uid: str, secret_key: str = Header(...)):
 
 @router.post('/v1/apps/{app_id}/reject', tags=['v1'], response_model=AppMutationResponse)
 def reject_app(app_id: str, uid: str, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     change_app_approval_status(app_id, False)
-    invalidate_approved_apps_cache()  # App removed from public list, invalidate cache
+    invalidate_approved_apps_cache()
+    invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     app = get_available_app_by_id(app_id, uid)
     # TODO: Add reason for rejection in payload and also redirect to the app page
@@ -2683,7 +2895,7 @@ async def upload_app_thumbnail_endpoint(file: UploadFile = File(...), uid: str =
 
 @router.delete('/v1/personas/{persona_id}', tags=['v1'], response_model=AppMutationResponse)
 def delete_persona(persona_id: str, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     personas = get_persona_by_id_db(persona_id)
     if not personas:
@@ -2694,13 +2906,12 @@ def delete_persona(persona_id: str, secret_key: str = Header(...)):
 
 @router.get('/v1/personas/{persona_id}', tags=['v1'], response_model=List[PersonaRecordResponse])
 def get_personas(persona_id: str, secret_key: str = Header(...)):
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    persona = get_personas_by_username_db(persona_id)
-    if not persona:
+    personas = get_personas_by_username_db(persona_id)
+    if not personas:
         raise HTTPException(status_code=404, detail='Persona not found')
-    logger.info(persona)
-    return persona
+    return [redact_app_credentials(persona) for persona in personas]
 
 
 @router.post('/v1/apps/{app_id}/keys', tags=['v1'], response_model=AppApiKeyResponse)
@@ -2759,7 +2970,7 @@ def delete_api_key(app_id: str, key_id: str, uid: str = Depends(auth.get_current
 @router.get('/v1/summary-app-ids', tags=['v1'], response_model=ConversationSummaryAppIdsResponse)
 def get_summary_app_ids(secret_key: str = Header(...)):
     """Get all conversation summary app IDs from Redis"""
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='Forbidden')
 
     app_ids = get_conversation_summary_app_ids()
@@ -2770,7 +2981,7 @@ def get_summary_app_ids(secret_key: str = Header(...)):
 @router.post('/v1/summary-app-ids/{app_id}', tags=['v1'], response_model=AppStatusMessageResponse)
 def add_summary_app_id(app_id: str, secret_key: str = Header(...)):
     """Add an app ID to the conversation summary apps list"""
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='Forbidden')
 
     success = add_conversation_summary_app_id(app_id)
@@ -2783,7 +2994,7 @@ def add_summary_app_id(app_id: str, secret_key: str = Header(...)):
 @router.delete('/v1/summary-app-ids/{app_id}', tags=['v1'], response_model=AppStatusMessageResponse)
 def delete_summary_app_id(app_id: str, secret_key: str = Header(...)):
     """Remove an app ID from the conversation summary apps list"""
-    if not secret_key or secret_key != os.getenv('ADMIN_KEY'):
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='Forbidden')
 
     success = remove_conversation_summary_app_id(app_id)

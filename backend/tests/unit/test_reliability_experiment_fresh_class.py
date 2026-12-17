@@ -40,6 +40,13 @@ NOW = 100_000_000.0
 FRESH, RECENT, DEEP = int(Priority.FRESH), int(Priority.RECENT), int(Priority.DEEP)
 
 
+@pytest.fixture(autouse=True)
+def legacy_experiment(monkeypatch):
+    # Exercise the original capped experiment on rollback. The uncapped
+    # default and durable retry class are covered by test_batch_ambient.
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
+
+
 class Counting:
     """A store that only answers the capacity count, and remembers how often it was asked."""
 
@@ -379,7 +386,7 @@ def test_without_the_promotion_the_same_unit_waits_its_turn_in_the_recent_ring()
     queue = Scheduler(store)
     # Owners on one scheduler shard share one ring, served in the order they joined it.
     other = colliding_owner('talking-now')
-    queue.enqueue(unit('old', other, capture=NOW - 86400), NOW - 50)
+    queue.enqueue(unit('old', other, capture=NOW - 800), NOW - 50)
     queue.enqueue(unit('new', 'talking-now'), NOW)
     assert 'admitted_priority' not in row(store, 'new') and row(store, 'new')['priority'] == RECENT
     assert [lease.item.segment_id for lease in queue.pull(NOW, 1)] == ['old']
@@ -389,7 +396,7 @@ def test_with_it_the_same_unit_passes_the_owner_ahead_of_it_on_its_shard():
     store = MemoryStore()
     queue = Scheduler(store)
     other = colliding_owner('talking-now')
-    queue.enqueue(unit('old', other, capture=NOW - 86400), NOW - 50)
+    queue.enqueue(unit('old', other, capture=NOW - 800), NOW - 50)
     promote(queue, unit('new', 'talking-now'))
     assert [lease.item.segment_id for lease in queue.pull(NOW, 2)] == ['new', 'old']
 
@@ -612,10 +619,14 @@ def test_spending_metering_and_enrichment_do_not_follow_the_served_class():
 def test_the_upload_route_hands_the_decision_to_the_admission_thread():
     source = ' '.join(inspect.getsource(intake.accept_upload).split())
     # One place, on the thread that runs the admission transaction: the route itself gains no branch or hop.
-    assert source.count('fresh_class.') == 1 and 'fresh_class.admit_served, admit, store, items, binding,' in source
-    # Vendor route, automatic release, repair re-drive, and an upload held to be combined (its age is stale).
-    rework = 'provider, release, repair_job_id, _coalescing_group'
-    assert f'served=(lane, recording_age_seconds, seed.priority, {rework}),' in source
+    assert source.count('fresh_class.') == 1 and (
+        'await run_blocking( db_executor, fresh_class.admit_served, '
+        'partial(go_engine.attempt_python_admission, admit), store, items, binding,' in source
+    )
+    # Vendor route (or an all-silent upload settled at intake), automatic release, repair re-drive,
+    # and an upload held to be combined (its age is stale).
+    rework = 'provider or len(silent_results) == len(items), release, repair_job_id, _coalescing_group,'
+    assert f'served=( lane, recording_age_seconds, seed.priority, {rework} ),' in source
 
 
 def admitted_as(store, served, uid='owner', **kwargs):

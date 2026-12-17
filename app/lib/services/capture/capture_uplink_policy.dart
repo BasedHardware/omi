@@ -1,5 +1,7 @@
 part of 'capture_controller.dart';
 
+typedef _NativeParkRetryKey = ({String uid, String recording, String device, CaptureSessionToken? token});
+
 /// Pendant uplink effects share the existing admission and session owners.
 extension _CaptureUplinkPolicy on CaptureController {
   /// Reconcile both the staged BLE activation and its committed ownership.
@@ -116,6 +118,37 @@ extension _CaptureUplinkPolicy on CaptureController {
     return true;
   }
 
+  /// Names the step a pendant audio start stopped at; `Recording Start Failed` reports it.
+  /// [stepsOf] is the recording the attempt began under: null for a check-only entry, and a
+  /// recording that has since ended takes no step from an attempt that outlived it.
+  void _noteStartStep(RecordingStartStep step, String? stepsOf) =>
+      _recordingTelemetry.noteStartStep(step, recordingId: stepsOf);
+
+  bool _audioStartStopped(RecordingStartStep step, String? stepsOf) {
+    _noteStartStep(step, stepsOf);
+    return false;
+  }
+
+  /// The ownership or call state that keeps the pendant from streaming, if any.
+  RecordingStartStep? _pendantStartBlock({bool owner = true, bool omiCall = true}) {
+    final staged = _capture.stagedReadModel;
+    if (_pendantSuspension != null) return RecordingStartStep.pendantSuspended;
+    if (owner && !staged.pendantOwns) return RecordingStartStep.pendantNotOwner;
+    if (staged.callActive || (omiCall && _omiCallActive)) return RecordingStartStep.callActive;
+    return null;
+  }
+
+  /// Why the capture policy, a call or a changed pendant refuses audio now, if anything does.
+  RecordingStartStep? _audioStartBlock(int revision, int? deviceRevision) {
+    if (!_admitsCapture(revision)) {
+      final muted = _preferences.capturePolicy.muted;
+      return muted ? RecordingStartStep.captureMuted : RecordingStartStep.capturePolicyChanged;
+    }
+    if (_omiCallActive) return RecordingStartStep.callActive;
+    if (_deviceIdentityStale(deviceRevision)) return RecordingStartStep.deviceChanged;
+    return null;
+  }
+
   bool get _committedUplinkAdmitted =>
       !_captureControllerDisposed &&
       _capture.readModel.phase == CapturePhase.pendantLive &&
@@ -141,7 +174,7 @@ extension _CaptureUplinkPolicy on CaptureController {
         if (!_committedUplinkAdmitted) continue;
         await _ensureDeviceSocketConnection();
         if (!_committedUplinkAdmitted) continue;
-        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming();
+        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming(activeRecordingId);
         if (_committedUplinkAdmitted &&
             recordingState == RecordingState.deviceRecord &&
             (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false)) {
@@ -163,6 +196,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     _stopLimitlessCustomLiveWatch();
     final previous = _bleBytesStream;
     _bleBytesStream = null;
+    CaptureIntervals.active?.listen(_preferences.uid, false);
     await previous?.cancel();
   }
 
@@ -208,7 +242,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     if (!_admitsCapture(revision)) return;
     await _ensureDeviceSocketConnection();
     if (!_admitsCapture(revision)) return;
-    await _initiateDeviceAudioStreaming();
+    await _initiateDeviceAudioStreaming(activeRecordingId);
     if (!_admitsCapture(revision) || (_bleBytesStream == null && !SyncWakeScope.syncOnly)) return;
     updateRecordingState(RecordingState.deviceRecord);
     _publishCaptureChange();
@@ -228,7 +262,250 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   bool get _shouldReconnectTranscriptionSocket {
+    if (_lockedPark.parked) return false; // locked_uplink_park: no keepalive or recovery reconnects.
     final activeDeviceCapture = _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused;
     return _microphone != null || activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
+  }
+
+  // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
+
+  LockedUplinkPark _newLockedUplinkPark() {
+    PendantRingCustody.shared.addProgressListener(_ringCustodyListener);
+    return LockedUplinkPark(
+      scheduling: _scheduling,
+      now: _now,
+      inputs: _lockedUplinkParkInputs,
+      nativeDisabled: () =>
+          !(Platform.isAndroid || Platform.isIOS || CaptureController.nativeParkForTesting) ||
+          NativeLockedBgPark.disabled,
+      enterNative: _enterNativePark,
+      exitNative: _exitNativePark,
+      nativeRetryReady: _nativeParkRetryReady,
+      heldDispatches: () => RecordingTransferCoordinator.instance.heldDispatches,
+      onPark: _parkLockedUplink,
+      onUnpark: _unparkLockedUplink,
+      sealAndFlush: () async => await _wal.getSyncs().phone.finalizeCurrentSession(),
+      wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
+      burstWake: () {
+        _markLockedUplinkPark('burst');
+        return RecordingTransferCoordinator.instance.wake(WakeTrigger.parkedUplinkBurst);
+      },
+    );
+  }
+
+  /// A live mark or durable frontier moved for some pendant. Coalesced to one park check per microtask
+  /// burst; never per packet.
+  void _onRingCustodyProgress(String deviceId) {
+    if (_captureControllerDisposed || _ringCustodyCheckQueued || !_lockedPark.awaitsCustody) return;
+    if (deviceId != _recordingDevice?.id) return;
+    _ringCustodyCheckQueued = true;
+    scheduleMicrotask(() {
+      _ringCustodyCheckQueued = false;
+      if (!_captureControllerDisposed) _lockedPark.custodyChanged();
+    });
+  }
+
+  static const _parkChannel = MethodChannel('com.omi/capture_policy');
+
+  /// A retry needs the refusal's owner, recording, device and capture session, and a contiguous proof
+  /// that has caught up with the pendant's write head, so it never seals a WAL just to be refused again.
+  bool _nativeParkRetryReady() {
+    final key = _nativeParkRetryKey;
+    final device = _recordingDevice;
+    if (key == null || device == null || NativeLockedBgPark.disabled) return false;
+    if (key.uid != _preferences.uid || key.recording != activeRecordingId || key.device != device.id) return false;
+    if (!_captureSessionIsCurrent(key.token)) return false;
+    return PendantRingCustody.shared.canHandLiveToNativePark(device.id);
+  }
+
+  bool _nativeParkRefused(String stage, [_NativeParkRetryKey? retry]) {
+    _nativeParkRetryKey = retry;
+    _markLockedUplinkPark('native_refused', stage);
+    return false;
+  }
+
+  Future<bool> _enterNativePark() async {
+    _nativeParkRetryKey = null;
+    final device = _recordingDevice;
+    final recording = activeRecordingId;
+    final uid = _preferences.uid;
+    final token = _sessionOwner?.token;
+    final phone = _wal.getSyncs().phone;
+    if (device == null ||
+        recording == null ||
+        uid.isEmpty ||
+        phone is! LocalWalSyncImpl ||
+        PhoneFirst.knownOutOfMinutes(_now())) {
+      return _nativeParkRefused('unavailable');
+    }
+    final retry = (uid: uid, recording: recording, device: device.id, token: token);
+    if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id, requireProvedToWriteHead: false)) {
+      return _nativeParkRefused('custody', retry);
+    }
+    String stage;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
+      await phone.sealForRouteChange();
+      await PendantRingCustody.shared.flush();
+      if (!_captureSessionIsCurrent(token) ||
+          !_lockedPark.parked ||
+          _lockedPark.blocker != null ||
+          _preferences.uid != uid ||
+          activeRecordingId != recording ||
+          NativeLockedBgPark.disabled) {
+        return _nativeParkRefused('session');
+      }
+      if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id)) return _nativeParkRefused('proof', retry);
+      // The park's intentional socket stop skipped the close that revokes the connection-scoped Standard
+      // batch grant. Revoke it here: the open batch file ends before native owns the audio, and no later
+      // Dart frame can extend it past the native interval. A new socket grants a new batch.
+      final batch = _mobileStandardBatch;
+      batch?.authorize(false);
+      await batch?.buffer.pending;
+      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
+      final codec = _localPreview.pendantCodec;
+      final config = buildNativeBleStreamConfig(
+        deviceId: device.id,
+        codec: codec.toString(),
+        sampleRate: mapCodecToSampleRate(codec),
+        source: _getConversationSourceFromDevice(),
+        apiBaseUrl: Env.apiBaseUrl ?? '',
+        serviceUuid: omiServiceUuid,
+        characteristicUuid: audioDataStreamCharacteristicUuid,
+        deviceType: device.type.name,
+        geolocation: _sessionGeolocation,
+      );
+      final accepted = await _parkChannel.invokeMethod<bool>('enterLockedPark', {
+        ...config,
+        'dir': dir.path,
+        'uid': uid,
+        'recordingSessionId': recording,
+        'deviceIdHash': _preferences.deviceIdHash,
+        'phoneFirst': PhoneFirst.capable,
+        if (Platform.isIOS && idTokenMatchesOwner(_preferences.authToken, uid)) 'token': _preferences.authToken,
+      });
+      if (accepted == true) {
+        _markLockedUplinkPark('native_accepted');
+        return true;
+      }
+      stage = 'native_refused';
+    } catch (_) {
+      Logger.debug('[Capture] native park unavailable');
+      stage = 'error';
+    }
+    recordFallback(const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.recovered));
+    return _nativeParkRefused(stage);
+  }
+
+  Future<void> _exitNativePark() async {
+    await _parkChannel.invokeListMethod<dynamic>('exitLockedPark');
+    // Scan also finds files sealed before an engine restart. Intake verifies
+    // owner and receipt against the bytes before publishing to the shared poller.
+    final phone = _wal.getSyncs().phone;
+    if (phone is LocalWalSyncImpl) await phone.intakeNativeRecordings();
+  }
+
+  /// Power Profiler / DevTools receipt for a park transition. Park, unpark and burst each happen at
+  /// most once per [LockedUplinkPark.burstInterval] or lifecycle change, never per frame.
+  void _markLockedUplinkPark(String transition, [String? reason]) {
+    PowerSignpost.event('locked_uplink_park.$transition', reason);
+  }
+
+  /// The coordinator holds background historical uploads only while this park holds the uplink and
+  /// no retention risk needs the disk freed (locked_uplink_park.dart unparks on that too). The count
+  /// cap refuses no audio, so it keeps the hold: the backlog uploads in the park bursts.
+  bool _parkHoldsHistoricalUploads() {
+    if (_captureControllerDisposed || !_lockedPark.parked) return false;
+    final phone = _wal.getSyncs().phone;
+    return phone is LocalWalSyncImpl && phone.retentionRisk?.refusesAudio != true;
+  }
+
+  bool _pendantDurableRingCustodyActive() {
+    final deviceId = _recordingDevice?.id;
+    if (deviceId == null || deviceId.isEmpty) return false;
+    final custody = PendantRingCustody.shared;
+    final epoch = custody.latestEpoch(deviceId);
+    final ringId = custody.currentRingId(deviceId);
+    return custody.sourceMarks(deviceId, epoch, ringId) != null;
+  }
+
+  LockedUplinkParkInputs _lockedUplinkParkInputs() {
+    final experiment = ReliabilityExperiments.enabled(LockedUplinkPark.experiment);
+    LocalWalSyncImpl? phone;
+    if (experiment) {
+      final sync = _wal.getSyncs().phone;
+      if (sync is LocalWalSyncImpl) phone = sync;
+    }
+    return LockedUplinkParkInputs(
+      experimentEnabled: experiment,
+      transcriptVisible: ListenClientState.instance.value.transcriptVisible,
+      pendantLive: _committedUplinkAdmitted && recordingState == RecordingState.deviceRecord,
+      omiDevice: _recordingDevice?.type == DeviceType.omi,
+      opusCodec: _localPreview.pendantCodec.isOpusSupported(),
+      walSupported: _isWalSupported,
+      pendantRingCustody: experiment && _pendantDurableRingCustodyActive(),
+      lastFrameAccepted: phone?.lastFrameAccepted ?? false,
+      // Only a risk that can refuse audio blocks the park; the count cap is a warning (SCA-7309).
+      retentionRisk: phone?.retentionRisk?.refusesAudio == true,
+      storageBackpressure: phone?.pendantStorageBackpressureActive ?? false,
+      voiceCommand: _voiceCommandSession != null,
+      onboarding: deviceOnboardingProvider?.isOnboardingActive == true,
+      customStt: _preferences.useCustomStt || _socket?.customSttMode == true,
+      callActive: _capture.stagedReadModel.callActive || _omiCallActive,
+      batchMode: _preferences.batchModeEnabled,
+      keepAudioLocal: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal,
+      endPending: _pendingEnd != null,
+      autoSyncOn: _preferences.autoSyncOfflineRecordings,
+    );
+  }
+
+  /// Closes the live socket as an intentional stop (its late close event is fenced by the socket
+  /// generation, so no outage or recovery follows) and stops every reconnect. INV-CAP-1: the BLE
+  /// subscription remains live through native handoff and on Dart fallback.
+  void _parkLockedUplink() {
+    _markLockedUplinkPark('parked');
+    final coordinator = RecordingTransferCoordinator.instance;
+    // A request already sent finishes; the upload gate holds the pass's next one (SCA-9445).
+    coordinator.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
+    _liveRecovery.kickTimer?.cancel();
+    _liveRecovery.kickTimer = null;
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    final handle = _wedgeSession?.handle;
+    if (handle != null && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, false);
+    unawaited(_abandonTranscriptionSocket(reason: LockedUplinkPark.experiment));
+    _publishCaptureChange();
+  }
+
+  void _unparkLockedUplink(String reason) {
+    _markLockedUplinkPark('unparked', reason);
+    final coordinator = RecordingTransferCoordinator.instance;
+    if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
+      coordinator.holdsBacklogForParkedUplink = null;
+    }
+    if (_captureControllerDisposed) return;
+    _publishCaptureChange();
+    _startKeepAliveServices();
+    _kickLiveRecovery('locked_uplink_unpark');
+    if (shouldResumeParkedUplinkBacklog(reason)) {
+      unawaited(coordinator.wake(WakeTrigger.parkedUplinkUnparked));
+    }
+  }
+
+  /// While parked the uplink returns the moment durable custody stops holding every frame.
+  void _checkParkedCustody(bool walAccepted, List<int> payload) {
+    final phone = _wal.getSyncs().phone;
+    if (!walAccepted) _lockedPark.holdRefusedFrame(payload);
+    final reason = !walAccepted || phone is! LocalWalSyncImpl
+        ? 'wal_refused'
+        : !_pendantDurableRingCustodyActive()
+            ? 'no_durable_custody'
+            : phone.retentionRisk?.refusesAudio == true
+                ? 'retention_risk'
+                : phone.pendantStorageBackpressureActive
+                    ? 'storage_backpressure'
+                    : null;
+    if (reason != null) _lockedPark.unpark(reason);
   }
 }

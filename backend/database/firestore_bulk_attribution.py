@@ -9,6 +9,7 @@ from threading import Lock
 from typing import Any
 
 from database.firestore_read_origin import current_read_origin
+from database.firestore_workload import current_workload
 from database.firestore_write_probe import (
     WriteAttribution,
     UNATTRIBUTED_WRITE,
@@ -32,6 +33,7 @@ def _wrap_bulk_enqueue(original: Any) -> Any:
             writer._operations[-1]._omi_write_attribution = _retry_attribution.get() or (
                 write_caller(),
                 current_read_origin(),
+                current_workload(),
             )
         except Exception:
             logger.warning('firestore write probe failed to capture bulk attribution')

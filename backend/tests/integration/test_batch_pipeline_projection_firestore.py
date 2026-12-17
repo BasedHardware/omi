@@ -312,6 +312,112 @@ def test_silence_commits_without_loading_transcript_or_marking_enrichment(lane):
     assert len(lane.published) == 1
 
 
+def test_transactional_enrichment_reads_deletion_marker_with_warm_negative_hint(lane, monkeypatch):
+    from database import _client, batch_privacy_negative_cache, batch_privacy_write_fence, users
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, token_version
+
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"privacy_negative_lookup_cache":100}')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'off')
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: lane.client)
+    batch = lane.seed()
+    lane.finish(batch)
+    marker = lane.client.collection('account_deletions').document(lane.uid)
+    authority = lane.client.collection('batch_pipeline_privacy').document(privacy_owner_key(lane.uid))
+    projection = lane.projector.store
+    mark_enrichment = projection.mark_enrichment
+    checked = []
+
+    def check_enqueue(segment_id, binding, now, canonical, language, **kwargs):
+        version = token_version(authority.get())
+        assert version is not None and not marker.get().exists
+        cache = batch_privacy_negative_cache.LOOKUPS
+        hint_key = (lane.client, lane.uid, marker.path)
+        assert cache.put(hint_key, version, started=cache.clock())
+        # Model the legacy writer's marker-only commit on this emulator.
+        with monkeypatch.context() as writer:
+            writer.setattr(
+                batch_privacy_write_fence, 'augment_commit', lambda request, **_: (request, len(request['writes']))
+            )
+            assert users.mark_user_deletion_wipe_intent(lane.uid)['dispatch_claimed']
+        assert marker.get().to_dict()['wipe_status'] == 'pending'
+        assert token_version(authority.get()) == cache.get(hint_key)[0] == version
+
+        receipt = projection.ref('results', segment_id)
+        before = receipt.get().to_dict()
+        with pytest.raises(BatchPrivacyBlocked, match='account_deleted') as refusal:
+            mark_enrichment(segment_id, binding, now, canonical, language, **kwargs)
+        assert receipt.get().to_dict() == before
+        checked.append(canonical)
+        raise refusal.value
+
+    monkeypatch.setattr(projection, 'mark_enrichment', check_enqueue)
+    assert lane.projector.project(batch.ids[0]) is None
+    assert len(checked) == 1
+    assert not list(lane.client.collection(lane.reprocess.COLLECTION).stream())
+    assert not lane.tasks
+
+
+@pytest.mark.parametrize(
+    'levers,use_attempt',
+    [
+        pytest.param('{"bpp_generation_memo":100}', True, id='generation'),
+        pytest.param('{"bpp_generation_memo":100,"bpp_decision_cache":100}', False, id='process'),
+        pytest.param('{"bpp_owner_memo":100,"bpp_owner_memo_enforce":100}', False, id='owner'),
+    ],
+)
+def test_transactional_privacy_memo_checks_live_deletion_marker(lane, monkeypatch, levers, use_attempt):
+    from contextlib import nullcontext
+
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from database import batch_privacy_write_fence
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
+    from database.batch_privacy_attempt import batch_privacy_attempt, token_version
+
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', levers)
+    uid, client = lane.uid, lane.client
+    source = lane.user.collection('conversations').document('source')
+    marker = client.collection('account_deletions').document(uid)
+    token = client.collection('batch_pipeline_privacy').document(privacy_owner_key(uid))
+    source.set({'id': source.id})
+    token.set({'generation': 7, 'blocked': False, 'purging': False, 'memo_schema': 1, 'memo_token': uuid4().hex})
+    version = token_version(token.get())
+    assert version is not None
+    reads = []
+    get = DocumentReference.get
+
+    def count_reads(ref, *args, **kwargs):
+        if kwargs.get('transaction') is not None:
+            reads.append(ref.path)
+        return get(ref, *args, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'get', count_reads)
+
+    @firestore.transactional
+    def authorize(transaction):
+        return assert_batch_write_allowed(client, transaction, uid, conversation_ids=[source.id])
+
+    with batch_privacy_attempt() if use_attempt else nullcontext():
+        assert authorize(client.transaction()) == 7
+        assert reads.count(marker.path) == 1 and source.path in reads
+        reads.clear()
+        assert authorize(client.transaction()) == 7
+        assert reads == [token.path, marker.path]
+
+        # Exercise a legacy marker-only write while the certified token stays warm.
+        with monkeypatch.context() as writer:
+            writer.setattr(
+                batch_privacy_write_fence, 'augment_commit', lambda request, **_: (request, len(request['writes']))
+            )
+            marker.set({'wipe_status': 'pending'})
+        assert token_version(token.get()) == version
+
+        reads.clear()
+        with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+            authorize(client.transaction())
+        assert reads == [token.path, marker.path]
+
+
 def test_expired_redis_never_lets_legacy_take_batch_content(lane, monkeypatch):
     from database import sync_ledger
 

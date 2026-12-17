@@ -3,9 +3,14 @@
 from fastapi import HTTPException
 from utils.observability.reasons import RetryReason
 
+
+class FirstSummaryCallbackPending(RuntimeError):
+    """No processing output exists yet. Keep the obligation eligible for retry."""
+
+
 EXPECTED_RETRIES = {
-    # Keyed by the defining module: utils.sync.reprocess is only an alias of utils.enrichment.outbox (#22431).
-    ('utils.enrichment.outbox', 'FirstSummaryCallbackPending'): 'callback_pending',
+    # Match the defining module so callers can import the exception through an alias.
+    ('utils.enrichment.retry_reason', 'FirstSummaryCallbackPending'): 'callback_pending',
     ('utils.enrichment.admission', 'SyncConversationPersistenceFenced'): 'persistence_fenced',
 }
 

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/widgets/ambient_motion.dart';
+
 class ScanningRippleWidget extends StatefulWidget {
   final bool isScanning;
   final double size;
@@ -13,28 +15,46 @@ class ScanningRippleWidget extends StatefulWidget {
   State<ScanningRippleWidget> createState() => _ScanningRippleWidgetState();
 }
 
-class _ScanningRippleWidgetState extends State<ScanningRippleWidget> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+class _ScanningRippleWidgetState extends State<ScanningRippleWidget>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _controller;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(duration: const Duration(milliseconds: 2500), vsync: this);
-    if (widget.isScanning) _controller.repeat();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
   }
 
   @override
   void didUpdateWidget(ScanningRippleWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isScanning && !_controller.isAnimating) {
-      _controller.repeat();
-    } else if (!widget.isScanning && _controller.isAnimating) {
-      _controller.stop();
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _sync(lifecycle: state);
+  }
+
+  void _sync({AppLifecycleState? lifecycle}) {
+    final allow = widget.isScanning && ambientMotionAllowed(context, lifecycle: lifecycle);
+    if (allow) {
+      if (!_controller.isAnimating) _controller.repeat();
+      return;
     }
+    _controller.stop();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

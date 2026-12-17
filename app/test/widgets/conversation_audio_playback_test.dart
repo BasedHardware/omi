@@ -39,8 +39,9 @@ void _fakeAudioPlatformThatCannotLoad(WidgetTester tester) {
     if (call.method != 'init') return <String, dynamic>{};
     final id = (call.arguments as Map)['id'] as String;
     messenger.setMockMethodCallHandler(MethodChannel('com.ryanheise.just_audio.methods.$id'), (call) async {
-      if (call.method == 'load')
+      if (call.method == 'load') {
         throw PlatformException(code: '-11800', message: 'The operation could not be completed');
+      }
       return <String, dynamic>{};
     });
     for (final stream in ['events', 'data']) {
@@ -196,6 +197,37 @@ void main() {
       await tester.pump();
       expect(find.text('Audio Unavailable'), findsOneWidget);
       expect(find.bySemanticsLabel('Play'), findsOneWidget);
+    });
+
+    testWidgets('an empty response with a poll hint stays loading until the next response', (tester) async {
+      var fetches = 0;
+      await pumpPlaybackBar(
+        tester,
+        (_) async {
+          fetches++;
+          return ApiSuccess(
+            AudioUrlsResponse.fromJson(
+              fetches == 1 ? const {'audio_files': [], 'poll_after_ms': 5000} : const {'audio_files': []},
+            ),
+          );
+        },
+        withAudioStart: false,
+      );
+
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Audio Unavailable'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      expect(fetches, 1);
+      expect(find.text('Preparing Audio…'), findsOneWidget);
+      expect(find.text('Audio Unavailable'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(fetches, 2);
+      expect(find.text('Preparing Audio…'), findsNothing);
+      expect(find.text('Audio Unavailable'), findsOneWidget);
     });
 
     testWidgets('waits while the audio is built, then reports a file that will not load and leaves Play', (

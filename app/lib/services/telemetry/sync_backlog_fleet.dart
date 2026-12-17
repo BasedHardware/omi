@@ -14,6 +14,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -33,7 +34,11 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   final DeviceConnection? Function(String) _connectionFor;
   OmiDeviceConnection? _ring;
   int? _ringSession;
-  Timer? _timer;
+  late final ForegroundPoll _poll = ForegroundPoll(
+    const Duration(seconds: 30),
+    () => unawaited(_tick()),
+    tickOnArm: true,
+  );
   Timer? _backlogRefresh;
   bool _busy = false;
   int _run = 0;
@@ -42,20 +47,15 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   FleetInstallationHour? _storageObservation;
 
   void start() {
-    if (_timer != null || !(Platform.isIOS || Platform.isAndroid)) return;
+    if (_poll.active || !(Platform.isIOS || Platform.isAndroid)) return;
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_consentChanged);
-    _timer = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => unawaited(_tick()),
-    );
-    unawaited(_tick());
+    _poll.start();
   }
 
   void stop() {
-    if (_timer == null) return;
-    _timer?.cancel();
-    _timer = null;
+    if (!_poll.active) return;
+    _poll.stop();
     _run++;
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.trackingConsent.removeListener(_consentChanged);
@@ -71,11 +71,13 @@ class SyncBacklogFleet with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      unawaited(_tick());
-    } else {
-      _ring?.fleetRing?.foregroundBacklogChanged(false);
-    }
+    if (!_poll.active) return;
+    _poll.onLifecycle(state);
+    if (state == AppLifecycleState.resumed) return;
+    _run++;
+    _backlogRefresh?.cancel();
+    _backlogRefresh = null;
+    _ring?.fleetRing?.foregroundBacklogChanged(false);
   }
 
   void _clearRing() {
@@ -87,6 +89,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   }
 
   void onWalUpdated() {
+    if (ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) return;
     if (_ring?.fleetRing == null || _backlogRefresh != null) return;
     _backlogRefresh = Timer(const Duration(seconds: 2), () {
       _backlogRefresh = null;
@@ -95,6 +98,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   }
 
   Future<void> _updateRingBacklog() async {
+    if (ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) return;
     final observations = _ring?.fleetRing;
     final phone = _syncs.phone;
     final generation = phone.sessionGeneration;
@@ -107,7 +111,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   }
 
   Future<void> _tick() async {
-    if (_busy || _timer == null) return;
+    if (_busy || !_poll.active || ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) return;
     unawaited(PhoneResourceObservations.instance.sample());
     _busy = true;
     final run = _run;

@@ -41,7 +41,10 @@ class _PhoneSync extends LocalWalSyncImpl {
   }
 
   @override
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) async {
     events?.add('phone-live');
     return null;
   }
@@ -324,6 +327,20 @@ void main() {
       final pass = syncs.syncAll();
       await device.started.future;
       syncs.cancelSync();
+      settled.complete();
+      await pass;
+      expect(events, ['phone-live', 'device-start', 'device-settled']);
+    });
+
+    test('park cancellation during device custody skips the later phone backlog', () async {
+      final events = <String>[];
+      final settled = Completer<void>();
+      final device = _SettlingStorage(events, settled.future)..fail = false;
+      final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: events), storageSync: device)
+        ..setDevice(_pendant, firmwareVersion: '3.0.18');
+      final pass = syncs.syncAll();
+      await device.started.future;
+      syncs.cancelPhoneUploadPass();
       settled.complete();
       await pass;
       expect(events, ['phone-live', 'device-start', 'device-settled']);

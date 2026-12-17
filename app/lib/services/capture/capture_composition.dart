@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
 import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -24,7 +25,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/env/env.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -167,6 +170,11 @@ CaptureProvider composeProductionCaptureProvider({
   if (Platform.environment.containsKey('FLUTTER_TEST') || const bool.fromEnvironment('FLUTTER_TEST')) {
     throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST');
   }
+  if (Platform.isAndroid && ForegroundUtil.lazyAndroidLocationEnabled) {
+    // Retire a surviving legacy task even if location permission was revoked
+    // and Home never requests its old foreground hold.
+    unawaited(ForegroundUtil.startForegroundTask());
+  }
   final provider = CaptureProvider(
     calendarGapMonitor: CalendarCaptureGapMonitor(
       localMeetings: GoogleCalendarService.knownMeetings,
@@ -186,7 +194,6 @@ CaptureProvider composeProductionCaptureProvider({
         if (!Platform.isAndroid) {
           return;
         }
-        await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
       startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
@@ -267,7 +274,10 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     featureGate: () => AnalyticsManager().isFeatureEnabled(captureRecoveryFeatureFlag),
     track: (event, properties) {
       final moved = event == 'Capture Ingress Health' || event == 'Capture Wedge Detected';
-      if (moved && ClientTelemetryFlags.posthogRetirementEnabled) return;
+      if (moved && ClientTelemetryFlags.posthogRetirementEnabled) {
+        AnalyticsManager.mirrorDeviceSignal(event, properties);
+        return;
+      }
       PlatformManager.instance.analytics.track(event, properties: properties);
     },
     bleRetry: (deviceId) async {
@@ -277,6 +287,9 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     transferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.dataStalled),
     appBuild: () => AnalyticsManager.appBuild,
     platform: () => AnalyticsManager.mobilePlatform,
+    stallNudgePolicy: CaptureStallNudgePolicy(),
+    stallLedger: CaptureStallLedger.preferences(),
+    onCaptureStallTransition: (transition) => const TypedEvents().emit(transition.toEvent()),
   );
   return monitor;
 }
@@ -287,7 +300,10 @@ CaptureContinuityMonitor composeCaptureContinuityMonitor() {
   return CaptureContinuityMonitor(
     now: DateTime.now,
     track: (event, properties) {
-      if (ClientTelemetryFlags.posthogRetirementEnabled) return;
+      if (ClientTelemetryFlags.posthogRetirementEnabled) {
+        AnalyticsManager.mirrorDeviceSignal(event, properties);
+        return;
+      }
       PlatformManager.instance.analytics.track(event, properties: properties);
     },
     dogfood: () => kDebugMode || Env.isTestFlight,
@@ -306,14 +322,31 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     // One wake for a phone file that is ready, held or not. In the background the coordinator drops a
     // periodic wake that arrives while a pass runs; the last file of a recording then waited for the watchdog.
     void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
+    unawaited(SilenceArm.prune(directory));
     final hold = MobileBatchUploadHold(
+      rememberArm: SilenceArm.remember,
       enabled: MobileBatchUploadHoldGate.enabled,
+      silenceEnabled: MobileBatchSilenceReleaseGate.enabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
+      transferInFlight: () => coordinator.hasInFlight,
       refreshFlags: MobileBatchUploadHoldGate.refresh,
     );
     final buffer = MobileBatchBuffer(
         directory: directory,
+        // The budget bounds audio the server has not acknowledged; synced copies kept by retention don't count.
+        pendingPublishedUsage: phone is LocalWalSyncImpl
+            ? () {
+                if (!phone.fleetInventoryReady) return null;
+                var files = 0, bytes = 0;
+                for (final wal in phone.unacknowledgedDiskWals()) {
+                  if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
+                  files++;
+                  bytes += wal.storageTotalBytes;
+                }
+                return (files: files, bytes: bytes);
+              }
+            : null,
         onSealed: hold.sealed,
         onPublishFailed: hold.forget,
         publish: (wal) async {
@@ -331,6 +364,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: SileroMobileBatchVad.load,
+      onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () async {
         final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);

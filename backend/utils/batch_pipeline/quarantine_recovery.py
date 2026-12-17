@@ -4,6 +4,7 @@ from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, r
 
 from dataclasses import fields
 import hashlib
+import math
 import os
 import re
 from urllib.parse import urlsplit
@@ -28,32 +29,56 @@ from config.batch_pipeline import (
     recovery_policy_refresh_enabled,
     second_multilingual_enabled,
 )
+from database.batch_pipeline_staging import ResultReservationUnavailable
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
-from config.reliability_experiments import RECOVERY_FRESH_DISPATCH_FLAG_KEY, enabled as experiment_enabled
+from config.reliability_experiments import (
+    RECOVERY_FRESH_DISPATCH_FLAG_KEY,
+    SPEECH_FIRST_LID_FLAG_KEY,
+    enabled as experiment_enabled,
+    warm as experiment_warm,
+)
 from config.batch_pipeline_empty_asr import (
+    ALL_OWNERS,
     language_guarded_empty_close_enabled,
+    parked_empty_asr_max_per_hour,
+    parked_empty_asr_owner_tag,
+    parked_empty_asr_recovery_scope,
     safety_net_enabled,
     terminal_empty_allowed,
 )
 from config.stt_provider_policy import HELD_RECOVERY_SECOND_PROVIDER
 from config.batch_language_recovery import (
+    ALL_OWNERS,
     MAX_AUDIO_SECONDS,
+    parked_recovery_scope,
     allowed as independent_allowed,
     long_recovery_allowed,
     enabled as independent_enabled,
     language_guarded,
     below_silence_threshold,
+    below_speech_floor,
 )
 from database.batch_pipeline_recognizer_receipts import record_recognizer
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import (
     RecoveryStore,
     recovery_candidates,
+    checkpoint_recovery_walk,
+    checkpoint_empty_asr_parked_walk,
+    RECOVERY_PARK_CURSOR,
+    RECOVERY_PARKED_EMPTY_ASR_CURSOR,
+    RECOVERY_PARKED_LANGUAGE_CURSOR,
+    empty_asr_recovery_unattempted,
+    parked_empty_asr_candidates,
     fresh_recovery_candidates,
+    recovery_walk_cursor,
     cancel_fenced_recovery,
     has_words_receipt,
+    has_speech_floor_intent,
+    language_recovery_unattempted,
+    parked_language_candidates,
     MISSING_RESULT_DWELL_SECONDS,
 )
 from utils.batch_pipeline.contracts import (
@@ -88,8 +113,13 @@ from utils.batch_pipeline.recovery_disposition import (
     LANGUAGE_GUARD_EMPTY_EVIDENCE,
     independent_silence_payload,
     log_result_held,
+    speech_floor_payload,
+    speech_floor_seconds,
+    speech_floor_limit_seconds,
+    SPEECH_FLOOR_PROVIDER,
 )
 
+from utils.observability.queue_flow import record_queue_rows
 from utils.cloud_tasks import enqueue_named_task, named_task_exists
 from utils.sync.stage import current_stage
 
@@ -113,24 +143,60 @@ SECOND_PROVIDER_CALLS = Counter(
 CATCHUP_SHARE_DIVISOR = 8
 # Window pages read in one pass while rows of owners the rule does not admit fill them.
 WINDOW_PAGES_PER_PASS = 4
+# Parked empty_asr discovery caps: <= 4 projected pages of <= 64 rows (<= 256 reads/pass).
+PARKED_EMPTY_ASR_SCAN_PAGES_PER_PASS = 4
+PARKED_EMPTY_ASR_PAGE_SIZE = 64
+PARKED_EMPTY_ASR_MAX_ATTEMPTS_PER_PASS = 16
 # Window units the pass could not hand over (recovery off for the unit, fenced, an error) are left
 # to the sweep for this long instead of being tried again on every pass. Bounded; oldest leave first.
 FRESH_SKIP_LIMIT = 4096
 FRESH_SKIP_SECONDS = 1800
 HANDED_OVER = frozenset({'queued', 'pending', 'recovered', 'reconciled'})
-DISPATCH_OUTCOMES = HANDED_OVER | {'held', 'disabled', 'cancelled', 'failed_held', 'result_held'}
+DISPATCH_OUTCOMES = HANDED_OVER | {'held', 'disabled', 'cancelled', 'failed_held', 'result_held', 'parked'}
 # Prefix omi_batch_pipeline_ so the sync-fleet keep-list already retains both series.
 DISPATCHES = Counter(
     'omi_batch_pipeline_recovery_dispatch_total',
     'Quarantine recovery sweep candidates by discovery lane and dispatch outcome',
     ['lane', 'outcome'],
 )
+PARKED_EMPTY_ASR_RECOVERY = Counter(
+    'omi_batch_pipeline_parked_empty_asr_recovery_total',
+    'Parked, never-attempted non-language empty_asr holds returned to ordinary recovery',
+    ['outcome'],
+)
+PARKED_EMPTY_ASR_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused', 'rate_limited', 'allowance_held'}
+
+
+def count_parked_empty_asr(outcome) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        PARKED_EMPTY_ASR_RECOVERY.labels(outcome if outcome in PARKED_EMPTY_ASR_OUTCOMES else 'other').inc()
+    except Exception:
+        pass
+
+
 REFUSED_TO_DISPATCH = Histogram(
     'omi_batch_pipeline_recovery_refused_to_dispatch_seconds',
     'Worker refusal to the first recovery task of a unit, by whether the fresh pass is on for the owner',
     ['fresh'],
     buckets=(5, 15, 30, 60, 120, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400),
 )
+
+
+PARKED_LANGUAGE_RECOVERY = Counter(
+    'omi_batch_pipeline_parked_language_recovery_total',
+    'Never-attempted language holds sent to recovery instead of parked (walk) or taken back from parking (parked)',
+    ['lane', 'outcome'],
+)
+PARKED_LANGUAGE_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused'}
+
+
+def count_parked_language(lane, outcome) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        PARKED_LANGUAGE_RECOVERY.labels(lane, outcome if outcome in PARKED_LANGUAGE_OUTCOMES else 'other').inc()
+    except Exception:
+        pass
 
 
 WINDOW_OLDEST_WAIT = Gauge(
@@ -143,6 +209,9 @@ WINDOW_OLDEST_WAIT = Gauge(
 def count_dispatch(lane, outcome) -> None:
     # Telemetry only: it must never change a dispatch outcome.
     try:
+        if outcome in ('disabled', 'held', 'result_held'):
+            record_queue_rows('batch_quarantine', 'noop')
+            record_queue_rows('batch_recovery', 'noop')
         DISPATCHES.labels(lane, outcome if outcome in DISPATCH_OUTCOMES else 'other').inc()
     except Exception:
         pass
@@ -205,13 +274,62 @@ def second_provider_eligible(job, empty):
     return second_multilingual_enabled()
 
 
+def speech_floor_close(job, owner_id, spans, measured, worker):
+    """True when a unit with some measured speech, all of it below the floor, closes without a vendor call.
+
+    Some VAD heard something (strict CPU spans, or a bound worker GPU VAD receipt when the CPU VAD heard
+    nothing), and the strict CPU VAD, the worker receipt and the job's cumulative census are all below the floor.
+    A unit no VAD heard keeps the existing silence rules. Behind ``speech_first_lid``; a cold flag read keeps
+    today's route.
+    """
+    return (
+        (bool(spans) or worker is not None)
+        and below_speech_floor(measured)
+        and below_speech_floor(held_vad_census(job, measured))
+        and (worker is None or below_speech_floor(worker))
+        and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
+    )
+
+
+def local_close_payload(job, owner_id, duration, spans, measured, worker):
+    """The result recovery may write without a vendor call, else None."""
+    if not spans and not language_guarded(job) and worker is None:
+        if not held_silence_allowed(job, measured):
+            raise RecoveryFailure('payload_validation', 'invalid_payload')
+        return silence_payload(duration)
+    if speech_floor_close(job, owner_id, spans, measured, worker):
+        return speech_floor_payload(duration, spans, worker)
+    return None
+
+
+def local_close_intent(local_payload) -> tuple[bool, float | None, float | None]:
+    """(local silence, VAD measure, saved floor): token-bound no-vendor evidence for a local close."""
+    if local_payload is None:
+        return False, None, None
+    if local_payload['outcome'] == 'silence':
+        return True, None, None
+    return False, speech_floor_seconds(local_payload), speech_floor_limit_seconds(local_payload)
+
+
+def vendor_answered(payload):
+    """A recognizer answered (metered and receipted); local silence and speech-floor closes did not."""
+    return payload.get('outcome') != 'silence' and payload.get('words_provider') != SPEECH_FLOOR_PROVIDER
+
+
 class QuarantineRecovery:
     def __init__(self, store, artifacts, *, stt=transcribe, second_stt=second_transcribe, clock=time.time):
         self.store, self.artifacts, self.stt, self.clock = store, artifacts, stt, clock
         self.second_stt = second_stt
         self.protocol = RecoveryStore(store)
-        self._candidate_after: str | None = None
         self._window_after: dict[str, dict | None] = {'fresh': None, 'catchup': None}
+        # Parked non-language empty_asr pass (#28410): unit offset and in-process hourly rate floor.
+        self._empty_asr_unit_offset = 0
+        self._empty_asr_hour_bucket: int | None = None
+        self._empty_asr_hour_count = 0
+        self._empty_asr_hour_exhausted: tuple[int, int] | None = None
+        # Parked language pass (#28410): unit-list offset, per instance. The owner page cursor is
+        # durable (control/quarantine_recovery_parked_language) so a new leader resumes it.
+        self._parked_unit_offset = 0
         self._fresh_skip: dict[str, float] = {}
         # Candidates of one window pass are handed over side by side (Serving.dispatch_fresh_recovery).
         self._fresh_lock = threading.Lock()
@@ -353,31 +471,39 @@ class QuarantineRecovery:
         return run_sync(self._recover_steps(segment_id, owner_id))
 
     async def recover_async(self, segment_id, owner_id):
+        await experiment_warm(owner_id, SPEECH_FIRST_LID_FLAG_KEY)
         return await run_async(self._recover_steps(segment_id, owner_id))
 
     def _previous_result(self, job, item, token):
         """Adopt a predecessor upload that finished after its missing-object probe."""
         for entry in job['recovery'].get('missing_result_history', []):
             previous = entry['token']
-            uri = self.artifacts.find_recovery_result(item, previous)
-            if uri:
-                payload = self.artifacts.load_result(item, uri)
+            recovered = self.artifacts.recover_result(item, previous)
+            if recovered is not None:
+                uri, payload = recovered
                 outcome = result_outcome(payload)
                 measured = result_vad_evidence(payload)
+                floor_limit = speech_floor_limit_seconds(payload)
                 independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                if not held_result_allowed(job, outcome, measured, independent=independent):
+                if not held_result_allowed(
+                    job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+                ):
                     continue
-                changed = self.protocol.settle(
-                    item.segment_id,
-                    token,
-                    self.clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=measured,
-                    independent_silence=independent,
-                    previous_token=previous,
-                )
-                return 'reconciled' if changed else 'held'
+                try:
+                    changed = self.protocol.settle(
+                        item.segment_id,
+                        token,
+                        self.clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent,
+                        speech_floor_limit_seconds=floor_limit,
+                        previous_token=previous,
+                    )
+                    return 'reconciled' if changed else 'held'
+                except ResultReservationUnavailable:
+                    continue
         return None
 
     def _fetch_recovery_audio(self, segment_id: str, token: str, item: WorkItem) -> tuple[bytes, str | None]:
@@ -444,13 +570,16 @@ class QuarantineRecovery:
             item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
             token = job['recovery']['token']
             if job['recovery_state'] == 'running':
-                uri = self.artifacts.find_recovery_result(item, token)
-                if uri:
-                    payload = self.artifacts.load_result(item, uri)
+                recovered = self.artifacts.recover_result(item, token)
+                if recovered is not None:
+                    uri, payload = recovered
                     outcome = result_outcome(payload)
                     measured = result_vad_evidence(payload)
+                    floor_limit = speech_floor_limit_seconds(payload)
                     independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                    if not held_result_allowed(job, outcome, measured, independent=independent):
+                    if not held_result_allowed(
+                        job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+                    ):
                         failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
                         return (
                             'failed_held'
@@ -463,24 +592,28 @@ class QuarantineRecovery:
                             )
                             else 'held'
                         )
-                    return (
-                        'reconciled'
-                        if self.protocol.settle(
-                            segment_id,
-                            token,
-                            self.clock(),
-                            uri,
-                            outcome=outcome,
-                            measured_held_vad_speech_seconds=measured,
-                            independent_silence=independent,
+                    try:
+                        return (
+                            'reconciled'
+                            if self.protocol.settle(
+                                segment_id,
+                                token,
+                                self.clock(),
+                                uri,
+                                outcome=outcome,
+                                measured_held_vad_speech_seconds=measured,
+                                independent_silence=independent,
+                                speech_floor_limit_seconds=floor_limit,
+                            )
+                            else 'held'
                         )
-                        else 'held'
-                    )
+                    except ResultReservationUnavailable:
+                        pass
                 # Receipts contain counts, not the transcript. Requeue once
                 # under a new token; the normal task path rechecks funding and
                 # privacy before another call. Never run STT in this scan.
                 if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
-                    if has_words_receipt(job['recovery']):
+                    if has_words_receipt(job['recovery']) or has_speech_floor_intent(job['recovery']):
                         retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
                         logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
                         return 'held'
@@ -523,10 +656,7 @@ class QuarantineRecovery:
                     _, duration, spans = inspect_audio(item, audio)
                     inspected_spans = spans
                     measured_vad = sum(span['end'] - span['start'] for span in spans)
-                    if not spans and not language_guarded(job) and worker is None:
-                        if not held_silence_allowed(job, measured_vad):
-                            raise RecoveryFailure('payload_validation', 'invalid_payload')
-                        local_payload = silence_payload(duration)
+                    local_payload = local_close_payload(job, owner_id, duration, spans, measured_vad, worker)
                 except RecoveryFailure as error:
                     inspection_failure = error
             if (
@@ -566,12 +696,15 @@ class QuarantineRecovery:
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
+            local_silence, floor_measure, floor_limit = local_close_intent(local_payload)
             if not self.protocol.start(
                 segment_id,
                 token,
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
-                local_silence=local_payload is not None,
+                local_silence=local_silence,
+                speech_floor_seconds=floor_measure,
+                speech_floor_limit_seconds=floor_limit,
                 legacy_usage_period=waiver.period,
             ):
                 return 'held'
@@ -606,7 +739,7 @@ class QuarantineRecovery:
                     )
                 )
                 result_outcome(payload)
-                if payload.get('outcome') != 'silence':
+                if vendor_answered(payload):
                     metered(record_accepted, owner_id, 'modulate' if multilingual else 'unknown', item.duration_seconds)
                     if language_guarded(job) or (multilingual and self.stt is transcribe):
                         raw_words = payload['words']
@@ -744,6 +877,7 @@ class QuarantineRecovery:
                     outcome=outcome,
                     measured_held_vad_speech_seconds=result_vad_evidence(payload),
                     independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                    speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
                 )
                 if not changed:
                     log_result_held('quarantine', 'settle', reason='refused')
@@ -901,21 +1035,46 @@ class QuarantineRecovery:
         budget = recovery_dispatch_batch_size()
         # Discovery is independent of today's admission/recovery cohort. Every
         # candidate is authorized by its recorded policy; rollback must drain it.
+        cursor = recovery_walk_cursor(self.store)
         candidates = recovery_candidates(
-            self.store.client, self.store.namespace, None, limit=budget, after_id=self._candidate_after
+            self.store.client, self.store.namespace, None, limit=budget, after_id=cursor.get('after')
         )
-        if not candidates:
-            self._candidate_after = None
+        now = self.clock()
+        horizon = recovery_catchup_window_seconds(recovery_fresh_window_seconds())
+        cutoff = now - horizon if horizon else None
         for segment_id, owner_id in candidates[:budget]:
-            self._candidate_after = segment_id
             try:
-                _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+                job, policy = load_stage_policy(self.store, segment_id, 'recovery')
                 task = (
                     kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id)
                     if policy
                     else False
                 )
-                outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+                quarantined_at = (job or {}).get('quarantined_at')
+                unparked_at = (job or {}).get('empty_asr_unparked_at')
+                recently_unparked = (
+                    cutoff is not None
+                    and isinstance(unparked_at, (int, float))
+                    and not isinstance(unparked_at, bool)
+                    and math.isfinite(unparked_at)
+                    and unparked_at >= cutoff
+                )
+                aged = (
+                    cutoff is not None
+                    and not recently_unparked
+                    and isinstance(quarantined_at, (int, float))
+                    and not isinstance(quarantined_at, bool)
+                    and 0 < quarantined_at < cutoff
+                    and job.get('recovery_state') == 'held'
+                )
+                if aged and policy and policy.recovery_enabled and language_recovery_unattempted(job, now):
+                    # Parking would strand it (#28410): language recovery is still its path.
+                    outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+                    count_parked_language('walk', outcome)
+                elif aged:
+                    outcome = 'parked' if self.protocol.park_quarantined(segment_id, now, before=cutoff) else 'held'
+                else:
+                    outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
             except Exception as error:
                 logger.warning(
                     'event=batch_quarantine_recovery action=dispatch outcome=retry exception_type=%s',
@@ -928,12 +1087,325 @@ class QuarantineRecovery:
                 logger.info('event=batch_quarantine_recovery outcome=%s', outcome)
             except Exception:
                 pass
-        if len(candidates) < budget:
-            # A short page reached the end of the scan. Resuming after its last
-            # ID would skip every earlier candidate, including new quarantines,
-            # for a whole pass.
-            self._candidate_after = None
+        # Checkpoint only after the page has been handled. A crash before
+        # checkpoint replays the page through the existing intent fences.
+        after_id = candidates[budget - 1][0] if len(candidates) >= budget else None
+        if after_id != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, after_id)
+        if cutoff is not None:
+            self._park_failed_holds(now, cutoff, budget)
+        try:
+            self._recover_parked_empty_asr(now, budget)
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=parked_empty_asr outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+        try:
+            self._recover_parked_language(now, budget)
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=parked_language outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
         return counts
+
+    def _park_failed_holds(self, now, cutoff, budget):
+        cursor = recovery_walk_cursor(self.store, RECOVERY_PARK_CURSOR)
+        rows = fresh_recovery_candidates(
+            self.store.client,
+            self.store.namespace,
+            0,
+            limit=budget,
+            after=cursor.get('after'),
+            before=cutoff,
+            recovery_state='failed_held',
+        )
+        for segment_id, _, _, _ in rows:
+            try:
+                self.protocol.park_quarantined(segment_id, now, before=cutoff)
+            except (BatchPrivacyBlocked, ProjectionBlocked):
+                continue
+        after = {'at': rows[-1][2], 'id': rows[-1][0]} if len(rows) == budget else None
+        if after != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, after, RECOVERY_PARK_CURSOR)
+
+    def _recover_parked_empty_asr(self, now, budget):
+        """Return scoped parked, never-attempted non-language empty_asr holds to ordinary recovery (#28410)."""
+        scope = parked_empty_asr_recovery_scope()
+        if scope is None:
+            return {}
+        owners, units = scope
+        max_per_hour = parked_empty_asr_max_per_hour()
+        if max_per_hour <= 0:
+            return {}
+        hour_bucket = int(now // 3600)
+        if self._empty_asr_hour_exhausted == (hour_bucket, max_per_hour):
+            return {}
+        cursor = recovery_walk_cursor(self.store, RECOVERY_PARKED_EMPTY_ASR_CURSOR)
+        durable_count = cursor.get('hour_count', 0) if cursor.get('hour_bucket') == hour_bucket else 0
+        if not isinstance(durable_count, int) or isinstance(durable_count, bool) or durable_count < 0:
+            durable_count = 0
+        local_count = self._empty_asr_hour_count if self._empty_asr_hour_bucket == hour_bucket else 0
+        used_this_hour = max(durable_count, local_count)
+        remaining_hour = max(0, max_per_hour - used_this_hour)
+        if remaining_hour <= 0:
+            self._empty_asr_hour_exhausted = (hour_bucket, max_per_hour)
+            count_parked_empty_asr('rate_limited')
+            return {}
+        per_pass_cap = min(max(1, budget // CATCHUP_SHARE_DIVISOR), remaining_hour)
+        outcomes = []
+        unparked_this_pass = 0
+        if units:
+            unit_steps = min(len(units), max(per_pass_cap * 4, PARKED_EMPTY_ASR_MAX_ATTEMPTS_PER_PASS))
+            start = self._empty_asr_unit_offset % len(units)
+            step = 0
+            while step < unit_steps and unparked_this_pass < per_pass_cap:
+                segment_id = units[(start + step) % len(units)]
+                step += 1
+                unparked, outcome = self._recover_parked_empty_asr_unit(segment_id, None, now)
+                count_parked_empty_asr(outcome)
+                outcomes.append(outcome)
+                if unparked:
+                    unparked_this_pass += 1
+            self._empty_asr_unit_offset = (start + step) % len(units)
+        prev_after = cursor.get('after')
+        prev_scope = cursor.get('scope')
+        scope_key = hashlib.sha256(','.join(sorted(owners)).encode()).hexdigest()[:16] if owners else prev_scope
+        after = prev_after if (owners and prev_scope == scope_key) else None
+        new_after = after
+        if owners and unparked_this_pass < per_pass_cap:
+            all_owners = ALL_OWNERS in owners
+            attempts = 0
+            max_attempts = max(per_pass_cap * 4, PARKED_EMPTY_ASR_MAX_ATTEMPTS_PER_PASS)
+            try:
+                for _ in range(PARKED_EMPTY_ASR_SCAN_PAGES_PER_PASS):
+                    page = parked_empty_asr_candidates(
+                        self.store.client,
+                        self.store.namespace,
+                        limit=PARKED_EMPTY_ASR_PAGE_SIZE,
+                        after_id=after,
+                    )
+                    if not page:
+                        new_after = None
+                        break
+                    broke_early = False
+                    for segment_id, projected in page:
+                        new_after = segment_id
+                        owner_id = projected.get('owner_id')
+                        if not owner_id:
+                            continue
+                        if not all_owners and parked_empty_asr_owner_tag(owner_id) not in owners:
+                            continue
+                        if projected.get('recovery_state') != 'parked' or not empty_asr_recovery_unattempted(
+                            projected, now
+                        ):
+                            continue
+                        unparked, outcome = self._recover_parked_empty_asr_unit(segment_id, owner_id, now)
+                        count_parked_empty_asr(outcome)
+                        outcomes.append(outcome)
+                        attempts += 1
+                        if unparked:
+                            unparked_this_pass += 1
+                            if unparked_this_pass >= per_pass_cap:
+                                broke_early = True
+                                break
+                        if attempts >= max_attempts:
+                            broke_early = True
+                            break
+                    if broke_early:
+                        break
+                    if len(page) < PARKED_EMPTY_ASR_PAGE_SIZE:
+                        new_after = None
+                        break
+                    after = page[-1][0]
+                    new_after = after
+            except Exception as error:
+                logger.warning(
+                    'event=batch_quarantine_recovery action=parked_empty_asr_page outcome=retry exception_type=%s',
+                    type(error).__name__,
+                )
+        if unparked_this_pass > 0:
+            self._empty_asr_hour_bucket = hour_bucket
+            self._empty_asr_hour_count = used_this_hour + unparked_this_pass
+            if self._empty_asr_hour_count >= max_per_hour:
+                self._empty_asr_hour_exhausted = (hour_bucket, max_per_hour)
+        cursor_changed = bool(owners) and (new_after != prev_after or scope_key != prev_scope)
+        if unparked_this_pass > 0 or (cursor_changed and (new_after is not None or prev_after is not None)):
+            checkpoint_empty_asr_parked_walk(
+                self.store,
+                cursor,
+                after=new_after if owners else prev_after,
+                scope=scope_key,
+                hour_bucket=hour_bucket,
+                unparked_delta=unparked_this_pass,
+            )
+        return self.tally(outcomes)
+
+    def _parked_empty_asr_unpark_allowed(self, job, owner_id) -> bool:
+        """True when an unattempted parked empty_asr row can close locally free or is funded for paid STT."""
+        raw_duration = job.get('duration_seconds')
+        duration_seconds = (
+            float(raw_duration)
+            if isinstance(raw_duration, (int, float))
+            and not isinstance(raw_duration, bool)
+            and math.isfinite(raw_duration)
+            and raw_duration >= 0
+            else None
+        )
+        disposition = empty_asr_disposition_enabled() or (safety_net_enabled() and self.stt is transcribe)
+        worker = (
+            worker_vad_speech(job)
+            if disposition and duration_seconds is not None and isinstance(job.get('audio_uri'), str)
+            else None
+        )
+        measured = job.get('measured_held_vad_speech_seconds')
+        measured_below_floor = measured is None or (
+            isinstance(measured, (int, float)) and not isinstance(measured, bool) and below_speech_floor(measured)
+        )
+        if (
+            disposition
+            and worker is not None
+            and below_speech_floor(worker)
+            and measured_below_floor
+            and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
+        ):
+            return True
+        if admitted_as_byok(job) or LegacyWaiver(job, DispatchPath.QUARANTINE)():
+            return True
+        if duration_seconds is None:
+            return False
+        return bool(sync_allowed(owner_id, duration_seconds, lane='batch', path=DispatchPath.QUARANTINE))
+
+    def _recover_parked_empty_asr_unit(self, segment_id, owner_id, now) -> tuple[bool, str]:
+        """Unpark one never-attempted non-language empty_asr hold and dispatch it. Never raises."""
+        unparked = False
+        try:
+            # A plain read first: a row this pass does not take is never written, not even its policy.
+            job = self.store.run(lambda tx: tx.get('jobs', segment_id))
+            resolved_owner = owner_id or (job or {}).get('owner_id')
+            if (
+                not job
+                or not resolved_owner
+                or job.get('owner_id') != resolved_owner
+                or job.get('state') != 'quarantine_parked'
+                or job.get('recovery_state') != 'parked'
+                or not empty_asr_recovery_unattempted(job, now)
+            ):
+                return False, 'ineligible'
+            if not self._parked_empty_asr_unpark_allowed(job, resolved_owner):
+                return False, 'allowance_held'
+            _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+            if not policy or not policy.recovery_enabled:
+                return False, 'disabled'
+            unparked = bool(self.protocol.unpark_empty_asr(segment_id, resolved_owner, now))
+            if not unparked:
+                return False, 'refused'
+            task = kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id)
+            return True, (self.dispatch if task else self.recover)(segment_id, resolved_owner)
+        except BatchPrivacyBlocked:
+            return unparked, 'cancelled'
+        except ProjectionBlocked:
+            return unparked, 'refused'
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=unpark_empty_asr outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+            return unparked, 'held'
+
+    def _recover_parked_language(self, now, budget):
+        """Return scoped parked, never-attempted language holds to ordinary recovery (#28410).
+
+        Off unless BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED and an owner or unit scope are set.
+        Takes an eighth of a dispatch pass, like the catch-up page. Each unit then goes through the same
+        prepare, funding, privacy and one-attempt fences as any other recovery dispatch.
+        """
+        scope = parked_recovery_scope()
+        if scope is None:
+            return {}
+        owners, units = scope
+        limit = max(1, budget // CATCHUP_SHARE_DIVISOR)
+        candidates = self._parked_units(units, limit)
+        cursor = position = None
+        if owners and len(candidates) < limit:
+            cursor = recovery_walk_cursor(self.store, RECOVERY_PARKED_LANGUAGE_CURSOR)
+            rows, position = self._parked_owner_page(owners, limit - len(candidates), cursor.get('after'))
+            candidates += rows
+        outcomes = []
+        for segment_id, owner_id in candidates:
+            outcome = self._recover_parked(segment_id, owner_id, now)
+            count_parked_language('parked', outcome)
+            outcomes.append(outcome)
+        # Checkpoint only after the page has been handled, like the walk: a crash replays the page,
+        # and every row it already took reads as ineligible.
+        if cursor is not None and position != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, position, RECOVERY_PARKED_LANGUAGE_CURSOR)
+        return self.tally(outcomes)
+
+    def _parked_units(self, units, limit):
+        """The next listed unit ids, rotating; a unit already back in recovery reads as ineligible."""
+        if not units:
+            return []
+        start = self._parked_unit_offset % len(units)
+        taken = [units[(start + step) % len(units)] for step in range(min(limit, len(units)))]
+        self._parked_unit_offset = (start + len(taken)) % len(units)
+        return [(segment_id, None) for segment_id in taken]
+
+    def _parked_owner_page(self, owners, limit, stored):
+        """Up to ``limit`` parked rows of the scoped owners after the stored position, and the next one.
+
+        The position names its owner scope; a different scope starts from its first owner and row.
+        """
+        listed = [ALL_OWNERS] if ALL_OWNERS in owners else sorted(set(owners))
+        scope = [None] if listed == [ALL_OWNERS] else listed
+        scope_key = hashlib.sha256(','.join(listed).encode()).hexdigest()[:16]
+        index, after = 0, None
+        if isinstance(stored, dict) and stored.get('scope') == scope_key and type(stored.get('index')) is int:
+            stored_id = stored.get('id')
+            if 0 <= stored['index'] < len(scope) and (stored_id is None or (isinstance(stored_id, str) and stored_id)):
+                index, after = stored['index'], stored_id
+        rows = []
+        for _ in range(min(len(scope), WINDOW_PAGES_PER_PASS)):
+            want = limit - len(rows)
+            page = parked_language_candidates(
+                self.store.client, self.store.namespace, scope[index], limit=want, after_id=after
+            )
+            rows.extend(page)
+            if len(page) >= want:
+                after = page[-1][0]
+                break
+            index, after = (index + 1) % len(scope), None
+        return rows, {'scope': scope_key, 'index': index, 'id': after}
+
+    def _recover_parked(self, segment_id, owner_id, now):
+        """Unpark one never-attempted language hold and dispatch it as the sweep would. Never raises."""
+        try:
+            # A plain read first: a row this pass does not take is never written, not even its policy.
+            job = self.store.run(lambda tx: tx.get('jobs', segment_id))
+            owner_id = owner_id or (job or {}).get('owner_id')
+            if (
+                not job
+                or not owner_id
+                or job.get('owner_id') != owner_id
+                or job.get('state') != 'quarantine_parked'
+                or job.get('recovery_state') != 'parked'
+                or not language_recovery_unattempted(job, now)
+            ):
+                return 'ineligible'
+            _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+            if not policy or not policy.recovery_enabled:
+                return 'disabled'
+            if not self.protocol.unpark_language(segment_id, owner_id, now):
+                return 'refused'
+            task = kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id)
+            return (self.dispatch if task else self.recover)(segment_id, owner_id)
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=unpark_language outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+            return 'held'
 
     # -- Window pass: lately refused units first. Runs beside the sweep above, never inside it. --
 
@@ -975,6 +1447,7 @@ class QuarantineRecovery:
                     now - window,
                     limit=budget,
                     after=self._window_after[lane],
+                    catchup=lane == 'catchup',
                 )
             except Exception as error:
                 self._window_after[lane] = None
@@ -985,7 +1458,7 @@ class QuarantineRecovery:
                 )
                 break
             full = len(rows) >= min(budget, 64)
-            for index, (segment_id, owner_id, enqueued_at) in enumerate(rows):
+            for index, (segment_id, owner_id, _, enqueued_at) in enumerate(rows):
                 if len(admitted) >= budget:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
@@ -993,10 +1466,11 @@ class QuarantineRecovery:
                 if (
                     owner_id
                     and segment_id not in skipped
-                    and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+                    and (lane == 'catchup' or experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id))
                 ):
                     admitted.append((segment_id, owner_id))
-                    oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
+                    if isinstance(enqueued_at, (float, int)):
+                        oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
             # A full page continues from its last row; a short one reached the newest unit, so the
             # next pass starts again at the window's oldest edge and finds what was refused since.
             self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
@@ -1019,7 +1493,9 @@ class QuarantineRecovery:
         window = recovery_fresh_window_seconds()
         fresh = self._window_candidates('fresh', window, budget)
         catchup = self._window_candidates(
-            'catchup', recovery_catchup_window_seconds(window) if window else 0, max(1, budget // CATCHUP_SHARE_DIVISOR)
+            'catchup',
+            recovery_catchup_window_seconds(window) if window else 0,
+            max(1, budget // CATCHUP_SHARE_DIVISOR),
         )
         planned, taken = [], set()
         for lane, rows in (('fresh', fresh), ('catchup', catchup)):

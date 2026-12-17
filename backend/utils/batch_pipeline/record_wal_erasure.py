@@ -3,7 +3,7 @@
 from google.cloud.exceptions import NotFound
 from google.api_core.retry import Retry
 
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import canonical_archive_buckets
 from utils.other.local_storage import create_storage_client
 
 
@@ -18,30 +18,35 @@ def _prefix(uid: str, conversation_id: str | None = None) -> str:
 
 
 def conversation_objects(uid: str, conversation_id: str, *, limit: int = 10) -> list[str]:
-    """One bounded page, every generation, from the handoff's sole write bucket.
-
-    Delete each URI through the conversation purge's existing fenced remote
-    erasure units; a restart re-lists the first page, including crash orphans.
-    """
-    name = private_archive_bucket()
-    bucket = create_storage_client().bucket(name)
+    """One bounded page across both archive buckets, including crash orphans."""
+    prefix = _prefix(uid, conversation_id)
+    if limit <= 0:
+        return []
+    client = create_storage_client()
     result = []
-    for blob in bucket.list_blobs(
-        prefix=_prefix(uid, conversation_id), versions=True, max_results=limit, timeout=5, retry=Retry(deadline=5)
-    ):
-        generation = int(blob.generation or 0)
-        if generation <= 0:
-            raise ValueError('WAL erasure requires an immutable generation')
-        result.append(f'gs://{name}/{blob.name}#{generation}')
-        if len(result) >= limit:
-            break
+    for name in canonical_archive_buckets():
+        bucket = client.bucket(name)
+        for blob in bucket.list_blobs(
+            prefix=prefix, versions=True, max_results=limit - len(result), timeout=5, retry=Retry(deadline=5)
+        ):
+            generation = int(blob.generation or 0)
+            if generation <= 0:
+                raise ValueError('WAL erasure requires an immutable generation')
+            result.append(f'gs://{name}/{blob.name}#{generation}')
+            if len(result) >= limit:
+                return result
     return result
 
 
 def purge_record_wal_owner(uid: str, conversation_id: str | None = None) -> None:
     """Privacy-only sweep of every generation, including unreceipted writes."""
     prefix = _prefix(uid, conversation_id)
-    bucket = create_storage_client().bucket(private_archive_bucket())
+    client = create_storage_client()
+    for name in canonical_archive_buckets():
+        _purge_bucket(client.bucket(name), prefix)
+
+
+def _purge_bucket(bucket, prefix: str) -> None:
     listing_retry = Retry(deadline=10)
     for blob in bucket.list_blobs(prefix=prefix, versions=True, timeout=10, retry=listing_retry):
         generation = int(blob.generation or 0)

@@ -6,16 +6,23 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
-from models.app import App, UsageHistoryType
-from .redis_db import get_generic_cache, set_generic_cache
+from pydantic import TypeAdapter, ValidationError
+
+from models.app import App, ChatTool, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from .cache import get_memory_cache, get_pubsub_manager
+from .apps_catalog_cache import (
+    delete_public_approved_apps_cache,
+    get_public_approved_apps_cache,
+    set_public_approved_apps_cache,
+)
+from .redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY
 from ._client import db, get_firestore_client
+import json
 import logging
+import math
+import time
 
 logger = logging.getLogger(__name__)
-
-# Shared with utils.apps (list + invalidation). Keep every reader and the invalidation path on this
-# one constant: a second literal is how a cache ends up populated but never cleared.
-PUBLIC_APPROVED_APPS_CACHE_KEY = 'get_public_approved_apps_data'
 
 # BaseCompositeFilter expects Operator enum but accepts 'AND' string at runtime.
 # Typed as Any to satisfy pyright without importing StructuredQuery (which fails
@@ -87,24 +94,61 @@ def get_public_approved_apps_db() -> List[Dict[str, Any]]:
     return [_typed_doc(doc) for doc in public_apps]
 
 
-def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
-    """The approved+public app set, read through the marketplace's shared 10-minute Redis cache.
+# Redis and process lifetimes of the shared approved+public catalog. The process copy is invalidated
+# across instances over pub/sub (`database.cache` subscribes to `PUBLIC_APPROVED_APPS_CACHE_KEY*`),
+# so its TTL only bounds staleness when an invalidation message is lost.
+PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS = 60 * 10
+PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS = 60 * 10
+PUBLIC_APPROVED_APPS_REVIEW_KEYS = tuple(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))
 
-    Same key, TTL, reduction and invalidation as `utils.apps.get_approved_available_apps`, so a
-    reader here can never serve a staler view than the list the user just came from.
-    """
-    cached = get_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
+
+def _fetch_public_approved_apps() -> List[Dict[str, Any]]:
+    cached = get_public_approved_apps_cache()
     if cached:
-        return cast(List[Dict[str, Any]], cached)
+        logger.info('get_public_approved_apps_data from Redis cache')
+        return [redact_app_credentials(app) for app in cached]
+    logger.info('get_public_approved_apps_data from db')
     reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
-    set_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY, reduced, 60 * 10)  # 10 minutes cached
+    set_public_approved_apps_cache(reduced, PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS)
     return reduced
+
+
+def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
+    """The approved+public app set (reduced, credential-redacted records) through the shared caches.
+
+    One process-wide copy (singleflight, `PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS`) in front of one
+    compressed Redis copy (`PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS`) in front of Firestore. The
+    marketplace list builders in `utils.apps` and `search_apps_db` all read this one entry, so no
+    reader can serve a staler view than the list the user just came from.
+
+    The returned list and its records are shared by every caller in the process: copy a record
+    before changing it.
+    """
+    apps = get_memory_cache().get_or_fetch(
+        PUBLIC_APPROVED_APPS_CACHE_KEY, _fetch_public_approved_apps, ttl=PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS
+    )
+    return cast(List[Dict[str, Any]], apps or [])
+
+
+def invalidate_public_approved_apps_cache() -> None:
+    """Drop the catalog and the list views built from it here, in Redis, and on every other instance."""
+    keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *PUBLIC_APPROVED_APPS_REVIEW_KEYS]
+    memory_cache = get_memory_cache()
+    for key in keys:
+        memory_cache.delete(key)
+    delete_public_approved_apps_cache()
+    get_pubsub_manager().publish_invalidation(keys)
 
 
 def get_popular_apps_db() -> List[Dict[str, Any]]:
     filters = [FieldFilter('approved', '==', True), FieldFilter('is_popular', '==', True)]
     popular_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    return [_typed_doc(doc) for doc in popular_apps]
+    # Filtered here rather than in the query so no new composite index is needed.
+    return [app for app in map(_typed_doc, popular_apps) if is_listable_popular_app(app)]
+
+
+def is_listable_popular_app(app: Dict[str, Any]) -> bool:
+    return not (app.get('private') or app.get('disabled'))
 
 
 def set_app_popular_db(app_id: str, popular: bool) -> None:
@@ -176,7 +220,8 @@ def search_apps_db(
     # Execute query with all filters
     apps: List[Dict[str, Any]] = []
     if reads_public_set:
-        apps = get_public_approved_apps_cached_db()
+        # Shallow copies: callers annotate these records per user, and the cached set is shared.
+        apps = [dict(app) for app in get_public_approved_apps_cached_db()]
     elif filters:
         query = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters))
         apps = [_typed_doc(doc) for doc in query.stream()]
@@ -207,6 +252,12 @@ def search_apps_db(
         if capability:
             apps = [app for app in apps if capability in (app.get('capabilities') or [])]
 
+    if installed_apps and not my_apps:
+        apps = [
+            app
+            for app in apps
+            if app.get('uid') == uid or not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+        ]
     return apps
 
 
@@ -246,6 +297,43 @@ def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
     app_ref.set(app_data, merge=True)
 
 
+def mark_mcp_sign_in_required(
+    app_id: str,
+    uid: str,
+    refused_access_token: Optional[str],
+    refused_refresh_token: Optional[str],
+    *,
+    firestore_client: Any = None,
+) -> bool:
+    """Mark an MCP connection as needing a new sign-in while the refused credentials are still stored.
+
+    A concurrent refresh or re-authorization replaces them, and that connection works. Both
+    also clear the mark, so it never outlives the credentials it describes.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    app_ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def _mark(transaction: Any) -> bool:
+        snapshot = app_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        current = _typed_doc(snapshot)
+        integration = current.get('external_integration') or {}
+        tokens = integration.get('mcp_oauth_tokens') or {}
+        if (
+            current.get('uid') != uid
+            or tokens.get('access_token') != refused_access_token
+            or tokens.get('refresh_token') != refused_refresh_token
+        ):
+            return False
+        if not integration.get('mcp_sign_in_required'):
+            transaction.update(app_ref, {'external_integration.mcp_sign_in_required': True})
+        return True
+
+    return _mark(client.transaction())
+
+
 def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: Any = None) -> None:
     """Rotate only the pending PKCE verifier of an MCP app.
 
@@ -256,6 +344,35 @@ def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: 
     client.collection(apps_collection).document(app_id).update(
         {'external_integration.mcp_oauth_tokens.code_verifier': code_verifier}
     )
+
+
+_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
+
+
+def _tool_list_key(chat_tools: Any) -> str:
+    try:
+        normalized = _CHAT_TOOL_LIST.dump_python(_CHAT_TOOL_LIST.validate_python(chat_tools or []), mode='json')
+    except ValidationError:
+        normalized = chat_tools
+    return json.dumps(normalized, sort_keys=True, default=str)
+
+
+def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Status fields an OAuth completion writes alongside the discovered tools."""
+    if (
+        current.get('private') is False
+        and current.get('approved')
+        and _tool_list_key(current.get('chat_tools')) != _tool_list_key(chat_tools)
+    ):
+        # A reconnect replaced the reviewed tool surface of a public app.
+        return {'approved': False, 'status': 'under-review'}
+    if current.get('status') == 'pending_mcp_auth':
+        # Released clients use this status to detect that a private connection is ready.
+        # Marketplace approval is tracked separately by the approved flag.
+        return {
+            'status': 'under-review' if current.get('private') is False and not current.get('approved') else 'approved'
+        }
+    return {}
 
 
 def complete_mcp_oauth_authorization(
@@ -287,21 +404,99 @@ def complete_mcp_oauth_authorization(
         tokens = integration.get('mcp_oauth_tokens') or {}
         if current.get('uid') != uid or tokens.get('code_verifier') != oauth_tokens.get('code_verifier'):
             return False
-        transaction.update(
-            app_ref,
-            {
-                'status': 'approved',
-                'external_integration': {
-                    **integration,
-                    'mcp_server_url': server_url,
-                    'mcp_oauth_tokens': oauth_tokens,
-                },
-                'chat_tools': chat_tools,
+        updates: Dict[str, Any] = {
+            'external_integration': {
+                **integration,
+                'mcp_server_url': server_url,
+                'mcp_oauth_tokens': oauth_tokens,
+                'mcp_sign_in_required': False,
             },
-        )
+            'chat_tools': chat_tools,
+        }
+        updates.update(_oauth_completion_status(current, chat_tools))
+        transaction.update(app_ref, updates)
         return True
 
     return _complete(client.transaction())
+
+
+def _positive_finite_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0:
+        return None
+    return numeric
+
+
+def commit_mcp_oauth_token_refresh(
+    app_id: str,
+    expected_refresh_token: str,
+    refreshed_tokens: Dict[str, Any],
+    *,
+    expected_uid: Optional[str] = None,
+    clear_code_verifier: bool = True,
+    firestore_client: Any = None,
+) -> tuple[bool, Optional[Dict[str, Any]]]:
+    """Atomically persist refreshed MCP OAuth tokens via CAS on refresh_token.
+
+    Reads the document inside a Firestore transaction before any write:
+    - Returns ``(False, None)`` if the document is missing or ``expected_uid`` does not match.
+    - Returns ``(False, dict(stored_tokens))`` without writing if ``refresh_token`` has already
+      been changed by a concurrent refresh or re-authorization.
+    - On match, merges refreshed token fields while preserving sibling ``external_integration``
+      fields and leaving ``status`` untouched, returning ``(True, updated_tokens)``.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    app_ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def _commit(transaction: Any) -> tuple[bool, Optional[Dict[str, Any]]]:
+        snapshot = app_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False, None
+        current = _typed_doc(snapshot)
+        if expected_uid is not None and current.get('uid') != expected_uid:
+            return False, None
+        raw_integration: object = current.get('external_integration')
+        integration: Dict[str, Any] = (
+            dict(cast(Dict[str, Any], raw_integration)) if isinstance(raw_integration, dict) else {}
+        )
+        raw_tokens: object = integration.get('mcp_oauth_tokens')
+        stored_tokens: Dict[str, Any] = dict(cast(Dict[str, Any], raw_tokens)) if isinstance(raw_tokens, dict) else {}
+        if not expected_refresh_token or stored_tokens.get('refresh_token') != expected_refresh_token:
+            return False, dict(stored_tokens)
+
+        updated_tokens: Dict[str, Any] = dict(stored_tokens)
+        access_token = refreshed_tokens.get('access_token')
+        if isinstance(access_token, str) and access_token:
+            updated_tokens['access_token'] = access_token
+        new_refresh = refreshed_tokens.get('refresh_token')
+        if isinstance(new_refresh, str) and new_refresh.strip():
+            updated_tokens['refresh_token'] = new_refresh
+        expires_at = _positive_finite_number(refreshed_tokens.get('expires_at'))
+        if expires_at is not None:
+            updated_tokens['expires_at'] = expires_at
+        else:
+            expires_in = _positive_finite_number(refreshed_tokens.get('expires_in'))
+            if expires_in is not None:
+                updated_tokens['expires_at'] = time.time() + expires_in
+        if clear_code_verifier:
+            updated_tokens.pop('code_verifier', None)
+
+        transaction.update(
+            app_ref,
+            {
+                'external_integration': {
+                    **integration,
+                    'mcp_oauth_tokens': updated_tokens,
+                    'mcp_sign_in_required': False,
+                }
+            },
+        )
+        return True, updated_tokens
+
+    return _commit(client.transaction())
 
 
 def update_app_in_db(app_data: Dict[str, Any]) -> None:
@@ -503,6 +698,33 @@ def get_persona_by_id_db(persona_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def save_verified_twitter_persona(uid: str, persona_id: str, fields: Dict[str, Any], *, create: bool = False) -> bool:
+    """Bind the profile only if the authenticated user still owns this persona."""
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(persona_id)
+
+    @transactional
+    def link(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if create:
+            if snapshot.exists or not uid or fields.get('uid') != uid:
+                return False
+            transaction.create(ref, fields)
+            return True
+        persona = _typed_doc(snapshot)
+        if not uid or persona.get('uid') != uid:
+            return False
+        if persona.get('category') != 'personality-emulation' and 'persona' not in (persona.get('capabilities') or []):
+            return False
+        accounts = persona.get('connected_accounts') or []
+        if 'twitter' not in accounts:
+            accounts = [*accounts, 'twitter']
+        transaction.update(ref, {**fields, 'connected_accounts': accounts})
+        return True
+
+    return link(client.transaction())
+
+
 def get_persona_by_uid_db(uid: str) -> Optional[Dict[str, Any]]:
     filters = [FieldFilter('uid', '==', uid), FieldFilter('capabilities', 'array_contains', 'persona')]
     persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(1)
@@ -557,7 +779,7 @@ def get_persona_by_username_twitter_handle_db(username: str, handle: str) -> Opt
     doc = next(iter(docs), None)
     if not doc:
         return None
-    return {'id': doc.id, **_typed_doc(doc)}
+    return {**_typed_doc(doc), 'id': doc.id}
 
 
 def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:

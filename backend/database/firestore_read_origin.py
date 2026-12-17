@@ -124,6 +124,30 @@ class read_origin(ContextDecorator):
         return super().__call__(func)
 
 
+def carry_read_origin(fn: _F) -> _F:
+    """Bind the caller's ``job:``/``task:`` origin to ``fn`` for a raw thread or executor hop.
+
+    ``executor.submit`` and ``threading.Thread`` start from an empty context, so their reads
+    record ``unset``. Only a constant job/task name is carried: never another ContextVar
+    (unlike ``copy_context().run``) and never a request scope, so ``batch_privacy_cert.store_site``
+    (keyed on ``http:`` origins) and every non-telemetry decision see exactly what they saw before.
+    ``wraps`` keeps ``__name__``, so the executor's task label is unchanged.
+    """
+    value = _read_origin.get()
+    if not (isinstance(value, str) and _JOB_NAME.fullmatch(value)):
+        return fn
+
+    @wraps(fn)
+    def bound(*args: Any, **kwargs: Any) -> Any:
+        token = _read_origin.set(value)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _read_origin.reset(token)
+
+    return cast(_F, bound)
+
+
 def bind_read_scope(scope: Any):
     """Middleware-only binding; retains the live scope for lazy route resolution."""
     return _read_origin.set(scope)

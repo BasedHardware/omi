@@ -20,11 +20,12 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime
 from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.auth.transport import requests as google_auth_requests
 from google.cloud import tasks_v2
 from google.oauth2 import id_token
@@ -34,7 +35,6 @@ from google.protobuf import timestamp_pb2
 from config.backend_sync_workers import is_staging_sync_service
 from database import speaker_evidence_verification as verification
 from utils.log_sanitizer import sanitize
-from utils.sync.backfill_order import direct_schedule_at
 
 logger = logging.getLogger(__name__)
 
@@ -428,6 +428,15 @@ def get_listen_finalization_tasks_max_attempts() -> int:
     return int(os.getenv('LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS', get_sync_tasks_max_attempts()))
 
 
+class TaskBindingError(RuntimeError):
+    """An incomplete or invalid binding prevented a Cloud Tasks request."""
+
+
+def _require_queue_name(queue: str) -> None:
+    if '/' in queue:
+        raise TaskBindingError('Cloud Tasks requires a bare queue name')
+
+
 def enqueue_named_task(
     queue: str,
     url: str,
@@ -437,16 +446,19 @@ def enqueue_named_task(
     audience: Optional[str] = None,
     invoker_sa: Optional[str] = None,
     schedule_at: Optional[int] = None,
+    timeout: Optional[float] = None,
 ) -> bool:
     """Enqueue one named HTTP task. Duplicate names are treated as success —
     Cloud Tasks deduplicates named tasks. Any other failure raises.
 
+    ``timeout`` bounds the create call with no client retry; unset keeps the library default.
     Returns False when the name was refused as a duplicate, True when this call created the task."""
     project = os.getenv('SYNC_TASKS_PROJECT', '')
     location = os.getenv('SYNC_TASKS_LOCATION', '')
     selected_invoker_sa = invoker_sa or _invoker_sa()
     if not all([project, location, queue, url, selected_invoker_sa]):
-        raise RuntimeError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+        raise TaskBindingError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+    _require_queue_name(queue)
 
     client = _get_tasks_client()
     parent = client.queue_path(project, location, queue)
@@ -466,7 +478,8 @@ def enqueue_named_task(
         schedule_time=timestamp_pb2.Timestamp(seconds=schedule_at) if schedule_at is not None else None,
     )
     try:
-        client.create_task(parent=parent, task=task)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
+        bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}
+        client.create_task(parent=parent, task=task, **bounded)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
     except AlreadyExists:
         logger.info('task %s already enqueued, skipping duplicate', task_id)
         return False
@@ -482,6 +495,7 @@ def named_task_exists(queue: str, task_id: str) -> bool:
     project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
     if not all((project, location, queue, task_id)):
         raise RuntimeError('Cloud Tasks watchdog binding is incomplete')
+    _require_queue_name(queue)
     client = _get_tasks_client()
     try:
         client.get_task(
@@ -495,6 +509,53 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return True
     except NotFound:
         return False
+
+
+def named_task_schedule(queue: str, task_id: str, *, timeout: float = 1.0) -> Optional[tuple[int, Optional[datetime]]]:
+    """``(dispatch_count, schedule_time)`` of the task holding a name, None when no task holds it (it finished,
+    or never existed). ``dispatch_count`` counts deliveries started, answered or not; ``schedule_time`` is when
+    the task is next due, None when the answer carries none.
+
+    BASIC view only (no payload). Any error other than NotFound raises: the caller decides what an unknown
+    answer means.
+    """
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        task = client.get_task(
+            request=tasks_v2.GetTaskRequest(
+                name=client.task_path(project, location, queue, task_id),
+                response_view=tasks_v2.Task.View.BASIC,
+            ),
+            retry=None,
+            timeout=timeout,
+        )
+    except NotFound:
+        return None
+    due = getattr(task, 'schedule_time', None)  # proto-plus reads a Timestamp back as a datetime, None when unset
+    return task.dispatch_count, due if isinstance(due, datetime) else None
+
+
+def run_named_task_now(queue: str, task_id: str) -> bool:
+    """Dispatch a scheduled named task now instead of at its schedule time.
+
+    False when the task is gone (it already ran) or is not in a state to be forced; True when
+    Cloud Tasks accepted the dispatch. Any other failure raises."""
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        client.run_task(
+            request=tasks_v2.RunTaskRequest(name=client.task_path(project, location, queue, task_id)),
+            retry=None,
+            timeout=3,
+        )
+    except (NotFound, FailedPrecondition):
+        return False
+    return True
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:
@@ -532,7 +593,7 @@ def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, sche
         if sequencer_epoch is None or dispatch_attempt < 0:
             raise ValueError('sync job dispatch attempt requires a sequencer epoch and a positive value')
         task_id += f'-d{dispatch_attempt}'
-    _enqueue_sync_job_routed(payload, task_id, schedule_at if schedule_at is not None else direct_schedule_at(payload))
+    _enqueue_sync_job_routed(payload, task_id, schedule_at)
 
 
 def _enqueue_sync_job_routed(payload: Dict[str, Any], task_id: str, schedule_at: Optional[int]) -> None:
@@ -567,28 +628,6 @@ def enqueue_sync_job_budget_replacement(payload: Dict[str, Any], schedule_at: in
     if not sync_job_payload_keys_valid(payload):
         raise ValueError('sync job payload does not match the durable worker schema')
     _enqueue_sync_job_routed(payload, f"{payload['job_id']}-rb{schedule_at}", schedule_at)
-
-
-def enqueue_sync_uid_wake(uid: str, uid_hash: str, deadline: int) -> None:
-    """Wake a cutover-delayed UID without occupying a worker during the wait."""
-    handler = _handler_url()
-    if not handler.endswith('/v2/sync-jobs/run'):
-        raise RuntimeError('sync task handler URL is not the expected v2 route')
-    wake_url = handler.removesuffix('/v2/sync-jobs/run') + '/v2/sync-backfill-sequencer/wake'
-    # A backfill wake must not spend the fresh queue's dispatch budget new recordings need
-    # (2026-11-16 fresh-vs-backlog audit). Same handler; only the delivering queue moves.
-    queue = os.getenv('SYNC_TASKS_QUEUE', '')
-    backfill_queue = os.getenv('SYNC_BACKFILL_TASKS_QUEUE', '').strip()
-    if backfill_queue and is_sync_backfill_routing_enabled():
-        queue = backfill_queue
-    enqueue_named_task(
-        queue,
-        wake_url,
-        f'sbu-{uid_hash}-{deadline}',
-        {'uid': uid},
-        audience=_oidc_audience(),
-        schedule_at=deadline,
-    )
 
 
 def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:

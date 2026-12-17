@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from typing import Any
@@ -530,6 +530,35 @@ def test_firestore_ledger_marks_priced_omi_cost_complete_for_the_canonical_plan(
     assert stored['cost_attribution_status'] == 'complete'
 
 
+def test_new_attempts_carry_a_thirty_day_ttl_that_the_rollup_never_copies(monkeypatch) -> None:
+    monkeypatch.delenv('LLM_GATEWAY_ATTEMPTS_TTL', raising=False)
+    client = _FakeFirestoreClient(subscription_plan='pro')
+    event = {'attempt_id': 'invocation-ttl:1', 'date': '2026-12-15', 'provider': 'openai', 'user_uid': 'user-123'}
+
+    before = datetime.now(timezone.utc)
+    assert record_llm_gateway_attempt(event, firestore_client=client)
+    after = datetime.now(timezone.utc)
+
+    stored = client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:1']
+    expires_at = stored['ledger_expires_at']
+    # notes v2 claim documents own expires_at in this collection; the ledger stamp must not use it.
+    assert 'expires_at' not in stored
+    assert before + timedelta(days=30) <= expires_at <= after + timedelta(days=30)
+    assert expires_at.tzinfo is not None
+    rollup = next(iter(client.collections[USER_DAYS_COLLECTION].values()))
+    assert 'ledger_expires_at' not in rollup and 'expires_at' not in rollup
+
+
+@pytest.mark.parametrize('value', ['off', 'false', '0', 'no', 'disabled', ' OFF '])
+def test_attempts_ttl_kill_switch_stops_stamping_new_rows(monkeypatch, value: str) -> None:
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', value)
+    client = _FakeFirestoreClient(subscription_plan='pro')
+    event = {'attempt_id': 'invocation-ttl:2', 'provider': 'openai', 'user_uid': 'user-123'}
+
+    assert record_llm_gateway_attempt(event, firestore_client=client)
+    assert 'ledger_expires_at' not in client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:2']
+
+
 def test_user_day_rollup_hashes_uid_and_accumulates_one_document_per_user_day() -> None:
     client = _FakeFirestoreClient(subscription_plan='pro')
     first = {
@@ -967,6 +996,30 @@ def test_model_with_no_long_context_tier_ignores_token_count() -> None:
     # 5,000,000 * $0.20/M (the only rate this card has) = $1,000,000.
     assert event.estimated_cost_micro_usd == 1_000_000
     assert event.rate_card_id == 'openai.gpt-5.4-nano.2026-07-17'
+
+
+def test_openai_embedding_attempt_is_priced_from_input_tokens() -> None:
+    # The embeddings adapter reports prompt tokens as uncached input and nothing else.
+    trace = AttemptTrace()
+    attempt = trace.record(
+        provider='openai',
+        configured_model='text-embedding-3-large',
+        route_artifact_id='route.openai-embeddings.embeddings.001',
+        fallback_reason=None,
+        retry_ordinal=1,
+        outcome='success',
+        error_class='none',
+        metadata=ProviderResponseMetadata(
+            token_usage_complete=True,
+            usage=ProviderUsage(prompt_tokens=2_000_000, uncached_input_tokens=2_000_000, total_tokens=2_000_000),
+        ),
+    )
+    event = build_accounting_event(_context(), attempt)
+
+    # 2,000,000 * $0.13/M = $0.26.
+    assert event.cost_status == CostStatus.ESTIMATED
+    assert event.estimated_cost_micro_usd == 260_000
+    assert event.rate_card_id == 'openai.text-embedding-3-large.2026-12-10'
 
 
 def test_short_context_luna_request_uses_short_context_rates() -> None:

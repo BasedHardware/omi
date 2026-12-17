@@ -2,7 +2,7 @@
   "display": "ActionsStackedBar",
   "chartSettings": {
     "xAxis": {
-      "column": "day"
+      "column": "period"
     },
     "yAxis": [
       {

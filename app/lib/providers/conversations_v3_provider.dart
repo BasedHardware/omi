@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/http/api/conversations.dart' show ConversationByIdResult, waitForConversationSummary;
 import 'package:omi/backend/http/api/conversations_v3.dart' as api;
@@ -34,16 +35,22 @@ typedef SummaryWaitRequest = Future<({ConversationByIdResult result, bool settle
 /// conversations with the live one on top, and makes no episode or Home-feed calls. The server's
 /// per-account answer no longer selects a Home; a failed or missing live read only leaves the live
 /// row empty.
-class ConversationsV3Provider extends ChangeNotifier {
+class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver {
   /// [cached] is accepted for source compatibility and ignored: there is no answer to remember.
+  ///
+  /// [foreground] overrides the app lifecycle for tests. Production treats only `resumed` as
+  /// visible; `inactive` is already the locked-screen path on iOS, and a null lifecycle (no
+  /// binding yet, or a unit test) stays foreground so startup still reads once.
   ConversationsV3Provider(
       {ConversationsLiveFetcher? fetchLive,
       String Function()? uid,
       String? cached,
       SummaryWaitRequest? summaryWait,
-      bool Function()? summaryWaitEnabled})
+      bool Function()? summaryWaitEnabled,
+      bool Function()? foreground})
       : _fetchLive = fetchLive ?? api.getConversationsLive,
-        _uid = uid ?? (() => SharedPreferencesUtil().uid) {
+        _uid = uid ?? (() => SharedPreferencesUtil().uid),
+        _foregroundProbe = foreground {
     _summaryWait = SummaryWaitAfterEnd(
       wait: summaryWait ?? waitForConversationSummary,
       enabled: summaryWaitEnabled,
@@ -384,6 +391,58 @@ class ConversationsV3Provider extends ChangeNotifier {
   Future<void> Function()? _refreshRows;
   int _watchers = 0;
   bool _disposed = false;
+  final bool Function()? _foregroundProbe;
+  bool _observingLifecycle = false;
+  bool _refreshOnResume = false;
+
+  /// User-visible. `inactive` (the iOS lock transition) is not: the list is covered and a 15s
+  /// live GET would hold the radio tail while the screen is off.
+  bool get _inForeground {
+    final probe = _foregroundProbe;
+    if (probe != null) return probe();
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  void _ensureLifecycle() {
+    if (_foregroundProbe != null || _observingLifecycle || _disposed) return;
+    _observingLifecycle = true;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _onForeground(state == AppLifecycleState.resumed);
+  }
+
+  @visibleForTesting
+  void debugApplyPollForeground() => _onForeground(_inForeground);
+
+  void _onForeground(bool foreground) {
+    if (_disposed) return;
+    if (!foreground) {
+      final wasPolling = _poll != null;
+      _poll?.cancel();
+      _poll = null;
+      if (wasPolling || _watchers > 0) _refreshOnResume = true;
+      return;
+    }
+    if (_watchers > 0) {
+      _refreshOnResume = false;
+      _startPoll();
+      return;
+    }
+    if (_refreshOnResume) {
+      _refreshOnResume = false;
+      unawaited(refresh());
+    }
+  }
+
+  void _startPoll() {
+    if (_poll != null || _watchers == 0 || !_inForeground) return;
+    unawaited(refresh());
+    _poll = Timer.periodic(pollInterval, (_) => tick());
+  }
 
   /// Every signed-in account is on v3.
   bool get v3 => _owner.isNotEmpty && _owner == _uid();
@@ -415,8 +474,18 @@ class ConversationsV3Provider extends ChangeNotifier {
   }
 
   /// One read of the switch and the live conversation; concurrent callers share it.
+  ///
+  /// A background caller does not start a GET. The live transcript is a foreground UI read;
+  /// the in-flight one may finish, and the next visible frame refreshes once.
   Future<void> refresh() {
     _ensureOwner();
+    if (!_inForeground) {
+      _ensureLifecycle();
+      _refreshOnResume = true;
+      _poll?.cancel();
+      _poll = null;
+      return _reading ?? Future.value();
+    }
     final pending = _reading;
     if (pending != null) return pending;
     final read = _read();
@@ -473,6 +542,13 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (when != null) _pollWhen = when;
     if (rowsPending != null) _rowsPending = rowsPending;
     if (refreshRows != null) _refreshRows = refreshRows;
+    _ensureLifecycle();
+    if (!_inForeground) {
+      _refreshOnResume = true;
+      _poll?.cancel();
+      _poll = null;
+      return;
+    }
     if (_poll != null) return;
     unawaited(refresh());
     _poll = Timer.periodic(pollInterval, (_) => tick());
@@ -481,6 +557,10 @@ class ConversationsV3Provider extends ChangeNotifier {
   /// One poll: the live conversation, and the list while a row is mid-pipeline.
   @visibleForTesting
   void tick() {
+    if (!_inForeground) {
+      _onForeground(false);
+      return;
+    }
     if (_pollWhen?.call() == false) return;
     unawaited(refresh());
     final refreshRows = _refreshRows;
@@ -526,11 +606,16 @@ class ConversationsV3Provider extends ChangeNotifier {
     _pollWhen = null;
     _rowsPending = null;
     _refreshRows = null;
+    _refreshOnResume = false;
   }
 
   @override
   void dispose() {
     _disposed = true;
+    if (_observingLifecycle) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingLifecycle = false;
+    }
     _endTitles.clear();
     _clearManualFinish();
     _poll?.cancel();

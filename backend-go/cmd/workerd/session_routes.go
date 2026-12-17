@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+type routeCollector struct {
+	store                          *sessionstore.Store
+	attempts                       int
+	pending, reserved, age, leases *prometheus.Desc
+}
+
+func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]func() {
+	s.store.RegisterRouteEvents(reg)
+	desc := func(name, help string) *prometheus.Desc {
+		return prometheus.NewDesc("omi_go_batch_route_"+name, help, []string{"route"}, nil)
+	}
+	c := &routeCollector{store: s.store, attempts: s.attemptCap(),
+		pending:  desc("pending", "Pending chunks including held work across the fleet."),
+		reserved: desc("reserved", "Reserved chunks across the fleet including expired leases."),
+		age:      desc("oldest_runnable_age_seconds", "Age since intake of the oldest claimable chunk across the fleet, zero if empty."),
+		leases:   desc("active_leases", "Unexpired reservations across the fleet. GPU execution is external."),
+	}
+	s.vendorSlots = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "omi_go_batch_route_slots_in_use", Help: "Local vendor slots occupied from claim through release.",
+	}, []string{"route"})
+	s.slotSeconds = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_route_slot_seconds_total", Help: "Local vendor slot residency recorded at release, including empty claims.",
+	}, []string{"route"})
+	limited := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_route_http_429_total", Help: "Vendor HTTP 429 responses, including retries and polls.",
+	}, []string{"route"})
+	count429 := make(map[session.Route]func())
+	for _, route := range []session.Route{session.Soniox, session.Modulate} {
+		count429[route] = limited.WithLabelValues(string(route)).Inc
+		s.vendorSlots.WithLabelValues(string(route))
+		s.slotSeconds.WithLabelValues(string(route))
+	}
+	reg.MustRegister(c, s.vendorSlots, s.slotSeconds, limited)
+	return count429
+}
+
+func (c *routeCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.pending
+	ch <- c.reserved
+	ch <- c.age
+	ch <- c.leases
+}
+
+func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rows, err := c.store.RouteDepths(ctx, c.attempts)
+	if err != nil {
+		ch <- prometheus.NewInvalidMetric(c.pending, err)
+		return
+	}
+	depth := make(map[session.Route]sessionstore.RouteDepth, len(rows))
+	for _, row := range rows {
+		depth[row.Route] = row
+	}
+	for _, route := range []session.Route{session.Soniox, session.Modulate, session.GPU} {
+		v := depth[route]
+		ch <- prometheus.MustNewConstMetric(c.pending, prometheus.GaugeValue, float64(v.Pending), string(route))
+		ch <- prometheus.MustNewConstMetric(c.reserved, prometheus.GaugeValue, float64(v.Reserved), string(route))
+		ch <- prometheus.MustNewConstMetric(c.age, prometheus.GaugeValue, v.OldestSeconds, string(route))
+		ch <- prometheus.MustNewConstMetric(c.leases, prometheus.GaugeValue, float64(v.LiveLeases), string(route))
+	}
+}

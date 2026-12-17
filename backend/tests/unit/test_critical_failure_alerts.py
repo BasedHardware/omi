@@ -28,7 +28,10 @@ def test_all_critical_rules_are_imported_gated_and_deliver_to_humans():
     imported = verifier['load_live_stt_import_rules']()
     gated = set(verifier['load_gated_uids'](verifier['load_all_committed_rules']()))
     workflow = (ROOT / '.github/workflows/gcp_cloud_run_metrics_egress.yml').read_text()
-    assert "'backend/charts/monitoring/live-alert-gate.json'" in workflow
+    # The workflow no longer auto-triggers on alert-source changes (development monitoring is
+    # retired); the gated import below is reached through a manual production dispatch.
+    triggers = yaml.load(workflow, Loader=yaml.BaseLoader)['on']
+    assert 'push' not in triggers and 'workflow_dispatch' in triggers
     assert '--mode import' in workflow and '--alert-set live-stt' in workflow and '--fail-on gated' in workflow
     for uid, rule in (RULES | {'omi-batch-unit-unpublished-2h': BATCH['omi-batch-unit-unpublished-2h']}).items():
         assert uid in gated and imported[uid] == rule

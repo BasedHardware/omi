@@ -4,10 +4,20 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 )
 
 func rowRevision(ref Ref, row map[string]any) (Revision, error) {
+	if _, folded := row[finalization.FoldedCustodyField]; folded {
+		// Coordination CAS is checked separately by the owner-bound
+		// lifecycle transaction. Its lease and receipts can change while
+		// the same transcript, corrections and user fields are in flight.
+		row = maps.Clone(row)
+		delete(row, finalization.FoldedCustodyField)
+	}
 	raw, err := json.Marshal(revisionValue(row))
 	if err != nil {
 		return Revision{}, ErrUndecodable

@@ -1,6 +1,72 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/ui/ui.dart';
+
+/// The onboarding background artwork for each group of steps.
+enum OnboardingBackdrop {
+  general,
+  welcome,
+  permissions,
+  language;
+
+  String get assetPath => switch (this) {
+        OnboardingBackdrop.general => Assets.images.onboardingBg1.path,
+        OnboardingBackdrop.welcome => Assets.images.onboardingBg2.path,
+        OnboardingBackdrop.permissions => Assets.images.onboardingBg3.path,
+        OnboardingBackdrop.language => Assets.images.onboardingBg4.path,
+      };
+}
+
+/// Full-bleed onboarding background image sized to the current viewport's physical pixels.
+class OnboardingBackground extends StatelessWidget {
+  const OnboardingBackground({super.key, required this.assetPath});
+
+  final String assetPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return Container(
+      height: media.size.height,
+      decoration: BoxDecoration(
+        image: DecorationImage(
+          image: ResizeImage(
+            AssetImage(assetPath),
+            width: (media.size.width * media.devicePixelRatio).round(),
+            height: (media.size.height * media.devicePixelRatio).round(),
+          ),
+          fit: BoxFit.cover,
+        ),
+      ),
+    );
+  }
+}
+
+/// Production shell shared by onboarding flows and render tests: paints the step's full-bleed
+/// artwork behind [child].
+class OnboardingStepShell extends StatelessWidget {
+  const OnboardingStepShell({
+    super.key,
+    required this.child,
+    this.backdrop = OnboardingBackdrop.general,
+  });
+
+  final Widget child;
+  final OnboardingBackdrop backdrop;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Stack(
+        children: [
+          OnboardingBackground(assetPath: backdrop.assetPath),
+          child,
+        ],
+      ),
+    );
+  }
+}
 
 /// Height of the navigation row (progress dots and back button) below the status bar: the dots'
 /// top gap plus one tap target.

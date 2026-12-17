@@ -1,0 +1,12 @@
+{
+  "name": "omi_cloud_run_instance_start_failures",
+  "description": "Cloud Run instance start failures (STARTUP TCP probe failed or instance could not start successfully) on any based-hardware revision. Alert-only counter for omi-cr-start-fail, which reads it through GMP; Grafana never scans these raw lines. Series carry only the cloud_run_revision resource labels; no label extractors.",
+  "filter": "resource.type=\"cloud_run_revision\" AND (textPayload:\"STARTUP TCP probe failed\" OR textPayload:\"instance could not start successfully\")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "displayName": "Omi Cloud Run instance start failures"
+  },
+  "disabled": false
+}

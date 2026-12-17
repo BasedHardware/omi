@@ -29,6 +29,8 @@ from config.batch_pipeline import (
     contention_retry_enabled,
     control_candidate_fanout,
 )
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES as PROJECTION_FINISH_STATES,
@@ -38,6 +40,7 @@ from database.batch_pipeline_projection_followup_clock import DUE_FIELD as FOLLO
 from database.batch_pipeline_projection_followup_backfill import backfill_complete as followup_backfill_complete
 from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import read_origin
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
 from database import batch_privacy_cert
@@ -46,6 +49,8 @@ from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
+from database.guarded_scan import GuardedScan
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -56,7 +61,15 @@ from database.batch_pipeline_transaction_labels import (
     pull_operation as pull_operation,
 )
 from utils.sync.stage import collection_name
-from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock, staged_enqueue
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.batch_pipeline.input_retention import (
+    INPUT_AGE_DELETED_FIELD,
+    age_deleted,
+    held_input_leg,
+    invalid_staged_clock,
+    staged_enqueue,
+    sync_input_age_deleted,
+)
 from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
@@ -76,7 +89,7 @@ class Transaction(Protocol):
     def put(self, table: str, key: str, value: dict) -> None: ...
     def patch(self, table: str, key: str, fields: dict) -> None: ...
     def first_pending(self, owner_key: str) -> dict | None: ...
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]: ...
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]: ...
     def first_ready_pending(self, owner_key: str) -> dict | None: ...
     def fresh_first_pending(self, owner_key: str) -> dict | None: ...
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None: ...
@@ -97,7 +110,9 @@ class Store(Protocol):
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int: ...
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int: ...
     def control_candidate(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()
     ) -> str | None: ...
@@ -107,8 +122,8 @@ class Store(Protocol):
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
-
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
     def longest_ready_pending(self, owner_key: str) -> dict | None: ...
     def packing_candidates(self, owner_key: str) -> list[dict]: ...
     def fresh_pending(self, owner_key: str, limit: int) -> list[dict]: ...
@@ -118,7 +133,7 @@ class Store(Protocol):
     ) -> list[tuple[str, str | None]]: ...
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]: ...
     def allowance_owners(self, now: float, limit: int) -> list[str]: ...
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]: ...
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]: ...
 
 
 def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
@@ -145,6 +160,7 @@ class FirestoreTransaction:
         self.writes: dict[tuple[str, str], dict] = {}
         self.patches: dict[tuple[str, str], dict] = {}
         # Documents outside the batch tables that join this transaction (the provider-STT outbox row).
+        self.provider_admissions: set[str] = set()
         self.external: dict[Any, tuple[Any, dict]] = {}
         # Reads that go through the raw transaction instead of the cache (queries, privacy state):
         # their kind only, so contention logs can name them.
@@ -176,6 +192,20 @@ class FirestoreTransaction:
             )
         return self.client.collection(f'{self.namespace}_{table}').document(key)
 
+    def _prefetch(self, table: str, keys) -> None:
+        """Populate this snapshot's point-read cache. BatchGet returns rows in arbitrary order."""
+        if self.read_budget is None:
+            raise ValueError('prefetch requires a budgeted snapshot')
+        refs = [self._ref(table, key) for key in dict.fromkeys(keys)]
+        if not refs:
+            return
+        for snapshot in self.client.get_all(
+            refs, transaction=self.transaction, timeout=self.read_budget.timeout(10), retry=None
+        ):
+            address = (table, snapshot.id)
+            self.exists[address] = snapshot.exists
+            self.cache[address] = snapshot.to_dict() or {}
+
     def get(self, table: str, key: str) -> dict:
         address = (table, key)
         if address not in self.cache:
@@ -197,7 +227,10 @@ class FirestoreTransaction:
     def put(self, table: str, key: str, value: dict) -> None:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -215,8 +248,8 @@ class FirestoreTransaction:
     def first_pending(self, owner_key: str) -> dict | None:
         return first_pending(self.client, self.namespace, owner_key, transaction=self.transaction)
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return pending_page(self.client, self.namespace, owner_key, limit, transaction=self.transaction)
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return pending_page(self.client, self.namespace, owner_key, limit, transaction=self.transaction, after=after)
 
     def first_ready_pending(self, owner_key: str) -> dict | None:
         return first_ready_pending(self.client, self.namespace, owner_key, transaction=self.transaction)
@@ -260,12 +293,33 @@ class FirestoreTransaction:
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
+    def _check_journal_generation(self, uid: str, generation: int | None) -> None:
+        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
+        if generation is None:
+            return
+        from database.pendant_journal_intake import check_journal_generation
+
+        self.direct_reads.add('pendant_journal_owner')
+        check_journal_generation(self.client, self.transaction, uid, generation)
+
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
         return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
 
     def _check_privacy(self, uid, conversation_ids, expected_generation, *, site=None):
         ids = tuple(conversation_ids)
+        if getattr(self.transaction, '_read_only', False) is True:
+            # Write certificates and token minting require a read-write transaction.
+            return assert_batch_write_allowed(
+                self.client,
+                self.transaction,
+                uid,
+                conversation_ids=ids,
+                expected_generation=expected_generation,
+                read_budget=self.read_budget,
+                allow_token_mint=False,
+                cert_site=None,
+            )
         generation = check_cached_write(
             self.client,
             self.transaction,
@@ -334,20 +388,16 @@ class FirestoreStore:
         return [doc.to_dict() for doc in docs]
 
     def allowance_owners(self, now: float, limit: int) -> list[str]:
-        return [
-            doc.id
-            for doc in self.client.collection(f'{self.namespace}_allowance_holds')
-            .where('active', '==', True)
-            .where('check_at', '<=', now)
-            .order_by('check_at')
-            .limit(max(1, min(limit, 100)))
-            .stream()
-        ]
+        owners = self.client.collection(f'{self.namespace}_allowance_holds')
+        due = owners.where('active', '==', True).where('check_at', '<=', now).order_by('check_at')
+        return [doc.id for doc in due.limit(max(1, min(limit, 100))).stream()]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         query = self.client.collection(f'{self.namespace}_jobs').where('state', '==', 'allowance_held')
         if owner_key is not None:
             query = query.where('owner_key', '==', owner_key)
+        if before is not None:
+            query = query.where('capture_at', '<', before)
         query = query.order_by('capture_at').order_by('segment_id')
         if after is not None:
             query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
@@ -379,6 +429,14 @@ class FirestoreStore:
     def client(self):
         self._require_stage()
         return self._client if self._client is not None else get_data_plane_firestore_client()
+
+    def run_read_only(self, body, *, deadline: float | None = None):
+        """One strongly consistent snapshot, without transaction retries or a commit."""
+        # The snapshot runner itself imports FirestoreTransaction.
+        from database.batch_pipeline_reads import read_snapshot
+
+        budget = ArtifactReadBudget(deadline if deadline is not None else time.monotonic() + 10, 0, 0)
+        return read_snapshot(self, body, budget)
 
     def run(self, body, *, before_attempt=None):
         client = self.client
@@ -415,7 +473,10 @@ class FirestoreStore:
 
         def _observed_commit(transaction):
             with observe_transaction_attempt():
-                return commit(transaction)
+                result = commit(transaction)
+            if last_view:
+                batch_pipeline_queue_flow.observe_commit(last_view[0])
+            return result
 
         if not contention_retry_enabled():
             return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
@@ -445,20 +506,25 @@ class FirestoreStore:
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return due(self.client, self.namespace, state, now, limit)
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        return due_page(self.client, self.namespace, state, now, limit, after)
+
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]:
         return protected_capture_page(self.client, self.namespace, 'retry', now, limit, after=after)
 
     def oldest(self, priority: int, *, ready_only: bool = False) -> float | None:
         return oldest(self.client, self.namespace, priority, ready_only=ready_only)
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
-        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap)
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
+        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap, since=since)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict[str, Any]]:
-        return aged_ready(self.client, self.namespace, now, limit)
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict[str, Any]]:
+        return aged_ready(self.client, self.namespace, now, limit, after=after)
 
     def control_candidate(self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()) -> str | None:
         return control_candidate(self.client, self.namespace, priority, pool, now, worker_id=worker_id, exclude=exclude)
@@ -500,7 +566,7 @@ class FirestoreStore:
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def cancel(transaction):
             job = ref.get(transaction=transaction).to_dict() or {}
             if not job or not job.get('recovery'):
@@ -518,7 +584,13 @@ class FirestoreStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
+                # A revoked journal generation leaves the account privacy row unchanged.
+                if job.get('journal_generation') is not None:
+                    from database.pendant_journal_intake import check_journal_generation
+
+                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
             except BatchPrivacyBlocked:
+                batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
             return False
@@ -532,6 +604,9 @@ class FirestoreStore:
 
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool:
         return defer_privacy_blocked_record(self.client, self.namespace, segment_id, until, now)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        return defer_privacy_blocked_overflow(self.client, self.namespace, segment_id, until, now)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; the bypass transaction re-verifies it.
@@ -727,13 +802,20 @@ def first_pending(client: Any, namespace: str, owner_key: str, *, transaction: A
     return docs[0] if docs else None
 
 
-def pending_page(client: Any, namespace: str, owner_key: str, limit: int, *, transaction: Any = None) -> list[dict]:
-    """The owner's earliest-captured pending rows, at most ``limit`` (capped at 160)."""
-    limit = max(1, min(limit, 160))
+def pending_page(
+    client: Any, namespace: str, owner_key: str, limit: int, *, transaction: Any = None, after=None
+) -> list[dict]:
+    """Capture-ordered pending rows strictly after the cursor, at most 160."""
     query = (
-        client.collection(f'{namespace}_jobs').where('owner_key', '==', owner_key).where('merge_pending', '==', True)
+        client.collection(f'{namespace}_jobs')
+        .where('owner_key', '==', owner_key)
+        .where('merge_pending', '==', True)
+        .order_by('capture_at')
+        .order_by('segment_id')
     )
-    docs = query.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction)
+    if after is not None:
+        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
+    docs = query.limit(max(1, min(limit, 160))).stream(transaction=transaction)
     return [doc.to_dict() for doc in docs]
 
 
@@ -765,7 +847,7 @@ def recent_pending(
         .select(RECENT_PENDING_FIELDS)
         .limit(max(1, min(limit, 160)))
     )
-    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=None)]
+    return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)]
 
 
 def first_ready_pending(client: Any, namespace: str, owner_key: str, *, transaction: Any = None) -> dict | None:
@@ -950,16 +1032,31 @@ def ready_predecessor(
     return docs[0].to_dict() if len(docs) == 1 else None
 
 
+# A row the promotion leaves waiting (no lease_recovery mark, a raising row) never blocks the rows
+# behind it: the scan reads past it and resumes after it on the next drain pass (SCA-7909).
+PROMOTE_SCAN = GuardedScan('record_recovery_promotion', page_size=100, max_pages=2)
+
+
 def promote_record_recoveries(client: Any, namespace: str, now: float, limit: int = 100, *, budget: Any = None) -> int:
-    """Resume accepted bytes from the active repair path even after mode rollback."""
+    """Resume accepted bytes from the active repair path even after mode rollback.
+
+    The caller's ``budget.check()`` raises ``BudgetExhausted`` (a ``BaseException``), which ends the pass
+    through the per-row guard; any other row failure is counted and the scan moves on.
+    """
     if budget is not None:
         budget.check()
-    promoted = 0
-    for segment in due(client, namespace, record_recovery_gate.WAITING_STATE, now, limit):
+
+    def promote(row: tuple[str, Any]) -> bool:
         if budget is not None:
             budget.check()
-        promoted += record_recovery_gate.promote(client, namespace, segment, now)
-    return promoted
+        return bool(record_recovery_gate.promote(client, namespace, row[0], now))
+
+    return PROMOTE_SCAN.run(
+        lambda after, size: due_page(client, namespace, record_recovery_gate.WAITING_STATE, now, size, after),
+        promote,
+        key=lambda row: (row[1], row[0]),
+        page_size=min(limit, PROMOTE_SCAN.page_size),
+    ).progressed
 
 
 def due(
@@ -985,6 +1082,23 @@ def due(
         .stream()
     )
     return [doc.id for doc in docs]
+
+
+def due_page(
+    client: Any, namespace: str, state: str, now: float, limit: int = 100, after: Any = None
+) -> list[tuple[str, Any]]:
+    """``due`` with a cursor: ``(id, due field)`` oldest first, after ``after`` (the last pair reversed).
+
+    The explicit ``__name__`` order is the implicit order of the inequality, so it needs no new index.
+    """
+    if state not in {'leased', 'retry', record_recovery_gate.WAITING_STATE}:
+        raise ValueError('only recoverable states may be paged')
+    field = 'lease_until' if state == 'leased' else 'available_at'
+    query = client.collection(f'{namespace}_jobs').where('state', '==', state).where(field, '<=', now).order_by(field)
+    if after is not None:
+        query = query.order_by('__name__').start_after({field: after[0], '__name__': after[1]})
+    docs = query.limit(max(1, min(limit, 100))).stream()
+    return [(doc.id, (doc.to_dict() or {}).get(field)) for doc in docs]
 
 
 # Bounded FIFO prefix walked past policy holds and dispositioned rows. An
@@ -1038,7 +1152,9 @@ def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:
     )
 
 
-def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None) -> int:
+def ready_for_capacity(
+    client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+) -> int:
     """Count work awaiting a first/re-authorized attempt, never held legacy debt.
 
     New admission explicitly records unattempted; existing workers already
@@ -1051,6 +1167,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
     ``min(true count, cap)`` and bills at most ``ceil(cap / 1000)`` reads. Callers pass a cap
     strictly above their decision threshold (``config.batch_ready_count_cap.above``).
     ``BATCH_READY_COUNT_CAP_ENABLED=false`` ignores it.
+
+    ``since`` counts only rows that came due after it, on the same index.
     """
     limit = ready_count_cap(cap)
     query = (
@@ -1061,6 +1179,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
         .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
         .where('available_at', '<=', now)
     )
+    if since is not None:
+        query = query.where('available_at', '>', since)
     if limit is not None:
         query = query.limit(limit)
     count = query.count().get()[0][0].value
@@ -1119,22 +1239,23 @@ def oldest_admissible_ready(client: Any, namespace: str, priority: int, now: flo
 AGED_READY_SCAN_LIMIT = 100
 
 
-def aged_ready(client: Any, namespace: str, now: float, limit: int) -> list[dict[str, Any]]:
+def aged_ready(client: Any, namespace: str, now: float, limit: int, *, after=None) -> list[dict[str, Any]]:
     """Overflow-stamped ready jobs never offered to GPU admission whose overflow is due, oldest first.
 
     Only stamped units carry ``overflow_due_at``, so units that may never move cannot fill the prefix. The pump
-    re-checks admissibility and the wait, and every move re-checks the row in its own transaction.
+    re-checks admissibility and the wait, and every move re-checks the row in its own transaction. ``after``
+    is the page before's last ``(overflow_due_at, segment_id)``; the segment id is the document id.
     """
-    docs = (
+    query = (
         client.collection(f'{namespace}_jobs')
         .where('state', '==', 'ready')
         .where('compute_decision.outcome', '==', 'unattempted')
         .where('overflow_due_at', '<=', now)
         .order_by('overflow_due_at')
-        .limit(max(1, min(limit, AGED_READY_SCAN_LIMIT)))
-        .stream()
     )
-    return [doc.to_dict() for doc in docs]
+    if after is not None:
+        query = query.order_by('__name__').start_after({'overflow_due_at': after[0], '__name__': after[1]})
+    return [doc.to_dict() for doc in query.limit(max(1, min(limit, AGED_READY_SCAN_LIMIT))).stream()]
 
 
 def oldest(client: Any, namespace: str, priority: int, *, ready_only: bool = False) -> float | None:
@@ -1180,7 +1301,7 @@ def control_candidate(
 def control_candidates(
     client: Any, namespace: str, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
 ) -> list[str]:
-    if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+    if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
         raise ValueError('bounded priority and pool required')
     prefix = f'p{priority}_'
     service, available = prefix + 'service', prefix + pool + '_available_at'
@@ -1207,7 +1328,7 @@ def is_queue_dispositioned(job: dict[str, Any]) -> bool:
     A completed terminal marker alone is insufficient: result_ready still owes
     its ordered commit. Unknown states remain measured, so schema drift fails closed.
     """
-    return job.get('state') in {'dead', 'quarantined', 'committed', 'privacy_blocked'}
+    return job.get('state') in {'dead', 'quarantined', 'quarantine_parked', 'committed', 'privacy_blocked'}
 
 
 def oldest_retry(client: Any, namespace: str, priority: int) -> float | None:
@@ -1285,7 +1406,7 @@ def timeliness_sample(
     by that field), and live ``vendor_held`` units are walked apart from active work. Results carry no enqueue
     time, so the projection leg reads the jobs behind its oldest committed rows; its counts clock from
     ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit;
-    an allowance staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
+    any staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
     """
     jobs = client.collection(f'{namespace}_jobs')
     results = client.collection(f'{namespace}_results')
@@ -1313,10 +1434,16 @@ def timeliness_sample(
             job = doc.to_dict()
             if clock is not None and held_input_leg(job) and invalid_staged_clock(job):
                 invalid_staged_clocks.add(doc.id)
-                if staged_enqueue(job) is None:
+                if age_deleted(job) and staged_enqueue(job) is None:
                     unclocked_staged_inputs.add(doc.id)
             started = job.get(field)
-            if clock is not None and oldest is not None and isinstance(started, (int, float)) and started >= oldest:
+            if (
+                clock is not None
+                and oldest is not None
+                and isinstance(started, (int, float))
+                and not isinstance(started, bool)
+                and started >= oldest
+            ):
                 return oldest  # A restage cannot predate its admission; later admissions cannot win.
             if (
                 isinstance(started, (int, float))
@@ -1435,35 +1562,43 @@ def timeliness_sample(
         quarantined_oldest = first(quarantined.where('enqueued_at', '>=', epoch), 'enqueued_at')
     staged_queries = (
         *(
-            (None, jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']))
+            (
+                f'{state}_held',
+                jobs.where('state', '==', state)
+                .where('recovery_state', 'in', ['held', 'failed_held'])
+                .where(INPUT_AGE_DELETED_FIELD, '==', True),
+            )
             for state in ('quarantined', 'committed')
         ),
-        ('allowance_held', jobs.where('state', '==', 'allowance_held')),
+        ('allowance_held', jobs.where('state', '==', 'allowance_held').where(INPUT_AGE_DELETED_FIELD, '==', True)),
         (
             'allowance_retry',
             jobs.where('state', '==', 'retry')
             .where('compute_decision.outcome', '==', 'held')
-            .where('compute_decision.reason', '==', 'allowance_exhausted'),
+            .where('compute_decision.reason', '==', 'allowance_exhausted')
+            .where(INPUT_AGE_DELETED_FIELD, '==', True),
         ),
     )
     staged = []
-    allowance_stream_missing = False
+    staged_stream_missing = False
     for stream, query in staged_queries:
         try:
             staged.append(
                 first_valid_clock(
                     query,
                     'enqueued_at',
-                    lambda job: held_input_leg(job) is not None and staged_enqueue(job) is not None,
+                    lambda job: held_input_leg(job) is not None
+                    and age_deleted(job)
+                    and staged_enqueue(job) is not None,
                     clock=staged_enqueue,
                 )
             )
         except FailedPrecondition as error:
-            # An allowance index that is missing or still building must not stale
-            # every other series. Its age is then incomplete, so mark it truncated.
-            if stream is None or not _index_not_ready(error):
+            # An unbuilt staged-input index must not stale every other series.
+            # Its age is then incomplete, so mark staged_input truncated.
+            if not _index_not_ready(error):
                 raise
-            allowance_stream_missing = True
+            staged_stream_missing = True
             logger.warning(
                 'event=batch_timeliness_sample action=query outcome=degraded stream=%s reason=index_not_ready',
                 stream,
@@ -1510,7 +1645,7 @@ def timeliness_sample(
         'truncated': {
             'uncommitted': any(truncated for _, truncated in walks),
             'projection': projection_truncated,
-            'staged_input': bool(unclocked_staged_inputs) or allowance_stream_missing,
+            'staged_input': bool(unclocked_staged_inputs) or staged_stream_missing,
         },
     }
     return sample
@@ -1577,7 +1712,7 @@ RESEED_RPC_TIMEOUT_SECONDS = 1.5
 def service_frontier(
     client: Any, namespace: str, priority: int, *, transaction: Any = None, timeout: float | None = None
 ) -> float:
-    if priority not in (0, 1, 2):
+    if priority not in (0, 1, 2, 3):
         raise ValueError('bounded priority required')
     name = f'p{priority}_service'
     bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}
