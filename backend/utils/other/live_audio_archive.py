@@ -419,7 +419,7 @@ class LiveAudioArchive:
                     if frame['samples'] > 0
                 ]
                 if spans:
-                    if not await run_blocking(
+                    outcome = await run_blocking(
                         db_executor,
                         note_server_batch_audio,
                         request.uid,
@@ -427,7 +427,16 @@ class LiveAudioArchive:
                         min(start for start, _ in spans),
                         max(end for _, end in spans),
                         **self._producer_kwargs(pack.conversation_id),
-                    ):
+                    )
+                    if outcome == 'finalized':
+                        # commit_capture verified both immutable generations and published
+                        # playback discovery. A late pack must still belong to this recording.
+                        if receipt.conversation_id != pack.conversation_id or receipt.samples != sum(
+                            frame['samples'] for frame in frames
+                        ):
+                            raise RuntimeError('late audio receipt does not match recording')
+                        logging.getLogger(__name__).info('event=listen_batch_audio outcome=late_commit_retained')
+                    elif outcome is not True:
                         raise RuntimeError('desktop batch capture owner unavailable')
             # A failed/disconnected delivery leaves the producer unacknowledged;
             # receipt loss is safe because the immutable media remains indexed.

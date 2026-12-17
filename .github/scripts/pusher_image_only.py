@@ -610,8 +610,7 @@ def helm_serving_receipt(run_id, artifact_id):
 def verify_incumbent(live, before, receipt, *, require_drained=False):
     deployment = live.deployment()
     require(
-        version(deployment) == before["deployment"]
-        and receipt["serving_image"] == before["image"]
+        receipt["serving_image"] == before["image"]
         and receipt["serving_deployment_uid"] == before["deployment"][0],
         "serving_receipt_live_mismatch",
     )
@@ -627,6 +626,9 @@ def verify_incumbent(live, before, receipt, *, require_drained=False):
             and receipt["serving_template_sha256"] == before["template_sha256"],
             "serving_receipt_live_mismatch",
         )
+    # The receipt binds serving identity. A concurrent Deployment update
+    # invalidates this read independently, even when the receipt matches.
+    require(version(deployment) == before["deployment"], "state_changed_while_verifying")
     return verify_ready(live, deployment, before["image"], require_drained=require_drained)
 
 
@@ -934,13 +936,7 @@ def deploy_status_report(*, strict):
     require(not strict or completed.returncode == 0, "deploy_status_report_failed")
 
 
-def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
-    """Judge readiness on the ReplicaSet the Deployment controller treats as new.
-
-    Pods of earlier ReplicaSets that are already terminating are ordinary draining
-    after `kubectl rollout status` succeeds; they are not counted. Active pods of an
-    earlier ReplicaSet, or any new pod that is not Running, still refuse.
-    """
+def rollout_pods(cluster, deployment):
     deployment_uid = version(deployment)[0]
     owned = [
         rs
@@ -956,26 +952,38 @@ def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=Fal
     pods = cluster.get("pods", namespace=NAMESPACE)["items"]
     new_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", {new_uid})]
     old_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", old_uids)]
+    return current[0], new_pods, old_pods
+
+
+def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
+    """Judge readiness on the ReplicaSet the Deployment controller treats as new.
+
+    Terminating pods can belong to earlier ReplicaSets or to the new one after
+    an HPA scale-down. Only active pods count toward readiness.
+    """
+    replica_set, new_pods, old_pods = rollout_pods(cluster, deployment)
+    new_active = [pod for pod in new_pods if not pod["metadata"].get("deletionTimestamp")]
     old_active = [pod for pod in old_pods if not pod["metadata"].get("deletionTimestamp")]
     replicas = deployment["spec"]["replicas"]
     require(
-        deployment["status"]["updatedReplicas"] == replicas == len(new_pods)
+        deployment["status"]["updatedReplicas"] == replicas == len(new_active)
         and not old_active
-        and all(
-            not pod["metadata"].get("deletionTimestamp") and pod["status"]["phase"] == "Running" for pod in new_pods
-        ),
+        and all(pod["status"]["phase"] == "Running" for pod in new_active),
         "pusher_replica_replacement_incomplete",
     )
+    # Only older ReplicaSets can serve a different image during the request window.
     require(not require_drained or not old_pods, OLD_PODS_DRAINING)
     repository, digest = image.split("@")
-    return validate_live_identity(
+    identity = validate_live_identity(
         deployment,
-        {"items": new_pods},
+        {"items": new_active},
         namespace=NAMESPACE,
         repository=repository,
         digest=digest,
         expected_deployment_name=name,
     )
+    identity["replicaset_uid"] = version(replica_set)[0]
+    return identity
 
 
 def owned_by(obj, kind, uids):
@@ -1035,15 +1043,40 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
-def observe_requests(start, identity):
+def log_request_failure(error):
+    # Commands, captured output and failed value conversions can contain payloads.
+    if isinstance(error, subprocess.CalledProcessError):
+        message = f"monitoring command exited with status {error.returncode}"
+    elif isinstance(error, subprocess.TimeoutExpired):
+        message = f"monitoring command timed out after {error.timeout}s"
+    elif isinstance(error, subprocess.SubprocessError):
+        message = "monitoring command failed"
+    elif isinstance(error, json.JSONDecodeError):
+        message = error.msg
+    elif isinstance(error, UnicodeError):
+        message = "invalid monitoring response encoding"
+    elif isinstance(error, ValueError) and str(error).startswith("could not convert string to float"):
+        message = "invalid numeric monitoring sample"
+    else:
+        message = str(error)
+    detail = message.splitlines()[0][:200] if message else "no detail"
+    print(f"Pusher request guard: {type(error).__name__}: {detail}", file=sys.stderr)
+
+
+def observe_requests(start, identity, *, survivors=None):
     try:
-        request_guard.rollout_template(identity)
+        _, _, pod_hash = request_guard.rollout_template(identity)
+        if survivors is not None:
+            return request_guard.observe_candidate(start, pod_hash, {pod["name"] for pod in identity["pods"]}, survivors)
         return request_guard.observe(start, request_guard.window_pods(identity, start))
     except request_guard.PodCohortError as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_cohort_or_template_mismatch") from error
     except request_guard.NoRequestRows as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_no_rows") from error
     except (IndexError, KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
+        log_request_failure(error)
         raise Refused("production_request_guard_telemetry_unavailable") from error
 
 
@@ -1084,32 +1117,54 @@ def wait_for_request_drain(live, changed, candidate):
             time.sleep(5)
 
 
+def check_candidate_state(live, before, changed, candidate):
+    # Status updates and HPA writes change resourceVersion and generation.
+    after = state(live)
+    require(
+        after["deployment"][0] == before["deployment"][0] == version(changed)[0]
+        and after["template_sha256"] == template_sha256(changed)
+        and after["image"] == candidate
+        and all(after[key] == before[key] for key in (
+            "namespace_uid", "dependencies", "effective_user", "server_url", "admission_sha256",
+        )),
+        "production_request_guard_deployment_changed",
+    )
+
+
+def candidate_survivors(live, changed, candidate, initial):
+    """Check observed images without treating the current pod list as the cohort."""
+    replica_set, pods, old_pods = rollout_pods(live, changed)
+    require(
+        version(replica_set)[0] == initial["replicaset_uid"]
+        and replica_set["spec"]["template"]["metadata"]["labels"]["pod-template-hash"] == initial["pod_template_hash"],
+        "production_request_guard_cohort_or_template_mismatch",
+    )
+    require(not old_pods, OLD_PODS_DRAINING)
+    survivors = set()
+    digest = candidate.split("@")[1]
+    for pod in pods:
+        # Replacements can still be starting. Reject foreign images without
+        # requiring every replacement to have a running, ready container.
+        images = [c["image"] for c in pod["spec"]["containers"] if c["name"] == "pusher"]
+        require(images == [candidate], "production_request_guard_foreign_image")
+        for status in pod.get("status", {}).get("containerStatuses", []):
+            if status["name"] == "pusher" and status.get("imageID"):
+                require(status["imageID"].endswith("@" + digest), "production_request_guard_foreign_image")
+        if not pod["metadata"].get("deletionTimestamp"):
+            survivors.add(pod["metadata"]["name"])
+    return survivors
+
+
 def verify_candidate_requests(live, before, changed, candidate, incumbent, result):
     initial = wait_for_request_drain(live, changed, candidate)
     # Start on the next minute so no terminating incumbent connection can
     # complete inside the candidate's measured intervals.
     start = math.floor(time.time() / 60) * 60 + 60
     time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
-    current = live.deployment()
-    after = state(live)
-    require(
-        version(current) == after["deployment"]
-        and after["deployment"][0] == before["deployment"][0]
-        and after["template_sha256"] == template_sha256(changed)
-        and after["namespace_uid"] == before["namespace_uid"]
-        and after["dependencies"] == before["dependencies"],
-        "production_request_guard_deployment_changed",
-    )
-    identity = verify_ready(live, current, candidate, require_drained=True)
-    try:
-        require(
-            request_guard.rollout_template(initial) == request_guard.rollout_template(identity),
-            "production_request_guard_cohort_or_template_mismatch",
-        )
-    except request_guard.PodCohortError as error:
-        raise Refused("production_request_guard_cohort_or_template_mismatch") from error
-    observation = observe_requests(start, identity)
-    require_unchanged(live, after, candidate)
+    check_candidate_state(live, before, changed, candidate)
+    survivors = candidate_survivors(live, changed, candidate, initial)
+    observation = observe_requests(start, initial, survivors=survivors)
+    check_candidate_state(live, before, changed, candidate)
     result["request_guard"] = request_guard.score(incumbent, observation)
     require(result["request_guard"]["verdict"] == "PASS", "production_request_guard_trip")
 

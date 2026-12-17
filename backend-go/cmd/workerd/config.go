@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -22,6 +23,7 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
+	syncJobs                             http.Handler
 	sessionHandler                       http.Handler
 	policy                               queue.Config
 	erase                                eraseConfig
@@ -94,6 +96,10 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 	}
 	if migrate {
 		return cfg, nil
+	}
+	// Live consumers stay unbound until their native settlement paths exist.
+	if err := cfg.readSyncJobs(lookup, idtoken.Validate); err != nil {
+		return config{}, err
 	}
 	if err := cfg.readWorkerConfig(lookup); err != nil {
 		return config{}, err

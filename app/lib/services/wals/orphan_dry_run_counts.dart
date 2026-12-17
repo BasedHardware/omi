@@ -4,7 +4,7 @@ part of 'recording_inventory.dart';
 
 typedef OrphanDryRunObservation = ({DateTime at, bool reclaimOff});
 
-const inventoryReclaimPassCap = 200;
+const inventoryReclaimPassCap = 2000;
 
 class _DryBucket {
   int files = 0, logical = 0, allocated = 0, unknown = 0;
@@ -117,7 +117,7 @@ Map<String, Object?> _dryRunCounts(RecordingOrphanCensus census, Map<String, _Me
         } else if (!f.unchanged()) {
           reason = 'file_changed';
         } else {
-          // omi-perf-allow: sync-file-io -- read-only worker probe for at most 200 candidates.
+          // omi-perf-allow: sync-file-io -- read-only worker probe for at most 2,000 candidates.
           final sidecar = FileSystemEntity.typeSync(nativeBatchGeolocationSidecarPath(f.filePath), followLinks: false);
           if (sidecar != FileSystemEntityType.notFound && sidecar != FileSystemEntityType.file) reason = 'sidecar_type';
         }

@@ -86,13 +86,14 @@ extension WalProcessingPolicy on Wal {
       syncedAt > 0;
 
   /// A known live transcript link is ambiguous even when its exact coverage
-  /// could not be proved. Only unclaimed, unsubmitted phone originals may be
-  /// offered for a new cloud transcription. Never infer consent from a miss.
+  /// could not be proved. Only unclaimed, unsubmitted phone originals (captured
+  /// on the phone, or drained from the pendant) may be offered for a new cloud
+  /// transcription. Never infer consent from a miss.
   bool get canReviewPhoneAudio =>
-      processing == WalProcessing.phoneCapture &&
+      ((processing == WalProcessing.phoneCapture && (originalStorage == null || originalStorage == WalStorage.disk)) ||
+          processing == WalProcessing.phoneDrain) &&
       capturedOnDeviceOnly == true &&
       !recoveredOrphan &&
-      (originalStorage == null || originalStorage == WalStorage.disk) &&
       ownerUid != null &&
       ownerUid!.isNotEmpty &&
       ownerUid != 'legacy' &&

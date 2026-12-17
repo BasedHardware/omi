@@ -37,46 +37,145 @@ func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds fl
 	return s.claim(ctx, session.GPU, limit, backfill, maxSeconds, lease, maxAttempts)
 }
 
-// Queue age is fixed at intake. Never promote a chunk into reserved capacity,
-// even when its capture clock would put it in the foreground.
-const foreground = `($7::boolean OR EXTRACT(EPOCH FROM c.received_at)-c.capture_end_s <= 900 AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false))`
+// Queue age is fixed at intake. Keep these expressions identical to the
+// priority keys in migration 012, including for generic prepared plans.
+const foreground = `(EXTRACT(EPOCH FROM c.received_at AT TIME ZONE 'UTC') - c.capture_end_s <= 900
+        AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false))`
 
-func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
-	rows, err := s.pool.Query(ctx, `WITH expired AS (
-        UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
-        WHERE c.route=$1 AND (
-            c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp() AND c.attempts >= $6
-            OR c.state='pending' AND (c.allowance_deadline<=statement_timestamp() OR NOT `+parkedChunk+` AND c.attempts >= $6))
-    ), seed AS (
-		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh, `+foreground+` AS foreground,
-		  t.entitlement_check_at IS NOT NULL AS held
-		FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
-		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
-		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
-		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
-		AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))
-        AND ($5::int>0 OR (c.metadata->'fresh'='true'::jsonb AND `+foreground+`))
-		ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
-		FOR UPDATE OF c SKIP LOCKED
-	), packed AS (
-		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
-		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
-		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
-		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
-		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh AND `+foreground+`=seed.foreground
-		AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))
-		ORDER BY c.capture_start_s,c.chunk_key
-		LIMIT (SELECT CASE WHEN fresh AND foreground THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
-		FOR UPDATE OF c SKIP LOCKED
-	), claimed AS (
+const fresh = `COALESCE(c.metadata->'fresh'='true'::jsonb,false)`
+
+const eligible = `c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
+        AND c.state IN ('pending','reserved') AND c.ready_at < 'infinity'
+        AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL
+        AND c.attempts < $6 AND (c.state='pending' OR c.lease_until<=statement_timestamp())`
+
+// The three disjoint updates use session_compute_reclaim, session_unfunded_expiry
+// and session_claim_attempts. Keep the same snapshot and clock as the claim.
+const expireClaims = `WITH expired_lease AS (
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        WHERE route=$1 AND state='reserved' AND authorized_at IS NULL
+          AND lease_until<=statement_timestamp() AND attempts >= $6
+    ), expired_allowance AS (
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        WHERE route=$1 AND state='pending' AND allowance_deadline<=statement_timestamp()
+    ), exhausted AS (
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        WHERE route=$1 AND state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6
+    ), `
+
+// agedTurnEvery gives one seed in this many claims with backfill slots, per
+// route, to a class below fresh foreground work. Aged turns rotate through
+// the agedClassCount lower classes, so a steady stream in one class cannot starve another. The
+// other turns keep the fresh-first order, and an empty aged turn falls back
+// to it.
+const agedTurnEvery = 4
+
+// agedClassCount is the number of priority classes below fresh foreground work.
+const agedClassCount = 3
+
+// agedClassKeys returns the 1-based class's (foreground, fresh) priority
+// keys, in index order.
+func agedClassKeys(aged int) [2]string {
+	return [agedClassCount][2]string{{"TRUE", "FALSE"}, {"FALSE", "TRUE"}, {"FALSE", "FALSE"}}[aged-1]
+}
+
+// agedClass returns the 1-based aged class for this claim, or 0.
+func (s *Store) agedClass(route session.Route, backfill int) int {
+	// The legacy order already mixes capture ages and is the rollback path.
+	if backfill <= 0 || s.DisableAmbientIdleOnly {
+		return 0
+	}
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.claimTurns == nil {
+		s.claimTurns = make(map[session.Route]uint64)
+	}
+	s.claimTurns[route]++
+	turn := s.claimTurns[route]
+	if turn%agedTurnEvery != 0 {
+		return 0
+	}
+	return 1 + int((turn/agedTurnEvery-1)%agedClassCount)
+}
+
+// Choose a fixed order before planning. A parameter in the sort key would
+// prevent PostgreSQL from walking the index on a generic plan. An aged claim
+// fixes both leading priority keys, so it walks the same index in receipt order.
+func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
+	priority := foreground
+	if disableAmbientIdleOnly {
+		priority = "true"
+	}
+	onlyFresh := ""
+	if backfill <= 0 {
+		onlyFresh = " AND " + fresh + " AND " + priority + " IS TRUE"
+	} else if aged > 0 {
+		// Both keys must stay index conditions. The planner rewrites
+		// "priority = TRUE" into the AND it wraps, so priority uses IS.
+		class := agedClassKeys(aged)
+		onlyFresh = " AND " + priority + " IS " + class[0] + " AND " + fresh + " = " + class[1]
+	}
+	// The receipt-order seed can be later than the first capture in its class.
+	// Only a native recording with backfill capacity may pull earlier siblings.
+	const packable = `c.uid=seed.uid AND c.session_id=seed.session_id AND ` + eligible + `
+              AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
+	sameClass := fresh + `=seed.fresh AND ` + priority + `=seed.foreground`
+	return expireClaims + `seed AS (
+        SELECT c.uid,c.session_id,c.kind,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
+          t.entitlement_check_at IS NOT NULL AS held
+        FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
+        WHERE s.deleted_at IS NULL AND ` + eligible + `
+          AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+          AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
+        ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
+        FOR UPDATE OF c SKIP LOCKED
+    ), candidates AS (
+        SELECT batch.uid,batch.chunk_key,batch.capture_start_s,
+               batch.capture_start_s < first_in_class.capture_start_s AS predecessor
+        FROM seed
+        LEFT JOIN LATERAL (
+            SELECT c.capture_start_s FROM session_chunks c
+            WHERE seed.kind='native_record' AND $5::int>0 AND (seed.foreground OR seed.fresh)
+              AND ` + packable + ` AND ` + sameClass + `
+            ORDER BY c.capture_start_s,c.chunk_key LIMIT 1
+            FOR UPDATE OF c SKIP LOCKED
+        ) first_in_class ON true
+        CROSS JOIN LATERAL (
+            SELECT c.uid,c.chunk_key,c.capture_start_s FROM session_chunks c
+            WHERE ` + packable + `
+              AND ((` + sameClass + `) OR c.capture_start_s < first_in_class.capture_start_s)
+            ORDER BY c.capture_start_s,c.chunk_key
+            LIMIT CASE WHEN seed.fresh AND seed.foreground THEN $2::int ELSE LEAST($2::int,$5::int) END
+            FOR UPDATE OF c SKIP LOCKED
+        ) batch
+    ), packed AS (
+        -- If the prefix exceeds the available backfill slots, leave the fresh
+        -- seed pending so it can pull the rest on the next claim.
+        SELECT uid,chunk_key FROM candidates ORDER BY capture_start_s,chunk_key
+        LIMIT CASE WHEN (SELECT count(*) FROM candidates WHERE predecessor) > $5::int
+                   THEN $5::int ELSE $2::int END
+    ), claimed AS (
 		UPDATE session_chunks c SET state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
 		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM packed p WHERE c.uid=p.uid AND c.chunk_key=p.chunk_key
 		RETURNING c.*
 	)
-	SELECT `+chunkColumns+`,c.reservation::bigint,c.lease_until,c.attempts FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`,
-		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts, s.DisableAmbientIdleOnly)
+	SELECT ` + chunkColumns + `,c.reservation::bigint,c.lease_until,c.attempts FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`
+}
+
+func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
+	if aged := s.agedClass(route, backfill); aged > 0 {
+		leases, err := s.claimWith(ctx, claimSQL(false, backfill, aged), route, limit, backfill, maxSeconds, lease, maxAttempts)
+		if err != nil || len(leases) > 0 {
+			return leases, err
+		}
+	}
+	return s.claimWith(ctx, claimSQL(s.DisableAmbientIdleOnly, backfill, 0), route, limit, backfill, maxSeconds, lease, maxAttempts)
+}
+
+func (s *Store) claimWith(ctx context.Context, query string, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
+	rows, err := s.pool.Query(ctx, query,
+		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts)
 	if err != nil {
 		return nil, err
 	}
@@ -144,17 +243,19 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	return valid, err
 }
 
+const expireAuthorizedSQL = `WITH expired AS (
+		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
+		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
+		RETURNING uid,` + byokChunk + ` AS byok
+	)
+	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired WHERE NOT byok GROUP BY uid ORDER BY uid
+	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`
+
 // ExpireAuthorized settles abandoned paid reservations once, even if no
 // compute workers are polling for their route. A BYOK chunk keeps its paid
 // mark as cost evidence but is not metered against the owner.
 func (s *Store) ExpireAuthorized(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `WITH expired AS (
-		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
-		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
-		RETURNING uid,`+byokChunk+` AS byok
-	)
-	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired WHERE NOT byok GROUP BY uid ORDER BY uid
-	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`)
+	_, err := s.pool.Exec(ctx, expireAuthorizedSQL)
 	if err != nil {
 		return err
 	}

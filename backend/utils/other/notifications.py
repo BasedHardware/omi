@@ -35,6 +35,7 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
+from utils.other import daily_summary_paged
 from utils.other.first_week_silence_push import run_first_week_silence_pass
 from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
@@ -763,6 +764,21 @@ async def _send_daily_summary_cohorts(*, run_locked: bool) -> DailySummaryCronOu
         )
 
     await save()
+    if daily_summary_paged.eligible(cohorts):
+        return await daily_summary_paged.PagedTick(
+            now,
+            cohorts,
+            deadline=deadline,
+            clock=monotonic,
+            checkpoint=can_checkpoint,
+            send=_send_bulk_summary_notification,
+            read_page=notification_db.get_daily_summary_recipients_page,
+            read_retries=notification_db.get_daily_summary_recipients_by_uid,
+            new_stats=DailySummaryJobStats,
+            max_abandoned=DAILY_SUMMARY_MAX_ABANDONED_USERS,
+            fallback=_record_daily_summary_fallback,
+            outcome=DailySummaryCronOutcome,
+        ).serve()
     errors = []
     abandoned = 0
     while active and monotonic() < deadline and abandoned < DAILY_SUMMARY_MAX_ABANDONED_USERS:

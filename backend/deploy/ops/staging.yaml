@@ -125,12 +125,13 @@ cloud_tasks:
     log_sampling_ratio: 0.1
   staging-conversations-v3-user:
     # Builder wakes that carry a user's End: grouping and that conversation's summary in one task, kept
-    # off the queue automatic work waits in. The short first backoff matters: a 503 here means another
-    # pass holds the owner for a moment, and the user is waiting.
+    # off the queue automatic work waits in. The short first backoff matters: a 409 retry (locked/deferred)
+    # means another pass holds the owner for a moment while the user is waiting; 25 attempts with 2s->60s
+    # backoff gives a ~20 min retry budget so contended Ends survive an active background pass.
     enabled: true
     max_concurrent_dispatches: 32
     max_dispatches_per_second: 20
-    max_attempts: 10
+    max_attempts: 25
     min_backoff: 2s
     max_backoff: 60s
     log_sampling_ratio: 1.0

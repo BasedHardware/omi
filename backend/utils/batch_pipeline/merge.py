@@ -342,9 +342,7 @@ def _ambient_wait(row: dict, wait: float) -> float:
 
 def _record_sibling_pending(tx, job: dict) -> bool:
     """Every merge route preserves the immutable native recording's unit order."""
-    if not record_fresh_merge_enabled() and not ambient.fresh_job(job):
-        return False
-    return _native_sibling_pending(tx, job)
+    return _native_predecessor(tx, job) is not None
 
 
 def _starved(job: dict, now: float) -> bool:
@@ -370,17 +368,46 @@ def _only_starved_ahead(tx, key: str, row: dict, now: float) -> bool:
     return False
 
 
-def _native_sibling_pending(tx, job: dict) -> bool:
+def _native_predecessor(tx, job: dict, *, force_order: bool = False) -> dict | None:
+    """First unsettled sibling in binding order. None clears the gate, {} fails closed."""
+    if not force_order and not record_fresh_merge_enabled() and not ambient.fresh_job(job):
+        return None
     binding = job.get('projection_binding') or {}
     if binding.get('native_record') is not True:
-        return False
-    for sibling in binding.get('segment_ids') or ():
+        return None
+    siblings = binding.get('segment_ids') or ()
+    if not isinstance(siblings, (list, tuple)) or job['segment_id'] not in siblings:
+        return {}
+    for sibling in siblings:
         if sibling == job['segment_id']:
-            return False
+            return None
         previous = tx.get('jobs', sibling)
         if previous.get('state') != 'committed' and not held_without_recovery(previous):
-            return True
-    return True  # An incomplete/malformed binding cannot authorize a bypass.
+            return previous if previous.get('segment_id') == sibling else {}
+    return {}
+
+
+def _eligible_predecessor(previous: dict, fresh: dict, owner_id: str, key: str) -> bool:
+    # A fresh unit can pull only its own ready dependency, never unrelated backlog.
+    result = previous.get('result')
+    return (
+        fresh.get('fresh_capture') is True
+        and previous.get('fresh_capture') is False
+        and previous.get('merge_pending') is True
+        and previous.get('state') == 'result_ready'
+        and not previous.get('shadow')
+        and not previous.get('source_alias_fallback')
+        and not _backlog_held(previous)
+        and previous.get('owner_key') == fresh.get('owner_key') == key
+        and previous.get('owner_id') == fresh.get('owner_id') == owner_id
+        and previous.get('projection_binding') == fresh.get('projection_binding')
+        and previous.get('conversation_id') == fresh.get('conversation_id')
+        and previous.get('record_lane_owner') == fresh.get('record_lane_owner')
+        and previous.get('privacy_generation') == fresh.get('privacy_generation')
+        and isinstance(result, dict)
+        and result.get('segment_id') == previous['segment_id']
+        and bool(result.get('result_uri'))
+    )
 
 
 class OrderedMerge:
@@ -784,7 +811,7 @@ class OrderedMerge:
                     foreground
                     and foreground['state'] == 'result_ready'
                     and ambient.fresh_job(foreground)
-                    and not _native_sibling_pending(tx, foreground)
+                    and _native_predecessor(tx, foreground, force_order=True) is None
                 ):
                     fresh = foreground
             if tx_fresh:
@@ -982,7 +1009,7 @@ class OrderedMerge:
                     # behind nothing but starved rows; anything else keeps the wait.
                     candidate
                     and (candidate.get('projection_binding') or {}).get('native_record') is True
-                    and not _native_sibling_pending(tx, candidate)
+                    and _native_predecessor(tx, candidate, force_order=True) is None
                     and _only_starved_ahead(tx, key, candidate, now)
                 ):
                     return None
@@ -1002,10 +1029,11 @@ class OrderedMerge:
                     return None
             head['visited_ready'] = result_queue(candidate)
             # These two bypasses preserve native sibling order even with the fresh-merge rollout off.
-            sibling_pending = (
-                _native_sibling_pending if require_queued_gpu_head or past_held_head else _record_sibling_pending
-            )
-            if sibling_pending(tx, candidate):
+            previous = _native_predecessor(tx, candidate, force_order=require_queued_gpu_head or past_held_head)
+            if previous and fresh_first and not over_cap and _eligible_predecessor(previous, candidate, owner_id, key):
+                candidate = previous
+                head['visited_ready'] = result_queue(candidate)
+            elif previous is not None:
                 blocked.update(
                     head_state='record_sibling',
                     sibling=True,

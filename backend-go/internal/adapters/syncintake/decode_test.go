@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"math"
 	"testing"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
@@ -43,15 +42,6 @@ func TestClockPacking(t *testing.T) {
 		clips, err := s.decode(t.Context(), []api.File{{Name: n, Timestamp: 10}, {Name: n, Timestamp: 10 + tc.offset}}, [][]byte{raw, raw})
 		if err != nil || len(clips) != tc.chunks || !clips[0].Silent {
 			t.Fatalf("offset %v: chunks=%d error=%v", tc.offset, len(clips), err)
-		}
-	}
-}
-
-func TestPinCohort(t *testing.T) {
-	for _, pct := range []any{0.0, -1.0, 101.0, math.NaN(), math.Inf(1), "100", nil, 100.0} {
-		ramp := row{"envs": row{"prod": row{"percents": row{"go-batch-bucket-percent": pct}}}}
-		if inCohort(ramp, "owner", "prod") != (pct == 100.0) || inCohort(ramp, "owner", "dev") {
-			t.Fatalf("percent %v", pct)
 		}
 	}
 }

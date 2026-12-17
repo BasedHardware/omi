@@ -137,7 +137,18 @@ image label, or render the chart. Treat that as a refusal, never as a match.
 
 ### Migrate, install and verify
 
-Run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
+On an existing release, `workerd-install` checks the queue and sessionstore ledgers with
+the runtime login after claim admission. Only a pending additive plan starts the migrator
+Job. It rechecks checksums under both advisory locks and applies ordinary indexes and
+nullable built-in columns in one transaction. A failed plan, Job or runtime preflight
+blocks the roll. Rolling back the image leaves committed additive schema in place.
+
+For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separately
+approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
+`manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
+That entry always blocks automatic application while pending.
+
+For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.
 
 ```sh

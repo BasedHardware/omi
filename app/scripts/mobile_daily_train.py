@@ -173,24 +173,19 @@ def evaluate_rollout_health(
 
 
 def hop_held(verdict: release_health.HealthVerdict, age_hours: float) -> bool:
-    """Expire only clean thin Play data and unreadable capture at the published stage deadline."""
+    """Only unreadable capture data may time out. Store and crash holds never expire."""
     if not verdict.should_hold:
         return False
     if verdict.stage != "hop" or verdict.should_halt or age_hours < ANDROID_THIN_LIMIT_HOURS:
         return True
     holds = [check for check in verdict.checks if check.action != "proceed"]
     if not holds or any(
-        check.action != "hold" or not (
-            (check.name == "play_vitals" and check.details.get("thin_only"))
-            or (check.name == "capture_health" and check.details.get("unreadable"))
-        ) for check in holds
+        check.action != "hold" or check.name != "capture_health" or not check.details.get("unreadable")
+        for check in holds
     ):
         return True
-    if any(check.name == "capture_health" for check in holds):
-        print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
-              f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
-    if any(check.name == "play_vitals" for check in holds):
-        log(f"Android thin sample limit reached at {age_hours:.1f}h without a crash or ANR breach")
+    print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
+          f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
     return False
 
 
@@ -867,10 +862,11 @@ def ios_review_sampling_builds(rest_call) -> list[str]:
 def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
     """Exact build numbers still installable in the external beta group.
 
-    Promoting build N+1 does not remove build N from the group, so testers on
-    N keep sending telemetry; keep every installable group build in the iOS
-    canaryBuilds list instead of dropping it to 2% sampling. A truncated or
-    unreadable listing fails closed (the caller holds).
+    Beta membership only. Never pass this list to PostHog canaryBuilds: it keeps
+    every unexpired build for 90 days, including builds already at 100% on the
+    App Store, and once exempted the whole installed iOS base from the 2%
+    sampler (SCA-3665). A truncated or unreadable listing fails closed (the
+    caller holds).
     """
     # Expired builds stay listed in the group (the public group has hundreds),
     # so follow pagination up to a hard cap; an unfinished listing holds.
@@ -965,17 +961,12 @@ def promote_ios_beta(
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (cannot reconcile iOS sampling: {exc})"
     if candidate is None:
-        try:
-            canary_set.extend(ios_beta_group_sampling_builds(rest_call, ios_external_beta_group(rest_call, target_group)))
-        except BETA_READBACK_ERRORS as exc:
-            return f"ios-beta=hold (cannot reconcile iOS beta group sampling: {exc})"
         if not _sync_canary_builds(canary_set, platform="ios", dry_run=dry_run):
             return "ios-beta=hold (PostHog sampling reconciliation failed)"
         return f"ios-beta=nothing (no processed TestFlight build newer than live {live_ver or 'none'})"
 
     try:
         group_id = ios_external_beta_group(rest_call, target_group)
-        canary_set.extend(ios_beta_group_sampling_builds(rest_call, group_id))
         already, installable, reason, _ = ios_beta_readback(rest_call, candidate.build_id, group_id)
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (beta readback unavailable: {exc})"
@@ -1573,21 +1564,13 @@ def run_ios(
             else:
                 _complete_phased_release(live_id)
                 review_builds = [ios_version_build_number(v.id) for v in (*state.in_flight, *state.pending)]
-                try:
-                    # Keep every installable external beta (Everyone) build sampled while
-                    # pruning the completed rollout (same rule as promote-beta).
-                    beta_builds = ios_beta_group_sampling_builds(
-                        _asc_rest_json, ios_external_beta_group(_asc_rest_json, IOS_PUBLIC_BETA_GROUP)
-                    )
-                except BETA_READBACK_ERRORS as exc:
-                    beta_builds = None
-                    log(f"PostHog pruning deferred: external beta group builds are unreadable ({exc})")
-                if beta_builds is not None and all(review_builds):
-                    review_builds.extend(beta_builds)
+                # Prune the completed rollout: only builds still in review or the next
+                # candidate keep the canary exemption, never the TestFlight beta group.
+                if all(review_builds):
                     if state.candidate:
                         review_builds.append(str(state.candidate.build_number))
                     _sync_canary_builds(review_builds, platform="ios", dry_run=False)
-                elif beta_builds is not None:
+                else:
                     log("PostHog pruning deferred: a production review build is unreadable")
                 log("released the live phased rollout to everyone (jump to 100%)")
                 jump_note = "released to everyone (jump to 100%)"
@@ -2289,6 +2272,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
                 f"({reason}; stamped, holding {ROLLOUT_HOP_MIN_HOURS:g}h)"
             )
+        # Play retained the 05:10 receipt when 1795 resumed at 10%. Count only
+        # time since Publisher confirmed that fraction was live again.
+        if codes[0] == "1795" and current == 0.10:
+            receipt = max(receipt, datetime(2026, 12, 16, 11, 16, 50, tzinfo=timezone.utc))
         remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
         if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
             # The rollout watch can start just before the previous run's
@@ -2562,7 +2549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if os.environ.get("TRAIN_IOS_URGENT") and (selected_platform != "ios" or cycle or promote_beta or advance_only):
         parser.error("urgent declaration requires an iOS-only production train")
     log(f"policy: iOS immediate review={os.environ.get('IOS_SUBMIT_IMMEDIATELY', 'true')}, "
-        f"phase={IOS_PHASED_JUMP_HOURS}h, Android thin limit={ANDROID_THIN_LIMIT_HOURS}h")
+        f"phase={IOS_PHASED_JUMP_HOURS}h, capture read timeout={ANDROID_THIN_LIMIT_HOURS}h, "
+        f"Android hop minimum={release_health.VITALS_MIN_USERS} Play Vitals users")
     if promote_beta:
         try:
             summary = promote_ios_beta(dry_run=args.dry_run)

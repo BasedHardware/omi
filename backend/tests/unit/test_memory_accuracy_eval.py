@@ -4,13 +4,18 @@ No network: the production L1 extractor runs with an injected fake model.
 """
 
 import json
-from typing import Any
 from datetime import date
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from evals.memory_accuracy import compare as compare_module
 from evals.memory_accuracy import run as run_module
 from evals.memory_accuracy.adapter import extract_memories, render, transcript_segments
 from evals.memory_accuracy.contracts import DAYS_DIR, MANIFEST, OWNER, Day, counts, digest, load_day, load_days
+from evals.memory_accuracy.judge import TrapJudge
 from evals.memory_accuracy.match import ground_quotes, match_memories, subject_of
 from evals.memory_accuracy.metrics import aggregate, score_conversation, wilson
 from evals.memory_accuracy.perturb import misspell_name, pipeline_day
@@ -227,3 +232,49 @@ def test_errors_are_counted_not_scored_as_clean_empty_runs():
     interval = wilson(5, 10)
     assert wilson(0, 0) is None and interval is not None and interval[0] < 0.5 < interval[1]
     assert date.fromisoformat(days[0].date.isoformat()) == days[0].date
+
+
+@pytest.fixture
+def trap_replay(tmp_path: Path) -> list[str]:
+    memory: dict[str, Any] = {
+        'text': 'Ngozi Adeyemi-Clarke is having knee surgery and will be out of the office starting the week after this meeting.',
+        'about': 'Ngozi Adeyemi-Clarke',
+        'evidence_quotes': [],
+    }
+    predictions = tmp_path / 'predictions.jsonl'
+    run_module.write_predictions(predictions, {'pipeline': {'day_09_c1': {'memories': [memory]}}})
+    return ['--arm', 'replay', '--condition', 'pipeline', '--predictions', str(predictions), '--days', 'day_09']
+
+
+def test_replay_confirms_cached_trap(tmp_path: Path, trap_replay: list[str]):
+    cached = tmp_path / 'cached.json'
+    assert run_module.main([*trap_replay, '--out', str(cached)]) == 0
+    baseline = json.loads(cached.read_text())
+    assert baseline['meta']['trap_judge']['misses'] == 0
+    assert baseline['conditions']['pipeline']['aggregate']['trap_hit_rate'] > 0
+    assert 'provisional' not in render_report(baseline)
+
+
+def test_unconfirmed_trap_blocks_comparison(
+    tmp_path: Path, trap_replay: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    cached = tmp_path / 'cached.json'
+    assert run_module.main([*trap_replay, '--out', str(cached)]) == 0
+    monkeypatch.setattr(run_module, 'TrapJudge', partial(TrapJudge, path=tmp_path / 'empty.jsonl'))
+    missing = tmp_path / 'missing.json'
+    assert run_module.main([*trap_replay, '--out', str(missing)]) == 0
+    result = json.loads(missing.read_text())
+    assert result['meta']['trap_judge']['misses'] == 1
+    assert result['conditions']['pipeline']['aggregate']['trap_hit_rate'] == 0.0
+    assert 'trap judge cache misses: 1' in capsys.readouterr().err
+    report = render_report(result)
+    assert 'Trap judge cache misses: 1.' in report and 'Trap scores are provisional' in report
+
+    for side, paths in (('base', [missing, cached]), ('candidate', [cached, missing])):
+        assert compare_module.main([str(path) for path in paths]) == 2
+        assert f'trap_judge_misses: {side} has 1 unconfirmed' in capsys.readouterr().err
+
+    disabled = tmp_path / 'disabled.json'
+    assert run_module.main([*trap_replay, '--judge', 'none', '--out', str(disabled)]) == 0
+    assert json.loads(disabled.read_text())['meta']['trap_judge'] is None
+    assert compare_module.main([str(disabled), str(disabled)]) == 0

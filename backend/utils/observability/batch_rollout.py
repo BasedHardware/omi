@@ -21,10 +21,11 @@ FAILURES = Counter(
     ('engine', 'reason', 'serving_revision'),
 )
 SESSION = Counter(
-    'omi_batch_rollout_session_total',
-    'Durable Batch first-summary deliveries and fenced terminal first-summary failures',
+    'omi_batch_rollout_session_settlements_total',
+    'First terminal settlement of a Batch first-summary obligation',
     ('engine', 'outcome', 'serving_revision'),
 )
+SESSION_ERROR_RECEIPT = 'batch_rollout_session_error_settled'
 CLOSED_BUCKETS = (30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800)
 CLOSED_TO_SUMMARY = Histogram(
     'omi_batch_rollout_closed_to_summary_seconds',

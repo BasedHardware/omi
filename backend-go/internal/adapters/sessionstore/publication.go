@@ -21,9 +21,11 @@ type PublicationTarget struct {
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
 
+const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
+
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uid, session_id FROM session_publication_targets($1, $2)`, now, limit)
+	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -44,6 +45,7 @@ const registrySeriesBudget = 10_000
 type batch struct {
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
+	uploadReady   bool
 	uploadPool    *pgxpool.Pool
 	uploadObjects session.ObjectStore
 	mode          SelectionMode
@@ -219,7 +221,7 @@ func (a admitted) Tenant() string { return a.tenant }
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
-		case synchttp.UploadName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err

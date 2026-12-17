@@ -30,6 +30,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
 from utils.batch_pipeline import enrichment as batch_enrichment
+from utils.conversations import summary_delivery
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
 from utils.enrichment import consumer as consumer_module
@@ -80,20 +81,34 @@ def test_processed_delivery_retires_the_row(rows):
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
-def test_batch_session_ignores_transient_retry_and_callback_return(rows, engine, monkeypatch):
+@pytest.mark.parametrize('committed', [False, True])
+def test_batch_session_replay_counts_only_the_first_summary_commit(rows, engine, committed, monkeypatch):
     rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
     tracked = Mock()
     monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
-    callback = Mock(side_effect=[Aborted('retry'), SUMMARY])
-    assert _deliver(rows, callback).outcome == 'retry'
-    assert _deliver(rows, callback, now=rows[0][KEY]['due_at']).outcome == 'done'
+    callback = Mock(side_effect=Aborted('retry'))
+    for _ in range(4):
+        assert _deliver(rows, callback, now=max(10_000, rows[0][KEY]['due_at'])).outcome == 'retry'
     tracked.assert_not_called()
+
+    def finish(*_):
+        if committed:
+            write = {'status': 'completed', 'summary_output_present': True}
+            receipt = summary_delivery.merge_result({}, write, 'u', now=10_100)
+            summary_delivery.emit(receipt)
+        return SUMMARY
+
+    assert _deliver(rows, finish, now=rows[0][KEY]['due_at']).outcome == 'done'
+    if committed:
+        tracked.assert_called_once_with(engine, 'ok')
+    else:
+        tracked.assert_not_called()
     assert batch_rollout.SUMMARY_SOURCE.get() is None
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
 @pytest.mark.parametrize('legacy', [False, True])
-def test_batch_session_counts_unreadable_only_when_the_row_parks(rows, engine, legacy, monkeypatch):
+def test_batch_session_ignores_recoverable_unreadable_park(rows, engine, legacy, monkeypatch):
     rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
     tracked = Mock()
     monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
@@ -107,7 +122,7 @@ def test_batch_session_counts_unreadable_only_when_the_row_parks(rows, engine, l
         assert _deliver(rows, callback).outcome == 'stale'
     assert rows[0][KEY]['dormant']
     callback.assert_called_once()
-    tracked.assert_called_once_with(engine, 'error')
+    tracked.assert_not_called()
 
 
 def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):

@@ -21,6 +21,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
+import 'package:omi/services/wals/ring_custody_progress.dart';
 
 part 'pendant_custody_validation.dart';
 
@@ -381,6 +382,7 @@ class _DeviceCustody {
   bool connected = false;
 
   bool incarnationInvalid = false;
+  bool hadPersistedCheckpoint = false;
 
   LivePacketOrdinals ordinals = LivePacketOrdinals();
 
@@ -425,7 +427,7 @@ class CustodyReadValidation {
   Future<bool> call(CustodyWalRef ref) async => isCurrent && await _validate(ref) && isCurrent;
 }
 
-class PendantRingCustody {
+class PendantRingCustody with RingCustodyProgress {
   final Map<String, _DeviceCustody> _devices = {};
   final PendantCustodyStore _store;
   final CustodyWalValidator _walValidator;
@@ -614,6 +616,11 @@ class PendantRingCustody {
       await _saveQueue;
       final persisted = await _store.load(deviceId);
       if (!_isSession(state, deviceId, epoch, token)) return;
+      state.hadPersistedCheckpoint = persisted != null &&
+          (persisted.ringRanges.isNotEmpty ||
+              persisted.liveRanges.isNotEmpty ||
+              persisted.lastAdvancedMarkSeq != null ||
+              persisted.lastMarkSeq != null);
       if (ringDrainRecoveryEnabled && persisted?.ringId == ringId) {
         persisted!.reportedReadSeq = info.readSeq;
         persisted.lastAdvancedSeq = info.readSeq;
@@ -756,6 +763,7 @@ class PendantRingCustody {
 
     _foldProvenRanges(state);
     _queuePersistThenAdvance(state, deviceId, epoch);
+    notifyCustodyProgress(deviceId);
   }
 
   void _queuePersistThenAdvance(_DeviceCustody state, String deviceId, int epoch) {
@@ -812,6 +820,7 @@ class PendantRingCustody {
 
     _foldProvenRanges(state);
     _persistSoon(state.checkpoint);
+    notifyCustodyProgress(deviceId);
   }
 
   Future<void> recordDurableRingRange(
@@ -1113,6 +1122,8 @@ class PendantRingCustody {
   }
 
   bool hasConnection(String deviceId, int epoch) => _state(deviceId, epoch)?.connected ?? false;
+
+  bool hasPersistedHistory(String deviceId) => _devices[deviceId]?.hadPersistedCheckpoint ?? false;
 
   int? acknowledgedReadSeqFor(String deviceId, int epoch, int ringId) {
     final state = _state(deviceId, epoch);

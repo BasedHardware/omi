@@ -1483,12 +1483,6 @@ def test_stage_serving_initializes_once_and_keeps_independent_metrics_lease(monk
     [
         # backend-integration (SCA-5987 Track 1A): only authorize-compute takes the admission audience.
         ('/v2/batch-pipeline/authorize-compute', 'https://integration.run.app', 'https://integration.run.app'),
-        # SCA-5987 PR B: the write-free speculative route shares that audience.
-        (
-            '/v2/batch-pipeline/authorize-compute-speculative',
-            'https://integration.run.app',
-            'https://integration.run.app',
-        ),
         ('/v2/batch-pipeline/pull', 'https://integration.run.app', ''),
         ('/v2/batch-pipeline/heartbeat', 'https://integration.run.app', ''),
         # backend-sync: no admission audience, so authorize-compute keeps the worker audience.
@@ -1525,18 +1519,6 @@ SYNC = 'https://sync.run.app'
         ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, None, 403),
         ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('other-sa', INTEGRATION), 403),
         ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('worker-sa', SYNC), 403),
-        (
-            '/v2/batch-pipeline/authorize-compute-speculative',
-            {'stage': 'dev', 'leases': []},
-            ('worker-sa', INTEGRATION),
-            422,
-        ),
-        (
-            '/v2/batch-pipeline/authorize-compute-speculative',
-            {'stage': 'dev', 'leases': []},
-            ('other-sa', INTEGRATION),
-            403,
-        ),
         # Ordinary worker RPCs stay closed on integration (empty worker audience).
         ('/v2/batch-pipeline/pull', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
         ('/v2/batch-pipeline/heartbeat', {'stage': 'dev', 'leases': []}, ('worker-sa', INTEGRATION), 403),

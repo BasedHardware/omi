@@ -57,7 +57,7 @@ void main() {
 
   Future<void> boot({bool sqliteOn = true, bool follow = false}) async {
     walSqliteStoreOverride = sqliteOn;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await WalFileManager.init(followDiskAuthority: follow);
   }
 
@@ -79,7 +79,7 @@ void main() {
     custodyLookupOverride = null;
     walSqliteStoreOverride = false;
     WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
@@ -95,6 +95,93 @@ void main() {
       expect(await WalSqliteStoreGate.sqliteStoreAllowed(readFlag: (_) async => false), isTrue);
       expect(await WalSqliteStoreGate.sqliteStoreAllowed(readFlag: (_) async => null), isTrue);
       expect(await WalSqliteStoreGate.sqliteStoreAllowed(readFlag: (_) async => true), isFalse);
+    });
+  });
+
+  group('existing install confirmed retention', () {
+    const now = 1794873600;
+    Wal eligible(int i) => _row(i, status: WalStatus.synced)..syncedAt = now - 8 * 86400;
+
+    test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
+      final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
+      final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
+      writeIndex('wals.json', []);
+      await boot();
+      for (final row in [ready, shared, held]) {
+        file(row.filePath!).writeAsBytesSync([1, 2, 3]);
+      }
+      final sync = LocalWalSyncImpl(_Listener(),
+          existingRetentionOff: () async => false, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      // Nonresident rows: committed to SQLite after the ledger loaded, so only the indexed query sees them.
+      store((s) => s.applyDelta(changed: [
+            for (final row in [ready, shared, alias, held]) (original: null, row: row.toJson())
+          ]));
+      expect(sync.testWals, isEmpty);
+      expect(await sync.applySyncedCopyRetention(), 1);
+      expect(file(ready.filePath!).existsSync(), isFalse);
+      expect(file(shared.filePath!).existsSync(), isTrue);
+      expect(file(held.filePath!).existsSync(), isTrue);
+      final rows = await WalFileManager.loadWals();
+      expect(rows, hasLength(4));
+      expect(rows.first.toJson(), {...ready.toJson(), 'file_path': null, 'audio_reclaimed': true});
+      expect(await sync.applySyncedCopyRetention(), 0);
+      final census = await captureRecordingCensus(
+          documents: dir.path, memoryBuckets: {'active': []}, phoneSeconds: now, currentOwner: _owner);
+      expect(census.complete, isTrue, reason: census.summary.toString());
+    });
+
+    test('loaded copy is cleared in RAM and after restart, even with a colliding device time', () async {
+      final a = eligible(1), b = eligible(1)..filePath = 'second.bin';
+      writeIndex('wals.json', [a, b]);
+      await boot();
+      for (final row in [a, b]) {
+        file(row.filePath!).writeAsBytesSync([7]);
+      }
+      var enabled = false;
+      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      final sync = LocalWalSyncImpl(_Listener(),
+          existingRetentionOff: () async => !enabled, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      await sync.intakeNativeRecordings();
+      enabled = true;
+      expect(await sync.applySyncedCopyRetention(), 1);
+      expect(sync.testWals.where((w) => w.audioReclaimed), hasLength(1));
+      final rows = await WalFileManager.loadWals();
+      expect(rows, hasLength(2));
+      expect(rows.where((w) => w.audioReclaimed), hasLength(1));
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(file(rows.singleWhere((w) => !w.audioReclaimed).filePath!).existsSync(), isTrue);
+    });
+
+    test('a peer hold committed after selection fences the unlink', () async {
+      final ready = eligible(5);
+      writeIndex('wals.json', [ready]);
+      await boot();
+      file(ready.filePath!).writeAsBytesSync([3]);
+      var reads = 0;
+      final sync = LocalWalSyncImpl(_Listener(),
+          existingRetentionOff: () async {
+            if (++reads == 2) {
+              final before = ready.toJson();
+              store((s) => s.applyDelta(changed: [
+                    (original: before, row: {...before, 'hold_for_user': true})
+                  ]));
+            }
+            return false;
+          },
+          now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      reads = 0;
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(file(ready.filePath!).existsSync(), isTrue);
+      expect((await WalFileManager.loadWals()).single.holdForUser, isTrue);
     });
   });
 
@@ -168,6 +255,82 @@ void main() {
       expect(stored.singleWhere((w) => w.timerStart == rows.last.timerStart).retryCount, 2);
       expect(stored.singleWhere((w) => w.timerStart == rows.first.timerStart).retryCount, 3);
       await sync.stop();
+    });
+
+    test('every SQLite job of a session runs on one persistent worker isolate', () async {
+      writeIndex('wals.json', [_row(1)]);
+      final worker = WalFileManager.sqliteWorkerForTesting;
+      final spawns = worker.spawnCountForTesting;
+      await boot();
+      final rows = [for (var i = 0; i < 10; i++) _row(i)];
+      final sync = LocalWalSyncImpl(_Listener());
+      sync.testWals = rows;
+      for (final row in rows) {
+        row.retryCount = 1;
+        await sync.persistRetryMetadata(row);
+      }
+      for (final row in rows) {
+        row.retryCount = 2;
+      }
+      await Future.wait([for (final row in rows) sync.persistRetryMetadata(row)]);
+      final stored = await WalFileManager.loadWals();
+      expect(stored.map((w) => w.retryCount), everyElement(2));
+      expect(worker.spawnCountForTesting, spawns + 1, reason: 'boot, 20 commits and a read share one isolate');
+      await sync.stop();
+    });
+
+    // M6B (iPhone, locked): sending the commit closure deep-copied its captures
+    // (delta, seed row, ledger) and cost 32.7% of locked CPU. A commit is data.
+    test('a commit sends only its own rows as data: no closure, same size at 10 and 5,000 rows', () async {
+      Future<List<Object?>> commitMessage(int indexRows) async {
+        // The index and the ledger both hold [indexRows] rows; one ledger row changes.
+        writeIndex('wals.json', [for (var i = 0; i < indexRows; i++) _row(i, file: 'indexed_$i.bin')]);
+        final rows = [for (var i = 0; i < indexRows; i++) _row(i)];
+        await boot();
+        final sync = LocalWalSyncImpl(_Listener());
+        sync.testWals = rows;
+        // The ledger's first commit writes every row it holds; the next one only what changed.
+        rows[0].retryCount = 1;
+        await sync.persistRetryMetadata(rows[0]);
+        final worker = WalFileManager.sqliteWorkerForTesting;
+        final sent = <Object?>[];
+        worker.onRequestForTesting = sent.add;
+        addTearDown(() => worker.onRequestForTesting = null);
+        rows[7].retryCount = 5;
+        await sync.persistRetryMetadata(rows[7]);
+        worker.onRequestForTesting = null;
+        await sync.stop();
+        final stored = await WalFileManager.loadWals();
+        expect(stored, hasLength(2 * indexRows));
+        expect(stored.singleWhere((w) => w.filePath == rows[7].filePath).retryCount, 5,
+            reason: 'the awaited commit is on disk');
+        final commits = sent.cast<List<Object?>>().where((m) => m[0] == WalSqliteOp.commit.index).toList();
+        expect(commits, hasLength(1));
+        return commits.single;
+      }
+
+      void expectPlainData(Object? value) {
+        if (value == null || value is String || value is num || value is bool) return;
+        if (value is List) return value.forEach(expectPlainData);
+        if (value is Map) {
+          value.keys.forEach(expectPlainData);
+          return value.values.forEach(expectPlainData);
+        }
+        fail('not plain data: ${value.runtimeType}');
+      }
+
+      final small = await commitMessage(10);
+      await WalFileManager.resetIndexStoreForTesting();
+      for (final entity in dir.listSync()) {
+        entity.deleteSync(recursive: true);
+      }
+      final large = await commitMessage(5000);
+      expectPlainData(small);
+      expectPlainData(large);
+      final smallBytes = utf8.encode(jsonEncode(small)).length;
+      final largeBytes = utf8.encode(jsonEncode(large)).length;
+      expect(smallBytes, lessThan(4096), reason: 'one changed row and its original');
+      expect(largeBytes, smallBytes, reason: 'the message does not grow with the index');
     });
 
     test('rows keep the JSON index order: imports, updates and moved identities keep their place', () async {

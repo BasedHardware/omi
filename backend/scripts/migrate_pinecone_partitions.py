@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -121,6 +122,18 @@ def artifact(entry: dict, base: Path) -> dict:
     return json.loads(data)
 
 
+def _running_operator_commit(cwd: Path = Path(__file__).parent) -> str:
+    """HEAD of the operator checkout, or '' when unresolvable or the tree has local changes."""
+
+    def git(*argv: str) -> str:
+        return subprocess.run(['git', *argv], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+    try:
+        return '' if git('status', '--porcelain') else git('rev-parse', 'HEAD')
+    except (OSError, subprocess.CalledProcessError):
+        return ''
+
+
 def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     if not args.apply or args.index == DEV_INDEX:
         return {}
@@ -128,14 +141,21 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('production apply requires reviewed fleet and test-user evidence')
     fleet, proof = read_json(args.fleet_receipt), read_json(args.test_user_proof)
     commit = fleet.get('implementation_commit', '')
+    # A reviewed fleet may name the earlier commit its GO pilot ran on; the
+    # reviewer vouches that every commit since preserves the migration contract.
+    pilot_commit = fleet.get('pilot_proof_commit', commit)
     if (
         fleet.get('schema_version') != 1
         or fleet.get('index_name') != args.index
         or not re.fullmatch('[0-9a-f]{40}', commit)
+        or not isinstance(pilot_commit, str)
+        or not re.fullmatch('[0-9a-f]{40}', pilot_commit)
         or not fleet.get('reviewed_by')
         or fleet.get('writer_inventory_complete') is not True
     ):
         raise OperatorGateError('fleet review, index or implementation identity is missing')
+    if _running_operator_commit() != commit:
+        raise OperatorGateError('running operator must be a clean checkout of the reviewed implementation_commit')
     try:
         reviewed = datetime.fromisoformat(fleet['reviewed_at'].replace('Z', '+00:00'))
         age = (datetime.now(timezone.utc) - reviewed).total_seconds()
@@ -160,7 +180,7 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     if (
         proof.get('schema_version') != 1
         or proof.get('status') != 'GO'
-        or proof.get('implementation_commit') != commit
+        or proof.get('implementation_commit') != pilot_commit
         or set(proof.get('families_verified', [])) != state.FAMILIES
         or proof.get('real_user_path_verified') is not True
         or proof.get('cleanup_verified') is not True
@@ -171,14 +191,17 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('GO proof must verify all families, repeated real user paths and cleanup')
     for entry in proof['artifacts']:
         artifact(entry, args.test_user_proof.parent)
+    if proof.get('index_name') != args.index:
+        raise OperatorGateError('GO proof must name the target index')
     if args.pilot:
         allowed = set(proof.get('allowed_production_test_uids', []))
         if not owners or not set(owners) <= allowed:
             raise OperatorGateError('pilot owners must be explicitly identified test accounts in the reviewed proof')
-    elif proof.get('stage') != 'production_pilot' or proof.get('index_name') != args.index:
+    elif proof.get('stage') != 'production_pilot':
         raise OperatorGateError('general rollout requires a successful production test-user pilot')
     return {
         'implementation_commit': commit,
+        'pilot_proof_commit': pilot_commit,
         'fleet_receipt_sha256': sha256(args.fleet_receipt.read_bytes()).hexdigest(),
         'test_user_proof_sha256': sha256(args.test_user_proof.read_bytes()).hexdigest(),
     }

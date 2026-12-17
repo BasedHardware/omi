@@ -207,9 +207,9 @@ read-only deployment metadata, never customer documents or secret payloads.
 - `gcp_backend_auto_dev.yml` is driven by successful main Release Eligibility
   workflow runs, re-admits the newest eligible main commit and builds that SHA.
   It cannot build #20391's unmerged head.
-- `gcp_backend_listen_helm.yml` checks out main for prod (requested branch for
-  dev), never builds an image, and requires a prod image tag to be an ancestor
-  of main. Its dev branch input is a chart source, not a dev image factory.
+- `gcp_backend_listen_helm.yml` checks out the dispatch commit for prod
+  (requested branch for dev), never builds an image, and requires a prod image
+  tag to be an ancestor of main. Its dev branch input is a chart source, not a dev image factory.
 - The deploy composite builds/smokes/pushes
   `gcr.io/<compute-project>/backend:<git-short=7-sha>`. `cloud-run-only` still
   builds and promotes Cloud Run; `all` also rolls listen. There is no build-only

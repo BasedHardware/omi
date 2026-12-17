@@ -87,12 +87,15 @@ def ledger_rows():
         row = {"date": f"{day}T00:00:00Z", "live": 0, "costSource": "ledger", "basisVersion": "2026-11-28.1",
                "gap": None}
         if i == 2:
-            row.update({k: None for k in groups + detail + ["variableTotal", "allInTotal", "total", "memoTotal"]})
-            row.update(gap="old method (basis 2026-11-06.1)", basisVersion="2026-11-06.1", revenuePerDay=3300)
+            row.update({k: None for k in groups + detail + ["variableTotal", "allInTotal", "total", "memoTotal",
+                                                              "prodSaas", "realProdCogs"]})
+            row.update(gap="old method (basis 2026-11-06.1)", basisVersion="2026-11-06.1", revenuePerDay=3300,
+                       trialAdjustedRevenuePerDay=3600)
         else:
             row.update(gcpUsage=900, llm=500, stt=260, feesPinecone=120, otherVariable=None, gcpFixed=1300,
-                       saasInfra=200, otherFixed=None, variableTotal=1780, allInTotal=3280, total=3280,
-                       memoTotal=420, revenuePerDay=3300, openai=150, anthropic=40, vertexPaygo=310, soniox=200,
+                       saasInfra=200, prodSaas=80, otherFixed=None, variableTotal=1780, allInTotal=3280, total=3280,
+                       realProdCogs=3360, memoTotal=420, revenuePerDay=3300, trialAdjustedRevenuePerDay=3600,
+                       openai=150, anthropic=40, vertexPaygo=310, soniox=200,
                        modulate=60, stripeSubscription=40, pinecone=80, ptMemo=380, devMemo=40,
                        modulateModelled=55, codingPlansMemo=15, engineeringTooling=185,
                        gcpOneTimeMemo=640 if i == 4 else None)
@@ -111,10 +114,12 @@ def margin_rows(mode):
         if mode != "margin_legacy":
             row.update(trialAdjustedMarginPct=52.0 + 0.5 * i, allInMarginPct=20.0 + 0.5 * i,
                        dayMarginPct=46.0 + 0.5 * i, dayTrialAdjustedMarginPct=52.0 + 0.5 * i,
-                       allInPerMonth=80000, basisVersion="2026-11-28.1", gap=None)
+                       allInPerMonth=80000, basisVersion="2026-11-28.1", gap=None,
+                       profitPerMonth=2200 + 100 * i, grossMarginPct=30.0 + 0.5 * i)
         rows.append(row)
     if mode == "margin_ledger_no_trial":
-        rows[-1].update(trialAdjustedMarginPct=None, dayTrialAdjustedMarginPct=None)
+        rows[-1].update(trialAdjustedMarginPct=None, dayTrialAdjustedMarginPct=None,
+                        profitPerMonth=None, grossMarginPct=None)
     return rows
 
 

@@ -78,4 +78,11 @@ class OmiLockedParkTest {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", job.getString("sha256"))
         assertArrayEquals(bytes, file.readBytes())
     }
+
+    // SCA-9445: offline, an unconstrained start only failed (and could renew the token) once per cut.
+    @Test fun `a park cut upload waits for a connected network`() {
+        val request = OmiLockedParkUploader.request("audio_cut.bin")
+        assertEquals(androidx.work.NetworkType.CONNECTED, request.workSpec.constraints.requiredNetworkType)
+        assertEquals("audio_cut.bin", request.workSpec.input.getString("name"))
+    }
 }

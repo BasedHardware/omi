@@ -807,6 +807,11 @@ checks:
     triggers: [".github/scripts/maven-central-mirror.init.gradle", ".github/scripts/test_android_maven_mirror.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Runs 47567234494 job 145821981299 and 47689365217 job 146209601359 failed Android checks on HTTP 429 from repo.maven.apache.org for different artifacts (Kotlin plugin classpath, then a Robolectric runtime dependency); both passed on a rerun, and the checked-in retry window (#27429) either spent 26 minutes on retries or ran out, so every Android Gradle job must resolve Maven Central through Google's mirror, including Flutter's included build"
+  - id: android-gradle-wrapper-distribution-contract
+    command: ["python3", ".github/scripts/test_install_gradle_wrapper_distribution.py"]
+    triggers: [".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/gradle/wrapper/gradle-wrapper.properties", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) failed Android JVM Unit Tests on HTTP 504 fetching gradle-8.14.2-all.zip from the gradle-distributions GitHub release before any test ran, and attempt 2 of the same commit fetched it in 5.5 s and passed; the wrapper's download retries nothing, so the fetch is retried and verified ahead of the build while the build itself is never retried"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -1219,9 +1224,9 @@ checks:
     reason: "the merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout; the guard runs as a stdlib+pyyaml unittest because the main-push manifest job installs only pyyaml, so the backend pytest node it used to name failed `No module named pytest` on main a09850cd62d before asserting anything"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
-    triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/merge_group_fast_lane.py", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "one plan per run: nightly and ci:full run everything, merge groups select from base-to-head paths and queued PR labels, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
+    reason: "one plan per run: nightly and ci:full run everything, merge groups run the full suite unless they edit no Python, shell, lock or CI file (then they select from the group's diff against main), with queued PR labels deciding guardrails, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
   - id: ci-tier-contract
     command: ["python3", ".github/actions/ci-tier/test_resolve.py"]
     triggers: [".github/actions/ci-tier/**", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/checks-manifest.yaml"]
@@ -1538,7 +1543,7 @@ checks:
     reason: "2026-12-02 merge-queue admission: Mobile App Checks now supplies exact-SHA release evidence from merge_group, keeps workflow_dispatch for manual re-minting, and removes its redundant main-push run; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
-    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-10-21 infra flakes: every Gradle-configuring mobile job auto-downloaded the pinned NDK inside Gradle configure with no retry (corrupt dl.google.com archive, runs 39506049904/39469917718/39626150998), and iOS Compile Check's 40-min ceiling sat below the measured cold path (39:25 real steps + ~1 min post-job cache save, run 39634604539 attempt 1); the NDK pin must stay equal to build.gradle's fallback, be preinstalled through install_android_ndk.py under one cache writer, and the iOS ceiling must stay above the cold path. 2026-12-13: the moving subosito/flutter-action v2 tag is briefly unresolved on each release (Repo Checks/Formatting and Mobile PR Checks failed in action setup, 49169047347/49169047549 attempt 1), so every use must name a full commit SHA"
   - id: mobile-ci-ndk-installer
@@ -2267,7 +2272,7 @@ checks:
     reason: "a merge-forward helper that claims to union keyed registry entries must not land new checks inside exempt: or revert main's edit to a shared id"
   - id: mobile-event-registry
     command: ["python3", "scripts/check_event_registry.py", "--base", "{base}", "--posthog-tests"]
-    triggers: ["app/lib/**/*.dart", "contracts/analytics/**", "scripts/check_event_registry.py", "scripts/check_posthog_config.py", "scripts/test_check_posthog_config.py", "scripts/posthog/**", ".github/checks-manifest.yaml"]
+    triggers: ["app/lib/**/*.dart", "backend/**/*.py", "desktop/macos/Desktop/Sources/**/*.swift", "web/**/*.ts", "web/**/*.tsx", "contracts/analytics/**", "scripts/check_event_registry.py", "scripts/check_posthog_config.py", "scripts/test_check_posthog_config.py", "scripts/posthog/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#12271 restored silently missing instrumentation; immutable wire names, executable consumers and adopted-file raw-call checks keep migrated mobile signals usable. SCA-3665: PostHog drifted from about $500 to $2.8k/mo through API-only sampling changes with 2-6x low estimates; contracts/analytics/posthog.json is the source of truth and the guard prints each PR's cost and rejects unread 100% events, debug events above 2% without a David waiver, over-budget configs and large full-refresh syncs"
   - id: mobile-client-compat-catalog

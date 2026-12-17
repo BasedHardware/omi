@@ -51,7 +51,20 @@ export const VARIABLE_GROUPS = [
   "feesPinecone",
   "otherVariable",
 ] as const;
-export const FIXED_GROUPS = ["gcpFixed", "saasInfra", "otherFixed"] as const;
+export const FIXED_GROUPS = [
+  "gcpFixed",
+  "saasInfra",
+  "prodSaas",
+  "otherFixed",
+] as const;
+/** Product SaaS and PostHog. Real Prod COGS includes them even when Option A leaves them memo. */
+export const PROD_SAAS_LINES = [
+  "saas_product_runtime",
+  "saas_posthog",
+] as const;
+export function isProdSaasLine(line: string): boolean {
+  return line === "saas_product_runtime" || line === "saas_posthog";
+}
 export type LedgerGroup =
   | (typeof VARIABLE_GROUPS)[number]
   | (typeof FIXED_GROUPS)[number];
@@ -121,7 +134,11 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // Option A makes every saas_* line memo (null above); one still flagged
+  // Product SaaS and PostHog flagged into all-in stack in their own group, so the
+  // all-in reconcile still counts them once. Memo copies stay out of that
+  // sum (null here); the cost frame draws them on top of all-in.
+  if (isProdSaasLine(l.line) && cls === "fixed") return "prodSaas";
+  // Option A makes every other saas_* line memo (null above); one still flagged
   // all-in has no table entry and falls back to Other fixed/variable.
   const known = LINE_GROUP[l.line];
   if (known && VARIABLE.has(known) === (cls === "variable")) return known;
@@ -295,6 +312,169 @@ export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
   return out;
 }
 
+/** Real Prod COGS: every in-all-in line, plus Product SaaS and PostHog even when memo.
+ * A line that is both is counted once. Cross-checks never count. */
+export function realProdCogsUsd(lines: LedgerLine[]): number {
+  let sum = 0;
+  for (const l of lines) {
+    if (l.basisClass === "crosscheck") continue;
+    if (l.inAllIn || isProdSaasLine(l.line)) sum += l.usd;
+  }
+  return sum;
+}
+
+/** Product SaaS and PostHog dollars that are not already inside all-in. */
+export function memoProdSaasUsd(lines: LedgerLine[]): number {
+  let sum = 0;
+  for (const l of lines) {
+    if (l.basisClass === "crosscheck") continue;
+    if (isProdSaasLine(l.line) && !l.inAllIn) sum += l.usd;
+  }
+  return sum;
+}
+
+export interface SoftwareProfitNumbers {
+  realProdCogsUsd: number | null;
+  realProdCogsUsd7d: number | null;
+  monthlySoftwareProfitUsd: number | null;
+  monthlySoftwareProfitUsd7d: number | null;
+  monthlySoftwareProfitMedianUsd7d: number | null;
+  trialAdjustedGrossMarginPct: number | null;
+  trialAdjustedGrossMarginPct7d: number | null;
+  trialAdjustedGrossMarginMedianPct7d: number | null;
+}
+
+const prefer = (view: number | null | undefined, computed: number | null) =>
+  view != null && Number.isFinite(view) ? view : computed;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** A settled day for software-profit math. The 7-day variable-margin field may
+ * still be null (the view has not published it); every other usable-day check
+ * still applies, so a broken stack never becomes a profit. */
+function profitDaySettled(
+  margin: LedgerMarginDay,
+  lines: LedgerLine[]
+): boolean {
+  const gap = ledgerDayGap(margin, lines);
+  return gap == null || gap.startsWith("no 7-day margin");
+}
+
+type ProfitDaily = {
+  cogs: number;
+  trialRevenue: number;
+  profitMonth: number;
+  marginPct: number;
+};
+
+function profitDaily(
+  margin: LedgerMarginDay,
+  lines: LedgerLine[]
+): ProfitDaily | null {
+  if (!lines.length || !profitDaySettled(margin, lines)) return null;
+  const revenue = margin.revenueDayUsd;
+  const trial = margin.trialCreditUsdDay;
+  if (revenue == null || revenue <= 0 || trial == null) return null;
+  const trialRevenue = revenue + trial;
+  if (!(trialRevenue > 0)) return null;
+  const cogs = realProdCogsUsd(lines);
+  return {
+    cogs,
+    trialRevenue,
+    profitMonth: (trialRevenue - cogs) * LEDGER_DAYS_PER_MONTH,
+    marginPct: 100 * (1 - cogs / trialRevenue),
+  };
+}
+
+/**
+ * Monthly software profit and trial-adjusted gross margin per ledger day.
+ * A view column that is already a number wins. A null column (the view has
+ * not been altered yet) is computed from the lines already on the ledger:
+ * Real Prod COGS = in_all_in lines plus Product SaaS and PostHog; trial-adjusted
+ * revenue = revenue_day_usd + trial_credit_usd_day. The 7-day fields need all
+ * seven calendar days ending that day to be settled and to carry a trial credit.
+ */
+export function softwareProfitMetrics(
+  ledger: LedgerHistory | undefined
+): Map<string, SoftwareProfitNumbers> {
+  const out = new Map<string, SoftwareProfitNumbers>();
+  ledger = usableLedger(ledger);
+  if (!ledger) return out;
+  const lines = linesByDay(ledger);
+  const daily = new Map<string, ProfitDaily | null>();
+  for (const m of ledger.margin) {
+    daily.set(m.day, profitDaily(m, lines.get(m.day) ?? []));
+  }
+  for (const m of ledger.margin) {
+    const day = daily.get(m.day) ?? null;
+    const window = Array.from({ length: 7 }, (_, i) =>
+      isoDay(shiftDay(new Date(ts(m.day)), i - 6))
+    ).map((d) => daily.get(d) ?? null);
+    const complete =
+      window.length === 7 && window.every((d): d is ProfitDaily => d != null);
+    const cogsSum = complete ? window.reduce((s, d) => s + d.cogs, 0) : null;
+    const revSum = complete
+      ? window.reduce((s, d) => s + d.trialRevenue, 0)
+      : null;
+    out.set(m.day, {
+      realProdCogsUsd: prefer(m.realProdCogsUsd, day ? day.cogs : null),
+      realProdCogsUsd7d: prefer(
+        m.realProdCogsUsd7d,
+        cogsSum != null ? cogsSum / 7 : null
+      ),
+      monthlySoftwareProfitUsd: prefer(
+        m.monthlySoftwareProfitUsd,
+        day ? day.profitMonth : null
+      ),
+      monthlySoftwareProfitUsd7d: prefer(
+        m.monthlySoftwareProfitUsd7d,
+        cogsSum != null && revSum != null
+          ? ((revSum - cogsSum) / 7) * LEDGER_DAYS_PER_MONTH
+          : null
+      ),
+      monthlySoftwareProfitMedianUsd7d: prefer(
+        m.monthlySoftwareProfitMedianUsd7d,
+        complete ? median(window.map((d) => d.profitMonth)) : null
+      ),
+      trialAdjustedGrossMarginPct: prefer(
+        m.trialAdjustedGrossMarginPct,
+        day ? day.marginPct : null
+      ),
+      trialAdjustedGrossMarginPct7d: prefer(
+        m.trialAdjustedGrossMarginPct7d,
+        cogsSum != null && revSum != null && revSum > 0
+          ? 100 * (1 - cogsSum / revSum)
+          : null
+      ),
+      trialAdjustedGrossMarginMedianPct7d: prefer(
+        m.trialAdjustedGrossMarginMedianPct7d,
+        complete ? median(window.map((d) => d.marginPct)) : null
+      ),
+    });
+  }
+  return out;
+}
+
+/** 7-day settled monthly software profit ($/mo) per renderable ledger day.
+ * Days without a 7-day figure are absent, never $0. */
+export function ledgerSoftwareProfitByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const metrics = softwareProfitMetrics(ledger);
+  const out = new Map<string, number>();
+  for (const m of ledger?.margin ?? []) {
+    if (ledgerDayGap(m, lines.get(m.day) ?? []) != null) continue;
+    const value = metrics.get(m.day)?.monthlySoftwareProfitUsd7d;
+    if (value == null) continue;
+    out.set(m.day, value);
+  }
+  return out;
+}
+
 /** The `cost` frame: one row per ledger day, last `days` days. Stacked fields
  * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
  * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),
@@ -321,13 +501,20 @@ export function ledgerCostFrame(
     row.allInTotal = null;
     row.total = null;
     row.memoTotal = null;
+    row.realProdCogs = null;
     row.revenuePerDay = round(margin?.revenueDayUsd);
+    row.trialAdjustedRevenuePerDay =
+      margin?.revenueDayUsd != null && margin.trialCreditUsdDay != null
+        ? round(margin.revenueDayUsd + margin.trialCreditUsdDay)
+        : null;
     if (gap) return row;
     const add = (field: string, usd: number) =>
       (row[field] = ((row[field] as number | null) ?? 0) + usd);
     for (const l of lines) {
       const group = ledgerGroup(l);
       if (group) add(group, l.usd);
+      else if (isProdSaasLine(l.line) && lineClass(l) !== "crosscheck")
+        add("prodSaas", l.usd);
       const detail = LEDGER_DETAIL[l.line];
       if (detail) add(detail, l.usd);
     }
@@ -338,6 +525,7 @@ export function ledgerCostFrame(
     row.allInTotal = round(margin!.allInUsd);
     row.total = row.allInTotal;
     row.memoTotal = round(margin!.memoUsd);
+    row.realProdCogs = round(realProdCogsUsd(lines));
     return row;
   });
 }
@@ -375,6 +563,7 @@ export function ledgerVariableMargin(
 ): LedgerMargin {
   ledger = usableLedger(ledger);
   const lines = linesByDay(ledger);
+  const profit = softwareProfitMetrics(ledger);
   const margin = [...(ledger?.margin ?? [])]
     .sort((a, b) => a.day.localeCompare(b.day))
     .map((m) => ({ m, gap: ledgerDayGap(m, lines.get(m.day) ?? []) }));
@@ -387,11 +576,24 @@ export function ledgerVariableMargin(
         .map(({ m, gap }) => {
           const ok = gap == null;
           const mrr = m.mrrUsd;
+          const sw = profit.get(m.day);
           return {
             date: ts(m.day),
             marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
             trialAdjustedMarginPct: ok
               ? round(m.trialAdjustedVariableMarginPct7d, 1)
+              : null,
+            profitPerMonth: ok
+              ? round(sw?.monthlySoftwareProfitUsd7d, 0)
+              : null,
+            profitMedianPerMonth: ok
+              ? round(sw?.monthlySoftwareProfitMedianUsd7d, 0)
+              : null,
+            grossMarginPct: ok
+              ? round(sw?.trialAdjustedGrossMarginPct7d, 1)
+              : null,
+            grossMarginMedianPct: ok
+              ? round(sw?.trialAdjustedGrossMarginMedianPct7d, 1)
               : null,
             allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
             dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
@@ -439,7 +641,15 @@ export function ledgerVariableMargin(
               headline.variableMarginPct7d
             )}, trial-adjusted ${pct(
               headline.trialAdjustedVariableMarginPct7d
-            )}, all-in ${pct(headline.allInMarginPct7d)}`
+            )}, all-in ${pct(headline.allInMarginPct7d)}, software profit ${
+              profit.get(headline.day)?.monthlySoftwareProfitUsd7d == null
+                ? "—"
+                : `$${Math.round(
+                    profit.get(headline.day)!.monthlySoftwareProfitUsd7d!
+                  )}/mo`
+            }, gross margin ${pct(
+              profit.get(headline.day)?.trialAdjustedGrossMarginPct7d
+            )}`
           : "no usable day",
         newerGap ? `${newerGap.m.day} not usable: ${newerGap.gap}` : null,
         `${unusable} of ${margin.length} ledger days not usable (gaps)`,

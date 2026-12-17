@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,9 @@ import (
 
 //go:embed migrations/*.sql
 var migrations embed.FS
+
+// MigrationFiles returns the same immutable SQL used by Ready and Migrate.
+func MigrationFiles() embed.FS { return migrations }
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
@@ -37,6 +41,9 @@ type Store struct {
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev
 	// project; nil everywhere else.
 	AfterFence func(ctx context.Context, handle string)
+	// claimTurns counts claims with backfill slots per route for aged turns.
+	turnMu     sync.Mutex
+	claimTurns map[session.Route]uint64
 }
 
 var _ session.Store = (*Store)(nil)
@@ -44,10 +51,13 @@ var _ session.Store = (*Store)(nil)
 // New constructs a session store using the supplied pool and queue.
 func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
 
+// MigrationLock serializes manual and install-time migrations.
+const MigrationLock = 6617271580795099304
+
 // Migrate applies the session log migrations.
 func (s *Store) Migrate(ctx context.Context) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(6617271580795099304)"); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(MigrationLock)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_sessionstore (name text PRIMARY KEY, checksum text NOT NULL)"); err != nil {
@@ -87,7 +97,7 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
-			if _, writeErr := apply.Exec(ctx, string(raw)); writeErr != nil {
+			if writeErr := pg.ApplyMigration(ctx, apply, string(raw)); writeErr != nil {
 				return fmt.Errorf("session migration %s: %w", file.Name(), writeErr)
 			}
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {

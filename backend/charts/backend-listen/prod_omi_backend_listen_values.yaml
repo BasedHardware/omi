@@ -111,6 +111,18 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  # listend receiver admission uses the prod-omi-gke pod CIDR.
+  - name: LISTEN_EDGE_ENABLED
+    value: "1"
+  - name: LISTEN_EDGE_TRUSTED_CIDRS
+    value: "10.28.0.0/14"
+  # Keep pushd shadow traffic off until the endpoint and cohort are configured.
+  - name: LISTEN_PUSHD_ROUTE_MODE
+    value: "shadow"
+  - name: LISTEN_PUSHD_MIRROR_PERCENT
+    value: "0"
+  - name: HOSTED_PUSHD_API_URL
+    value: ""
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
@@ -353,11 +365,13 @@ env:
   - name: BUCKET_AUDIO_CANONICAL_REGIONAL
     value: "omi-audio-canonical-uc1"
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
-    value: "0"
+    value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "0"
+    value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
-    value: "false"
+    value: "true"
+  - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
+    value: "true"
   - name: BUCKET_AUDIO_DERIVED
     value: "omi-audio-derived-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.

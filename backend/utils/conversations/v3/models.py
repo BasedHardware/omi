@@ -32,6 +32,12 @@ from utils.llm.action_item_normalization import normalize_action_item_due_dates
 
 OUTLINE_DEADLINE_SECONDS = 60
 SUMMARY_REQUEST_TIMEOUT_SECONDS = 90
+# A background summary may wait out the gateway's whole Flex budget (SUMMARY_FLEX_MAX_SECONDS), as outline does.
+BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS = 115
+# llm_gateway BACKGROUND_FLEX_MAX_BUDGET_MS; a larger budget is ignored there.
+SUMMARY_FLEX_MAX_SECONDS = 110
+# Gateway transport left inside the pass after the summary's Flex budget.
+SUMMARY_FLEX_PASS_RESERVE_SECONDS = 5
 # Leave room to commit even under Firestore's 20-second transaction lock deadline.
 BACKFILL_NOTES_BUDGET_SECONDS = 12
 BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS = 8
@@ -163,7 +169,11 @@ def notes_client():
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
     require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
     options = {
-        'request_timeout': BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS if backfilled else SUMMARY_REQUEST_TIMEOUT_SECONDS,
+        'request_timeout': (
+            BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS
+            if backfilled
+            else SUMMARY_REQUEST_TIMEOUT_SECONDS if foreground else BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS
+        ),
         'max_retries': 0,
     }
     model = get_or_create_omi_gateway_llm(
@@ -199,7 +209,19 @@ async def summary_model_attempt():
     cid, token, closed_at = background_lease
     feature = 'conversation_v3_summary'
     key = 'summary-' + cid
-    with background_flex.background_flex(closed_at, features=frozenset({feature})):
+    # A Cloud Tasks pass already bounds this call (pass_budget.PASS_SECONDS), so its budget spans the rest of
+    # the pass instead of the 57s shared-worker window: Flex then gets what the 42s Standard reserve leaves.
+    pass_deadline = pass_budget.deadline()
+    window = (
+        {}
+        if pass_deadline is None
+        else {
+            'max_seconds': min(
+                SUMMARY_FLEX_MAX_SECONDS, pass_deadline - monotonic() - SUMMARY_FLEX_PASS_RESERVE_SECONDS
+            )
+        }
+    )
+    with background_flex.background_flex(closed_at, features=frozenset({feature}), after_deadline=True, **window):
         # The gateway needs 42s Standard reserve plus 12s of Flex headroom.
         if background_flex.budget_ms(feature) <= 54_000:
             yield

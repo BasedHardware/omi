@@ -42,7 +42,7 @@ void main() {
           expect(flag(3) || (flag(2) && flag(4)), isTrue, reason: reason);
         }
         if (w.canReviewPhoneAudio) {
-          expect(flag(0) && flag(2) && !flag(3) && !flag(4), isTrue, reason: reason);
+          expect(flag(0) && flag(2) && !flag(3), isTrue, reason: reason);
         }
         expect(Wal.fromJson(w.toJson()).processing, state, reason: reason);
       }

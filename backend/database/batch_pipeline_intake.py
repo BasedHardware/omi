@@ -374,6 +374,10 @@ def admit(
                     assigned = Priority(job['priority'])
                 priority_assignments[rule, assigned.name.lower()] += 1
                 created_tail_candidate |= candidate
+            if created and not item.shadow and intake and 'silence_arm' in intake:
+                # One immutable observation per admitted segment, never per HTTP attempt.
+                job['silence_arm'] = context_fields(intake)['silence_arm']
+                job['silence_admitted_at'] = now
             if created and candidate:
                 job[TAIL_PRIORITY_ARM] = arm
             if park_allowance and created and job.get('state') == allowance_hold.STATE:

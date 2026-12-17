@@ -2,6 +2,7 @@
 
 Exit status: 0 when the candidate is no worse than the base past the thresholds, 1 when it regressed, 2 on misuse.
 Both files must be scored on the same dataset digest, otherwise the comparison is refused.
+Unresolved trap judge cache misses also prevent comparison.
 """
 
 from __future__ import annotations
@@ -45,6 +46,11 @@ def _labels(condition: dict[str, Any]) -> dict[str, str]:
 def compare(base: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     if base['meta']['dataset_sha256'] != candidate['meta']['dataset_sha256']:
         raise ValueError('dataset_mismatch: rerun both sides on the same days')
+    for side, run in (('base', base), ('candidate', candidate)):
+        trap_judge: dict[str, Any] = run['meta'].get('trap_judge') or {}
+        misses = trap_judge.get('misses', 0)
+        if misses > 0:
+            raise ValueError(f'trap_judge_misses: {side} has {misses} unconfirmed trap candidates; rerun with a judge')
     shared = [name for name in base['conditions'] if name in candidate['conditions']]
     if not shared:
         raise ValueError('no_shared_condition')
