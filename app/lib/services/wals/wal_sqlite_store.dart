@@ -14,9 +14,9 @@ import 'package:omi/services/wals/wal.dart';
 /// Tests set this to model one kind of storage; null reads the platform.
 bool? walStorageFoldsCaseOverride;
 
-/// iOS and macOS volumes are case-insensitive, so names differing only in case are one file there.
-/// Android's are case-sensitive: they are two files, and a reference to one never keeps the other.
-bool get walStorageFoldsCase => walStorageFoldsCaseOverride ?? (Platform.isIOS || Platform.isMacOS);
+/// iOS (APFS) and Android app storage are case-sensitive: names differing only in case are two
+/// files, and a reference to one never keeps the other. Only macOS's default volume folds case.
+bool get walStorageFoldsCase => walStorageFoldsCaseOverride ?? Platform.isMacOS;
 
 /// The key two stored file names share exactly when they are one file on this phone's storage.
 String walStoredFileKey(String name, {bool? foldCase}) => (foldCase ?? walStorageFoldsCase) ? name.toLowerCase() : name;
