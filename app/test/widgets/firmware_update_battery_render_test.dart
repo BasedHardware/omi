@@ -382,6 +382,7 @@ void main() {
         rollback: true, firmwareVersion: '3.0.21', expectOffer: false);
     expect(find.text(en.firmwareUpdateFirmwareTooOld), findsOneWidget);
     expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+    await capture(tester, '001-mobile-ios-rollback-firmware-too-old.png');
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -405,6 +406,7 @@ void main() {
         rollback: true, firmwareVersion: '3.0.2', expectOffer: false);
     expect(find.text(en.firmwareNewestSupportedForDevice), findsOneWidget);
     expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+    await capture(tester, '002-mobile-ios-rollback-held-release.png');
     debugDefaultTargetPlatformOverride = null;
   });
 
