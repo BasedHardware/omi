@@ -94,6 +94,7 @@ from models.conversation_enums import (
 )
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
+from config.background_llm_switches import auto_folder_enabled
 from utils.conversations.empty_structure_minimum import (
     apply_empty_structure_minimum,
     recovery_minimum_would_drop_metadata,
@@ -3438,7 +3439,8 @@ def _process_conversation_steps(
                 if not user_folders:
                     user_folders = folders_db.initialize_system_folders(uid)
 
-                if user_folders and conversation.structured:
+                # Folder seeding stays (the developer API relies on it); only the LLM pick is switched.
+                if user_folders and conversation.structured and auto_folder_enabled():
                     cat = conversation.structured.category.value if conversation.structured.category else 'other'
                     with track_usage(uid, Features.CONVERSATION_FOLDER):
                         folder_id, confidence, reasoning = assign_conversation_to_folder(
