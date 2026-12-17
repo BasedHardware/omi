@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:omi/services/on_device/android_onnx_compatibility.dart';
+import 'package:omi/utils/isolate_parent_exit.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 import 'package:opus_dart/opus_dart.dart';
@@ -219,8 +220,17 @@ class _SileroStep {
         final replies = ReceivePort('silero_vad_replies');
         releases.add(replies.close);
         final messages = StreamIterator<Object?>(replies);
-        await Isolate.spawn(_sileroWorker,
-            (replies.sendPort, session.address, options.address, input.address, state.address, rate.address),
+        await Isolate.spawn(
+            _sileroWorker,
+            (
+              replies.sendPort,
+              Isolate.current,
+              session.address,
+              options.address,
+              input.address,
+              state.address,
+              rate.address
+            ),
             // A worker that dies sends null, so no caller waits on it forever.
             onExit: replies.sendPort,
             debugName: 'silero_vad');
@@ -272,9 +282,8 @@ class _SileroStep {
 /// Runs synchronously on the worker, one request at a time, so a reply is sent
 /// only after the native run has returned. Replies with the probability or an
 /// error string; the state advances only on a finite probability.
-void _sileroWorker((SendPort, int, int, int, int, int) setup) {
-  final (replies, sessionAddress, optionsAddress, inputAddress, stateAddress, rateAddress) = setup;
-  final requests = ReceivePort();
+void _sileroWorker((SendPort, Isolate, int, int, int, int, int) setup) {
+  final (replies, parent, sessionAddress, optionsAddress, inputAddress, stateAddress, rateAddress) = setup;
   final session = OrtSession.fromAddress(sessionAddress);
   final options = OrtRunOptions.fromAddress(optionsAddress);
   final state = OrtValueTensor.fromAddress(stateAddress);
@@ -284,12 +293,9 @@ void _sileroWorker((SendPort, int, int, int, int, int) setup) {
     'sr': OrtValueTensor.fromAddress(rateAddress),
   };
   final (out, stateData) = workerStateBuffer((out) => _floats(state, out));
-  requests.listen((request) {
-    if (request == null) {
-      calloc.free(out);
-      requests.close();
-      return;
-    }
+  // Also ends when a destroyed engine never sends null, so the isolate group can go.
+  final requests = WorkerPort(parent);
+  requests.requests.listen((request) {
     Object reply;
     List<OrtValue?>? outputs;
     try {
@@ -312,6 +318,19 @@ void _sileroWorker((SendPort, int, int, int, int, int) setup) {
     }
     // Sent last: once main has the reply, this worker touches no native memory.
     replies.send(reply);
+  }, onDone: () {
+    calloc.free(out);
+    requests.close();
+    // A destroyed engine never runs [_SileroStep.release] or the VAD's close, so
+    // nothing else frees these. After a null request the parent frees them
+    // itself, so they are freed here only when the parent exited.
+    if (requests.parentExited) {
+      options.release();
+      for (final tensor in inputs.values) {
+        tensor.release();
+      }
+      unawaited(session.release());
+    }
   });
   replies.send(requests.sendPort);
 }
