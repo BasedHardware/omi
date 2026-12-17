@@ -27,6 +27,7 @@ type sessionGPU struct {
 	objects     batchobjects.SessionObjects
 	lease       time.Duration
 	maxAttempts int
+	language    languageGate
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
 }

@@ -202,7 +202,8 @@ back. `requeue-quarantined` sends a unit to Parakeet, which refuses this audio a
   `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS` (unit ids) lets the recovery leader return such
   parked units to `quarantined`/`held` with a fresh held deadline. It then dispatches each one as the
   sweep would. Empty scope is off. Each sweep takes one eighth of the dispatch batch. Owner pages
-  continue from the last row this instance read.
+  continue from the position in `control/quarantine_recovery_parked_language`, so a new leader
+  resumes after the rows already walked; a changed owner list starts from its first row.
 - The unpark transaction keeps the content, privacy and dormant-hold checks of `requeue-quarantined`.
   It refuses a `session-staging/` input at day 59 (#27930) and never deletes or moves audio. Recovery then
   applies the usual prepare, funding (`sync_allowed`), legacy waiver, wake lease and one-attempt

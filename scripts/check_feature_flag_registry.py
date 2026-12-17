@@ -249,7 +249,12 @@ def check_diff_rules(base: dict[str, Any], registry: dict[str, Any], errors: lis
                 errors.append(f"{key}: owner names an account; name the owning lane or area")
             continue
         old = base_flags[key]
-        if "extension" in old and old["extension"]["until"] != entry.get("extension", {}).get("until"):
+        # Like the ramp plan, the extension binds only while the row is still an open rollout.
+        if (
+            "extension" in old
+            and _ramp_applies_to(entry)
+            and old["extension"]["until"] != entry.get("extension", {}).get("until")
+        ):
             errors.append(f"{key}: second extension refused: ramp or retire")
         if old.get("ramp", {}).get("done_by") and "ramp" not in entry and _ramp_applies_to(entry):
             errors.append(f"{key}: ramp deadline removed; keep the plan, ramp, or retire")

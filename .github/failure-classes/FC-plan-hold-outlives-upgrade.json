@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-plan-hold-outlives-upgrade",
+  "family": "state-single-owner",
+  "violated_contract": "Work held because of an owner's plan must be released when the plan changes, not only re-judged for work that arrives later. Go workerd parked a free owner's speech chunks at admission and checked the plan again only for new chunks, so an owner who started paying (a trial included) kept every parked chunk until it expired six days later; in Dec 2026 seven owners who upgraded held 350 parked chunks, 265 of them on trials that end after the chunks expire.",
+  "canonical_prevention": "Fire the release from the stored plan write that ends the hold (every Stripe path, trial start included), after the write and outside the billing request's failure path, keyed so a repeated event releases nothing twice and paced so the released backlog cannot crowd fresh work. Test the write paths that make an owner paid and the release statement's owner scope, pacing and idempotency.",
+  "canonical_prevention_artifact": [
+    "backend-go/internal/adapters/sessionstore/paid_release_test.go",
+    "backend/tests/unit/test_go_paid_release_webhooks.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/payment.py",
+    "backend/utils/batch_pipeline/go_paid_release.py",
+    "backend-go/internal/adapters/sessionstore/allowance.go"
+  ],
+  "status": "open"
+}

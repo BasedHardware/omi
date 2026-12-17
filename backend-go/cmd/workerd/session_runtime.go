@@ -77,7 +77,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
-	ops, intakes, steps := registerSessionMetrics(registry, store)
+	ops, intakes, steps, paidReleases := registerSessionMetrics(registry, store)
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
 		Help: "External Go Batch custody failures observed by workerd.",
@@ -86,7 +86,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		custodyFailures.WithLabelValues(reason)
 	}
 	registry.MustRegister(custodyFailures)
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
 		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
@@ -102,11 +102,12 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
-		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() }}
+		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
+		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
-	edge.registerSessionRoutes(mux)
+	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
 	registerSessionPrivacy(mux, batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
@@ -145,7 +146,7 @@ func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *session
 	return vendors
 }
 
-func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
+func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps, releases *prometheus.CounterVec) {
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
@@ -175,8 +176,13 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	registry.MustRegister(operations, intakes, units, steps, completed, newCustodyCollector(store, clock.System{}))
-	return operations, intakes, steps
+	releases = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_paid_release_total",
+		Help: "Paid-plan held-chunk releases by state: processing, none, capped or unpaid."}, []string{"state"})
+	for _, state := range []string{"processing", "none", "capped", "unpaid"} {
+		releases.WithLabelValues(state)
+	}
+	registry.MustRegister(operations, intakes, units, steps, completed, releases, newCustodyCollector(store, clock.System{}))
+	return operations, intakes, steps, releases
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
@@ -240,6 +246,8 @@ func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, write
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
+		// The shared Python outbox stores a bare name. NamedTasks rebuilds the parent.
+		dispatch.Queue = parts[3]
 		outbox.Policy.Default = dispatch
 		outbox.Tasks = &batchfollow.NamedTasks{Client: client, Project: parts[1], Location: parts[2]}
 	}
@@ -322,14 +330,4 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
-}
-
-func (s sessionHTTP) registerSessionRoutes(mux *http.ServeMux) {
-	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
-	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
-	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
-	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
-	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
-	}))
 }
