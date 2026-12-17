@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import redis
 
 from config import live_stt_state
-from database.redis_connection import redis_username_kwargs
+from database.redis_connection import redis_tls_kwargs, redis_username_kwargs
 
 PROVIDERS = ('modulate', 'soniox', 'deepgram', 'parakeet')
 MAX_SCORE_KEYS = 1000
@@ -43,6 +43,7 @@ def main() -> int:
         port=int(os.getenv('REDIS_DB_PORT', '6379')),
         password=os.getenv('REDIS_DB_PASSWORD'),
         **redis_username_kwargs(),
+        **redis_tls_kwargs(),
         socket_connect_timeout=0.075,
         socket_timeout=0.075,
         retry_on_timeout=False,

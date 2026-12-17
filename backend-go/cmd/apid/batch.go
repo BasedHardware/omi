@@ -262,7 +262,8 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 		if host == "" || port == "" {
 			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
 		}
-		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
+		tlsOn, tlsCA := redisx.TLSFromEnv(os.Getenv)
+		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD"), TLS: tlsOn, TLSCAFile: tlsCA})
 		if err != nil {
 			return err
 		}

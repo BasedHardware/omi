@@ -20,12 +20,15 @@ import (
 
 type receiptConfig struct {
 	host, port, password, project, database string
+	tls                                     bool
+	tlsCA                                   string
 }
 
 func (r *receiptConfig) read(lookup lookupEnv) error {
 	r.host, _ = lookup("REDIS_DB_HOST")
 	r.port, _ = lookup("REDIS_DB_PORT")
 	r.password, _ = lookup("REDIS_DB_PASSWORD")
+	r.tls, r.tlsCA = redisx.TLSFromEnv(func(k string) string { v, _ := lookup(k); return v })
 	r.project, _ = lookup("OMI_FLAGS_FIRESTORE_PROJECT")
 	r.database, _ = lookup("OMI_FLAGS_FIRESTORE_DATABASE")
 	if r.host == "" && r.port == "" {
@@ -45,7 +48,7 @@ func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store
 	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, cfg.identityStage) {
 		return nil, errors.New("session receipt wakes require OMI_ENV_STAGE")
 	}
-	redis, err := redisx.New(redisx.Config{Addr: net.JoinHostPort(r.host, r.port), Password: r.password})
+	redis, err := redisx.New(redisx.Config{Addr: net.JoinHostPort(r.host, r.port), Password: r.password, TLS: r.tls, TLSCAFile: r.tlsCA})
 	if err != nil {
 		return nil, errors.New("invalid session receipt Redis configuration")
 	}

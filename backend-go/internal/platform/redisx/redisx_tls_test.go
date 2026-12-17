@@ -1,0 +1,272 @@
+package redisx_test
+
+import (
+	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"io"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+)
+
+func TestTLSFromEnvIsOffUnlessTruthy(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]bool{
+		"": false, "  ": false, "false": false, "0": false, "no": false, "off": false, "tls": false,
+		"true": true, "TRUE": true, " True ": true, "1": true, "yes": true, "on": true,
+	} {
+		env := map[string]string{"REDIS_DB_TLS": value, "REDIS_DB_TLS_CA_CERT": " /etc/redis/ca.pem "}
+		on, ca := redisx.TLSFromEnv(func(k string) string { return env[k] })
+		if on != want || (on && ca != "/etc/redis/ca.pem") || (!on && ca != "") {
+			t.Errorf("REDIS_DB_TLS=%q: on=%v ca=%q", value, on, ca)
+		}
+	}
+	if on, ca := redisx.TLSFromEnv(func(string) string { return "" }); on || ca != "" {
+		t.Errorf("unset: on=%v ca=%q", on, ca)
+	}
+}
+
+func TestNewFailsClosedOnAnUnusableCAFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	notPEM := filepath.Join(dir, "not.pem")
+	if err := os.WriteFile(notPEM, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"missing": filepath.Join(dir, "missing.pem"), "no PEM": notPEM} {
+		if c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6379", TLS: true, TLSCAFile: path}); err == nil || c != nil {
+			t.Errorf("%s CA file: client %v, err %v", name, c, err)
+		}
+	}
+	// The CA file is only read when TLS is on.
+	c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6379", TLSCAFile: filepath.Join(dir, "missing.pem")})
+	if err != nil {
+		t.Fatalf("TLS off: %v", err)
+	}
+	closeClient(t, c)
+}
+
+func TestPlainTCPStaysTheDefault(t *testing.T) {
+	t.Parallel()
+	stub := startStub(t, nil)
+	c, err := redisx.New(redisx.Config{Addr: stub.addr, Password: "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeClient(t, c)
+	if v, err := c.Do(t.Context(), "PING"); err != nil || v.Str != "PONG" {
+		t.Fatalf("plain PING: %+v, %v", v, err)
+	}
+	if got := stub.seen(); strings.Join(got, ",") != "AUTH,PING" {
+		t.Fatalf("plain commands: %q", got)
+	}
+}
+
+func TestTLSHandshakeVerifiesTheServer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cert, caFile := selfSigned(t, dir, "server")
+	_, otherCA := selfSigned(t, dir, "other")
+	stub := startStub(t, &tls.Config{Certificates: []tls.Certificate{cert}})
+
+	c, err := redisx.New(redisx.Config{Addr: stub.addr, Username: "default", Password: "pw", TLS: true, TLSCAFile: caFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeClient(t, c)
+	if v, err := c.Do(t.Context(), "PING"); err != nil || v.Str != "PONG" {
+		t.Fatalf("TLS PING: %+v, %v", v, err)
+	}
+	if got := stub.seen(); strings.Join(got, ",") != "AUTH,PING" {
+		t.Fatalf("TLS commands: %q", got)
+	}
+	if v := stub.version(); v < tls.VersionTLS12 {
+		t.Fatalf("negotiated TLS version %x", v)
+	}
+
+	// No AUTH or command leaves the client before the certificate checks out.
+	for name, cfg := range map[string]redisx.Config{
+		"system roots": {Addr: stub.addr, Password: "pw", TLS: true},
+		"other CA":     {Addr: stub.addr, Password: "pw", TLS: true, TLSCAFile: otherCA},
+		"plain client": {Addr: stub.addr, Password: "pw", DialTimeout: 500 * time.Millisecond, CallTimeout: time.Second},
+	} {
+		c, err := redisx.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Do(t.Context(), "PING")
+		closeClient(t, c)
+		if _, ok := errors.AsType[*redisx.CallError](err); !ok {
+			t.Errorf("%s: want a failed call, got %v", name, err)
+		}
+	}
+	if got := stub.seen(); strings.Join(got, ",") != "AUTH,PING" {
+		t.Fatalf("untrusted clients reached Redis: %q", got)
+	}
+}
+
+func TestTLSClientRefusesAPlainServer(t *testing.T) {
+	t.Parallel()
+	_, caFile := selfSigned(t, t.TempDir(), "server")
+	stub := startStub(t, nil)
+	c, err := redisx.New(redisx.Config{Addr: stub.addr, Password: "pw", TLS: true, TLSCAFile: caFile,
+		DialTimeout: 500 * time.Millisecond, CallTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeClient(t, c)
+	if _, err := c.Do(t.Context(), "PING"); err == nil {
+		t.Fatal("TLS client talked to a plain server")
+	}
+	if got := stub.seen(); len(got) != 0 {
+		t.Fatalf("plain server saw commands: %q", got)
+	}
+}
+
+// selfSigned writes a self-signed certificate for 127.0.0.1 and returns it with its PEM path.
+func selfSigned(t *testing.T, dir, name string) (tls.Certificate, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, IsCA: true, BasicConstraintsValid: true,
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name+".pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, path
+}
+
+// stub answers PING with PONG and every other command with OK, over TLS when config is set.
+type stub struct {
+	addr     string
+	mu       sync.Mutex
+	commands []string
+	tlsVer   uint16
+}
+
+func startStub(t *testing.T, config *tls.Config) *stub {
+	t.Helper()
+	var ln net.Listener
+	var err error
+	if config != nil {
+		ln, err = tls.Listen("tcp", "127.0.0.1:0", config)
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &stub{addr: ln.Addr().String()}
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+	wg.Go(func() {
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() { s.serve(nc) })
+		}
+	})
+	return s
+}
+
+func (s *stub) serve(nc net.Conn) {
+	defer nc.Close()
+	_ = nc.SetDeadline(time.Now().Add(5 * time.Second))
+	if tc, ok := nc.(*tls.Conn); ok {
+		if tc.Handshake() != nil {
+			return
+		}
+		s.mu.Lock()
+		s.tlsVer = tc.ConnectionState().Version
+		s.mu.Unlock()
+	}
+	r := bufio.NewReader(nc)
+	for {
+		args, err := readCommand(r)
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		s.commands = append(s.commands, strings.ToUpper(args[0]))
+		s.mu.Unlock()
+		reply := "+OK\r\n"
+		if strings.EqualFold(args[0], "PING") {
+			reply = "+PONG\r\n"
+		}
+		if _, err := io.WriteString(nc, reply); err != nil {
+			return
+		}
+	}
+}
+
+func readCommand(r *bufio.Reader) ([]string, error) {
+	line, err := r.ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "*") {
+		return nil, errors.Join(err, errors.New("not a command"))
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line[1:]))
+	if err != nil || n < 1 {
+		return nil, errors.New("bad command length")
+	}
+	args := make([]string, n)
+	for i := range args {
+		head, err := r.ReadString('\n')
+		if err != nil || !strings.HasPrefix(head, "$") {
+			return nil, errors.New("bad argument")
+		}
+		size, err := strconv.Atoi(strings.TrimSpace(head[1:]))
+		if err != nil || size < 0 {
+			return nil, errors.New("bad argument length")
+		}
+		buf := make([]byte, size+2)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return nil, err
+		}
+		args[i] = string(buf[:size])
+	}
+	return args, nil
+}
+
+func (s *stub) seen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.commands...)
+}
+
+func (s *stub) version() uint16 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tlsVer
+}

@@ -3,17 +3,21 @@
 // message reaches a log.
 //
 // It speaks to the same Redis the Python backend uses (REDIS_DB_HOST/PORT/PASSWORD, user
-// "default", no TLS). It is not a general client: no cluster, no RESP3, and pub/sub only as
+// "default"), over plain TCP unless Config.TLS is set (REDIS_DB_TLS, see TLSFromEnv). It is not a general client: no cluster, no RESP3, and pub/sub only as
 // one channel per dedicated connection (Subscribe).
 package redisx
 
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,12 +72,29 @@ type Config struct {
 	// a long poll never holds a call slot. A Subscribe over it waits for one or its context.
 	// Default 256.
 	MaxSubscriptions int
+	// TLS dials every connection over verified TLS 1.2+, checking the certificate against
+	// the Addr host. Off by default: plain TCP.
+	TLS bool
+	// TLSCAFile is a PEM bundle that replaces the system roots when TLS is on. New fails if
+	// it cannot be read or holds no certificate.
+	TLSCAFile string
+}
+
+// TLSFromEnv reads Python's REDIS_DB_TLS (1, true, yes or on, any case) and
+// REDIS_DB_TLS_CA_CERT. Unset or anything else is off.
+func TLSFromEnv(getenv func(string) string) (enabled bool, caFile string) {
+	switch strings.ToLower(strings.TrimSpace(getenv("REDIS_DB_TLS"))) {
+	case "1", "true", "yes", "on":
+		return true, strings.TrimSpace(getenv("REDIS_DB_TLS_CA_CERT"))
+	}
+	return false, ""
 }
 
 // Client is a pooled Redis connection. It is safe for concurrent use.
 type Client struct {
 	cfg    Config
 	dialer net.Dialer
+	tls    *tls.Config // nil dials plain TCP.
 	slots  chan struct{}
 	subs   chan struct{}
 	idle   chan *conn
@@ -92,8 +113,13 @@ type conn struct {
 
 // New returns a client. It does not connect until the first call.
 func New(cfg Config) (*Client, error) {
-	if _, _, err := net.SplitHostPort(cfg.Addr); err != nil {
+	host, _, err := net.SplitHostPort(cfg.Addr)
+	if err != nil {
 		return nil, errors.New("redisx: address must be host:port")
+	}
+	tlsConfig, err := clientTLS(cfg, host)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 2 * time.Second
@@ -111,10 +137,29 @@ func New(cfg Config) (*Client, error) {
 		cfg.MaxSubscriptions = 256
 	}
 	return &Client{
-		cfg: cfg, dialer: net.Dialer{Timeout: cfg.DialTimeout},
+		cfg: cfg, dialer: net.Dialer{Timeout: cfg.DialTimeout}, tls: tlsConfig,
 		slots: make(chan struct{}, cfg.MaxActive), subs: make(chan struct{}, cfg.MaxSubscriptions), idle: make(chan *conn, cfg.MaxIdle),
 		closed: make(chan struct{}),
 	}, nil
+}
+
+// clientTLS builds the TLS settings once so a bad CA file fails New, not every call.
+func clientTLS(cfg Config, host string) (*tls.Config, error) {
+	if !cfg.TLS {
+		return nil, nil
+	}
+	tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
+	if cfg.TLSCAFile != "" {
+		pem, err := os.ReadFile(cfg.TLSCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("redisx: read TLS CA file: %w", err)
+		}
+		tc.RootCAs = x509.NewCertPool()
+		if !tc.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, errors.New("redisx: TLS CA file holds no PEM certificate")
+		}
+	}
+	return tc, nil
 }
 
 // Close closes idle connections. Calls in flight finish and then close their connection.
@@ -230,7 +275,14 @@ func (c *Client) get(ctx context.Context) (*conn, error) {
 
 // dial opens and authenticates a new connection.
 func (c *Client) dial(ctx context.Context) (*conn, error) {
-	nc, err := c.dialer.DialContext(ctx, "tcp", c.cfg.Addr)
+	var nc net.Conn
+	var err error
+	if c.tls == nil {
+		nc, err = c.dialer.DialContext(ctx, "tcp", c.cfg.Addr)
+	} else {
+		// DialTimeout covers the handshake too.
+		nc, err = (&tls.Dialer{NetDialer: &c.dialer, Config: c.tls}).DialContext(ctx, "tcp", c.cfg.Addr)
+	}
 	if err != nil {
 		return nil, transient("dial", err)
 	}

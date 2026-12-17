@@ -8,6 +8,7 @@ import subprocess
 import sys
 from threading import Thread
 import time
+from typing import Any
 
 ATTEMPT_INTERVAL = 30
 ATTEMPT_TIMEOUT = 2
@@ -15,6 +16,21 @@ SAMPLER_LIVENESS_SECONDS = 65
 TARGET = 'prod-serving-redis'
 SUCCESS_METRIC = 'omi_redis_authenticated_ping_success'
 ATTEMPT_METRIC = 'omi_redis_authenticated_ping_last_attempt_seconds'
+
+
+def tls_kwargs() -> dict[str, Any]:
+    """Plain TCP unless REDIS_DB_TLS is truthy; then verified TLS.
+
+    Mirrors database.redis_connection.redis_tls_kwargs, which this image does
+    not ship.
+    """
+    if os.environ.get('REDIS_DB_TLS', '').strip().lower() not in ('1', 'true', 'yes', 'on'):
+        return {'ssl': False}
+    kwargs: dict[str, Any] = {'ssl': True, 'ssl_cert_reqs': 'required', 'ssl_check_hostname': True}
+    ca_cert = os.environ.get('REDIS_DB_TLS_CA_CERT', '').strip()
+    if ca_cert:
+        kwargs['ssl_ca_certs'] = ca_cert
+    return kwargs
 
 
 def ping(deadline: float) -> bool:
@@ -36,7 +52,7 @@ def ping(deadline: float) -> bool:
             health_check_interval=0,
             lib_name=None,
             lib_version=None,
-            ssl=False,
+            **tls_kwargs(),
         ) as client:
             return time.monotonic() < deadline and client.ping() is True
     except (OSError, ValueError, redis.RedisError):

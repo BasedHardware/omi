@@ -367,3 +367,17 @@ func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
 		t.Fatalf("paths %v; notifications and devices not counted", paths)
 	}
 }
+
+func TestLiveRedisTLSFollowsPythonEnv(t *testing.T) {
+	t.Parallel()
+	base := map[string]string{"REDIS_DB_PORT": "6380", "REDIS_DB_PASSWORD": "pw"}
+	cfg, err := readConfig(liveEnv(base))
+	if err != nil || cfg.adapters.redis.TLS || cfg.adapters.redis.TLSCAFile != "" {
+		t.Fatalf("default redis = %+v, %v", cfg.adapters.redis, err)
+	}
+	maps.Copy(base, map[string]string{"REDIS_DB_TLS": "true", "REDIS_DB_TLS_CA_CERT": "/etc/redis/ca.pem"})
+	cfg, err = readConfig(liveEnv(base))
+	if err != nil || !cfg.adapters.redis.TLS || cfg.adapters.redis.TLSCAFile != "/etc/redis/ca.pem" {
+		t.Fatalf("TLS redis = %+v, %v", cfg.adapters.redis, err)
+	}
+}

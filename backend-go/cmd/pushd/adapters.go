@@ -228,7 +228,7 @@ func (a *adapterConfig) checkFCM() error {
 	}
 }
 
-// readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD, user "default")
+// readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD/TLS, user "default")
 // and the Firestore project and database workerd uses.
 func (a *adapterConfig) readStores(lookup lookupEnv) error {
 	host, _ := lookup("REDIS_DB_HOST")
@@ -244,9 +244,10 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 		port = n
 	}
 	password, _ := lookup("REDIS_DB_PASSWORD")
+	tlsOn, tlsCA := redisx.TLSFromEnv(func(k string) string { v, _ := lookup(k); return v })
 	a.redis = redisx.Config{
 		Addr: net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port)), Username: "default", Password: password,
-		DialTimeout: 2 * time.Second, CallTimeout: 5 * time.Second,
+		DialTimeout: 2 * time.Second, CallTimeout: 5 * time.Second, TLS: tlsOn, TLSCAFile: tlsCA,
 	}
 	project, _ := lookup("FIRESTORE_PROJECT")
 	if !projectID.MatchString(project) {

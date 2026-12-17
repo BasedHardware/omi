@@ -19,6 +19,7 @@ _AUXILIARY_CONNECTIONS = 4
 _DEFAULT_SYNC_SOCKET_TIMEOUT_S = 2.0
 _sync_pools: dict[tuple[tuple[str, Any], ...], Any] = {}
 _sync_pools_lock = Lock()
+_TLS_ON = frozenset(('1', 'true', 'yes', 'on'))
 
 
 def _sync_socket_timeout() -> float | None:
@@ -75,6 +76,31 @@ class _AsyncConnection(redis.asyncio.Connection):
         await super().connect()
 
 
+# redis-py drops ``ssl=True`` when a pool names its own connection class, so TLS
+# needs SSL subclasses that keep the same setup-refusal retries.
+class _SSLConnection(_Connection, redis.SSLConnection):
+    pass
+
+
+class _AsyncSSLConnection(_AsyncConnection, redis.asyncio.SSLConnection):
+    pass
+
+
+def redis_tls_kwargs(env_prefix: str = 'REDIS_DB_') -> dict[str, Any]:
+    """Verified TLS only when ``{env_prefix}TLS`` is truthy.
+
+    Unset, blank or false returns nothing, so each caller keeps plain TCP. An
+    optional ``{env_prefix}TLS_CA_CERT`` path replaces the system trust store.
+    """
+    if os.getenv(f'{env_prefix}TLS', '').strip().lower() not in _TLS_ON:
+        return {}
+    kwargs: dict[str, Any] = {'ssl': True, 'ssl_cert_reqs': 'required', 'ssl_check_hostname': True}
+    ca_cert = os.getenv(f'{env_prefix}TLS_CA_CERT', '').strip()
+    if ca_cert:
+        kwargs['ssl_ca_certs'] = ca_cert
+    return kwargs
+
+
 def redis_username_kwargs(env_prefix: str = 'REDIS_DB_') -> dict[str, str]:
     """Name the store's ACL user only when its deployment sets one.
 
@@ -93,6 +119,7 @@ def redis_connection_kwargs(*, health_check_interval: int = 30, env_prefix: str 
         'password': os.getenv(f'{env_prefix}PASSWORD'),
         'health_check_interval': health_check_interval,
         **redis_username_kwargs(env_prefix),
+        **redis_tls_kwargs(env_prefix),
     }
     return kwargs
 
@@ -112,8 +139,10 @@ def create_shared_redis_client(**kwargs: Any) -> Any:
         pool = _sync_pools.get(key)
         if pool is None:
             limit, checkout_timeout = _pool_limits(explicit_timeout)
+            # ``ssl`` stays in the key so TLS and plain pools never mix.
+            tls = kwargs.pop('ssl', False)
             pool = redis.BlockingConnectionPool(
-                connection_class=_Connection,
+                connection_class=_SSLConnection if tls else _Connection,
                 max_connections=limit,
                 timeout=checkout_timeout,  # pyright: ignore[reportArgumentType]
                 **kwargs,
@@ -133,8 +162,9 @@ def create_bounded_redis_client(timeout_seconds: float, *, env_prefix: str = 'RE
 def create_async_redis_client(**kwargs: Any) -> Any:
     """Give each async singleton its own pool and shutdown lifecycle."""
     limit, checkout_timeout = _pool_limits(kwargs.get('socket_timeout'))
+    tls = kwargs.pop('ssl', False)
     pool = redis.asyncio.BlockingConnectionPool(
-        connection_class=_AsyncConnection,
+        connection_class=_AsyncSSLConnection if tls else _AsyncConnection,
         max_connections=limit,
         timeout=checkout_timeout,  # pyright: ignore[reportArgumentType]
         **kwargs,
