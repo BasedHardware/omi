@@ -300,5 +300,27 @@ class TestActionItemsToAtom(unittest.TestCase):
             os.close(orig_fd)
 
 
+    def test_feed_updated_uses_newest_datetime(self):
+        """'.' sorts before 'Z', so a string max would drop the fractional stamp."""
+        older = datetime(2026, 10, 1, 10, 0, 0, tzinfo=timezone.utc)
+        newer = datetime(2026, 10, 1, 10, 0, 0, 123000, tzinfo=timezone.utc)
+        rows = []
+        for item_id, moment in (("whole", older), ("fraction", newer)):
+            rows.append({
+                "id": item_id,
+                "title": item_id,
+                "description": item_id,
+                "status_term": "open",
+                "status_label": "Open",
+                "summary": "Status: Open",
+                "published": None,
+                "updated": moment,
+            })
+        root = ET.fromstring(ai2atom.build_feed(rows))
+        feed_updated = root.find("atom:updated", ATOM_NS)
+        self.assertIsNotNone(feed_updated)
+        self.assertEqual(feed_updated.text, "2026-10-01T10:00:00.123000Z")
+
+
 if __name__ == "__main__":
     unittest.main()
