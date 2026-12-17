@@ -708,6 +708,7 @@ def compute_trial_conversion_daily(
     paid_invoices: list[dict],
     start: str,
     end: str,
+    exclude_paying_book: bool = True,
 ) -> list[dict]:
     """Reconstruct daily <=31d standard trial counts, rolling 60d cohort conversion rates,
     and daily expected MRR credit (Option A, David 2026-12-06).
@@ -722,6 +723,11 @@ def compute_trial_conversion_daily(
     as-of the end of day D. A trial that converts between the two would be in both. A subscription
     the book already counts as paying (`counted` and not `trialing`) is therefore never an active
     trial on any day: its dollars are in `mrr_usd`, never also in `trial_credit_usd_day`.
+
+    That exclusion holds only when the same run writes `mrr_usd` from this snapshot. A
+    `--spend-only` backfill rewrites none of `mrr_usd` and only fills trial columns still NULL
+    (`update_plan_revenue_trials`), so it passes `exclude_paying_book=False`: a trial that
+    converted after day D is credited on D as it was then, not dropped from both legs.
     """
     start_day = max(dt.date.fromisoformat(start), dt.date.fromisoformat(TRIAL_SERIES_START))
     end_day = dt.date.fromisoformat(end)
@@ -771,7 +777,7 @@ def compute_trial_conversion_daily(
                 int(s["ended_at"]) if s.get("ended_at") is not None else None,
                 subscription_interval(s),
                 subscription_usd_monthly(s),
-                counted(s) and s["status"] != "trialing",
+                exclude_paying_book and counted(s) and s["status"] != "trialing",
             )
         )
 
@@ -864,7 +870,9 @@ def _record_trial_fallback(reason: str) -> None:
     )
 
 
-def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], start: str, end: str) -> None:
+def pull_trial_conversion(
+    get, raw: pathlib.Path, subscriptions: list[dict], start: str, end: str, exclude_paying_book: bool = True
+) -> None:
     """Pull paid invoices once and emit aggregate daily trial conversion + credit rows."""
     path = raw / TRIAL_FILE
     path.unlink(missing_ok=True)
@@ -920,7 +928,9 @@ def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], sta
         path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
         return
 
-    rows = compute_trial_conversion_daily(subscriptions, paid_invoices, start_day.isoformat(), end_day.isoformat())
+    rows = compute_trial_conversion_daily(
+        subscriptions, paid_invoices, start_day.isoformat(), end_day.isoformat(), exclude_paying_book
+    )
     path.write_text(
         json.dumps(
             {
@@ -963,6 +973,13 @@ def main() -> None:
         default=None,
         help="first UTC day for trial_conversion_daily reconstruction (clamped to %s; default --end)"
         % TRIAL_SERIES_START,
+    )
+    ap.add_argument(
+        "--no-exclude-paying-book",
+        dest="exclude_paying_book",
+        action="store_false",
+        help="credit trials the live book already counts as paying; for --spend-only backfills, which"
+        " never rewrite plan_revenue_daily.mrr_usd",
     )
     a = ap.parse_args()
     hdr = auth_header()
@@ -1027,7 +1044,7 @@ def main() -> None:
     )
     # After the book: fee or trial-conversion skips must never lose the subscription snapshot.
     pull_fees(get, raw, a.end)
-    pull_trial_conversion(get, raw, subs, a.trial_start or a.end, a.end)
+    pull_trial_conversion(get, raw, subs, a.trial_start or a.end, a.end, a.exclude_paying_book)
 
 
 if __name__ == "__main__":
