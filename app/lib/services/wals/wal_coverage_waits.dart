@@ -8,6 +8,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hot_path.dart';
 
 Future<({String raw, bool compacted})> _compactCoverageFiles(String path) => WalCoverageFileStore._compactFiles(path);
@@ -578,25 +579,45 @@ class WalCoverageFileStore {
   /// the lazy coverage singleton was never initialized during this process.
   static Future<void> purgeAllActiveOrDisk({Future<String?> Function()? directory}) async {
     final handler = _clearAllHandler;
-    if (handler != null) {
-      try {
-        await handler();
-      } catch (_) {}
-      return;
-    }
-    if (directory == null && Platform.environment.containsKey('FLUTTER_TEST')) return;
     try {
-      final Future<String?> rootFuture = directory != null
-          ? directory().then<String?>((v) => v)
-          : getApplicationDocumentsDirectory().then<String?>((d) => d.path);
-      final root = await rootFuture.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () => null,
-      );
-      if (root == null) return;
-      final dir = Directory('$root/$folder');
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } catch (_) {}
+      if (handler != null) {
+        await handler();
+        return;
+      }
+      if (directory == null && Platform.environment.containsKey('FLUTTER_TEST')) return;
+      final root = directory != null ? directory() : getApplicationDocumentsDirectory().then((d) => d.path);
+      await _purgeFiles(await root.timeout(const Duration(seconds: 5)), null);
+    } catch (error) {
+      _reportPurgeFailure(handler == null ? 'directory' : 'active', error);
+    }
+  }
+
+  static void _reportPurgeFailure(String phase, Object error) {
+    DebugLogManager.logEvent('wal_coverage_purge_failed', {'phase': phase, 'error': error.runtimeType.toString()});
+  }
+
+  static Future<void> _purgeFiles(String? root, String? key) async {
+    try {
+      if (root == null) throw StateError('Documents unavailable');
+      await compute(_deleteFiles, (root, key), debugLabel: 'wal_coverage_purge');
+    } catch (error) {
+      _reportPurgeFailure(key == null ? 'all' : 'owner', error);
+    }
+  }
+
+  static Future<void> _deleteFiles((String, String?) request) async {
+    Future<void> remove(FileSystemEntity target) async {
+      try {
+        await target.delete(recursive: target is Directory);
+      } on PathNotFoundException {
+        // A previous cleanup may already have removed this file.
+      }
+    }
+
+    final (root, key) = request;
+    if (key == null) return remove(Directory('$root/$folder'));
+    final path = _pathFor(root, key);
+    await Future.wait([remove(File(path)), remove(File(_deltaPath(path))), remove(File('$path.tmp'))]);
   }
 
   int _epochFor(String key) => _purgeAllEpoch + (_purgeEpoch[key] ?? 0);
@@ -968,18 +989,12 @@ class WalCoverageFileStore {
         } catch (_) {}
       }
       _clearKeyState(key);
-      final root = await _resolve();
-      if (root != null) {
-        final path = _pathFor(root, key);
-        for (final target in [File(path), File(_deltaPath(path)), File('$path.tmp')]) {
-          try {
-            if (await target.exists()) await target.delete();
-          } catch (_) {}
-        }
-      }
+      await _purgeFiles(await _resolve(), key);
       try {
         await _legacyRemove(key);
-      } catch (_) {}
+      } catch (error) {
+        _reportPurgeFailure('legacy', error);
+      }
     });
     _writes = result.then((_) {}, onError: (Object _) {});
     return result;
@@ -998,13 +1013,7 @@ class WalCoverageFileStore {
         } catch (_) {}
       }
       _clearAllState();
-      final root = await _resolve();
-      if (root != null) {
-        final dir = Directory('$root/$folder');
-        try {
-          if (await dir.exists()) await dir.delete(recursive: true);
-        } catch (_) {}
-      }
+      await _purgeFiles(await _resolve(), null);
     });
     _writes = result.then((_) {}, onError: (Object _) {});
     return result;

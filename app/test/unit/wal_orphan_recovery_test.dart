@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -2035,6 +2036,41 @@ void main() {
       expect(await audioFile.exists(), isFalse);
     },
   );
+
+  test('startup purges tombstoned coverage files even without matching WAL rows', () async {
+    await saveDeletedAccountUids(['deleted-a', 'deleted-b']);
+    final store = WalCoverageFileStore(
+      () async => dir.path,
+      legacyRead: (_) => '',
+      legacyWrite: (_, __) async => true,
+      legacyRemove: (_) async => true,
+    );
+    final waits = WalCoverageWaits(DateTime.now, store.read, store.write, purgeOwner: store.purgeOwner);
+    final folder = await Directory('${dir.path}/${WalCoverageFileStore.folder}').create();
+    Future<List<File>> seed(String owner) async {
+      final hash = sha256.convert(utf8.encode(jsonEncode(owner)));
+      return [
+        for (final suffix in ['json', 'jsonl'])
+          await File('${folder.path}/walCoverageWaitsV1.$hash.$suffix').writeAsString(owner),
+      ];
+    }
+
+    final deleted = [...await seed('deleted-a'), ...await seed('deleted-b')];
+    final kept = await seed('owner-a');
+    final sync = LocalWalSyncImpl(_Listener(), purgeCoverageWaits: waits.purgeOwner);
+    addTearDown(() async {
+      await sync.stop();
+      (await sync.indexWorkerForTesting)?.close();
+    });
+    sync.start();
+    await sync.walReady;
+    for (final file in deleted) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final file in kept) {
+      expect(await file.readAsString(), 'owner-a');
+    }
+  });
 
   test(
     'empty deleted-owner receipt archives skip the index reference snapshot',

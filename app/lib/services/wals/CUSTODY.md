@@ -180,6 +180,13 @@ checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup
   rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
   flag back off imports the JSON index again in full.
 
+Coverage retry timing lives in `Documents/wal_coverage_waits/` as a per-owner
+`walCoverageWaitsV1.<ownerHash>.json` snapshot and a matching `.jsonl` delta log.
+These files carry no authority to delete audio. Sign-out and account reset clear
+the entire directory. Account deletion clears only that owner's files and legacy
+preference, and startup repeats that cleanup for every tombstoned owner in case
+deletion was interrupted. Purge failures emit `wal_coverage_purge_failed`.
+
 ### Working set (SCA-6336 PR 2)
 
 While the store is the index, the phone ledger holds only its working set in RAM: every

@@ -49,6 +49,7 @@ import '../../../integration_test/perf/heavy_fixture.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/capture/virtual_capture_time.dart';
+import '../../support/live_preview_fakes.dart';
 import '../support/counting_io.dart';
 
 const lockedMinuteOwner = 'locked-minute-owner';
@@ -169,7 +170,7 @@ Future<LockedMinuteRun> _run(
   SharedPreferences.setMockInitialValues(prefs);
   // The phone's ledger is wal_index.sqlite; test suites default to the JSON files.
   walSqliteStoreOverride = true;
-  WalFileManager.resetIndexStoreForTesting();
+  await WalFileManager.resetIndexStoreForTesting();
   await seedPowerGymWalHistory(
     syncedCount: syncedHistory,
     pendingBacklogCount: pendingBacklog,
@@ -179,7 +180,7 @@ Future<LockedMinuteRun> _run(
     referenceTime: start,
   );
   _seedStaleBatchBuffer(temp);
-  WalFileManager.resetIndexStoreForTesting();
+  await WalFileManager.resetIndexStoreForTesting();
 
   ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
   ManualScheduler.recordSites = true;
@@ -237,6 +238,7 @@ Future<LockedMinuteRun> _run(
           now: world.clock.now,
         );
   world.controller.installMobileStandardBatch(batch);
+  if (standardBatch) world.controller.installLivePreview(fakeLocalPreview());
   final sync = SyncProvider(walService: world.wal, startBackgroundSync: false);
   // The live conversation route stays on top while the phone is locked.
   final detail = LiveConversationRefresher(
@@ -333,7 +335,12 @@ Future<LockedMinuteRun> _run(
     PendantRingCustody.shared.endConnection(lockedMinutePendant.id, 1);
     _clearWorkerObservers();
     router.scheduler = null;
+    // Finish the last batch publication while the WAL is still available.
+    await batch.close();
     await world.dispose();
+    // Disconnect queues a deferred SQLite checkpoint, even after the last frame.
+    await PendantRingCustody.shared.flush();
+    await WalFileManager.resetIndexStoreForTesting();
     AnalyticsManager.resetForTesting();
   }
 }
@@ -358,8 +365,9 @@ void _seedStaleBatchBuffer(Directory documents) {
 }
 
 /// The server's Standard batch grant: on connect, and as its reply to each client lease renewal.
-const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
-const _batchAdmission = '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true}';
+const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}';
+const _batchAdmission =
+    '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true,"local_preview":true}';
 
 /// Answers every `mobile_batch_capability_v1` client state the app sent since the last call.
 class _BatchGrants {
