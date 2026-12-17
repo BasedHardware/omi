@@ -17549,6 +17549,188 @@ class AppLocalizationsNl extends AppLocalizations {
   String get taskProjectPickerTitle => 'Project';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Ongeveer een minuut';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Laten we zien hoe Omi je onthoudt.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Waarmee moet Omi helpen?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Eén ding dat Omi onthoudt';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Zeg het';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Tik';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi begint te luisteren als je op ‘Aan de slag’ tikt.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Aan de slag';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current van $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Hoe mag ik je noemen?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Elke naam of bijnaam is goed.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Luistert… neem je tijd.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi leert je stem kennen. Antwoord in een hele zin.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Waarmee moet Omi je helpen?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Kies er zoveel als je wilt en tik dan op ‘Volgende’.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plannen';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Dingen om te onthouden';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Zeg het hardop, bijvoorbeeld:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Iets kleins is ook goed.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Wat is één ding dat je moet doen?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“Ik moet de loodgieter bellen.”\n“Ik moet melk kopen.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Welk plan staat er binnenkort op de agenda?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '“Dinsdag ga ik koffie drinken met een vriend.”\n“Etentje met Maya op zaterdag.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Wat is één ding dat je niet wilt vergeten?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Maya is zondag jarig.”\n“Ik heb op niveau 3 geparkeerd.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Aan welk doel werk je?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“Ik wil deze maand meer lezen.”\n“Ik wil leren koken.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Wat doe je deze week?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“Zaterdag ga ik op bezoek bij mijn zus.”\n“Vrijdag heb ik een toets.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Dan een snelle: wat is je lievelingseten?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“Ik ben gek op pizza.”\n“Alles wat pittig is.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“Je mag me $name noemen.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Bijna klaar.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Bijna klaar, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Bewerken: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Begrepen.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Begrepen, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi helpt je met: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi heeft je gehoord, maar kon je herinneringen niet laden.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Controleer je verbinding en probeer het opnieuw. Wat je zei is veilig.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Geen probleem.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Geen probleem, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Vanaf nu onthoudt Omi wat je zegt. Draag gewoon je Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Instellen bijna klaar';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Dit ga ik onthouden. Ik kan details verkeerd hebben, dus tik op ‘Bewerken’ om te verbeteren of te verwijderen wat niet klopt.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Opgeslagen herinneringen: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Opgeslagen uit je antwoorden';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Dit duurt een paar seconden.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Je kunt verder. Omi blijft op de achtergrond opslaan.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Opslaan wat je zei…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi schrijft je herinneringen nog. Dit kan een minuut duren.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Opslaan uit je antwoorden';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Je kunt verder. Je herinneringen staan in ‘Herinneringen’ zodra ze klaar zijn. Komen ze nu binnen, dan verschijnen ze hier.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Je zei';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Wacht op upload';
 
   @override

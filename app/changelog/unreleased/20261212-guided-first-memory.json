@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Adds the guided first memory onboarding step behind the onboarding-guided-first-memory flag, off by default with no rule; nothing changes for a reader the flag leaves out. The live words box label now wraps at the largest text sizes instead of running past the box."
+}

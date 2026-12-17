@@ -17560,6 +17560,187 @@ class AppLocalizationsHu extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekt';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Körülbelül egy perc';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Nézzük, hogyan emlékszik rád az Omi.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Miben segítsen az Omi?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Egy dolog, amit az Omi megjegyez';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Mondd';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Koppints';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Az Omi akkor kezd figyelni, amikor a „Kezdjük” gombra koppintasz.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Kezdjük';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current/$total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Hogyan szólítsalak?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Bármilyen név vagy becenév jó.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Figyel… nyugodtan.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Az Omi most tanulja meg a hangodat. Egész mondatban válaszolj.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Miben segítsen neked az Omi?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Válassz bármennyit, majd koppints a „Következő” gombra.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Tervek';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Megjegyzendő dolgok';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Mondd ki hangosan, például:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Bármi apróság jó.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Mi az egyik dolog, amit meg kell csinálnod?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Fel kell hívnom a vízvezeték-szerelőt.”\n„Tejet kell vennem.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Milyen terv vár rád hamarosan?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„Kedden kávézom egy barátommal.”\n„Vacsora Mayával szombaton.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Mi az egyik dolog, amit nem akarsz elfelejteni?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Maya születésnapja vasárnap van.”\n„A 3. szinten parkoltam.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Milyen célon dolgozol?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Ebben a hónapban többet akarok olvasni.”\n„Meg akarok tanulni főzni.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Mit csinálsz ezen a héten?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„Szombaton meglátogatom a húgomat.”\n„Pénteken dolgozatot írok.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Akkor egy gyors kérdés: mi a kedvenc ételed?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Imádom a pizzát.”\n„Bármi csípős.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Szólíts $name néven.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Mindjárt kész.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Mindjárt kész, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Szerkesztés: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Rendben.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Rendben, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Az Omi ezekben segít: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Az Omi hallott téged, de nem tudta betölteni az emlékeidet.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Ellenőrizd a kapcsolatot, és próbáld újra. Amit mondtál, biztonságban van.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Semmi gond.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Semmi gond, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Mostantól az Omi megjegyzi, amit mondasz. Csak viseld az Omit.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'A beállítás majdnem kész';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Ezt fogom megjegyezni. A részletekben tévedhetek, ezért koppints a „Szerkesztés” gombra, hogy kijavítsd vagy töröld, ami nem stimmel.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Mentett emlékek: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'A válaszaidból mentve';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Ez néhány másodpercig tart.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Nyugodtan folytathatod. Az Omi a háttérben tovább ment.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Mentem, amit mondtál…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Az Omi még írja az emlékeidet. Ez egy percig is eltarthat.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Mentés a válaszaidból';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Nyugodtan folytathatod. Az emlékeidet a(z) „Emlékek” részben találod, amint elkészülnek. Ha most érkeznek, itt jelennek meg.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Ezt mondtad';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Feltöltésre vár';
 
   @override

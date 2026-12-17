@@ -290,6 +290,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 | lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
+| onboardingGuidedFirstMemoryQuestionsFinished | Onboarding Guided First Memory Questions Finished | answered_count, skipped_count, help_tasks, help_plans, help_remember, help_goals, heard_anything | active | onboarding-guided-first-memory |
+| onboardingGuidedFirstMemorySaveShown | Onboarding Guided First Memory Save Shown | result, memory_count, seconds | active | onboarding-guided-first-memory |
+| onboardingGuidedFirstMemoryLeft | Onboarding Guided First Memory Left | exit, screen, memories_shown, memories_kept, edits_opened, seconds | active | onboarding-guided-first-memory |
 
 ## App Review Opportunity decisions
 

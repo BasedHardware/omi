@@ -17209,6 +17209,184 @@ class AppLocalizationsZh extends AppLocalizations {
   String get taskProjectPickerTitle => '项目';
 
   @override
+  String get guidedFirstMemoryAboutMinute => '大约一分钟';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => '来看看 Omi 如何记住你。';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Omi 该帮你做什么？';
+
+  @override
+  String get guidedFirstMemoryListRemember => '一件让 Omi 记住的事';
+
+  @override
+  String get guidedFirstMemoryTagSay => '说出来';
+
+  @override
+  String get guidedFirstMemoryTagTap => '点一下';
+
+  @override
+  String get guidedFirstMemoryStartsListening => '点“开始吧”后，Omi 就开始听。';
+
+  @override
+  String get guidedFirstMemoryLetsGo => '开始吧';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '第 $current 个，共 $total 个';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => '我该怎么称呼你？';
+
+  @override
+  String get guidedFirstMemoryNameHint => '真名或昵称都可以。';
+
+  @override
+  String get guidedFirstMemoryListening => '正在听……慢慢说。';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi 正在学习你的声音。请用完整的句子回答。';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => '你希望 Omi 帮你做什么？';
+
+  @override
+  String get guidedFirstMemoryPickHint => '想选几个都行，然后点“下一步”。';
+
+  @override
+  String get guidedFirstMemoryChipPlans => '计划';
+
+  @override
+  String get guidedFirstMemoryChipRemember => '要记住的事';
+
+  @override
+  String get guidedFirstMemorySayItLike => '大声说出来，比如：';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => '小事也可以。';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => '你有什么需要做的事？';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“我得给水管工打电话。”\n“我得买牛奶。”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => '你最近有什么安排？';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '“周二和朋友去喝咖啡。”\n“周六和 Maya 吃晚饭。”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => '有什么你不想忘记的事？';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Maya 的生日在周日。”\n“我把车停在 3 层。”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => '你最近在努力实现什么目标？';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“这个月我想多读点书。”\n“我想学做饭。”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => '你这周有什么安排？';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“周六去看我姐姐。”\n“周五我有个考试。”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => '那换个简单的：你最喜欢吃什么？';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“我爱吃披萨。”\n“辣的都行。”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“你可以叫我$name。”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => '快好了。';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return '快好了，$name。';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return '编辑: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => '好的。';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return '好的，$name。';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi 将帮你处理：$items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi 听到了你，但无法加载你的回忆。';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => '请检查网络连接后重试。你说的内容是安全的。';
+
+  @override
+  String get guidedFirstMemoryNoProblem => '没关系。';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return '没关系，$name。';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => '从现在起，Omi 会记住你说的话。只要戴着你的 Omi 就好。';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => '设置即将完成';
+
+  @override
+  String get guidedFirstMemorySavedBody => '这是我会记住的内容。细节可能有误，请点按“编辑”修正或删除不对的地方。';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return '已保存的回忆：$count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => '已从你的回答中保存';
+
+  @override
+  String get guidedFirstMemorySavingBody => '只需几秒钟。';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => '你可以继续。Omi 会在后台继续保存。';
+
+  @override
+  String get guidedFirstMemorySavingTitle => '正在保存你说的话…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi 还在写你的回忆，可能需要一分钟。';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => '正在从你的回答中保存';
+
+  @override
+  String get guidedFirstMemoryStillNote => '你可以继续。回忆准备好后会出现在“回忆”中。如果现在就到，会显示在这里。';
+
+  @override
+  String get guidedFirstMemoryYouSaid => '你说的';
+
+  @override
   String get syncDetailsWaitingToUpload => '等待上传';
 
   @override

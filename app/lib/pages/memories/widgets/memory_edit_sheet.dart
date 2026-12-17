@@ -14,22 +14,27 @@ import 'memory_delete_undo.dart';
 
 /// Opens [memory]: the edit sheet when it can be edited, otherwise the same sheet read-only (full
 /// text, nothing to save). Pass [readOnly] to open an editable memory for reading only (the
-/// long-press menu's Open).
+/// long-press menu's Open). [feedbackClearance] lifts the sheet's toasts ("Memory deleted · Undo") above
+/// a bottom action the page under it keeps on screen.
 Future<void> showMemoryQuickEditSheet(
   BuildContext context,
   Memory memory,
   MemoriesProvider provider, {
   Function(BuildContext, Memory, MemoriesProvider)? onDelete,
   bool readOnly = false,
+  double feedbackClearance = 0,
 }) {
   return showOmiEditSheet<void>(
     context: context,
-    builder: (context) => MemoryEditSheet(
-      memory: memory,
-      provider: provider,
-      onDelete: onDelete,
-      readOnly: readOnly || !memoryIsEditable(memory),
-    ),
+    builder: (context) {
+      final sheet = MemoryEditSheet(
+        memory: memory,
+        provider: provider,
+        onDelete: onDelete,
+        readOnly: readOnly || !memoryIsEditable(memory),
+      );
+      return feedbackClearance > 0 ? OmiFeedbackClearance(bottom: feedbackClearance, child: sheet) : sheet;
+    },
   );
 }
 

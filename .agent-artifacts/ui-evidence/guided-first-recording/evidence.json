@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-welcome.png",
+      "platform": "mobile-ios",
+      "description": "Welcome: about a minute, the three questions with how each is answered, the listening note just above Let's Go, and Not Now. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-q1-name-live-words.png",
+      "platform": "mobile-ios",
+      "description": "Question 1 of 3 (spoken): the name question with an example; above the live words, 'Omi is learning your voice. Answer in a full sentence.' and the voice bar (half full: 'Almost there.'), filled by speech or words by the same rule that saves the voice; Next is on. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, a debug stand-in capture and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-q2-help-chips-back.png",
+      "platform": "mobile-ios",
+      "description": "Question 2 of 3 (tapped): what Omi should help with, two chips picked; the circled Back steps back one question while the recording continues. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-q3-one-thing-live-words.png",
+      "platform": "mobile-ios",
+      "description": "Question 3 of 3 (spoken): one thing to do; the voice bar is full ('Got your voice') across both spoken answers and the line above it has slid away; only this question's words show; Done is on. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, a debug stand-in capture and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-saving.png",
+      "platform": "mobile-ios",
+      "description": "Saving: what the reader said is shown while Omi writes the memories. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-saved-memories-edit.png",
+      "platform": "mobile-ios",
+      "description": "What Omi saved: each memory in a soft card with Edit (Omi's edit sheet; after an edit the card shows the saved words), the help picks, and Done. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, a debug stand-in capture and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-back-earlier-answer-grey.png",
+      "platform": "mobile-ios",
+      "description": "Back to question 1: the earlier answer shows in grey with Next on; new words replace it in the usual color. The voice bar never goes back. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, a debug stand-in capture and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

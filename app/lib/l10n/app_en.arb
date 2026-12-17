@@ -21791,6 +21791,265 @@
     "@taskProjectPickerTitle": {
         "description": "Title of project picker used from task editor."
     },
+    "guidedFirstMemoryAboutMinute": "About a minute",
+    "@guidedFirstMemoryAboutMinute": {
+        "description": "Small label above the guided first-memory welcome title: how long the 3 questions take"
+    },
+    "guidedFirstMemoryWelcomeTitle": "Let’s see Omi remember you.",
+    "@guidedFirstMemoryWelcomeTitle": {
+        "description": "Welcome title of the guided first memory in onboarding; Omi is the product name"
+    },
+    "guidedFirstMemoryListHelp": "What should Omi help with?",
+    "@guidedFirstMemoryListHelp": {
+        "description": "Welcome list item 2 (short form of the chips question)"
+    },
+    "guidedFirstMemoryListRemember": "One thing for Omi to remember",
+    "@guidedFirstMemoryListRemember": {
+        "description": "Welcome list item 3"
+    },
+    "guidedFirstMemoryTagSay": "Say it",
+    "@guidedFirstMemoryTagSay": {
+        "description": "Small tag next to a welcome list item answered by speaking"
+    },
+    "guidedFirstMemoryTagTap": "Tap",
+    "@guidedFirstMemoryTagTap": {
+        "description": "Small tag next to a welcome list item answered by tapping"
+    },
+    "guidedFirstMemoryStartsListening": "Omi starts listening when you tap Let’s Go.",
+    "@guidedFirstMemoryStartsListening": {
+        "description": "Small note just above the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo"
+    },
+    "guidedFirstMemoryLetsGo": "Let’s Go",
+    "@guidedFirstMemoryLetsGo": {
+        "description": "Primary button on the welcome screen; starts listening"
+    },
+    "guidedFirstMemoryStepCount": "{current} of {total}",
+    "@guidedFirstMemoryStepCount": {
+        "description": "Question progress, e.g. 1 of 3",
+        "placeholders": {
+            "current": {
+                "type": "int"
+            },
+            "total": {
+                "type": "int"
+            }
+        }
+    },
+    "guidedFirstMemoryNameQuestion": "What should I call you?",
+    "@guidedFirstMemoryNameQuestion": {
+        "description": "Question 1 title and welcome list item 1: Omi asking the person's preferred name; friendly, informal"
+    },
+    "guidedFirstMemoryNameHint": "Any name or nickname works.",
+    "@guidedFirstMemoryNameHint": {
+        "description": "Guided first memory, question 1: reassurance under the example sentence."
+    },
+    "guidedFirstMemoryListening": "Listening… take your time.",
+    "@guidedFirstMemoryListening": {
+        "description": "Label above the live words while Omi listens; calm, no pressure"
+    },
+    "guidedFirstMemoryLearningVoice": "Omi is learning your voice. Answer in a full sentence.",
+    "@guidedFirstMemoryLearningVoice": {
+        "description": "Line above the voice bar on the guided first memory's spoken questions while Omi still needs more of the reader's voice; calm, a gentle nudge, never a requirement"
+    },
+    "guidedFirstMemoryHelpQuestion": "What should Omi help you with?",
+    "@guidedFirstMemoryHelpQuestion": {
+        "description": "Question 2 title, answered by tapping chips"
+    },
+    "guidedFirstMemoryPickHint": "Pick as many as you like, then tap Next.",
+    "@guidedFirstMemoryPickHint": {
+        "description": "Question 2 hint"
+    },
+    "guidedFirstMemoryChipPlans": "Plans",
+    "@guidedFirstMemoryChipPlans": {
+        "description": "Chip: upcoming plans"
+    },
+    "guidedFirstMemoryChipRemember": "Things to remember",
+    "@guidedFirstMemoryChipRemember": {
+        "description": "Chip: things the person does not want to forget"
+    },
+    "guidedFirstMemorySayItLike": "Say it out loud, like:",
+    "@guidedFirstMemorySayItLike": {
+        "description": "Lead-in before two spoken example answers"
+    },
+    "guidedFirstMemoryAnythingSmall": "Anything small works.",
+    "@guidedFirstMemoryAnythingSmall": {
+        "description": "Reassurance under the examples"
+    },
+    "guidedFirstMemoryTasksQuestion": "What’s one thing you need to do?",
+    "@guidedFirstMemoryTasksQuestion": {
+        "description": "Question 3 when the person picked Tasks"
+    },
+    "guidedFirstMemoryTasksExamples": "“I need to call the plumber.”\n“I need to buy milk.”",
+    "@guidedFirstMemoryTasksExamples": {
+        "description": "Two example spoken answers, each on its own line, in the locale's quotation marks; adapt to everyday local equivalents if needed"
+    },
+    "guidedFirstMemoryPlansQuestion": "What’s one plan coming up?",
+    "@guidedFirstMemoryPlansQuestion": {
+        "description": "Question 3 when the person picked Plans"
+    },
+    "guidedFirstMemoryPlansExamples": "“I’m meeting a friend for coffee on Tuesday.”\n“Dinner with Maya on Saturday.”",
+    "@guidedFirstMemoryPlansExamples": {
+        "description": "Two example spoken answers, each on its own line; Maya is a person's name, keep it"
+    },
+    "guidedFirstMemoryRememberQuestion": "What’s one thing you don’t want to forget?",
+    "@guidedFirstMemoryRememberQuestion": {
+        "description": "Question 3 when the person picked Things to remember"
+    },
+    "guidedFirstMemoryRememberExamples": "“Maya’s birthday is on Sunday.”\n“I parked on level 3.”",
+    "@guidedFirstMemoryRememberExamples": {
+        "description": "Two example spoken answers, each on its own line; level 3 of a parking garage"
+    },
+    "guidedFirstMemoryGoalsQuestion": "What’s one goal you’re working on?",
+    "@guidedFirstMemoryGoalsQuestion": {
+        "description": "Question 3 when the person picked Goals"
+    },
+    "guidedFirstMemoryGoalsExamples": "“I want to read more this month.”\n“I want to learn to cook.”",
+    "@guidedFirstMemoryGoalsExamples": {
+        "description": "Two example spoken answers, each on its own line"
+    },
+    "guidedFirstMemoryWeekQuestion": "What’s one thing you’re doing this week?",
+    "@guidedFirstMemoryWeekQuestion": {
+        "description": "Question 3 when the person picked no chip"
+    },
+    "guidedFirstMemoryWeekExamples": "“I’m visiting my sister on Saturday.”\n“I have a test on Friday.”",
+    "@guidedFirstMemoryWeekExamples": {
+        "description": "Two example spoken answers, each on its own line"
+    },
+    "guidedFirstMemoryFoodQuestion": "Quick one instead: what’s your favorite food?",
+    "@guidedFirstMemoryFoodQuestion": {
+        "description": "Backup question shown once if the person skips question 3; light and easy"
+    },
+    "guidedFirstMemoryFoodExamples": "“I love pizza.”\n“Anything spicy.”",
+    "@guidedFirstMemoryFoodExamples": {
+        "description": "Two example spoken answers, each on its own line"
+    },
+    "guidedFirstMemoryNameExample": "“You can call me {name}.”",
+    "@guidedFirstMemoryNameExample": {
+        "description": "Guided first memory, question 1: an example sentence the user can say out loud, in the locale's quote marks. {name} is the account's first name, or a blank line (___) when there is none.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryAlmost": "Almost there.",
+    "@guidedFirstMemoryAlmost": {
+        "description": "Still-writing state title when there is no name"
+    },
+    "guidedFirstMemoryAlmostName": "Almost there, {name}.",
+    "@guidedFirstMemoryAlmostName": {
+        "description": "Still-writing state title, by first name; calm, not an error",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryEditMemory": "Edit: {memory}",
+    "@guidedFirstMemoryEditMemory": {
+        "description": "Screen-reader label of the Edit button next to one saved memory; {memory} is that memory's text",
+        "placeholders": {
+            "memory": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryGotIt": "Got it.",
+    "@guidedFirstMemoryGotIt": {
+        "description": "What Omi saved: title when there is no name"
+    },
+    "guidedFirstMemoryGotItName": "Got it, {name}.",
+    "@guidedFirstMemoryGotItName": {
+        "description": "What Omi saved: title; Omi speaking to the person by first name",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryHelpWith": "Omi will help with: {items}",
+    "@guidedFirstMemoryHelpWith": {
+        "description": "Line under the saved memories listing the topics picked on question 2; {items} is a comma-separated list such as Tasks, Plans",
+        "placeholders": {
+            "items": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryLoadFailed": "Omi heard you, but couldn’t load your memories.",
+    "@guidedFirstMemoryLoadFailed": {
+        "description": "Load-failed state body: the talk was received but the memories could not be loaded"
+    },
+    "guidedFirstMemoryLoadFailedNote": "Check your connection and try again. What you said is safe.",
+    "@guidedFirstMemoryLoadFailedNote": {
+        "description": "Load-failed state note: check the connection; nothing said is lost"
+    },
+    "guidedFirstMemoryNoProblem": "No problem.",
+    "@guidedFirstMemoryNoProblem": {
+        "description": "Title when the person skipped everything and there is no name"
+    },
+    "guidedFirstMemoryNoProblemName": "No problem, {name}.",
+    "@guidedFirstMemoryNoProblemName": {
+        "description": "Title when the person skipped everything, by first name; warm, no blame",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryNothingBody": "Omi will remember what you say from now on. Just wear your Omi.",
+    "@guidedFirstMemoryNothingBody": {
+        "description": "Body when the person skipped everything: Omi will remember from now on if they wear the pendant"
+    },
+    "guidedFirstMemoryNothingEyebrow": "Setup almost done",
+    "@guidedFirstMemoryNothingEyebrow": {
+        "description": "Small label above the title when the person skipped everything"
+    },
+    "guidedFirstMemorySavedBody": "Here’s what I’ll remember. I can get details wrong, so tap Edit to fix or delete anything that isn’t right.",
+    "@guidedFirstMemorySavedBody": {
+        "description": "What Omi saved: body; Omi admits it can be wrong and points to the Edit button on each memory (same word as the Edit button)"
+    },
+    "guidedFirstMemorySavedCount": "Memories saved: {count}",
+    "@guidedFirstMemorySavedCount": {
+        "description": "Screen-reader announcement when the saved memories appear; {count} is a number",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "guidedFirstMemorySavedEyebrow": "Saved from your answers",
+    "@guidedFirstMemorySavedEyebrow": {
+        "description": "Small label above the title of the What Omi saved screen"
+    },
+    "guidedFirstMemorySavingBody": "This takes a few seconds.",
+    "@guidedFirstMemorySavingBody": {
+        "description": "Saving screen: reassurance that it is quick"
+    },
+    "guidedFirstMemorySavingContinueHint": "You can keep going. Omi keeps saving in the background.",
+    "@guidedFirstMemorySavingContinueHint": {
+        "description": "Saving screen: shown with the Continue button after a while; leaving does not stop saving"
+    },
+    "guidedFirstMemorySavingTitle": "Saving what you said…",
+    "@guidedFirstMemorySavingTitle": {
+        "description": "Saving screen title while Omi turns the answers into memories; ends with a one-character ellipsis"
+    },
+    "guidedFirstMemoryStillBody": "Omi is still writing your memories. This can take a minute.",
+    "@guidedFirstMemoryStillBody": {
+        "description": "Still-writing state body: memories are taking longer than usual"
+    },
+    "guidedFirstMemoryStillEyebrow": "Saving from your answers",
+    "@guidedFirstMemoryStillEyebrow": {
+        "description": "Small label above the title while memories are still being written"
+    },
+    "guidedFirstMemoryStillNote": "You can keep going. Your memories will be in Memories when they’re ready. If they arrive now, they’ll show up here.",
+    "@guidedFirstMemoryStillNote": {
+        "description": "Still-writing state note: the person can continue; Memories is the name of the app's Memories tab"
+    },
+    "guidedFirstMemoryYouSaid": "You said",
+    "@guidedFirstMemoryYouSaid": {
+        "description": "Small label above the words the person said, on the Saving screen"
+    },
     "syncDetailsWaitingToUpload": "Waiting to upload",
     "@syncDetailsWaitingToUpload": {
         "description": "Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'."

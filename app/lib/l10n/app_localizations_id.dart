@@ -17520,6 +17520,189 @@ class AppLocalizationsId extends AppLocalizations {
   String get taskProjectPickerTitle => 'Proyek';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Sekitar satu menit';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Ayo lihat Omi mengingatmu.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Omi bantu apa?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Satu hal untuk diingat Omi';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Ucapkan';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Ketuk';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi mulai mendengarkan saat kamu mengetuk “Ayo mulai”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Ayo mulai';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current dari $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Aku panggil kamu apa?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Nama atau nama panggilan apa pun boleh.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Mendengarkan… santai saja.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi sedang mempelajari suaramu. Jawab dengan kalimat lengkap.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Omi harus bantu kamu dengan apa?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Pilih sebanyak yang kamu mau, lalu ketuk “Selanjutnya”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Rencana';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Hal untuk diingat';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Ucapkan dengan suara, misalnya:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Hal kecil apa pun boleh.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Apa satu hal yang perlu kamu lakukan?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“Aku perlu menelepon tukang ledeng.”\n“Aku perlu beli susu.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Apa satu rencanamu dalam waktu dekat?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '“Selasa aku ngopi bareng teman.”\n“Makan malam dengan Maya hari Sabtu.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Apa satu hal yang tidak ingin kamu lupakan?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Ulang tahun Maya hari Minggu.”\n“Aku parkir di lantai 3.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Apa satu tujuan yang sedang kamu kejar?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples =>
+      '“Aku ingin lebih banyak membaca bulan ini.”\n“Aku ingin belajar masak.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Apa yang kamu lakukan minggu ini?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“Sabtu aku mengunjungi kakakku.”\n“Jumat aku ada ujian.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Kalau begitu, satu pertanyaan singkat: apa makanan favoritmu?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“Aku suka pizza.”\n“Apa saja yang pedas.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“Panggil aku $name.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Hampir selesai.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Hampir selesai, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Edit: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Oke.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Oke, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi akan membantu: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi mendengarmu, tapi tidak bisa memuat kenanganmu.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Periksa koneksimu dan coba lagi. Apa yang kamu katakan aman.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Tidak apa-apa.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Tidak apa-apa, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody =>
+      'Mulai sekarang Omi akan mengingat apa yang kamu katakan. Cukup pakai Omi-mu.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Penyiapan hampir selesai';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Ini yang akan aku ingat. Aku bisa salah soal detail, jadi ketuk “Edit” untuk memperbaiki atau menghapus yang tidak benar.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Kenangan tersimpan: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Disimpan dari jawabanmu';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Ini butuh beberapa detik.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Kamu bisa lanjut. Omi terus menyimpan di latar belakang.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Menyimpan apa yang kamu katakan…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi masih menulis kenanganmu. Ini bisa memakan waktu semenit.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Menyimpan dari jawabanmu';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Kamu bisa lanjut. Kenanganmu akan ada di “Kenangan” saat sudah siap. Kalau datang sekarang, akan muncul di sini.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Kamu bilang';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Menunggu untuk diunggah';
 
   @override

@@ -358,6 +358,28 @@ void main() {
       expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: 4, words: 10), isTrue);
       expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 3 * second, voicedSeconds: full, words: 40), isFalse);
     });
+
+    test('the guided bar follows the same rule: full exactly when the sample would be saved', () {
+      const second = 16000 * 2;
+      double p({int pcm = 30, double voiced = 0, int words = 0}) =>
+          PipelineActivationCapture.enrollProgressFor(pcmBytes: pcm * second, voicedSeconds: voiced, words: words);
+      expect(p(), 0);
+      expect(p(words: 12, voiced: 3), 1, reason: 'two full sentences save the voice, so the bar is full');
+      expect(p(words: 5, voiced: 3), 0.5, reason: 'the further of words and loud speech');
+      expect(p(words: 2, voiced: 6), 0.5);
+      expect(p(voiced: 12), 1);
+      expect(p(pcm: 3, words: 40, voiced: 12), lessThan(1), reason: 'too little audio is not saved, so never full');
+      expect(p(words: 9, voiced: 11.9), lessThan(1));
+    });
+
+    test('the bar never shrinks while filling, but leaves "full" if the voice would no longer be saved', () {
+      double next(double current, double computed) => PipelineActivationCapture.nextEnrollProgress(current, computed);
+      expect(next(0.6, 0.4), 0.6, reason: 'words settling never shrinks a filling bar');
+      expect(next(0.4, 0.6), 0.6);
+      expect(next(0.6, 1), 1);
+      expect(next(1, 1), 1);
+      expect(next(1, 0.9), 0.9, reason: '"Got your voice" is only ever shown when it is true');
+    });
   });
 
   group('FirstMemoryStep', () {

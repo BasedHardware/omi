@@ -1,0 +1,22 @@
+{
+  "id": "onboarding-guided-first-memory",
+  "kind": "question",
+  "owner": "Goal: Retention",
+  "question": "Does the guided first memory improve day-7 retention for new users who connected a pendant, and why? Exposure is $feature_flag_called with $feature_flag = onboarding-guided-first-memory (response guided or control), sent once when the first-memory step first opens for a reader the rule reaches; compare day-7 retention by response. These events, guided group only, give the early signs: how many finish the questions (answered and skipped counts, help chips picked, whether any voice was heard), which save result each reader sees and after how many seconds, and how they leave (Done, Continue or Not Now, from which screen, memories shown and kept, edits opened). Guardrails come from existing events: Onboarding Completed, Onboarding Step First Memory Completed and Skipped, and the paywall events (product/experiments/onboarding-guided-first-memory.md).",
+  "query": "contracts/analytics/consumers/onboarding-guided-first-memory-presence.sql",
+  "events": [
+    "onboardingGuidedFirstMemoryQuestionsFinished",
+    "onboardingGuidedFirstMemorySaveShown",
+    "onboardingGuidedFirstMemoryLeft"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number",
+    "result",
+    "exit",
+    "screen"
+  ],
+  "zero_policy": "Zero is expected while the onboarding-guided-first-memory rule is absent, inactive or at 0%, in the control group, for readers without a pendant, and on builds without the guided step. Absence is not a failure of the first-memory step.",
+  "outcomes_query": "contracts/analytics/consumers/onboarding-guided-first-memory.sql"
+}

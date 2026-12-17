@@ -17523,6 +17523,187 @@ class AppLocalizationsLt extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projektas';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Apie minutę';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Pažiūrėkime, kaip Omi jus prisimena.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Kuo Omi turėtų padėti?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Vienas dalykas, kurį Omi prisimins';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Pasakykite';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Palieskite';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi pradeda klausytis, kai paliečiate „Pirmyn“.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Pirmyn';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current iš $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Kaip jus vadinti?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Tinka bet koks vardas ar pravardė.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Klausausi… neskubėkite.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi mokosi atpažinti jūsų balsą. Atsakykite visu sakiniu.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Kuo Omi turėtų jums padėti?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Pasirinkite kiek norite, tada palieskite „Toliau“.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Planai';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Ką prisiminti';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Pasakykite garsiai, pavyzdžiui:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Tinka bet kas nedidelio.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Kokį vieną dalyką jums reikia padaryti?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Turiu paskambinti santechnikui.“\n„Turiu nupirkti pieno.“';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Koks planas jūsų laukia?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„Antradienį einu su draugu kavos.“\n„Vakarienė su Maja šeštadienį.“';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Kokio vieno dalyko nenorite pamiršti?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Majos gimtadienis sekmadienį.“\n„Pastačiau automobilį 3 aukšte.“';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Kokio tikslo siekiate?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Šį mėnesį noriu daugiau skaityti.“\n„Noriu išmokti gaminti.“';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Ką veikiate šią savaitę?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„Šeštadienį lankysiu seserį.“\n„Penktadienį turiu testą.“';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Tada greitas klausimas: koks jūsų mėgstamiausias maistas?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Myliu picą.“\n„Bet ką aštraus.“';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Gali mane vadinti $name.“';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Beveik baigta.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Beveik baigta, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Redaguoti: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Supratau.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Supratau, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi padės: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi jus išgirdo, bet nepavyko įkelti jūsų prisiminimų.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Patikrinkite ryšį ir bandykite dar kartą. Tai, ką pasakėte, yra saugu.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nieko tokio.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nieko tokio, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Nuo šiol Omi prisimins, ką sakote. Tiesiog nešiokite savo Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Sąranka beveik baigta';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Štai ką prisiminsiu. Galiu suklysti dėl detalių, todėl bakstelėkite „Redaguoti“, kad pataisytumėte ar ištrintumėte tai, kas netiesa.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Išsaugota prisiminimų: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Išsaugota iš jūsų atsakymų';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Tai užtruks kelias sekundes.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Galite tęsti. Omi toliau saugo fone.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Išsaugoma, ką pasakėte…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi dar rašo jūsų prisiminimus. Tai gali užtrukti minutę.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Išsaugoma iš jūsų atsakymų';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Galite tęsti. Kai prisiminimai bus paruošti, juos rasite skiltyje „Prisiminimai“. Jei jie ateis dabar, pasirodys čia.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Jūs pasakėte';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Laukia įkėlimo';
 
   @override

@@ -17495,6 +17495,187 @@ class AppLocalizationsNo extends AppLocalizations {
   String get taskProjectPickerTitle => 'Prosjekt';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Omtrent ett minutt';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'La oss se Omi huske deg.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Hva skal Omi hjelpe med?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Én ting Omi skal huske';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Si det';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Trykk';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi begynner å lytte når du trykker på «Sett i gang».';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Sett i gang';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current av $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Hva skal jeg kalle deg?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Alle navn og kallenavn fungerer.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Lytter… ta den tiden du trenger.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi lærer seg stemmen din. Svar med en hel setning.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Hva skal Omi hjelpe deg med?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Velg så mange du vil, og trykk så på «Neste».';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Planer';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Ting å huske';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Si det høyt, for eksempel:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Alt smått fungerer.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Hva er én ting du må gjøre?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '«Jeg må ringe rørleggeren.»\n«Jeg må kjøpe melk.»';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Hvilken plan har du snart?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '«Jeg tar en kaffe med en venn på tirsdag.»\n«Middag med Maya på lørdag.»';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Hva er én ting du ikke vil glemme?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '«Maya har bursdag på søndag.»\n«Jeg parkerte på plan 3.»';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Hvilket mål jobber du mot?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '«Jeg vil lese mer denne måneden.»\n«Jeg vil lære å lage mat.»';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Hva gjør du denne uka?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '«Jeg besøker søsteren min på lørdag.»\n«Jeg har prøve på fredag.»';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Da et raskt et: Hva er favorittmaten din?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '«Jeg elsker pizza.»\n«Alt som er sterkt.»';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '«Du kan kalle meg $name.»';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Nesten ferdig.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Nesten ferdig, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Rediger: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Skjønner.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Skjønner, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi hjelper med: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi hørte deg, men klarte ikke å laste inn minnene dine.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Sjekk tilkoblingen og prøv igjen. Det du sa, er trygt.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Ikke noe problem.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Ikke noe problem, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Fra nå av husker Omi det du sier. Bare bruk Omi-en din.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Oppsettet er nesten ferdig';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Dette husker jeg. Jeg kan ta feil i detaljer, så trykk på «Rediger» for å rette eller slette det som ikke stemmer.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Lagrede minner: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Lagret fra svarene dine';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Dette tar noen sekunder.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Du kan gå videre. Omi fortsetter å lagre i bakgrunnen.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Lagrer det du sa…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi skriver fortsatt minnene dine. Dette kan ta et minutt.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Lagrer fra svarene dine';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Du kan gå videre. Minnene dine ligger i «Minner» når de er klare. Kommer de nå, vises de her.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Du sa';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Venter på opplasting';
 
   @override

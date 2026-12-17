@@ -17549,6 +17549,189 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskProjectPickerTitle => 'Проект';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Около минуты';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Давайте посмотрим, как Omi вас запомнит.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'С чем помогать Omi?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Одна вещь, которую Omi запомнит';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Скажите';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Нажмите';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi начнёт слушать, когда вы нажмёте «Поехали».';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Поехали';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current из $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Как мне вас называть?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Подойдёт любое имя или прозвище.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Слушаю… не спешите.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi запоминает ваш голос. Отвечайте полным предложением.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'С чем Omi вам помогать?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Выберите сколько угодно и нажмите «Далее».';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Планы';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Что запомнить';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Скажите вслух, например:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Подойдёт любая мелочь.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Какое одно дело вам нужно сделать?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '«Мне нужно позвонить сантехнику.»\n«Мне нужно купить молоко.»';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Какие у вас ближайшие планы?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '«Во вторник иду на кофе с другом.»\n«Ужин с Майей в субботу.»';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Что одно вы не хотите забыть?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples =>
+      '«У Майи день рождения в воскресенье.»\n«Я припарковался на 3-м уровне.»';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Над какой целью вы работаете?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '«Хочу больше читать в этом месяце.»\n«Хочу научиться готовить.»';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Что вы делаете на этой неделе?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '«В субботу еду к сестре.»\n«В пятницу у меня тест.»';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Тогда быстрый вопрос: какая ваша любимая еда?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '«Обожаю пиццу.»\n«Всё острое.»';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '«Можешь звать меня $name.»';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Почти готово.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Почти готово, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Редактировать: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Понятно.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Понятно, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi поможет с: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi вас услышал, но не смог загрузить ваши воспоминания.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Проверьте подключение и попробуйте ещё раз. Сказанное вами в безопасности.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Ничего страшного.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Ничего страшного, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody =>
+      'С этого момента Omi будет запоминать то, что вы говорите. Просто носите Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Настройка почти завершена';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Вот что я запомню. Я могу ошибиться в деталях, поэтому нажмите «Редактировать», чтобы исправить или удалить то, что неверно.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Сохранено воспоминаний: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Сохранено из ваших ответов';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Это займёт несколько секунд.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Можно продолжать. Omi продолжит сохранять в фоне.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Сохраняем то, что вы сказали…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi ещё записывает ваши воспоминания. Это может занять минуту.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Сохраняем из ваших ответов';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Можно продолжать. Ваши воспоминания появятся в разделе «Воспоминания», когда будут готовы. Если они придут сейчас, вы увидите их здесь.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Вы сказали';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Ожидает загрузки';
 
   @override

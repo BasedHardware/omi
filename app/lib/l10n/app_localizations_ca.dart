@@ -17593,6 +17593,187 @@ class AppLocalizationsCa extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projecte';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Uns un minut';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Vegem com Omi et recorda.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'En què t’ha d’ajudar Omi?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Una cosa perquè Omi la recordi';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Digues-ho';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Toca';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi comença a escoltar quan toques «Som-hi».';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Som-hi';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current de $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Com et dic?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Qualsevol nom o sobrenom serveix.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Escoltant… amb calma.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'L’Omi està aprenent la teva veu. Respon amb una frase sencera.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'En què t’ha d’ajudar Omi?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Tria’n tants com vulguis i toca «Següent».';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plans';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Coses per recordar';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Digues-ho en veu alta, per exemple:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Qualsevol cosa petita serveix.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Quina és una cosa que has de fer?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '«He de trucar al lampista.»\n«He de comprar llet.»';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Quin pla tens aviat?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '«Dimarts faré un cafè amb un amic.»\n«Sopar amb la Maya dissabte.»';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Quina és una cosa que no vols oblidar?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '«L’aniversari de la Maya és diumenge.»\n«He aparcat a la planta 3.»';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Quin objectiu estàs treballant?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '«Aquest mes vull llegir més.»\n«Vull aprendre a cuinar.»';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Què fas aquesta setmana?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '«Dissabte vaig a veure la meva germana.»\n«Divendres tinc un examen.»';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Doncs una de ràpida: quin és el teu menjar preferit?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '«M’encanta la pizza.»\n«Qualsevol cosa picant.»';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '«Em pots dir $name.»';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Gairebé llest.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Gairebé llest, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Edita: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Entesos.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Entesos, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi t’ajudarà amb: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi t’ha sentit, però no ha pogut carregar els teus records.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Comprova la connexió i torna-ho a provar. El que has dit està segur.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Cap problema.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Cap problema, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody =>
+      'A partir d’ara, Omi recordarà el que diguis. Només cal que portis el teu Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Configuració gairebé enllestida';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Això és el que recordaré. Puc equivocar-me en algun detall, així que toca «Edita» per corregir o esborrar el que no sigui correcte.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Records desats: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Desat de les teves respostes';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Triga uns segons.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Pots continuar. Omi segueix desant en segon pla.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Desant el que has dit…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi encara està escrivint els teus records. Pot trigar un minut.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Desant de les teves respostes';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Pots continuar. Els teus records seran a «Records» quan estiguin llestos. Si arriben ara, apareixeran aquí.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Has dit';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Pendent de pujar';
 
   @override

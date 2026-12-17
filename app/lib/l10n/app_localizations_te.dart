@@ -17566,6 +17566,189 @@ class AppLocalizationsTe extends AppLocalizations {
   String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'సుమారు ఒక నిమిషం';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Omi మిమ్మల్ని ఎలా గుర్తుంచుకుంటుందో చూద్దాం.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Omi దేనిలో సహాయం చేయాలి?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Omi గుర్తుంచుకోవాల్సిన ఒక విషయం';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'చెప్పండి';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'ట్యాప్ చేయండి';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'మీరు “మొదలుపెడదాం” ట్యాప్ చేసినప్పుడు Omi వినడం మొదలుపెడుతుంది.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'మొదలుపెడదాం';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current/$total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'మిమ్మల్ని ఏమని పిలవాలి?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'ఏ పేరైనా, ముద్దుపేరైనా సరే.';
+
+  @override
+  String get guidedFirstMemoryListening => 'వింటోంది… నెమ్మదిగా చెప్పండి.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi మీ గొంతును నేర్చుకుంటోంది. పూర్తి వాక్యంలో సమాధానం చెప్పండి.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Omi మీకు దేనిలో సహాయం చేయాలి?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'ఎన్ని కావాలంటే అన్ని ఎంచుకోండి, తర్వాత “తరువాత” ట్యాప్ చేయండి.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'ప్రణాళికలు';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'గుర్తుంచుకోవాల్సినవి';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'బిగ్గరగా చెప్పండి, ఉదాహరణకు:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'చిన్న విషయమైనా సరే.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'మీరు చేయాల్సిన ఒక పని ఏమిటి?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“నేను ప్లంబర్‌కు ఫోన్ చేయాలి.”\n“నేను పాలు కొనాలి.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'రాబోయే ఒక ప్రణాళిక ఏమిటి?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '“మంగళవారం స్నేహితుడితో కాఫీకి వెళ్తున్నాను.”\n“శనివారం మాయాతో డిన్నర్.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'మీరు మర్చిపోకూడని ఒక విషయం ఏమిటి?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“మాయా పుట్టినరోజు ఆదివారం.”\n“నేను లెవెల్ 3 లో పార్క్ చేశాను.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'మీరు సాధించాలనుకుంటున్న ఒక లక్ష్యం ఏమిటి?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“ఈ నెల ఎక్కువగా చదవాలి.”\n“వంట నేర్చుకోవాలి.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'ఈ వారం మీరు ఏమి చేస్తున్నారు?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples =>
+      '“శనివారం మా అక్కను చూడడానికి వెళ్తున్నాను.”\n“శుక్రవారం నాకు పరీక్ష ఉంది.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'అయితే చిన్న ప్రశ్న: మీకు ఇష్టమైన ఆహారం ఏమిటి?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“నాకు పిజ్జా ఇష్టం.”\n“ఏదైనా కారంగా ఉండేది.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“నన్ను $name అని పిలవొచ్చు.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'దాదాపు పూర్తయింది.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'దాదాపు పూర్తయింది, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'సవరించు: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'అర్థమైంది.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'అర్థమైంది, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi వీటిలో సహాయం చేస్తుంది: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi మీ మాట విన్నది, కానీ మీ జ్ఞాపకాలను లోడ్ చేయలేకపోయింది.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి. మీరు చెప్పినది సురక్షితంగా ఉంది.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'పరవాలేదు.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'పరవాలేదు, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'ఇకపై మీరు చెప్పేది Omi గుర్తుంచుకుంటుంది. మీ Omiని ధరించండి చాలు.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'సెటప్ దాదాపు పూర్తయింది';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'నేను గుర్తుంచుకునేవి ఇవే. వివరాల్లో నేను పొరపాటు చేయవచ్చు, కాబట్టి సరిగా లేనిదాన్ని సరిచేయడానికి లేదా తొలగించడానికి “సవరించు” నొక్కండి.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'సేవ్ చేసిన జ్ఞాపకాలు: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'మీ సమాధానాల నుండి సేవ్ చేయబడింది';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'దీనికి కొన్ని సెకన్లు పడుతుంది.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'మీరు కొనసాగవచ్చు. Omi నేపథ్యంలో సేవ్ చేస్తూనే ఉంటుంది.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'మీరు చెప్పినది సేవ్ అవుతోంది…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi ఇంకా మీ జ్ఞాపకాలను రాస్తోంది. దీనికి ఒక నిమిషం పట్టవచ్చు.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'మీ సమాధానాల నుండి సేవ్ అవుతోంది';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'మీరు కొనసాగవచ్చు. సిద్ధమైనప్పుడు మీ జ్ఞాపకాలు “జ్ఞాపకాలు”లో ఉంటాయి. ఇప్పుడే వస్తే, అవి ఇక్కడే కనిపిస్తాయి.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'మీరు చెప్పింది';
+
+  @override
   String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
 
   @override

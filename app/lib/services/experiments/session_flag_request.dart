@@ -23,6 +23,7 @@ final class SessionFlagRequest {
   static const refreshEvery = Duration(minutes: 15);
 
   final ValueNotifier<bool> _on = ValueNotifier(false);
+  bool _listed = false;
   bool _pinned = false;
   StreamSubscription<int>? _sessionEvents;
 
@@ -42,6 +43,10 @@ final class SessionFlagRequest {
   ValueListenable<bool> get listenable => _on;
 
   bool get enabled => _on.value;
+
+  /// The current session's answer named this flag (its rule exists, on or off): an experiment can
+  /// tell its control group (listed, off) from readers the rule does not reach (not listed).
+  bool get listed => _listed;
 
   /// The caller could show the gated thing now: ask for this session's answer unless one was asked
   /// within [refreshEvery] or is in flight.
@@ -71,12 +76,17 @@ final class SessionFlagRequest {
     _inFlightFor = null;
     if (!_isCurrent(session)) return _retire();
     var on = false;
+    var listed = false;
     if (result case ApiSuccess(:final data)) {
       for (final flag in data) {
-        if (flag.key == key && flag.variant == null) on = flag.enabled;
+        if (flag.key == key && flag.variant == null) {
+          on = flag.enabled;
+          listed = true;
+        }
       }
     }
     _answeredFor = session;
+    _listed = listed;
     _on.value = on;
   }
 
@@ -86,6 +96,7 @@ final class SessionFlagRequest {
     _askedFor = null;
     _askedAt = null;
     _inFlightFor = null;
+    _listed = false;
     _on.value = false;
   }
 
@@ -121,8 +132,9 @@ final class SessionFlagRequest {
   // Test seams, reached only through each gate's @visibleForTesting statics.
 
   /// Pins the answer; no request follows until [debugReset].
-  void debugSetFlag(bool flag) {
+  void debugSetFlag(bool flag, {bool listed = true}) {
     _pinned = true;
+    _listed = listed;
     _on.value = flag;
   }
 

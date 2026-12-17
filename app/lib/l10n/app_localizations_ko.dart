@@ -17247,6 +17247,184 @@ class AppLocalizationsKo extends AppLocalizations {
   String get taskProjectPickerTitle => '프로젝트';
 
   @override
+  String get guidedFirstMemoryAboutMinute => '약 1분';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Omi가 당신을 기억하는 걸 확인해 봐요.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Omi가 무엇을 도와줄까요?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Omi가 기억할 한 가지';
+
+  @override
+  String get guidedFirstMemoryTagSay => '말하기';
+
+  @override
+  String get guidedFirstMemoryTagTap => '탭하기';
+
+  @override
+  String get guidedFirstMemoryStartsListening => '“시작하기”를 탭하면 Omi가 듣기 시작해요.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => '시작하기';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current/$total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => '뭐라고 부르면 될까요?';
+
+  @override
+  String get guidedFirstMemoryNameHint => '이름이든 별명이든 괜찮아요.';
+
+  @override
+  String get guidedFirstMemoryListening => '듣고 있어요… 천천히 말해요.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi가 목소리를 익히고 있어요. 완전한 문장으로 답해 주세요.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Omi가 무엇을 도와주면 좋을까요?';
+
+  @override
+  String get guidedFirstMemoryPickHint => '원하는 만큼 고른 뒤 “다음”을 탭하세요.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => '계획';
+
+  @override
+  String get guidedFirstMemoryChipRemember => '기억할 것';
+
+  @override
+  String get guidedFirstMemorySayItLike => '소리 내어 말해 보세요. 예:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => '작은 것도 괜찮아요.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => '해야 할 일 하나는 뭐예요?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“배관공한테 전화해야 해.”\n“우유 사야 해.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => '곧 있을 계획 하나는 뭐예요?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '“화요일에 친구랑 커피 마셔.”\n“토요일에 마야랑 저녁.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => '잊고 싶지 않은 것 하나는 뭐예요?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“마야 생일은 일요일이야.”\n“3층에 주차했어.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => '요즘 노력 중인 목표 하나는 뭐예요?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“이번 달엔 책을 더 읽고 싶어.”\n“요리를 배우고 싶어.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => '이번 주에 뭐 해요?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“토요일에 언니 보러 가.”\n“금요일에 시험 있어.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => '그럼 간단한 질문: 제일 좋아하는 음식은 뭐예요?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“피자 좋아해.”\n“매운 건 다 좋아.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“$name(이)라고 불러 줘.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => '거의 다 됐어요.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return '거의 다 됐어요, $name님.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return '편집: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => '알겠어요.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return '알겠어요, $name님.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi가 도와줄 일: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi가 말씀은 들었지만 추억을 불러오지 못했어요.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => '연결을 확인하고 다시 시도해 주세요. 말씀하신 내용은 안전해요.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => '괜찮아요.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return '괜찮아요, $name님.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => '이제부터 Omi가 말씀하시는 내용을 기억할게요. Omi를 착용하기만 하세요.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => '설정이 거의 끝났어요';
+
+  @override
+  String get guidedFirstMemorySavedBody => '제가 기억할 내용이에요. 세부 내용이 틀릴 수 있으니, 맞지 않는 것은 “편집”을 눌러 고치거나 삭제하세요.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return '저장된 추억: $count개';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => '답변에서 저장됨';
+
+  @override
+  String get guidedFirstMemorySavingBody => '몇 초 정도 걸려요.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => '계속 진행하셔도 돼요. Omi가 백그라운드에서 계속 저장해요.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => '말씀하신 내용을 저장하는 중…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi가 아직 추억을 쓰고 있어요. 1분 정도 걸릴 수 있어요.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => '답변에서 저장하는 중';
+
+  @override
+  String get guidedFirstMemoryStillNote => '계속 진행하셔도 돼요. 준비되면 추억은 “추억”에 있어요. 지금 도착하면 여기에 표시돼요.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => '말씀하신 내용';
+
+  @override
   String get syncDetailsWaitingToUpload => '업로드 대기 중';
 
   @override

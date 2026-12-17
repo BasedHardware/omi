@@ -17574,6 +17574,187 @@ class AppLocalizationsRo extends AppLocalizations {
   String get taskProjectPickerTitle => 'Proiect';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Cam un minut';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Hai să vedem cum te ține minte Omi.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'La ce să te ajute Omi?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Un lucru pe care să-l rețină Omi';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Spune';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Atinge';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi începe să asculte când atingi „Hai să începem”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Hai să începem';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current din $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Cum să-ți spun?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Merge orice nume sau poreclă.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Ascultă… fără grabă.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi îți învață vocea. Răspunde cu o propoziție întreagă.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'La ce vrei să te ajute Omi?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Alege câte vrei, apoi atinge „Următorul”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Planuri';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Lucruri de ținut minte';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Spune cu voce tare, de exemplu:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Merge orice lucru mic.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Care e un lucru pe care trebuie să-l faci?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Trebuie să sun instalatorul.”\n„Trebuie să cumpăr lapte.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Ce plan ai în curând?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„Marți beau o cafea cu un prieten.”\n„Cină cu Maya sâmbătă.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Care e un lucru pe care nu vrei să-l uiți?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Ziua Mayei e duminică.”\n„Am parcat la nivelul 3.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'La ce obiectiv lucrezi?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Vreau să citesc mai mult luna asta.”\n„Vreau să învăț să gătesc.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Ce faci săptămâna asta?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„Sâmbătă merg în vizită la sora mea.”\n„Vineri am un test.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Atunci una rapidă: care e mâncarea ta preferată?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Ador pizza.”\n„Orice e picant.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Poți să-mi spui $name.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Aproape gata.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Aproape gata, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Editează: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Am înțeles.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Am înțeles, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi te va ajuta cu: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi te-a auzit, dar nu ți-a putut încărca amintirile.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Verifică-ți conexiunea și încearcă din nou. Ce ai spus este în siguranță.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nicio problemă.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nicio problemă, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'De acum, Omi va ține minte ce spui. Doar poartă-ți Omi-ul.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Configurare aproape gata';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Iată ce voi ține minte. Pot greși la detalii, așa că atinge „Editează” ca să corectezi sau să ștergi ce nu e corect.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Amintiri salvate: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Salvat din răspunsurile tale';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Durează câteva secunde.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Poți continua. Omi continuă să salveze în fundal.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Salvez ce ai spus…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi încă îți scrie amintirile. Poate dura un minut.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Salvez din răspunsurile tale';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Poți continua. Amintirile tale vor fi în „Amintiri” când sunt gata. Dacă sosesc acum, vor apărea aici.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Ai spus';
+
+  @override
   String get syncDetailsWaitingToUpload => 'În așteptarea încărcării';
 
   @override

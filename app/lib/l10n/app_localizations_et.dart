@@ -17494,6 +17494,187 @@ class AppLocalizationsEt extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekt';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Umbes minut';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Vaatame, kuidas Omi sind mäletab.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Millega Omi aitab?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Üks asi, mida Omi meeles peab';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Ütle';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Puuduta';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi hakkab kuulama, kui puudutad „Alustame“.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Alustame';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current/$total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Kuidas ma sind kutsun?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Sobib iga nimi või hüüdnimi.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Kuulan… võta aega.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi õpib su häält tundma. Vasta terve lausega.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Millega peaks Omi sind aitama?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Vali nii palju kui soovid ja puuduta „Järgmine“.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plaanid';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Asjad meeles pidada';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Ütle see valjult, näiteks:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Sobib ükskõik mis väike asi.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Mis on üks asi, mida pead tegema?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Pean torumehele helistama.“\n„Pean piima ostma.“';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Mis plaan sul tulemas on?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„Teisipäeval lähen sõbraga kohvile.“\n„Õhtusöök Mayaga laupäeval.“';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Mis on üks asi, mida sa ei taha unustada?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Maya sünnipäev on pühapäeval.“\n„Parkisin 3. korrusele.“';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Mis eesmärgi kallal töötad?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Tahan sel kuul rohkem lugeda.“\n„Tahan süüa tegema õppida.“';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Mida sa sel nädalal teed?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„Laupäeval lähen õele külla.“\n„Reedel on mul test.“';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Siis üks kiire: mis on su lemmiktoit?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Ma armastan pitsat.“\n„Kõik vürtsikas.“';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Võid mind kutsuda $name.“';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Peaaegu valmis.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Peaaegu valmis, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Muuda: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Selge.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Selge, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi aitab: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi kuulis sind, kuid ei saanud sinu mälestusi laadida.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Kontrolli ühendust ja proovi uuesti. See, mida ütlesid, on turvaliselt alles.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Pole probleemi.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Pole probleemi, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Omi mäletab nüüdsest, mida sa ütled. Lihtsalt kanna oma Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Seadistus on peaaegu valmis';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Seda ma mäletan. Võin detailides eksida, nii et puuduta „Muuda“, et parandada või kustutada, mis pole õige.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Salvestatud mälestusi: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Salvestatud sinu vastustest';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'See võtab paar sekundit.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Võid jätkata. Omi salvestab taustal edasi.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Salvestan, mida sa ütlesid…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi kirjutab veel sinu mälestusi. See võib võtta minuti.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Salvestan sinu vastustest';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Võid jätkata. Sinu mälestused on valmis saades jaotises „Mälestused“. Kui need saabuvad kohe, ilmuvad need siia.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Sa ütlesid';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Ootab üleslaadimist';
 
   @override

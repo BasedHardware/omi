@@ -17531,6 +17531,186 @@ class AppLocalizationsLv extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekts';
 
   @override
+  String get guidedFirstMemoryAboutMinute => 'Apmēram minūte';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Paskatīsimies, kā Omi tevi atceras.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Kur Omi palīdzēt?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Viena lieta, ko Omi atcerēties';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Saki';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Pieskaries';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi sāk klausīties, kad pieskaries “Sākam”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Sākam';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current no $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Kā lai tevi saucu?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Der jebkurš vārds vai iesauka.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Klausos… nesteidzies.';
+
+  @override
+  String get guidedFirstMemoryLearningVoice => 'Omi mācās tavu balsi. Atbildi ar pilnu teikumu.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Kur Omi tev palīdzēt?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Izvēlies, cik vēlies, tad pieskaries “Tālāk”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plāni';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Lietas, ko atcerēties';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Saki skaļi, piemēram:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Der jebkas mazs.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Kāda ir viena lieta, kas tev jāizdara?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“Man jāpiezvana santehniķim.”\n“Man jānopērk piens.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Kāds plāns tev drīzumā?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '“Otrdien tiekos ar draugu uz kafiju.”\n“Vakariņas ar Maju sestdien.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Kāda ir viena lieta, ko nevēlies aizmirst?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Majas dzimšanas diena ir svētdien.”\n“Es noparkojos 3. stāvā.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Pie kāda mērķa tu strādā?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“Šomēnes gribu vairāk lasīt.”\n“Gribu iemācīties gatavot.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Ko tu dari šonedēļ?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“Sestdien braucu ciemos pie māsas.”\n“Piektdien man ir kontroldarbs.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Tad ātrs jautājums: kāds ir tavs mīļākais ēdiens?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“Man garšo pica.”\n“Jebkas ass.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“Vari mani saukt par $name.”';
+  }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Gandrīz gatavs.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Gandrīz gatavs, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Rediģēt: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Skaidrs.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Skaidrs, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi palīdzēs ar: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi tevi dzirdēja, bet nevarēja ielādēt tavas atmiņas.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Pārbaudi savienojumu un mēģini vēlreiz. Tas, ko teici, ir drošībā.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nekas.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nekas, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'No šī brīža Omi atcerēsies, ko tu saki. Vienkārši nēsā savu Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Iestatīšana gandrīz pabeigta';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Lūk, ko es atcerēšos. Detaļās varu kļūdīties, tāpēc pieskaries “Rediģēt”, lai izlabotu vai izdzēstu to, kas nav pareizi.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Saglabātas atmiņas: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Saglabāts no tavām atbildēm';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Tas aizņem dažas sekundes.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Vari turpināt. Omi turpina saglabāt fonā.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Saglabāju to, ko teici…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi vēl raksta tavas atmiņas. Tas var aizņemt minūti.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Saglabāju no tavām atbildēm';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Vari turpināt. Kad atmiņas būs gatavas, tās būs sadaļā “Atmiņas”. Ja tās pienāks tagad, tās parādīsies šeit.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Tu teici';
+
+  @override
   String get syncDetailsWaitingToUpload => 'Gaida augšupielādi';
 
   @override
