@@ -242,7 +242,7 @@ class Evidence:
         return {}
 
 
-async def by_lines(monkeypatch, cached, stretch, derived):
+async def by_lines(monkeypatch, cached, stretch, derived, ownership=None):
     async def derive(uid, key, token, group, messages, fingerprint, report, **kw):
         derived.append(kw.get('save_extra')(ENTRIES) if kw.get('save_extra') else None)
         return ENTRIES, {}
@@ -285,8 +285,30 @@ async def by_lines(monkeypatch, cached, stretch, derived):
         clock=None,
         end_watch=None,
         derive=True,
+        ownership=ownership,
     )
     return outlines, cache, report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('has_paid', [False, True])
+async def test_repeated_settled_passes_keep_only_the_paid_baseline(monkeypatch, has_paid):
+    derived = []
+    owners = Owners([settled('finished', T0, group(10)['end'])])
+    paid = {'fingerprint': 'old', 'lines_key': 'old', **paid_row(8, prompt=prompt_of(group(8)))}
+    original = [paid] if has_paid else []
+    cache = original.copy()
+    for _ in range(2):
+        outlines, cache, report = await by_lines(monkeypatch, cache, group(10), derived, owners)
+        assert report['outline_growth_reused_settled'] == 1
+        assert outlines[0][0]['title'] == 'finished'
+        assert cache == original
+    assert not derived
+
+    outlines, cache, report = await by_lines(monkeypatch, cache, group(12), derived, owners)
+    assert outlines[0][0]['title'] == 'a'
+    assert len(derived) == (0 if has_paid else 1)
+    assert cache[0]['c_lines'] == (8 if has_paid else 12)
 
 
 @pytest.mark.asyncio

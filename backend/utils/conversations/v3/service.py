@@ -894,6 +894,11 @@ async def _outlines_by_lines(
             entries = [dict(PLACEHOLDER_OUTLINE)]
         evidence.visited(not hit and preview is None and asked)
         outlines.append(entries)
+        if hit and hit.get('settled'):
+            # Keep synthetic card text out of exact-key and preview hits on later passes.
+            if group['key'] in paid_rows:
+                cache.append(paid_rows[group['key']])
+            continue
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
             if preview_key and not group['locked'] and not outline_failed:
