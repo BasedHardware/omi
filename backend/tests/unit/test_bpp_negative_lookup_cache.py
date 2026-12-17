@@ -21,6 +21,7 @@ CONVERSATION = ('users', UID, 'conversations', 'source')
 TOMBSTONE = ('users', UID, 'deleted_conversations', 'source')
 MARKER = ('account_deletions', UID)
 SWITCH = ('ops_kill_switches', 'privacy_negative_lookup_cache')
+DECISION_SWITCH = ('ops_kill_switches', 'privacy_decision_cache')
 
 
 @pytest.fixture
@@ -53,8 +54,8 @@ def world(monkeypatch):
         return snapshot
 
     def disable(reference, fields, *, merge, timeout, retry):
-        assert reference.path == SWITCH and merge and timeout > 0 and retry is None
-        db.rows[SWITCH].update(fields)
+        assert reference.path in (SWITCH, DECISION_SWITCH) and merge and timeout > 0 and retry is None
+        db.rows.setdefault(reference.path, {}).update(fields)
 
     monkeypatch.setattr(StrictFirestoreDocument, 'set', disable, raising=False)
     monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
@@ -473,3 +474,37 @@ def test_enforced_hint_cannot_be_promoted_to_a_memo_that_bypasses_the_kill(world
         with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
             check(db)
         assert SWITCH in reads and TOMBSTONE in reads
+
+
+def test_trip_disables_shared_decision_switch_and_holds_after_lever_rollback(world, monkeypatch):
+    db, reads, _, _ = world
+    monkeypatch.setattr(privacy, 'ttl_disabled', lambda: bool(db.rows.get(DECISION_SWITCH, {}).get('disabled')))
+    monkeypatch.setenv(
+        'FIRESTORE_READ_LEVERS',
+        json.dumps({'privacy_negative_lookup_cache': 100, 'bpp_owner_memo': 100, 'bpp_owner_memo_enforce': 100}),
+    )
+    with batch_privacy_attempt():
+        assert check(db) == 7
+        cache.trip(db, 'negative_mismatch')
+        assert db.rows[SWITCH]['disabled'] is True
+        assert db.rows[DECISION_SWITCH]['disabled'] is True
+
+        # Rolling the negative lever back to 0 must NOT re-enable memo enforcement
+        # on the tripped process.
+        monkeypatch.setenv(
+            'FIRESTORE_READ_LEVERS',
+            json.dumps({'privacy_negative_lookup_cache': 0, 'bpp_owner_memo': 100, 'bpp_owner_memo_enforce': 100}),
+        )
+        db.rows[TOMBSTONE] = {}
+        reads.clear()
+        with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
+            check(db)
+        assert TOMBSTONE in reads
+
+        # Another replica (fresh TRIPPED event) also stops owner-memo enforcement
+        # via the shared privacy_decision_cache switch written by trip().
+        monkeypatch.setattr(cache, 'TRIPPED', threading.Event())
+        reads.clear()
+        with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
+            check(db)
+        assert TOMBSTONE in reads

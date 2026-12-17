@@ -10,7 +10,7 @@ import logging
 import threading
 
 from config.firestore_read_levers import lever_percent
-from database.privacy_ttl_cache import BoundedTTLCache, is_missing
+from database.privacy_ttl_cache import BoundedTTLCache, KILL_COLLECTION, KILL_DOCUMENT, is_missing
 from database import privacy_check_metrics as metrics
 
 logger = logging.getLogger(__name__)
@@ -30,19 +30,34 @@ _NOT_FOUND = _NotFound()
 
 
 def _switch(client):
-    return client.collection('ops_kill_switches').document(_SWITCH)
+    return client.collection(KILL_COLLECTION).document(_SWITCH)
+
+
+def _decision_switch(client):
+    return client.collection(KILL_COLLECTION).document(KILL_DOCUMENT)
+
+
+def _write_disabled(ref):
+    # The update is idempotent even if only its acknowledgement was lost.
+    for _ in range(2):
+        try:
+            ref.set({'disabled': True}, merge=True, timeout=1, retry=None)
+        except Exception:
+            continue
+        return True
+    return False
 
 
 def trip(client, cause):
     # Latch before any IO or telemetry. Never stage this on the authorizing
     # transaction: a live denial normally rolls that transaction back.
     TRIPPED.set()
-    # The update is idempotent even if only its acknowledgement was lost.
-    for _ in range(2):
-        try:
-            _switch(client).set({'disabled': True}, merge=True, timeout=1, retry=None)
-        except Exception:
-            continue
+    # Trip both the negative-lookup switch and the shared privacy decision
+    # kill switch so owner/generation memos and certificates also stop on
+    # every replica across the same Firestore plane.
+    negative_ok = _write_disabled(_switch(client))
+    decision_ok = _write_disabled(_decision_switch(client))
+    if negative_ok and decision_ok:
         metrics.negative_lookup('other', 'shadow', 'guard_trip')
         logger.error('privacy negative lookup disabled cause=%s rollback=0/0', cause)
         return
