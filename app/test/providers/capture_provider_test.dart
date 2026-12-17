@@ -2206,6 +2206,38 @@ void main() {
       });
     });
 
+    for (final resumeFirst in [false, true]) {
+      test('locking during the Android transcript drain allows one catch-up (resume first: $resumeFirst)', () {
+        fakeAsync((async) {
+          final drain = Completer<List<String>>();
+          var drains = 0, loads = 0;
+          final provider = CaptureProvider(
+            nativeTranscriptDrain: () => ++drains == 1 ? drain.future : Future.value([]),
+            inProgressConversationLoader: () async => loads++,
+          );
+          provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+          provider.updateRecordingState(RecordingState.deviceRecord);
+          provider.startInProgressConversationRefreshForTesting();
+          async.elapse(const Duration(seconds: 2));
+          expect(drains, 1);
+          provider.onAppLifecycleChanged(AppLifecycleState.paused);
+          if (!resumeFirst) drain.complete([]);
+          async.flushMicrotasks();
+          async.elapse(const Duration(minutes: 10));
+          expect(loads, 0, reason: 'the native drain finished while hidden');
+          provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+          async.flushMicrotasks();
+          if (resumeFirst) {
+            drain.complete([]);
+            async.flushMicrotasks();
+          }
+          expect(loads, 1);
+          expect(drains, 2);
+          provider.dispose();
+        });
+      });
+    }
+
     test('resume drains native events queued while hidden even after a Dart segment filled the screen (review F13)',
         () {
       fakeAsync((async) {

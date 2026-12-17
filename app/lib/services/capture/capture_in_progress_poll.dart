@@ -60,13 +60,16 @@ extension _CaptureInProgressPoll on CaptureController {
 
     _inProgressConversationRefreshAttempts++;
     _isRefreshingInProgressConversation = true;
+    final cycle = _inProgressConversationRefreshTimer;
     try {
       await _drainNativeBleTranscriptMessages();
+      // Pausing defers this cycle. A resume during the drain already started its own catch-up.
+      if (_appSuspended || cycle != _inProgressConversationRefreshTimer) return;
       if (segments.isEmpty && photos.isEmpty) {
         await _loadInProgressConversation();
       }
     } finally {
-      _isRefreshingInProgressConversation = false;
+      if (cycle == _inProgressConversationRefreshTimer) _isRefreshingInProgressConversation = false;
     }
 
     if (segments.isNotEmpty ||
@@ -78,8 +81,7 @@ extension _CaptureInProgressPoll on CaptureController {
 
   void _deferInProgressConversationRefresh() {
     if (!(_inProgressConversationRefreshTimer?.isActive ?? false)) return;
-    _inProgressConversationRefreshTimer?.cancel();
-    _inProgressConversationRefreshTimer = null;
+    _stopInProgressConversationRefresh();
     _inProgressConversationRefreshDeferred = true;
   }
 

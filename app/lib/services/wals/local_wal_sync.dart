@@ -5350,7 +5350,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// it only touches `uploaded` WALs, and the upload loop only ever touches
   /// `miss` WALs, so the two never contend for the same recording. WALs are
   /// grouped by their shared `jobId` (batched upload → one job : N WALs).
-  Future<SyncLocalFilesResponse> reconcileUploadedWals() {
+  Future<SyncLocalFilesResponse> reconcileUploadedWals({bool Function()? dispatchHeld}) {
     final active = _reconcileInFlight;
     if (active != null) return active;
     if ((_nextReconcilePassAt != null && _now().isBefore(_nextReconcilePassAt!)) || !_jobPoller.beginPass()) {
@@ -5361,7 +5361,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         ),
       );
     }
-    final pass = _reconcileUploadedWals();
+    final pass = _reconcileUploadedWals(dispatchHeld: dispatchHeld);
     _reconcileInFlight = pass;
     return pass.whenComplete(() {
       if (identical(_reconcileInFlight, pass)) _reconcileInFlight = null;
