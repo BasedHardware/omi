@@ -110,7 +110,9 @@ replica count, an extra pod label and its selector (its own instance name). */ -
 {{- end -}}
 {{- /* SCA-9157: a fixed-size sibling of the primary that differs only in phrase boosting on, its
 replica count, an extra pod label and its selector. Its workers come out of the primary's floor and
-ceiling, so the fleet's GPU count never grows: the canary runs on a node the primary gave up. */ -}}
+ceiling, so the fleet stays within 6 / 12 L4s. The HPA targets are unchanged, so between those bounds
+the canary sits on top of the primary's recommendation (+1 L4 per replica); its spend is bounded by the
+canary's time cap (prod values), not by this template. */ -}}
 {{- $boost := .Values.phraseBoostCanary | default dict -}}
 {{- if $boost.enabled -}}
 {{- if or .Values.autoscaling.balancedPools.enabled $canary.enabled -}}

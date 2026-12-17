@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from worker_image_only import NAMESPACE, TARGET, digest, pod_spec, require
+from worker_image_only import NAMESPACE, PB_TARGET, TARGET, digest, pod_spec, require, require_pb_inactive
 
 CONTEXT = "gke_based-hardware_us-central1_prod-omi-gke"
 TARGETS = (TARGET, f"{TARGET}-t4")
@@ -46,7 +46,8 @@ def kubectl(name, verb, *args):
     )
     # A server error can include the Deployment definition.
     require(result.returncode == 0, f"{name}: kubectl {verb} failed (exit {result.returncode})")
-    return json.loads(result.stdout)
+    # Only a --ignore-not-found read of an absent Deployment prints nothing (read as None).
+    return json.loads(result.stdout or "null")
 
 
 def inspect(name, obj):
@@ -129,6 +130,11 @@ def server_preview(run, name, live, current, target):
         patch,
         expected,
     )
+
+
+def require_forward_allowed(run):
+    # SCA-9157: the inverse stays open so a rollback never waits on the canary.
+    require_pb_inactive([run(PB_TARGET, "get", "--ignore-not-found")], "shadow percent")
 
 
 def read_both(run):
@@ -290,6 +296,7 @@ def main():
         if args.command == "observe":
             emit({name: inspect(name, obj)[0] for name, obj in read_both(kubectl).items()})
         elif args.command == "preview":
+            require_forward_allowed(kubectl)
             emit(plan(kubectl, "forward"))
         elif args.command == "inverse-preview":
             emit(plan(kubectl, "inverse", read_journal(args.journal)))
@@ -298,6 +305,8 @@ def main():
             lock = args.journal.with_name(args.journal.name + ".lock")
             with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if args.command == "forward":
+                    require_forward_allowed(kubectl)
                 apply(kubectl, args.command, admitted, args.journal)
     except json.JSONDecodeError:
         print("Invalid JSON in Kubernetes response or receipt", file=sys.stderr)

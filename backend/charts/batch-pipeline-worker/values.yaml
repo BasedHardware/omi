@@ -334,8 +334,10 @@ cpuCanary:
 # BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED=true, a fixed `replicas` count
 # (no HPA), the pod label canary: phrase-boost, and its own selector and
 # PodMonitoring. The primary's HPA floor and ceiling both drop by `replicas`, so
-# the fleet's GPU count (and the node pool it fits in) is unchanged; the primary
-# pod template is unchanged too, so turning it on or off never rolls the primary.
+# the fleet's floor and ceiling (and the node pool it fits in) are unchanged; between
+# them the canary adds `replicas` GPUs on top of the HPA's choice, so keep it short.
+# The primary pod template is unchanged, so turning it on or off never rolls the primary.
+# Writers that move only the primary (image-, depth- and env-only) refuse while it runs.
 # Kill switch: enabled false removes the canary and restores the primary's HPA.
 phraseBoostCanary:
   enabled: false

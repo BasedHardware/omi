@@ -332,6 +332,24 @@ def rollback_target(receipt):
     return receipt.get("rollback_target", receipt["before"])
 
 
+# A list read of the canary by name: empty, not an error, when the chart has it off.
+PB_LIST = ("get", "deployments", f"--field-selector=metadata.name={PB_TARGET}", "-o", "json")
+
+
+def require_pb_inactive(canaries, setting):
+    """SCA-9157: Helm renders <target>-pb from the primary's live env (depth included), and only Helm does.
+
+    A writer that moves only the primary's runtime settings would leave an active canary decoding on the old
+    ones, so it refuses until the canary is scaled to 0 or the chart turns phraseBoostCanary off. `canaries`
+    holds the -pb Deployment when it exists (a None entry or an empty list means it does not)."""
+    for obj in canaries:
+        if obj and obj["metadata"]["name"] == PB_TARGET and obj["spec"].get("replicas", 1) > 0:
+            raise ValueError(
+                f"active phrase-boost canary {PB_TARGET} would keep the old {setting}: "
+                "scale it to 0 or turn phraseBoostCanary off first"
+            )
+
+
 def require_t4_serves(workloads, image):
     # Replica counts are excluded from identity hashes, so an activated T4 fallback is checked
     # directly wherever the worker image is asserted (before the write and after the roll).
