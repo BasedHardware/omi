@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -96,7 +97,10 @@ func stageEmptyDiscardHome(fields, row map[string]any, card *finalization.SyncDi
 func stageSyncSource(fields, row map[string]any, patch Finalization, source *finalization.SyncSourceProjection) {
 	fields["recorded_start"] = source.RecordedStart
 	fields["recorded_end"] = source.RecordedEnd
-	fields["arrival_at"] = source.ArrivalAt
+	// Preserve the intake receipt. A legacy row without one only gets an archived arrival.
+	if field[time.Time](row, "arrival_at").IsZero() && source.ArrivalAt != nil {
+		fields["arrival_at"] = source.ArrivalAt
+	}
 	fields["clock"] = source.Clock
 	if patch.Discarded == nil || !effectiveDiscard(row, *patch.Discarded) {
 		fields["content_word_units"] = source.ContentUnits
@@ -133,6 +137,9 @@ func stageServingSyncFields(fields, row, structured map[string]any, patch Finali
 
 func stageSyncMinimumFields(fields, row map[string]any, minimum finalization.NotesMinimum) {
 	discarded := effectiveDiscard(row, minimum.Discarded)
+	if discarded && minimum.EmptyTranscriptDiscard() && minimum.Emoji != "" {
+		fields["structured.emoji"] = minimum.Emoji
+	}
 	verdict := "keep"
 	if discarded {
 		verdict = "discard"

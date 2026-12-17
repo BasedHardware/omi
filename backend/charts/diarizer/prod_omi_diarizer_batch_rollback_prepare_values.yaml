@@ -1,0 +1,19 @@
+# Lead-owned rollback preparation: return the primary to on-demand while
+# keeping the live fallback template and a 17+1 combined transition ceiling.
+nodeSelector:
+  cloud.google.com/gke-nodepool: diarizer-batch-pool
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 17
+  queueDepthAverageValue: null
+  queueDepthExternalValue: 1.5
+warmFallback:
+  enabled: true
+  routeThroughService: true
+  maxTotalReplicas: 18
+service:
+  selectorLabels:
+    app.kubernetes.io/instance: prod-omi-diarizer-batch
+    app.kubernetes.io/name: diarizer
+    omi.ai/diarizer-batch-route: prod

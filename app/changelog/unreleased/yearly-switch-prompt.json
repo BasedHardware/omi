@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The switch-to-yearly row on Home and in Settings is behind mobile-yearly-switch-prompt, off by default. Nothing changes for other accounts until it is ramped."
+}

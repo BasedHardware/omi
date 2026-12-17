@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from types import SimpleNamespace
 import pytest
 
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import batch_pipeline as module
 from routers import enrichment as enrichment_adapter
 from utils.enrichment import retry_reason
@@ -94,7 +95,6 @@ def test_non_serving_process_does_not_construct_store_or_task(monkeypatch, outbo
     from utils.batch_pipeline import serving
 
     monkeypatch.delenv('BATCH_PIPELINE_SERVING_ENABLED', raising=False)
-    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', raising=False)
     monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', outbox_enabled)
 
     def forbidden(*args, **kwargs):
@@ -112,7 +112,6 @@ async def test_serving_outbox_recovers_without_legacy_projection_discovery(monke
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_PROJECTION_SWEEP', 'off')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'on')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     started = asyncio.Event()
@@ -142,6 +141,21 @@ async def test_serving_outbox_recovers_without_legacy_projection_discovery(monke
     finally:
         await serving.stop_serving(runtime)
     reconcile.assert_awaited_once()
+
+
+def test_privacy_fenced_held_owner_is_not_retried_on_next_reconcile(monkeypatch, caplog):
+    service = Serving(MemoryStore())
+    service.merge.held_owners.add('synthetic-owner')
+    drain = Mock(side_effect=BatchPrivacyBlocked('synthetic-private-detail'))
+    monkeypatch.setattr(service, 'drain_owner_in_maintenance', drain)
+    monkeypatch.setattr(service, '_leads', lambda *args, **kwargs: False)
+    with caplog.at_level(logging.INFO):
+        service.reconcile()
+        service.reconcile()
+    drain.assert_called_once_with('synthetic-owner')
+    assert not service.merge.held_owners
+    assert 'outcome=privacy_fenced reason=unknown' in caplog.text
+    assert 'synthetic-owner' not in caplog.text and 'synthetic-private-detail' not in caplog.text
 
 
 def test_rollback_reconcile_runs_cleanup_and_projection_without_cohort_check(monkeypatch):
@@ -711,7 +725,6 @@ def test_metrics_retains_legacy_drain_until_both_controls_are_on(api, monkeypatc
 def test_repeated_legacy_metrics_uses_separate_lease_from_held_expiry_supervisor(api, monkeypatch):
     client, store = api
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED', 'false')
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
 
@@ -797,31 +810,6 @@ def test_serving_loop_and_fresh_guard_share_the_skipped_expiry_lease():
     assert not guard_follower.refresh_serving_fresh_guard()
     guard_follower.metrics.fresh_guard.deactivate.assert_called_once()
     assert ('leases', SERVING_MAINTENANCE) not in store.rows
-
-
-@pytest.mark.parametrize(
-    'scrape_flag,serving_flag', [(None, 'false'), ('true', 'false'), (None, 'true'), ('true', 'true')]
-)
-def test_pump_metrics_refreshes_without_reconcile_regardless_of_serving_controls(
-    api, monkeypatch, scrape_flag, serving_flag
-):
-    from unittest.mock import AsyncMock
-
-    client, store = api
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', serving_flag)
-    monkeypatch.delenv('BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED', raising=False)
-    if scrape_flag is not None:
-        monkeypatch.setenv('BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED', scrape_flag)
-    service = Serving(store, metrics=Mock(), leader=Mock())
-    service.reconcile_async = AsyncMock(side_effect=AssertionError('pump metrics must never reconcile'))
-    monkeypatch.setattr(module, 'serving_for_stage', lambda stage: service)
-
-    assert client.get('/v2/batch-pipeline/metrics').status_code == 200
-    service.metrics.refresh.assert_called_once()
-    assert service.metrics.refresh.call_args.args[0] is store
-    service.reconcile_async.assert_not_awaited()
-    service.leader.acquire.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1014,6 +1002,36 @@ def test_expected_retry_classes_are_defined_where_the_router_matches_them():
         assert class_name in {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
 
 
+def test_artifact_cleanup_runs_on_one_instance_even_for_explicit_reconcile(monkeypatch):
+    """SCA-8001: cleanup's pace is fleet-wide, so its strict lease holds also where maintenance fails open."""
+    from utils.batch_pipeline import leader as leader_module
+    from utils.batch_pipeline.leader import ARTIFACT_CLEANUP, SERVING_MAINTENANCE, LeaderLease
+
+    # BATCH_PIPELINE_LEADER_LEASE_ENABLED=false: every advisory role leads; the strict cleanup role still elects.
+    monkeypatch.setattr(leader_module, 'leader_lease_enabled', lambda: False)
+    store = MemoryStore()
+    instances = []
+    for _ in range(2):
+        instance = Serving(
+            store,
+            projector=Mock(),
+            cleanup=Mock(),
+            enrichment_sweep=Mock(),
+            recovery=Mock(),
+            metrics=Mock(),
+            leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
+            cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=60),
+        )
+        instance.held_dead_letter.tick = Mock()
+        instances.append(instance)
+    for instance in instances:
+        instance.reconcile(recover_quarantine=True)  # explicit: the advisory maintenance lease is not asked
+    first, second = instances
+    first.cleanup.assert_called_once()
+    second.cleanup.assert_not_called()
+    assert first.cleanup.call_args.kwargs['lease'].is_current_holder() is True
+
+
 def test_periodic_maintenance_runs_on_one_serving_instance_per_lease():
     from utils.batch_pipeline.leader import SERVING_MAINTENANCE, LeaderLease
 
@@ -1202,7 +1220,6 @@ def test_request_paths_leave_held_expiry_to_supervisor(api, monkeypatch):
     service = module.serving_for_stage('dev')
     service.metrics = Mock()
     service.reconcile_async = AsyncMock()
-    monkeypatch.setattr(module, 'projection_pump_enabled', lambda: False)
     monkeypatch.setattr(module, 'read_only_metrics_enabled', lambda: False)
 
     response = client.post('/v2/batch-pipeline/reconcile', json={'stage': 'dev'})
@@ -1236,9 +1253,12 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.merge.reoffer_marked.assert_called_once()
 
 
-def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
+@pytest.mark.parametrize('idle', [True, False])
+def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch, idle):
     from utils.batch_pipeline import serving
 
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'on' if idle else 'off')
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'on')
     service = Serving(MemoryStore())
     controller = SimpleNamespace(tick=Mock())
     factory = Mock(return_value=controller)
@@ -1249,7 +1269,11 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     assert service.tick_allowance_holds() == controller.tick.return_value
     assert service.tick_allowance_holds() == 0
 
-    factory.assert_called_once_with(service.store, serving.entitlement)
+    # An empty store opens an idle window only while the controller is enabled.
+    assert (service.idle_sample_due > 0) is idle
+    factory.assert_called_once_with(
+        service.store, serving.entitlement, idle_until=service.idle_sample_due, grace=service.allowance_grace.offer
+    )
     assert service._maintenance_leader.call_count == 2
     assert service._leads.call_count == 2
     controller.tick.assert_called_once()
@@ -1452,3 +1476,153 @@ def test_stage_serving_initializes_once_and_keeps_independent_metrics_lease(monk
         assert service.legacy_metrics_leader.ttl_seconds == 60
     finally:
         serving._serving_for_stage.cache_clear()
+
+
+@pytest.mark.parametrize(
+    'path,admission,expected',
+    [
+        # backend-integration (SCA-5987 Track 1A): only authorize-compute takes the admission audience.
+        ('/v2/batch-pipeline/authorize-compute', 'https://integration.run.app', 'https://integration.run.app'),
+        ('/v2/batch-pipeline/pull', 'https://integration.run.app', ''),
+        ('/v2/batch-pipeline/heartbeat', 'https://integration.run.app', ''),
+        # backend-sync: no admission audience, so authorize-compute keeps the worker audience.
+        ('/v2/batch-pipeline/authorize-compute', None, ''),
+    ],
+)
+def test_admission_audience_scopes_to_authorize_compute(monkeypatch, path, admission, expected):
+    from starlette.requests import Request
+    from utils import cloud_tasks
+
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_AUDIENCE', '')
+    if admission is None:
+        monkeypatch.delenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', admission)
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', 'worker-sa')
+    verify = Mock(return_value=0)
+    monkeypatch.setattr(cloud_tasks, 'verify_configured_cloud_tasks_oidc', verify)
+    module.verify_worker(Request({'type': 'http', 'path': path, 'headers': []}))
+    assert verify.call_args.kwargs['audience'] == expected
+    assert verify.call_args.kwargs['invoker_sa'] == 'worker-sa'
+
+
+INTEGRATION = 'https://integration.run.app'
+SYNC = 'https://sync.run.app'
+
+
+@pytest.mark.parametrize(
+    'path,body,token,expected',
+    [
+        # Worker identity + integration audience passes auth; the empty lease list then fails validation
+        # (422), so this is also the pre-switch production probe that cannot seal a job.
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('worker-sa', INTEGRATION), 422),
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, None, 403),
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('other-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('worker-sa', SYNC), 403),
+        # Ordinary worker RPCs stay closed on integration (empty worker audience).
+        ('/v2/batch-pipeline/pull', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/heartbeat', {'stage': 'dev', 'leases': []}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/complete', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/fail', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        # Existing recovery branches are unchanged: worker principal on the recovery audience ...
+        ('/v2/batch-pipeline/shadow-recover', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 422),
+        # ... and the Cloud Tasks principal, not the worker, for paid quarantine recovery.
+        ('/v2/batch-pipeline/recover-quarantine', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/recover-quarantine', {'stage': 'dev'}, ('tasks-sa', INTEGRATION), 422),
+    ],
+)
+def test_integration_auth_matrix_admits_only_worker_authorize(monkeypatch, path, body, token, expected):
+    """backend-integration's prod shape (SCA-5987 Track 1A), through the real OIDC dependency."""
+    from utils import cloud_tasks
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_AUDIENCE', '')
+    monkeypatch.setenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', INTEGRATION)
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE', INTEGRATION)
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', 'worker-sa')
+    monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'tasks-sa')
+
+    def verify(raw, _request, audience):
+        email, minted_for = raw.split('|')
+        if minted_for != audience:
+            raise ValueError('audience mismatch')
+        return {'email': email, 'email_verified': True}
+
+    monkeypatch.setattr(cloud_tasks.id_token, 'verify_oauth2_token', verify)
+    monkeypatch.setattr(cloud_tasks, '_get_auth_request', lambda: None)
+    app = FastAPI()
+    app.include_router(module.router)
+    headers = {'Authorization': f'Bearer {token[0]}|{token[1]}'} if token else {}
+    assert TestClient(app).post(path, json=body, headers=headers).status_code == expected
+
+
+def test_prod_runtime_env_serves_gpu_admission_on_integration_with_sync_policy():
+    """The composed prod env matches the auth matrix above and sync's GPU spend policy (SCA-5987 Track 1A)."""
+    from pathlib import Path
+
+    import yaml
+
+    composed = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml').read_text())
+    services = composed['environments']['prod']['cloud_run']['services']
+
+    def env(name):
+        return {k: v.get('value') if isinstance(v, dict) else v for k, v in services[name]['env'].items()}
+
+    sync, integration = env('backend-sync'), env('backend-integration')
+    assert integration['BATCH_PIPELINE_ADMISSION_AUDIENCE'] == 'https://backend-integration-hhibjajaja-uc.a.run.app'
+    assert integration['BATCH_PIPELINE_WORKER_AUDIENCE'] == ''
+    assert integration['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT'] == sync['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT']
+    assert 'BATCH_PIPELINE_ADMISSION_AUDIENCE' not in sync
+    assert integration['BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS'] == sync['BATCH_ALLOWANCE_HOLD_RETRY_SECONDS']
+    assert integration['SYNC_BACKFILL_GLOBAL_DAILY_HOURS'] == sync['SYNC_BACKFILL_GLOBAL_DAILY_HOURS']
+
+
+@pytest.mark.asyncio
+async def test_artifact_cleanup_runs_on_its_own_tick_not_the_maintenance_cycle(monkeypatch):
+    """SCA-8001: inside maintenance alone a pass ran once per 200-460 s cycle with a one-tick budget (~2 rows/s)."""
+    from utils.batch_pipeline import serving
+
+    stop = asyncio.Event()
+    passes, waits = [], []
+    service = SimpleNamespace(clean_artifacts=Mock(side_effect=lambda: passes.append(1)))
+
+    async def run_on(executor, fn, *args, **kwargs):
+        assert executor is serving.sync_executor  # never storage_executor: the pass waits on that pool
+        return fn(*args, **kwargs)
+
+    async def tick(awaitable, timeout):
+        waits.append(timeout)
+        awaitable.close()
+        if len(waits) == 3:
+            stop.set()
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda stage: service)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'run_blocking', run_on)
+    monkeypatch.setattr(serving.asyncio, 'wait_for', tick)
+
+    await serving._supervise_artifact_cleanup(stop)
+
+    assert len(passes) == 3
+    assert all(0 < timeout <= serving.CLEANUP_TICK_SECONDS for timeout in waits)
+
+
+def test_clean_artifacts_keeps_a_cleanup_error_inside_the_pass():
+    store = MemoryStore()
+    service = Serving(store, cleanup=Mock(side_effect=TimeoutError('synthetic')))
+    service.clean_artifacts()  # logged, not raised: the loop and maintenance go on
+    service.cleanup.assert_called_once()
+
+
+def test_serving_reads_every_legal_hold_document_for_cleanup(monkeypatch):
+    """SCA-8001: serving passes cleanup its hold reader, so the batch worker never imports database.legal_holds."""
+    from database import legal_holds
+    from utils.batch_pipeline import serving
+
+    calls = []
+    monkeypatch.setattr(
+        legal_holds, 'list_legal_holds', lambda **kwargs: calls.append(kwargs) or [{'uid': 'u', 'active': True}]
+    )
+    assert serving._read_legal_holds(7) == [{'uid': 'u', 'active': True}]
+    assert calls == [{'active_only': False, 'limit': 7}]

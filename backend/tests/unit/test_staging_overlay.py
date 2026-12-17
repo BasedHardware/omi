@@ -45,6 +45,7 @@ def test_staging_composes_and_passes_the_fence(composer):
         assert env['OMI_ENV_STAGE'] == 'prod'
         assert env['FIRESTORE_DATABASE_ID'] == 'staging'
         assert env['REDIS_DB_HOST'] == '10.0.0.7'
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == ''
         assert all(entry['secret'].startswith('staging-') for entry in config['secrets'].values())
         for key, value in env.items():
             if key.endswith('_QUEUE'):
@@ -423,16 +424,11 @@ def test_full_deploy_preserves_integration_cadence(composer, environment, tick):
     assert 'backend-integration' in config['cloud_run']['services']
     for service, spec in config['cloud_run']['services'].items():
         actual = {key: entry['value'] for key, entry in spec['env'].items() if key in expected}
-        if service == 'backend-projection-pump':
-            # The dark pump retains its own tick while Integration follows the serving pin.
-            assert actual == {**expected, 'BATCH_PIPELINE_SERVING_TICK_SECONDS': '10'}
-        else:
-            assert actual == (expected if service == 'backend-integration' else {}), service
+        assert actual == (expected if service == 'backend-integration' else {}), service
 
 
-def test_staging_integration_keeps_the_serving_sweep_without_a_pump(composer):
-    """#25989 panel F1: prod hands the sweep to the projection pump; staging has no pump."""
+def test_staging_integration_keeps_the_serving_sweep(composer):
+    """#25989 panel F1: staging Integration owns the projection serving sweep."""
     services = composer.compose_staging(inputs=INPUTS)['cloud_run']['services']
-    assert 'backend-projection-pump' not in services
     env = services['backend-integration']['env']
     assert env['BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'] == {'value': 'true', 'category': 'ops_kill'}

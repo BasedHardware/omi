@@ -10,16 +10,16 @@ import (
 )
 
 func TestPreservedClocksCompareLiterallyAndCannotExcuseWrites(t *testing.T) {
-	const doc = "users/u/episodes/e"
+	const doc = "users/u/goals/g"
 	py, goRun := ruleRun(), ruleRun()
 	historical := wrappedStamp(ruleStart.Add(-time.Hour))
 	historicalUnix := json.Number(strconv.FormatInt(ruleStart.Add(-time.Hour).Unix(), 10))
 	for _, run := range []*observation{py, goRun} {
 		run.Document = map[string]any{"notes_written_at": historical, "summary_completed_at": historicalUnix}
-		run.Derived[doc] = map[string]any{"title_changed_at": historical}
+		run.Derived[doc] = map[string]any{"updated_at": historical}
 		run.PreservedFields = map[string][]string{
 			"":  {"notes_written_at", "summary_completed_at"},
-			doc: {"title_changed_at"},
+			doc: {"updated_at"},
 		}
 	}
 	if diffs := compareObservations(py, goRun); len(diffs) != 0 {
@@ -33,41 +33,15 @@ func TestPreservedClocksCompareLiterallyAndCannotExcuseWrites(t *testing.T) {
 	goRun.PreservedFields = maps.Clone(goRun.PreservedFields)
 	goRun.PreservedFields[""] = []string{"summary_completed_at"}
 	goRun.PreservedFields[doc] = nil
-	mustMap(goRun.Derived[doc])["title_changed_at"] = wrappedStamp(ruleStart.Add(-2 * time.Hour))
+	mustMap(goRun.Derived[doc])["updated_at"] = wrappedStamp(ruleStart.Add(-2 * time.Hour))
 	diffs := compareObservations(py, goRun)
 	if !hasUnexplainedAt(diffs, "/conversation/notes_written_at/$timestamp") ||
-		!hasKindPath(diffs, "invalid_clock", "/go/derived_documents/"+escapePointer(doc)+"/title_changed_at") {
+		!hasKindPath(diffs, "invalid_clock", "/go/derived_documents/"+escapePointer(doc)+"/updated_at") {
 		t.Fatalf("a preserved clock cleared a written clock: %+v", diffs)
 	}
 }
 
-func TestPostFinishClockGraceIsFiveSecondsAndFieldScoped(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		path  string
-		field string
-	}{
-		{"episode creation", "users/u/episodes/e", "created_at"},
-		{"episode link write", "users/u/episode_links/c", "updated_at"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			py, goRun := ruleRun(), ruleRun()
-			stamp := ruleStart.Add(2*time.Hour + postFinishWriteGrace)
-			py.Derived[test.path] = map[string]any{test.field: wrappedStamp(stamp)}
-			goRun.Derived[test.path] = map[string]any{test.field: wrappedStamp(stamp.Add(-time.Second))}
-			diffs := compareObservations(py, goRun)
-			if hasUnexplained(diffs) || !hasReason(diffs, test.field) {
-				t.Fatalf("scheduled post-finish timestamps at the grace edge were not allowed: %+v", diffs)
-			}
-
-			py.Derived[test.path] = map[string]any{test.field: wrappedStamp(stamp.Add(time.Nanosecond))}
-			diffs = compareObservations(py, goRun)
-			if !hasUnexplained(diffs) || !hasKindPath(diffs, "invalid_clock", "/python/derived_documents/"+escapePointer(test.path)+"/"+test.field) {
-				t.Fatalf("timestamp beyond the five-second grace was excused: %+v", diffs)
-			}
-		})
-	}
-
+func TestPostFinishGraceDoesNotApplyToUnscheduledMemoryWrites(t *testing.T) {
 	py, goRun := ruleRun(), ruleRun()
 	py.Derived["users/u/memory_items/i"] = map[string]any{"updated_at": wrappedStamp(ruleStart.Add(2*time.Hour + time.Second))}
 	goRun.Derived["users/u/memory_items/i"] = map[string]any{"updated_at": wrappedStamp(ruleStart.Add(2 * time.Hour))}

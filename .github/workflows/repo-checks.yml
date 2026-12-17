@@ -1,6 +1,8 @@
 name: Repo Checks
 
 on:
+  push:
+    branches: [main]
   # Nightly calls run these same jobs against one immutable main snapshot.
   workflow_call:
     inputs:
@@ -9,27 +11,19 @@ on:
         type: string
         required: false
         default: ''
-  push:
-    branches: main
   pull_request:
     branches: main
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  # Metadata events (edited/labeled/unlabeled) and code events (push/synchronize)
-  # run disjoint job sets: `metadata-preflight` for the former, `changes`/`hygiene`
-  # for the latter. Sharing one cancel-in-progress group let a PR-title/body edit
-  # cancel an in-flight code run it shares no work with, and cancelled jobs render
-  # as red "fail" checks on the PR — flaky red with no code cause. Key the group by
-  # lane so newer-cancels-older still holds within each lane, but never across them.
-  # Within a lane, only PR runs cancel in progress: a newer main push replaces the
-  # pending code run instead of cancelling the running one, so the newest main SHA
-  # still gets a complete deterministic-check run.
-  group: repo-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action) && 'metadata' || 'code' }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # PR Metadata now owns body and label edits, so every Repo Checks run is a
+  # code lane. Each main push range must be checked independently so a newer
+  # push cannot replace a pending range before its PR bodies are evaluated.
+  group: repo-checks-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -44,48 +38,9 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  metadata-preflight:
-    name: PR Metadata Preflight
-    if: github.event_name == 'pull_request' && contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
-
-      - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
-        shell: bash
-        run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
-      # Metadata edits reuse the source verdict from Hygiene. These manifest
-      # checks consume only Python stdlib + Git; do not install code-test tools.
-      - name: Run current PR metadata preflight
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          # The PR event payload's base-branch SHA field is frozen at whatever PR
-          # event last delivered it; a metadata-only edited/labeled/unlabeled event
-          # days later can carry a value main has long since moved past. actions/checkout
-          # already fetched origin/${{ github.base_ref }} live (fetch-depth: 0
-          # above), so diff against that instead of the stale payload field.
-          scripts/pr-preflight --metadata-only \
-            --base "origin/${{ github.base_ref }}" \
-            --repository "${{ github.repository }}" \
-            --pr-number "${{ github.event.pull_request.number }}"
-
   changes:
     name: Detect Changes
-    if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
       has_arb: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_arb) }}
@@ -96,7 +51,17 @@ jobs:
       has_workflows: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_workflows) }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # A blobless checkout hydrates the working tree with one on-demand blob
+        # pack inside this step, and actions/checkout retries only its ref fetch,
+        # never that hydration, so a truncated pack aborts the job. Repo Checks
+        # run 48610481610 attempt 1 (Formatting job 149401078012) died here with
+        # "fatal: early EOF" / "fatal: fetch-pack: invalid index-pack output" /
+        # "could not fetch 0dfa0dd8... from promisor remote"; the same commit
+        # passed on attempt 2. This job gates every other one through `needs`,
+        # so keep it alive and recover in the next step.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
@@ -111,6 +76,51 @@ jobs:
             /desktop/macos/scripts/desktop_flow_contract.py
           sparse-checkout-cone-mode: false
 
+      - name: Recover checkout after a truncated blob fetch
+        # The recovery pair for every blobless checkout in this workflow: re-fetch
+        # the target, re-apply the job's sparse cone when it has one, check out
+        # again, and require a tree that matches HEAD before the checks run. A
+        # tree that still differs after three attempts fails the job instead of
+        # reaching the checks below. The body is YAML-anchored so the other three
+        # jobs run exactly this recipe.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          # Space-separated cone this checkout materializes; empty for a full tree.
+          SPARSE_PATTERNS: /.github/actions/detect-changes/ /scripts/changed-files /scripts/pre_push_ci_prediction.py /.github/scripts/plan-desktop-release.py /desktop/macos/scripts/desktop_flow_contract.py
+        run: &recover_blobless_checkout |
+          hydrate() {
+            if [ -n "$SPARSE_PATTERNS" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
         shell: bash
@@ -120,18 +130,100 @@ jobs:
         id: changes
         uses: ./.github/actions/detect-changes
 
-  hygiene:
-    name: Hygiene
+  main-push-manifest:
+    name: Main-push deterministic manifest
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    # The 7-minute manifest p50 plus a checkout that stalls, fails and recovers
+    # inside its own 10-minute step cap; a job killed at the ceiling reports
+    # cancelled, which the PR gate reads as superseded work rather than a failure.
+    timeout-minutes: 30
     needs: changes
-    if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Full-tree blobless hydration has no retry inside actions/checkout; see
+        # the recovery step in the Detect Changes job.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: *recover_blobless_checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+        with:
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/openapi-requirements.txt
+
+      - name: Install runtime environment validator dependency
+        run: uv pip install --system pyyaml==6.0.1
+
+      - name: Set up Java for manifest-selected Firestore checks
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Bun for manifest-selected web/app checks
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Set up Node for the manifest-selected checkout currency table check
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.0'
+
+      - name: Run main-push deterministic check manifest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: |
+          python3 .github/scripts/run_checks.py --lane ci \
+            --base "$DIFF_BASE" --head "$GITHUB_SHA" \
+            --pr-body-per-commit --repository "$GITHUB_REPOSITORY" --keep-going
+
+  hygiene:
+    name: Hygiene
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    needs: changes
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Full-tree blobless hydration has no retry inside actions/checkout; see
+        # the recovery step in the Main-push deterministic manifest job.
+        continue-on-error: true
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: *recover_blobless_checkout
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -142,6 +234,18 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
+
+      - name: Check PR UI evidence size and scope
+        if: github.event_name == 'pull_request'
+        env:
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: python3 .github/scripts/check_ui_evidence_bloat.py --base "$DIFF_BASE"
+
+      - name: Check one open PR per issue
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_issue_pr_duplicates.py
 
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
@@ -193,29 +297,12 @@ jobs:
             --pr-number "${{ github.event.pull_request.number }}" \
             --event-payload-file "$GITHUB_EVENT_PATH"
 
-      - name: Run deterministic check manifest on main pushes
-        if: github.event_name != 'pull_request'
-        env:
-          PR_BODY_FILE: /tmp/main-push-commit-body.txt
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run nightly deterministic check manifest
+        if: inputs.nightly_main_sha != ''
         run: |
-          # On main pushes there is no PR event payload. #10965 / #9744 pass
-          # the merge-commit body through --pr-body-file so product-invariants
-          # and failure-class-protocol still run. That is necessary but not
-          # sufficient here: this repo squashes with the commit list, not the
-          # PR description, so INV-* citations that already made PR Hygiene
-          # green disappear on the main push (see #11835). Recover the live
-          # (#NNNN) PR body and append it. Fail-closed is preserved: a direct
-          # push with no PR number still uses only the commit message.
-          git log -1 --format=%B HEAD > /tmp/main-push-commit-message.txt
-          python3 .github/scripts/pr_metadata.py \
-            --repository "${{ github.repository }}" \
-            --from-commit-body-file /tmp/main-push-commit-message.txt \
-            --output "$PR_BODY_FILE"
           python3 .github/scripts/run_checks.py --lane ci \
-            ${{ inputs.nightly_main_sha != '' && '--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going' || '' }} \
-            --base "${{ needs.changes.outputs.diff_base }}" \
-            --pr-body-file "$PR_BODY_FILE"
+            --changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going \
+            --base "${{ needs.changes.outputs.diff_base }}"
 
       - name: Check typed error flow-control ratchet
         run: python3 .github/scripts/check_isinstance_return_ratchet.py
@@ -245,14 +332,26 @@ jobs:
     name: Formatting
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_format == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.has_format == 'true' && github.event_name != 'push'
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Full-tree blobless hydration has no retry inside actions/checkout; see
+        # the recovery step in the Main-push deterministic manifest job.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: *recover_blobless_checkout
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -277,7 +376,7 @@ jobs:
 
       - name: Setup Flutter
         if: needs.changes.outputs.has_dart == 'true'
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           # Keep formatter output reproducible across runner images and local hooks.

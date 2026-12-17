@@ -54,6 +54,7 @@ void main() {
           onFreeUpSpace: () => fail('nothing uploaded must not offer freeing space'),
           onDeletePendingOnPhone: () => fail('nothing pending must not offer deleting'),
           onDeletePendingOnOmi: () => fail('nothing pending must not offer deleting'),
+          onDeleteSavedBackups: () => fail('nothing pending must not offer deleting'),
           onDeleteAll: () => fail('nothing stored must not offer deleting'),
         )),
       ));
@@ -108,6 +109,7 @@ void main() {
             onFreeUpSpace: () {},
             onDeletePendingOnPhone: () {},
             onDeletePendingOnOmi: () {},
+            onDeleteSavedBackups: () {},
             onDeleteAll: () {},
           ),
         ))),
@@ -164,6 +166,7 @@ void main() {
         onFreeUpSpace: () => calls.add('uploaded'),
         onDeletePendingOnPhone: () => calls.add('notUploadedPhone'),
         onDeletePendingOnOmi: () => calls.add('notUploadedOmi'),
+        onDeleteSavedBackups: () => calls.add('savedBackups'),
         onDeleteAll: () => calls.add('all'),
       )),
     ));
@@ -219,6 +222,7 @@ void main() {
                 onFreeUpSpace: () {},
                 onDeletePendingOnPhone: () {},
                 onDeletePendingOnOmi: () {},
+                onDeleteSavedBackups: () {},
                 onDeleteAll: () {})),
       ));
       await tester.pumpAndSettle();

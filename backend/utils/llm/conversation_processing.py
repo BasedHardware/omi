@@ -1,5 +1,5 @@
 from utils.conversations.v3 import models as v3_models
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 import asyncio
 import json
@@ -41,6 +41,7 @@ from .clients import get_llm, get_llm_gateway_chat_structured, parser
 from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
+from utils.conversations import followups_section
 from utils.conversations.meeting_participants import MeetingRoster
 from utils.conversations.reprocess_contract import EmptyAppResult
 
@@ -73,6 +74,7 @@ from utils.llm.meeting_notes_validation import (
 from config.refactor_modes import serving_for
 from config.open_loops import open_loops_enabled
 from utils.llm.notes_packet import PACKET_RULES, select_notes_packet, _local_started_at_iso
+from utils.llm.output_language import normalize_language
 from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
@@ -84,6 +86,9 @@ from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_output import NotesOutput, OpenLoopNotesOutput
 from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
 from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
+from utils.conversations.processing_trigger import held_summary_active
+from config.held_backlog import MAX_DISCARD_OUTPUT_TOKENS as HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS
+from config.held_backlog import MAX_OUTPUT_TOKENS as HELD_SUMMARY_MAX_OUTPUT_TOKENS
 from utils.llm.notes_effort import bind_notes_effort
 
 try:
@@ -95,9 +100,10 @@ except ImportError:  # pragma: no cover - file-loading harnesses exec this modul
     _serve_agentic_notes = None
     _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
-from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_content
+from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_text
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
+from utils.llm.provider_route_errors import invoke_notes_model_with_route_fallback
 from utils.llm.prompt_cache import (
     EXPLICIT_CACHE_MINIMUM_TOKENS,
     EXPLICIT_CACHE_OPTIONS,
@@ -284,7 +290,12 @@ Content:
     }
 
     prompt = cast(Any, ChatPromptTemplate).from_messages([prompt_template])
-    chain = prompt | get_llm('conv_discard') | custom_parser
+    if held_summary_active():
+        # A charged held-backlog attempt: one dispatch with a hard output cap, priced in config/held_backlog.py.
+        model = get_llm('conv_discard', max_retries=0).bind(max_tokens=HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS)
+    else:
+        model = get_llm('conv_discard')
+    chain = prompt | model | custom_parser
     try:
         response: DiscardConversation = chain.invoke(prompt_values)
         return response.discard
@@ -531,12 +542,17 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
         mount = replace(mount, instructions=reminder_policy.instructions(mount.instructions))
     if open_loops_enabled():
         mount = replace(mount, instructions=mount.instructions + '\n\n' + OPEN_LOOP_EXTRACTION_RULES)
+    response_language = (
+        normalize_language(kwargs.get('output_language_code'))
+        or normalize_language(kwargs.get('language_code'))
+        or 'en'
+    )
     evidence = [
         {
             'role': 'user',
             'content': json.dumps(
                 {
-                    'response_language': kwargs.get('output_language_code') or kwargs['language_code'],
+                    'response_language': response_language,
                     'timezone': kwargs['tz'],
                     'started_at': kwargs['started_at'].isoformat(),
                     'task_intelligence_capture': kwargs['task_intelligence_capture'],
@@ -568,24 +584,32 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
         legacy_packet, prefix=prefix, uid=uid, capture_evidence=context, words=words, inputs=kwargs
     )
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
-    packet_v2 = False
+    if kwargs.get('quality_rules'):
+        # Owner grounding belongs to this conversation and stays outside the shared prompt prefix.
+        effective_rules = followups_section.filter_rules_for_language(kwargs['quality_rules'], response_language)
+        if effective_rules:
+            legacy_packet['writer_rules'] = effective_rules
+            packet = {**packet, 'writer_rules': effective_rules}
+            evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False, default=str)
     if serving_for('NOTES_PACKET_V2_MODE', uid):
-        packet_v2 = True
         evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
         mount = replace(mount, instructions=mount.instructions + '\n\n' + PACKET_RULES + '\n\n' + OUTPUT_RULES)
     if frames:
         evidence.append(screen_frames_message(frames))
-    return mount, evidence, packet if packet_v2 else legacy_packet, packet_v2
+    return mount, evidence, packet, legacy_packet
 
 
-def _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs):
+def _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs):
     """Finalize the same serving instructions and parser for one provider turn."""
-    packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
-    evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
-    extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
+    output_schema = _notes_output_schema(uid)
+    rich_sections = issubclass(output_schema, NotesOutput)
+    one_shot_packet = packet if rich_sections else legacy_packet
+    one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
+    evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
+    extraction_parser = PydanticOutputParser(pydantic_object=output_schema)
     format_instructions = extraction_parser.get_format_instructions()
     static_instructions = mount.instructions + '\n\n' + format_instructions
-    if not rich_mode and not packet_v2:
+    if not rich_mode and not rich_sections:
         static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
     mount = Mount(
         instructions=static_instructions,
@@ -594,7 +618,13 @@ def _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kw
     return mount, extraction_parser
 
 
-def one_shot_notes_plan(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> dict[str, Any] | None:
+@dataclass(frozen=True)
+class OneShotNotesPrompt:
+    messages: list[dict[str, str]]
+    rich_sections: bool
+
+
+def one_shot_notes_prompt(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> OneShotNotesPrompt | None:
     """Render the serving text-only notes turn without constructing a provider client."""
     from utils.llm.notes_agent_policy import plan_notes_agent
 
@@ -605,15 +635,15 @@ def one_shot_notes_plan(prefix: ConversationPromptPrefix, uid: str, **inputs: An
     escalated, _ = _shaped_notes_tier(words, 0)
     if escalated or plan_notes_agent(uid=uid, conversation_id=prefix.conversation_id, words=words).run:
         return None
-    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
-    mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, False, inputs)
-    return {
-        'messages': [
+    mount, evidence, packet, legacy_packet = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
+    mount, parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, False, inputs)
+    return OneShotNotesPrompt(
+        messages=[
             {'role': 'system', 'text': mount.prefix()},
             {'role': 'user', 'text': evidence[0]['content']},
         ],
-        'rich_sections': packet_v2,
-    }
+        rich_sections=issubclass(parser.pydantic_object, NotesOutput),
+    )
 
 
 def _shaped_conversation_notes_steps(
@@ -632,11 +662,25 @@ def _shaped_conversation_notes_steps(
     # Approved-frame volume, not attached images: reads can fail or hit the budget
     # cap, and the escalation gate must still see the screen-heavy meeting.
     screen_count = max(kwargs.get('screen_frame_count') or 0, len(frames))
-    escalated, escalation_reason = _shaped_notes_tier(words, screen_count)
+    # A charged held-backlog attempt buys one bounded one-shot call: no agent, escalation, reroute or SDK retry.
+    held_summary = held_summary_active()
+    escalated, escalation_reason = (False, 'held_summary') if held_summary else _shaped_notes_tier(words, screen_count)
     _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
     if not prefix.has_usable_content and not frames:
         return Structured()
-    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs)
+    mount, evidence, packet, legacy_packet = _shaped_notes_evidence(
+        prefix, uid, context, words, rich_mode, frames, kwargs
+    )
+    saved_notes = recovered_notes_text(uid, prefix.conversation_id)
+    if saved_notes is not None:
+        if request_deadline_exceeded():
+            raise RequestDeadlineExceeded('notes recovery started after the request budget was spent')
+        mark_notes_stage('one_shot_notes')
+        parsed = _parse_notes_model_output(PydanticOutputParser(pydantic_object=_notes_output_schema(uid)), saved_notes)
+        capture_into_sink(parsed, open_loop_out)
+        return _finish_shaped_notes(
+            parsed.to_structured(), prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs
+        )
     # The notes lane can be Anthropic (main default); it rejects both
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider
@@ -651,7 +695,7 @@ def _shaped_conversation_notes_steps(
     agent_payload = None
     managed_one_shot = notes_operation_active() and not v3_models.active()
     # A pinned job keeps its one-shot lane even if the agent is re-enabled.
-    if not v3_models.active() and not managed_one_shot:
+    if not v3_models.active() and not managed_one_shot and not held_summary:
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
@@ -681,14 +725,13 @@ def _shaped_conversation_notes_steps(
         # answer the retryable 503 instead of buying a second stalled call.
         raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
     mark_notes_stage('one_shot_notes')
-    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs)
+    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs)
 
     async def invoke():
-        recovered = recovered_notes_content()
-        if recovered is not None:
-            return Turn(value=_parse_notes_model_output(extraction_parser, recovered))
         if managed_one_shot:
             manager = isolated_notes_model(model, finalization_notes=True)
+        elif held_summary:
+            manager = isolated_notes_model(model, max_output_tokens=HELD_SUMMARY_MAX_OUTPUT_TOKENS)
         else:
             manager = isolated_notes_model(model)
         async with manager as isolated_model:
@@ -702,7 +745,13 @@ def _shaped_conversation_notes_steps(
 
             async def model_turn(shape: Mount, messages: list[Any]) -> Turn:
                 async with v3_models.summary_model_attempt():
-                    response = await call_model.ainvoke(messages)
+                    # A provider that excludes every endpoint of this route by
+                    # account data policy reroutes once instead of failing the
+                    # notes step (SCA-5512); every other failure is unchanged.
+                    if held_summary:
+                        response = await call_model.ainvoke(messages)
+                    else:
+                        response = await invoke_notes_model_with_route_fallback(call_model, messages)
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
@@ -760,6 +809,22 @@ def _finish_shaped_notes(
     for event in structured.events:
         event.duration = min(event.duration, 180)
         event.created = False
+    response_language = (
+        normalize_language((inputs or {}).get('output_language_code'))
+        or normalize_language((inputs or {}).get('language_code'))
+        or 'en'
+    )
+    effective_rules = followups_section.filter_rules_for_language(
+        (inputs or {}).get('quality_rules'), response_language
+    )
+    had_sections = bool(structured.sections)
+    followups_section.enforce(
+        structured,
+        effective_rules,
+        transcript=(inputs or {}).get('transcript') or prefix.transcript_body or prefix.context,
+    )
+    if had_sections and not structured.sections:
+        structured.overview = ''
     structured.overview = render_sections_markdown(structured.sections) or structured.overview
     # Provisional meeting identities ride the parsed structure to the save seam
     # as server-only context (outside the client/model schema): roster entries,

@@ -5,10 +5,14 @@ import 'package:flutter/services.dart';
 
 import 'sfpro_font_fixtures.dart';
 
-/// Loads the app's bundled fonts, SF Pro (the fixture) under the names iOS uses, and the pinned
-/// Flutter Roboto, so a render test lays text out with the metrics a phone uses instead of square
-/// test glyphs.
-Future<void> loadFonts() async {
+Future<void>? _loaded;
+
+/// Loads the app's bundled fonts, SF Pro (the fixture) under every family name iOS and Cupertino
+/// widgets ask for, the pinned Flutter Roboto, and macOS Courier New for monospace code blocks
+/// when present. Safe to call repeatedly in one test isolate.
+Future<void> loadFonts() => _loaded ??= _loadFontsOnce();
+
+Future<void> _loadFontsOnce() async {
   final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
   for (final family in manifest) {
     final loader = FontLoader(family['family'] as String);
@@ -17,7 +21,16 @@ Future<void> loadFonts() async {
     }
     await loader.load();
   }
-  for (final family in ['.SF UI Text', '.SF UI Display', 'SF Pro Display']) {
+  for (final family in [
+    '.SF UI Text',
+    '.SF UI Display',
+    '.SF Pro Text',
+    '.SF Pro Display',
+    'SF Pro Display',
+    'CupertinoSystemText',
+    'CupertinoSystemDisplay',
+    'FlutterTest',
+  ]) {
     final loader = FontLoader(family);
     for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
       loader.addFont(sfProFont('SFPRODISPLAY$font.OTF'));
@@ -26,7 +39,7 @@ Future<void> loadFonts() async {
   }
   Directory? fonts;
   var directory = File(Platform.resolvedExecutable).parent;
-  for (var i = 0; i < 7; i++) {
+  for (var i = 0; i < 8; i++) {
     final candidate = Directory('${directory.path}/material_fonts');
     if (candidate.existsSync()) {
       fonts = candidate;
@@ -40,4 +53,13 @@ Future<void> loadFonts() async {
     roboto.addFont(Future.value(ByteData.sublistView(File('${fonts.path}/Roboto-$weight.ttf').readAsBytesSync())));
   }
   await roboto.load();
+
+  const courier = '/System/Library/Fonts/Supplemental/Courier New.ttf';
+  if (File(courier).existsSync()) {
+    final bytes = File(courier).readAsBytesSync();
+    for (final family in ['monospace', 'Menlo']) {
+      final mono = FontLoader(family)..addFont(Future.value(ByteData.sublistView(bytes)));
+      await mono.load();
+    }
+  }
 }

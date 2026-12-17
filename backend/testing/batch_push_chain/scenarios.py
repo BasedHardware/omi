@@ -14,8 +14,8 @@ import time
 from urllib.error import URLError
 
 from testing.batch_push_chain import collect as rows
-from testing.batch_push_chain.common import RULES
-from testing.batch_push_chain.plans import Timing, arm_plan, small_plan
+from testing.batch_push_chain.common import RULES, write_json
+from testing.batch_push_chain.plans import Timing, arm_plan, small_plan, text_ceiling
 from testing.batch_push_chain.stack import Stack, World, post_wake, wait_for
 
 
@@ -219,7 +219,17 @@ def run_arms(stack: Stack, timing: Timing) -> dict:
         for world in arms.values():
             world.go()
         load = max(unit['at'] for unit in plan['units'])
-        budget = load + timing.hold + timing.head_wait + timing.stock_interval + timing.followup_interval + 60
+        # The paced arm waits its newest-commits window and the stock reads that carry a row the newest
+        # read missed (``plans.text_ceiling``); the other arms finish sooner, and this is a deadline.
+        budget = (
+            load
+            + timing.hold
+            + timing.head_wait
+            + text_ceiling(plan, timing)
+            + timing.followup_interval
+            + 2 * timing.pass_period
+            + 60
+        )
         seen = dict(
             zip(arms, pool.map(lambda world: wait_units(world, plan, budget, every=poll_every(timing)), arms.values()))
         )
@@ -248,9 +258,12 @@ def run_arms(stack: Stack, timing: Timing) -> dict:
         return dict(zip(arms, done))
 
 
-def scenario_budget(timing: Timing) -> float:
-    """How long a scenario may take after its load starts before it is reported as not delivered."""
-    return timing.head_wait + timing.stock_interval + timing.followup_interval + 4 * timing.pass_period + 60
+def scenario_budget(timing: Timing, plan: dict) -> float:
+    """How long a scenario may take after its load starts before it is reported as not delivered.
+
+    Includes the stock path a row can wait for, the newest-commits window it may have to wait out first
+    when the scans are paced, and the follow-up read that closes it."""
+    return timing.head_wait + text_ceiling(plan, timing) + timing.followup_interval + 2 * timing.pass_period + 60
 
 
 def cohort_owners(plan: dict) -> list[str]:
@@ -263,7 +276,7 @@ def run_unreachable(stack: Stack, timing: Timing) -> dict:
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     world = boot(stack, 'unreachable', timing, plan, wake='unreachable')
     started = world.go()
-    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
+    seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(world, plan, timing, progress=seen, started=started)
 
 
@@ -271,11 +284,55 @@ def run_newest_fails(stack: Stack, timing: Timing) -> dict:
     """Scenario 5: the newest-commits read fails on every pass of every instance, and no wake arrives."""
     cells = [('clean', True, 2), ('clean', True, 2), ('dead', True, 2), ('clean', False, 1)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
-    faults = ({'newest_fail': True}, {'newest_fail': True})
+    fault = {'newest_fail': True, 'pass_clock': True}
+    faults = (fault, fault)
     world = boot(stack, 'newestfail', timing, plan, wake='unreachable', faults=faults)
+    clock_path = world.dir / 'pass-clock.json'
+
+    # Each pass runs to completion at one simulated instant. Give the worker real time to
+    # publish the load while the clock is parked, then let the serving passes discover it.
+    def wait_pass(seconds: float) -> None:
+        wait_for(
+            lambda: all(item.state()['passes'].get('finished_at') == seconds for item in world.instances),
+            60 + timing.pass_period,
+            f'{world.name}: serving pass at {seconds:g} s to finish',
+        )
+
+    wait_pass(0)
     started = world.go()
-    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
-    return finish(world, plan, timing, progress=seen, started=started)
+    budget = scenario_budget(timing, plan)
+    committed = wait_units(world, plan, budget, stage='committed')
+    if committed.get('timed_out'):
+        raise TimeoutError(f'{world.name}: not all units committed at clock zero: {committed}')
+    pending = {unit['sid'] for unit in plan['units']}
+    written_at = {}
+    client = rows.client_for(world.project)
+    try:
+        # Stop the measured window at the next paced read. A row found beyond the
+        # latency bound (or still unwritten here) fails the test even if it closes later.
+        for step in range(1, int(timing.stock_interval / timing.pass_period)):
+            seconds = step * timing.pass_period
+            write_json(str(clock_path), {'seconds': seconds})
+            wait_pass(seconds)
+            wait_for(
+                lambda: all(
+                    not (state['drain_requests'] or state['draining'])
+                    for state in (item.state() for item in world.instances)
+                ),
+                60,
+                f'{world.name}: owner drains from the pass at {seconds:g} s',
+            )
+            for sid, unit in rows.unit_rows(client, sorted(pending)).items():
+                if unit.get('written_at') is not None:
+                    written_at[sid] = seconds
+                    pending.remove(sid)
+            if not pending:
+                break
+    finally:
+        client.close()
+        clock_path.unlink()
+    seen = wait_units(world, plan, budget, every=poll_every(timing))
+    return finish(world, plan, timing, progress=seen, started=started, written_at_pass=written_at)
 
 
 # Rounds of duplicate wakes while rows flow. A round names every owner on every instance, so a few
@@ -332,7 +389,7 @@ def run_duplicates(stack: Stack, timing: Timing) -> dict:
     post('early')  # ahead of every row: the walk finds nothing to write
     started = world.go()
     client = rows.client_for(world.project)
-    deadline = time.monotonic() + scenario_budget(timing)
+    deadline = time.monotonic() + scenario_budget(timing, plan)
     seen: dict = {}
     rounds = 0
     try:
@@ -422,7 +479,7 @@ def run_instance_killed(stack: Stack, timing: Timing) -> dict:
     world.kill_instance(victim)
     killed = time.time()
     survivor.fault('pause_passes', False)
-    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
+    seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(
         world,
         plan,
@@ -451,7 +508,7 @@ def run_worker_restarted(stack: Stack, timing: Timing) -> dict:
     killed = time.time()
     second = world.start_worker(plan, admit=False, seed=False)
     world.wait_worker(second)
-    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
+    seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(world, plan, timing, progress=seen, started=started, killed=killed, worker_at_kill=at_kill)
 
 
@@ -477,7 +534,7 @@ def run_instances_down(stack: Stack, timing: Timing) -> dict:
             time.sleep(timing.pass_period / 2)
         world.start_instance()
     world.wait_instances()
-    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
+    seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(world, plan, timing, progress=seen, started=started, committed=committed, restarted=restarted)
 
 
@@ -506,7 +563,7 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
     }
     world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace)
     started = world.go()
-    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
+    seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(
         world,
         plan,

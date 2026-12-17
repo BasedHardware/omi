@@ -1,6 +1,52 @@
 package conversations
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+)
+
+func TestSyncSourceProjectionKeepsTheStoredArrival(t *testing.T) {
+	t.Parallel()
+	arrival := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	later := arrival.Add(time.Hour)
+	source := &finalization.SyncSourceProjection{ArrivalAt: &later}
+	fields, _ := finalizationFields(map[string]any{"arrival_at": arrival}, Finalization{SyncSourceProjection: source})
+	if _, staged := fields["arrival_at"]; staged {
+		t.Fatal("staged a replacement for the existing intake arrival")
+	}
+	fields, _ = finalizationFields(nil, Finalization{SyncSourceProjection: source})
+	if fields["arrival_at"] != &later {
+		t.Fatalf("missing trusted reference arrival: %v", fields["arrival_at"])
+	}
+	source.ArrivalAt = nil
+	fields, _ = finalizationFields(nil, Finalization{SyncSourceProjection: source})
+	if _, staged := fields["arrival_at"]; staged {
+		t.Fatal("staged a null arrival for an unstamped legacy row")
+	}
+}
+
+func TestSyncFieldMaskRelevance(t *testing.T) {
+	t.Parallel()
+	fields := make(map[string]any)
+	if err := stageSyncDefaults(fields, nil); err != nil {
+		t.Fatal(err)
+	}
+	if value, present := fields["sync_relevance"]; !present || value != nil {
+		t.Fatalf("expected explicit null sync_relevance, got %v (present: %v)", value, present)
+	}
+
+	for _, hint := range []any{nil, "keep", "review"} {
+		fields := make(map[string]any)
+		if err := stageSyncDefaults(fields, map[string]any{"sync_relevance": hint}); err != nil {
+			t.Fatal(err)
+		}
+		if _, changed := fields["sync_relevance"]; changed {
+			t.Errorf("staged an update over existing sync_relevance %v", hint)
+		}
+	}
+}
 
 func TestSyncFieldMaskAppOutputs(t *testing.T) {
 	t.Parallel()

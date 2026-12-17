@@ -26,12 +26,14 @@ from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
 from database.firestore_read_metrics import FirestoreReadSite
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.executors import postprocess_executor, submit_with_context
 from utils.generated_compute import require_generated_compute, validated_llm_byok
 from utils.llm.usage_tracker import Features, track_usage
@@ -238,7 +240,7 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _retry(error) from error
-    if current is None or conversations_db.is_soft_deleted(current):
+    if current is None or conversations_db.is_soft_deleted(current) or is_pre_pairing_quarantined(current):
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')
@@ -251,12 +253,14 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
 def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     """Return ``(wire body, outcome)`` or raise the typed refusal."""
     row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID)
-    if row is None or conversations_db.is_soft_deleted(row) or row.get('recording'):
+    if row is None or conversations_db.is_soft_deleted(row) or row.get('recording') or is_pre_pairing_quarantined(row):
         raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')
     if row.get('is_locked'):
         raise _refuse(Outcome.LOCKED, 409, 'conversation_locked', 'A paid plan is required to open this conversation')
     if row.get('discarded'):
         raise _refuse(Outcome.DISCARDED, 409, 'conversation_discarded', 'Restore this conversation first')
+    if (row.get('idle_backlog') or {}).get('mode') in ('title_emoji', 'deterministic'):
+        raise _refuse(Outcome.NOT_HISTORICAL, 409, 'idle_backlog', 'Summary is deferred for this conversation')
     if not historical_tier.is_historical(row):
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'not_historical', 'Use reprocess for this conversation')
     if present(row.get('structured')):
@@ -284,6 +288,12 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
         attention_db.finish(uid, operation, 'failed')
         _count(Outcome.TRANSIENT)
         raise
+    except V3Conflict as error:
+        attention_db.finish(uid, operation, 'failed')
+        if str(error) == 'account_deletion':
+            release(slots)
+            raise HTTPException(status_code=403, detail='account_deletion_in_progress') from error
+        raise _retry(error) from error
     except Exception as error:
         attention_db.finish(uid, operation, 'failed')
         raise _retry(error) from error

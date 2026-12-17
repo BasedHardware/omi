@@ -85,10 +85,12 @@ service:
     cloud.google.com/backend-config: '{"default": "prod-pusher-backend-config"}'  # Link to BackendConfig
 
 # BackendConfig connectionDraining: bounds how long the LB waits before cutting
-# in-flight WS on endpoint removal (must be <= terminationGracePeriodSeconds 120).
+# in-flight WS on endpoint removal. It must outlast the jittered drain (20 s +
+# PUSHER_DRAIN_JITTER_SECONDS 180 s + one 20 s listen heartbeat) and stay
+# <= terminationGracePeriodSeconds (360).
 backendConfig:
   connectionDraining:
-    drainingTimeoutSec: 60
+    drainingTimeoutSec: 240
 
 # This block is for setting up the ingress for more information can be found here: https://kubernetes.io/docs/concepts/services-networking/ingress/
 ingress:
@@ -115,6 +117,9 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
   # SCA-2304: preserve the rollback after the pusher latency breaches.
   # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
   - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
@@ -181,8 +186,6 @@ env:
     value: "0"
   - name: LIVE_PRIVACY_LEASE_TOMBSTONES
     value: "false"
-  - name: DELETION_MARKER_FOUND_CACHE
-    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
@@ -190,8 +193,6 @@ env:
   - name: LISTEN_LIFECYCLE_EPOCH
     value: "on"
   - name: PUSHER_CREATOR_FILTER_FIRST
-    value: "true"
-  - name: BATCH_READY_COUNT_CAP_ENABLED
     value: "true"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
@@ -227,6 +228,8 @@ env:
     value: "false"
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED
@@ -258,15 +261,25 @@ env:
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
-    value: "false"
+    value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
-    value: "0"
+    value: "100"
+  - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+    value: "omi-audio-canonical-uc1"
+  - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
+    value: "1"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+    value: "25"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+    value: "true"
+  - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
+    value: "true"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
-    value: "0"
+    value: "10"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
+    value: "omi-audio-derived-uc1"
   # Bounded, process-local late identity repair coalescing; rollback with false.
   - name: OWNER_IDENTITY_RETRY_COALESCE_ENABLED
     value: "true"
@@ -339,6 +352,21 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: POSTHOG_PROJECT_API_KEY
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: ACTION_ITEM_REFRESH_PRESERVE_ENABLED
     value: "true"
   - name: BATCH_FINAL_PASS_ENABLED
@@ -459,8 +487,8 @@ env:
   - name: TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS
     value: "15000"
   - name: TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED
-    value: "true"
-  # Complete stage F: stage E with the shadow retired (2026-11-28, kill switch on).
+    value: "false"
+  # Stage F keeps the shadow disabled alongside the legacy sync final pass.
   - name: TRANSCRIPTION_SHADOW_ENABLED
     value: "false"
   - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
@@ -496,6 +524,9 @@ env:
         key: PINECONE_API_KEY
   - name: PINECONE_INDEX_NAME
     value: "memories-backend"
+  # SCA-8262: "off" registers every new owner legacy; opt in with "ns2,ns4".
+  - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
+    value: "off"
   - name: REDIS_DB_PORT
     value: "13151"
   - name: REDIS_DB_HOST
@@ -525,6 +556,15 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: SONIOX_API_KEY
+        optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
         optional: true
   - name: GOOGLE_MAPS_API_KEY
     valueFrom:
@@ -748,22 +788,26 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: keep every serving pod until its replacement is Ready, and
+# surge four at a time because each old pod now drains for ~3.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-# Endpoint removal at T+0; SIGTERM follows the 15s preStop sleep. Uvicorn's
-# 90s graceful budget reaches T+105: LB drain (60s) + background drain (30s)
-# fit before it, with 15s left inside the pod's 120s termination grace.
-terminationGracePeriodSeconds: 120
+# preStop: /__internal/drain flips /ready at T+0, waits 20 s for NEG
+# deregistration, then asks each Listen->Pusher socket to close with 1012 at a
+# uniform offset in T+20..T+200 (PUSHER_DRAIN_JITTER_SECONDS, default 180;
+# 0 = legacy 20 s pause). A socket closes at its next frame (listen heartbeats
+# every 20 s). SIGTERM follows; uvicorn's 90 s graceful shutdown and the
+# lifespan drains (~45 s) end by ~T+335, inside the 360 s grace. An image
+# without the wait falls back to the old 15 s sleep.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      # preStop flips readiness (via Lane A /__internal/drain) so the kubelet removes the endpoint
-      # early; sleep covers NEG->backend-service->ALB reprogram convergence before SIGTERM.
-      command: ["sh", "-c", "curl -sf -m 5 -X POST http://localhost:8080/__internal/drain || true; sleep 15"]
+      command: ["sh", "-c", "curl -sf -m 240 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Additional volumes on the output Deployment definition.
 volumes: []
@@ -821,9 +865,108 @@ affinity:
                 - pusher-pool-v3-bc
 
 # GMP only: local Prometheus still scrapes every family at 15s for HPA/pages.
-# Keep job-pinned custody guards, privacy, GMP paging and freshness at 15s.
+# Keep job-pinned custody guards, privacy, GMP paging and freshness on the fast job.
 # Complementary filters export all remaining families once per 120s.
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
+  # SCA-3881 W2A-2: fast families scrape at 60s in GMP (was 15s). Every GMP reader uses a
+  # >=5m window or a >=600s freshness bound; HPA and in-cluster pages read local Prometheus
+  # (15s, unchanged). Rollback: interval 15s.
+  interval: 60s
   bulkInterval: 120s
-  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(dead_letter_units|pending)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  # Keep read attribution and overflow on the fast job for the 5m alert. Writes use bulk.
+  dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
+  fastMetrics: 'omi_pusher_http_requests_total|omi_pusher_http_response_seconds_(bucket|count|sum)|omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  # SCA-3881 W2A-2: families with no GMP reader (no gmp-cloud-run query, GMP rule, deploy
+  # script or workspace tool reads them, checked 2026-12-17). They stay in local Prometheus
+  # at 15s for alerts and HPA; only the GMP copy stops (~256M samples/d measured on
+  # listen+pusher bulk). Remove a family here before pointing a gmp-cloud-run reader at it.
+  # Names are bases: the template appends _total/_created/_bucket/_sum/_count.
+  unreadFamilies:
+    - async_drain_duration_seconds
+    - bpp_cert_precall_observed
+    - bpp_full_walk_docs
+    - firestore_cache_fetch_seconds
+    - firestore_cache_requests
+    - listen_finalization_replay_outcomes
+    - omi_app_review_config_alert
+    - omi_batch_live_stt_provider_wire_audio_seconds
+    - omi_batch_pipeline_admitted_to_text_seconds
+    - omi_batch_pipeline_dispatch_grant_age_seconds
+    - omi_batch_pipeline_followup_push
+    - omi_batch_pipeline_fresh_journal_seal_to_transcript_seconds
+    - omi_batch_pipeline_go_native_record
+    - omi_batch_pipeline_projection_followup_targeted_start_seconds
+    - omi_batch_pipeline_ready_to_text_seconds
+    - omi_batch_pipeline_strict_vad_shadow_cpu_seconds
+    - omi_batch_pipeline_sweep_shadow_rows
+    - omi_batch_pipeline_text_to_closed_seconds
+    - omi_batch_python_sweep_reads
+    - omi_candidate_integration_sweep
+    - omi_conversation_finalization_budget_requeues
+    - omi_conversation_segments
+    - omi_conversation_speech_seconds
+    - omi_conversations_v3_finish_landing_to_release_by_arm_seconds
+    - omi_conversations_v3_finish_no_pointer
+    - omi_conversations_v3_finish_to_visible_seconds
+    - omi_conversations_v3_projection_rows
+    - omi_executor_max_workers
+    - omi_executor_task_active
+    - omi_executor_task_queued
+    - omi_firestore_billed_writes
+    - omi_firestore_document_reads
+    - omi_firestore_document_reads_by_site
+    - omi_firestore_documents_per_operation
+    - omi_firestore_noop_writes_by_caller
+    - omi_firestore_query_operations
+    - omi_firestore_transaction_attempts
+    - omi_fsr_leader_lease
+    - omi_held_content_choice_latency_seconds
+    - omi_held_content_publication_retry
+    - omi_journey_failure_reason
+    - omi_listen_audio_decode_failures
+    - omi_listen_client_background_reconnect_gap_seconds
+    - omi_listen_demand_exhausted_sessions
+    - omi_listen_demand_failure_detail
+    - omi_listen_demand_output_events
+    - omi_listen_demand_output_seconds
+    - omi_listen_epoch_bump
+    - omi_listen_epoch_commit_seconds
+    - omi_listen_frame_processing_seconds
+    - omi_listen_no_audio_close_reason
+    - omi_live_session_terminal_after_text
+    - omi_owner_recognition_proof_refusals
+    - omi_parity_pack_capture_events
+    - omi_person_voice_learning
+    - omi_pipeline_ledger_stage_seconds
+    - omi_processing_backlog_choice
+    - omi_product_event
+    - omi_product_event_user_daily_over
+    - omi_reason
+    - omi_reason_unknown
+    - omi_soniox_idle_silence_gap_seconds
+    - omi_speaker_evidence_verification
+    - omi_stt_connect_backoff
+    - omi_stt_cost_routing_canary_outcome
+    - omi_stt_cost_routing_events
+    - omi_stt_cost_routing_observations
+    - omi_stt_cost_routing_settlements
+    - omi_stt_cost_routing_votes
+    - omi_stt_provider_circuit_open
+    - omi_stt_provider_circuit_trip
+    - omi_stt_provider_connect_seconds
+    - omi_stt_provider_first_text_seconds
+    - omi_stt_provider_stream_end
+    - omi_stt_recovery_attempts
+    - omi_stt_replay_audio_seconds
+    - omi_stt_replay_queue_high_water
+    - omi_stt_replay_skipped_seconds
+    - omi_stt_replay_successor_closed
+    - omi_stt_replay_wall_seconds
+    - omi_stt_routing_cohort_outcomes
+    - omi_stt_routing_cohort_paid_audio_seconds
+    - omi_stt_routing_cohort_window_first_text_seconds
+    - omi_stt_stream_close
+    - omi_stt_window_first_text_seconds
+    - omi_sync_bridge_absorbed
+    - omi_sync_published_rows

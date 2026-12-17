@@ -5,18 +5,27 @@ or deny) exactly like an absent one: the same 30 s cap, the same writer-generati
 every marker writer already holds, and a CAS publish that a write during the read cancels.
 ``fresh=True`` reads never use the cache. A Redis error reads Firestore.
 
-Ships disabled: ``backend/deploy/runtime_env`` (every service and job that enables
-``deletion_marker_cache``) and the listen/pusher chart values set ``DELETION_MARKER_FOUND_CACHE=false``,
-which caches only absent markers, as before. Turning it on needs its own activation readback plan
-on SCA-3508 (goal owner, 2026-12-03). The parser stays a kill switch, so an unset value is on;
-declare the value wherever the cache runs. Read per call.
+Ships disabled wherever ``deletion_marker_cache`` is enabled. Production Pusher leaves the key unset
+and configures its process default off. Other processes with the cache enabled declare
+``DELETION_MARKER_FOUND_CACHE=false`` because their unset default is on. Turning it on needs
+its own activation readback plan on SCA-3508. Read per call.
 """
+
+import os
 
 from config.refactor_modes import default_on
 
 KILL_SWITCH_ENV = 'DELETION_MARKER_FOUND_CACHE'
+_enabled_when_unset = True
+
+
+def configure_pusher_default() -> None:
+    global _enabled_when_unset
+    _enabled_when_unset = False
 
 
 def found_status_cache_enabled() -> bool:
+    if not _enabled_when_unset and not os.getenv(KILL_SWITCH_ENV, '').strip():
+        return False
     # Shared kill-switch parser: an unknown value stays on and is logged once.
     return default_on(KILL_SWITCH_ENV)

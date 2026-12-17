@@ -127,3 +127,31 @@ def client_processing_mutation(projection: Any) -> dict[str, Any]:
     """
     dumped = projection.model_dump(mode='json') if hasattr(projection, 'model_dump') else projection
     return {'client_processing': dumped}
+
+
+# Provenance is untrusted client input. Bound it before it reaches a log
+# record so a newline / C0 control / oversized token cannot forge a second line.
+def projection_provenance_for_log(raw: Any) -> tuple[Any, Any, Any]:
+    """Pull provenance for logs. Never raises; never returns body text."""
+    try:
+        if raw is None or isinstance(raw, (str, bytes, list, tuple, int, float, bool)):
+            return None, None, None
+        if isinstance(raw, dict):
+            provenance = raw.get('provenance')
+        else:
+            provenance = getattr(raw, 'provenance', None)
+        if provenance is None or isinstance(provenance, (str, bytes, list, tuple, int, float, bool)):
+            return None, None, None
+        if isinstance(provenance, dict):
+            return (
+                sanitize_untrusted_provenance_field(provenance.get('model_id')),
+                sanitize_untrusted_provenance_field(provenance.get('runtime')),
+                sanitize_untrusted_provenance_field(provenance.get('device_class')),
+            )
+        return (
+            sanitize_untrusted_provenance_field(getattr(provenance, 'model_id', None)),
+            sanitize_untrusted_provenance_field(getattr(provenance, 'runtime', None)),
+            sanitize_untrusted_provenance_field(getattr(provenance, 'device_class', None)),
+        )
+    except Exception:
+        return None, None, None

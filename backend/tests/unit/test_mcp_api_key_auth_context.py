@@ -152,6 +152,14 @@ class _FakeRedis:
             return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.MISS)
         return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.HIT, data=self.cached)
 
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
+        return True
+
     def cache_mcp_api_key_auth_context(
         self,
         hashed_key,
@@ -161,6 +169,7 @@ class _FakeRedis:
         app_id=None,
         memory_grant_seeded=True,
         auth_context_version=mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent=None,
     ):
         payload = {
             'hashed_key': hashed_key,
@@ -296,10 +305,14 @@ def test_mcp_auth_dependency_preserves_uid_scope_identity_shape(monkeypatch):
     )
     monkeypatch.setattr(dependencies, 'check_api_key_rate_limit', lambda **_kwargs: None)
     monkeypatch.setattr(dependencies, 'enforce_account_deletion_http_access', lambda _uid: None)
+    marks = []
+    monkeypatch.setattr(dependencies.feature_activity, 'note', lambda uid, feature: marks.append((uid, feature)))
 
     auth = asyncio.run(get_mcp_api_key_auth('Bearer omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
     context = asyncio.run(get_mcp_memory_default_memory_read_context(auth))
 
+    # Every REST /v1/mcp/* route authenticates here, so it is the memory gate's MCP activity marker.
+    assert marks == [('u1', 'mcp')]
     assert auth.uid == 'u1'
     assert auth.scopes == ['memories.read']
     assert auth.key_id == 'key-1'

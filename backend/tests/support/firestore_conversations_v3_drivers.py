@@ -35,6 +35,19 @@ def _pending_source(client, combo, trial):
     )
 
 
+def _pending_head(client, combo, trial):
+    # The head is a point read; the pending recordings that started in the window around it are the query.
+    head = {
+        'id': 'source',
+        'v3_pending': True,
+        'started_at': FROZEN_NOW,
+        'finished_at': FROZEN_NOW + timedelta(seconds=120),
+        'status': 'completed',
+    }
+    client.documents[f'users/{SHAPE_UID}/conversations/source'] = head
+    client.queue_results([client.snapshot(f'users/{SHAPE_UID}/conversations/source', head)])
+
+
 def _settlement_held(client, combo, trial):
     # A source held until a future settlement deadline: has_pending then looks for owed work in pending order.
     client.queue_results(
@@ -191,6 +204,12 @@ def entries():
                 'settle_now': (None, 'the clock the held-sibling seed check reads; adds no query shape'),
             },
             setup=_pending_source,
+            patchers=(_decode,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._head_check',
+            base={'uid': SHAPE_UID, 'head': 'source'},
+            setup=_pending_head,
             patchers=(_decode,),
         ),
         DriverEntry(
@@ -376,7 +395,11 @@ def entries():
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
         DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
-        DriverEntry('database.conversations_v3_processing.pending_memory', base={'uid': SHAPE_UID}),
+        DriverEntry(
+            'database.conversations_v3_processing.pending_memory',
+            base={'uid': SHAPE_UID},
+            neutrals={'include_claimed': (False, 'filters live claims in Python; Firestore query shape is unchanged')},
+        ),
         # Owner-level End instants (flag end_open_conversation): single-field range reads on the cut time.
         DriverEntry('database.conversations_v3_manual_cuts.around', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         DriverEntry('database.conversations_v3_manual_cuts.load', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}),
@@ -391,6 +414,13 @@ def entries():
         DriverEntry(
             'database.conversations_v3_manual_cuts.recent_with_words', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}
         ),
+        # The conversations around such an End, asked of the store before its conversation is written
+        # (end_open_conversation): the neighbour shape ``load`` asks for a recording, a few fields of each row.
+        DriverEntry(
+            'database.conversations_v3.overlapping',
+            base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
+        ),
+        DriverEntry('database.conversations_v3.has_stored_end', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         # The End request that ended a conversation (every account, measurement only): one single-field
         # range read on the arrival, one row.
         DriverEntry(

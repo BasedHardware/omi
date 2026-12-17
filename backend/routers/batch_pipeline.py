@@ -12,16 +12,18 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import Response
 
 from config import reliability_experiments
-from config.batch_pipeline import projection_pump_enabled, read_only_metrics_enabled
+from config.batch_pipeline import read_only_metrics_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_record_dead_letter import requeue_record as requeue_record_job
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.admission import authorize
+from utils.batch_pipeline import admission_vocabulary
 from utils.batch_pipeline.serving import serving_for_stage
 from utils.batch_pipeline.shadow_projection import run as run_shadow_projection
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, run_blocking, sync_executor
-from utils.workers.retry import retry_response
+from utils.workers.retry import firestore_retry_reason, retry_response
 from utils.observability.reasons import RetryReason
 from utils.sync.stage import current_stage, require_http_stage
 
@@ -34,7 +36,10 @@ def verify_worker(request: Request) -> int:
 
     audience = os.getenv('BATCH_PIPELINE_WORKER_AUDIENCE', '').strip()
     invoker = os.getenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', '').strip()
-    if request.url.path == '/v2/batch-pipeline/recover-quarantine':
+    if request.url.path == '/v2/batch-pipeline/authorize-compute':
+        # A host can serve GPU spend admission without the rest of the worker RPC (SCA-5987 Track 1A).
+        audience = os.getenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', '').strip() or audience
+    elif request.url.path == '/v2/batch-pipeline/recover-quarantine':
         audience = os.getenv('BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE', '').strip()
         invoker = os.getenv('SYNC_TASKS_INVOKER_SA', '').strip()
     elif request.url.path in {
@@ -153,12 +158,20 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     def read_recovery_job(tx):
         return tx.get('jobs', body.segment_id)
 
-    job = await run_blocking(db_executor, service.store.run, read_recovery_job)
+    try:
+        async with db_preflight_budget():
+            job = await run_blocking(db_executor, service.store.run, read_recovery_job)
+    except DbPreflightExpired:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if not job:
         return {'status': 'held'}
     started = time.monotonic()
     try:
         outcome = await service.recovery.recover_async(body.segment_id, job['owner_id'])
+    except Exception as error:
+        if reason := firestore_retry_reason(error):
+            return retry_response(reason)
+        raise
     finally:
         logger.info('event=batch_recovery_stage stage=recognition duration_seconds=%.3f', time.monotonic() - started)
     if outcome == 'held':
@@ -275,7 +288,7 @@ async def reconcile(body: WorkerRequest):
 @router.get('/metrics', include_in_schema=False)
 async def metrics():
     service = serving_for_stage(current_stage())
-    if (projection_pump_enabled() or read_only_metrics_enabled()) and service.metrics is not None:
+    if read_only_metrics_enabled() and service.metrics is not None:
         await run_blocking(db_executor, service.metrics.refresh, service.store, time.time())
     else:
         # Periodic maintenance uses the leader lease; per-unit policy decides follow-ups.
@@ -286,8 +299,11 @@ async def metrics():
 @router.post('/authorize-compute', include_in_schema=False)
 async def authorize_compute(body: HeartbeatRequest, request: Request):
     # Workers advertise their client budget in a header so either side may roll first.
+    # Only a worker with phrase boosting armed asks for vocabularies (SCA-9157); others
+    # get today's receipt and cost no vocabulary read.
     return await authorize(
         body.service().store,
         [lease.model_dump() for lease in body.leases],
         budget=request.headers.get('x-omi-admission-seconds'),
+        vocabularies=admission_vocabulary.CACHE if admission_vocabulary.requested(request.headers) else None,
     )

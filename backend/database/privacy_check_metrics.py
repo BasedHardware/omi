@@ -73,6 +73,7 @@ for error in (
     'artifact_identity',
     'malformed_intent',
     'recording_lane_unproven',
+    'scope_history_ambiguous',
     'scope_history_unavailable',
 ):
     POST_WINDOW_DEAD_LETTERS.labels(error)
@@ -90,6 +91,47 @@ POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
     'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
     'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
+)
+# Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
+# with a paired observation time, so a stale replica's values can be excluded.
+POST_WINDOW_OUTCOMES = Counter(
+    'omi_batch_pipeline_privacy_post_window_outcomes_total',
+    'Delayed privacy intent step outcomes by stage',
+    ['stage', 'outcome'],
+)
+PROOF_PROGRESS = ('superseded', 'scope_verified', 'proof_unresolved')
+EXECUTION_PROGRESS = ('completed', 'superseded')
+for _outcome in PROOF_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('proof', _outcome)
+for _outcome in EXECUTION_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('execution', _outcome)
+POST_WINDOW_PROOF_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_due',
+    'Exact count of late-sweep intents with due_at <= now',
+)
+POST_WINDOW_EXECUTION_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_due',
+    'Exact count of late-sweep intents with execute_at <= now',
+)
+POST_WINDOW_PROOF_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep proof (now - due_at), 0 when none is due',
+)
+POST_WINDOW_EXECUTION_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep execution (now - execute_at), 0 when none is due',
+)
+POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds',
+    'Age since commit of the oldest pending account_deleted late-sweep intent, 0 when none',
+)
+POST_WINDOW_UNRESOLVED_PROOFS = Gauge(
+    'omi_batch_pipeline_privacy_post_window_unresolved_proofs',
+    'Late-sweep intents parked because their commit-time scope cannot be proven',
+)
+POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_census_observed_at_seconds',
+    'Unix time of the last successful late-sweep census by this replica',
 )
 
 
@@ -149,6 +191,13 @@ NEGATIVE_LOOKUPS = Counter(
     'Token-certified NOT_FOUND lookup cache outcomes',
     ['collection', 'mode', 'result'],
 )
+# A clean first scrape must expose both rollback signals. These zeroes
+# establish counter coverage only, never a denominator of completed hits.
+for _collection in ('deleted_conversations', 'conversations'):
+    NEGATIVE_LOOKUPS.labels(_collection, 'shadow', 'mismatch')
+for _family_name in FAMILIES:
+    for _reason_name in ('stale_allow', 'stale_block', 'block_reason'):
+        DECISION_MISMATCH.labels(_family_name, _reason_name)
 TTL_BOUND_SECONDS = 60.0
 MEMO_INELIGIBLE = Counter(
     'privacy_memo_ineligible_total',
@@ -171,7 +220,6 @@ _INELIGIBLE_CALLERS = frozenset(
         'utils.batch_pipeline.retention',
         'utils.enrichment.custody',
         'utils.enrichment.redrive',
-        'utils.sync.completed_status',
         'utils.sync.retired_handle_ack',
     }
 )
@@ -625,7 +673,11 @@ def negative_lookup(collection, mode, result):
             collection if collection in {'account_deletions', 'deleted_conversations', 'conversations'} else 'other'
         )
         mode = 'shadow' if mode == 'shadow' else 'enforce'
-        result = result if result in {'hit', 'miss', 'mismatch'} else 'miss'
+        result = (
+            result
+            if result in {'hit', 'miss', 'mismatch', 'guard_trip', 'guard_unconfirmed', 'guard_fault', 'guard_disabled'}
+            else 'miss'
+        )
         NEGATIVE_LOOKUPS.labels(collection, mode, result).inc()
     except Exception:
         pass

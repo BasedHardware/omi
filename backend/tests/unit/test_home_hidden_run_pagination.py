@@ -9,6 +9,8 @@ offset and stop below the page size) page past a hidden run.
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
 
 import pytest
 from fastapi import Request, Response
@@ -16,6 +18,7 @@ from fastapi import Request, Response
 from database import conversations as db
 from database import home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
+from utils.home_feed import list_transcript
 
 PAGE = 50  # app/lib/providers/conversation_provider.dart _conversationPageSize
 
@@ -192,7 +195,10 @@ def call_route(routes, **kwargs):
         cursor=None,
     )
     params.update(kwargs)
-    return routes.get_conversations(**params), response
+    result = routes.get_conversations(**params)
+    if isinstance(result, Response):
+        return json.loads(result.body), result
+    return result, response
 
 
 def test_route_sets_storage_advance_and_has_more_headers(monkeypatch, routes):
@@ -347,8 +353,11 @@ def test_run_the_scout_cannot_explain_keeps_full_document_refills(monkeypatch):
     assert counts['reads'] == info['storage_rows'] == 200
 
 
-def home_request(mode):
-    return Request({'type': 'http', 'query_string': b'', 'headers': [(b'x-omi-home-page-mode', mode.encode())]})
+def home_request(mode, *, compact=False):
+    headers = [(b'x-omi-home-page-mode', mode.encode())]
+    if compact:
+        headers.append((b'x-omi-home-list-transcript', b'1'))
+    return Request({'type': 'http', 'query_string': b'', 'headers': headers})
 
 
 @pytest.fixture
@@ -398,11 +407,13 @@ def visible_row(row):
     return not (row.get('recording') or row.get('home_hidden'))
 
 
-def walk(routes, *, mode='auto', limit=PAGE, max_pages=40):
+def walk(routes, *, mode='auto', limit=PAGE, max_pages=40, compact=False):
     """Mirror the app: page one with auto, then the answered mode and the returned cursor."""
     seen, responses, cursor, offset = [], [], None, 0
     for _ in range(max_pages):
-        body, response = call_route(routes, request=home_request(mode), cursor=cursor, offset=offset, limit=limit)
+        body, response = call_route(
+            routes, request=home_request(mode, compact=compact), cursor=cursor, offset=offset, limit=limit
+        )
         responses.append(response)
         seen.extend(row['id'] for row in body)
         mode = response.headers.get('X-Omi-Home-Page-Mode', mode)
@@ -475,7 +486,10 @@ def test_hybrid_walk_serves_exactly_the_legacy_rows_in_order(monkeypatch, routes
     assert {response.headers['X-Omi-Home-Page-Mode'] for response in legacy_responses} == {'legacy'}
 
 
-def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row_once(monkeypatch, routes, hybrid):
+@pytest.mark.parametrize('compact,certified', [(False, True), (True, False), (True, True)])
+def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row_once(
+    monkeypatch, routes, hybrid, compact, certified
+):
     data, cutoff, legacy = recent_owner(recent_visible=20, recent_hidden=5, tail_visible=100, tail_hidden=0)
     # Rows tied with the cutoff key stay entirely in the tail, whatever their document IDs.
     for row in data[25:32]:
@@ -487,15 +501,39 @@ def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row
         for row in sorted(data, key=lambda row: (row['created_at'], row['id']), reverse=True)
         if db.is_visible_conversation(row, hide_home=True)
     ]
+    monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'true')
+    owner = b'u' if certified else b'another-owner'
+    monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(owner).hexdigest())
+    evidence = list_transcript.stamp(
+        'u', [{'text': 'Owner spoke.', 'is_user': True, 'start': 0, 'end': 4}], preview_needed=False
+    )
+    assert evidence is not None
+    for row in data:
+        row.update(
+            visibility='private',
+            user_title='A conversation',
+            structured={'title': 'A conversation'},
+            recorded_start=row['created_at'],
+            recorded_end=row['created_at'] + timedelta(seconds=4),
+            finished_at=row['created_at'] + timedelta(seconds=4),
+            home_source_version='revision',
+            **{list_transcript.FIELD: evidence, list_transcript.SOURCE_VERSION: 'revision'},
+        )
     hybrid['cutoff'] = cutoff
     query = CountingQuery(data)
     monkeypatch.setattr(db, 'db', query)
 
-    first, response = call_route(routes, request=home_request('auto'))
+    first, response = call_route(routes, request=home_request('auto', compact=compact))
     assert [row['id'] for row in first] == legacy[:PAGE]
     # 20 indexed reads (the hidden recent rows are never read), then 30 tail rows.
     assert query.counts['reads'] == 20 + 30
-    seen, _ = walk(routes)
+    for row in first:
+        if compact and certified:
+            assert 'transcript_segments' not in row
+            assert row['home_list_transcript_evidence']['has_owner_speech'] is True
+        else:
+            assert 'home_list_transcript_evidence' not in row
+    seen, _ = walk(routes, compact=compact)
     assert seen == legacy
 
 

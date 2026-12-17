@@ -31,6 +31,8 @@ class _IndexMix {
   static _IndexMix? tryOf(List rows, int nowSeconds, void Function()? checkpoint) {
     try {
       return of(rows, nowSeconds, checkpoint);
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {
       return null;
     }

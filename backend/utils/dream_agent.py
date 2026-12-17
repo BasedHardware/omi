@@ -941,7 +941,7 @@ async def run_pass(
     if generated_compute_configured() and not await run_blocking(
         db_executor, generated_compute_allowed, uid, 'dream', allow_byok=False
     ):
-        return {'status': 'not_admitted', 'reason': 'usage_budget_exhausted'}
+        return {'status': 'not_admitted', 'reason': 'cloud_admission_refused'}
     if not enabled():
         report = {'status': 'not_admitted', 'reason': 'disabled'}
         if not dry_run:

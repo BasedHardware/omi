@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "name": "c-b27-eof-word-within-tolerance",
+  "tier": "C",
+  "rules": [
+    "B27"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b27-eof-word-within-tolerance-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 6.9,
+      "seed": 0,
+      "sha256": "13d46fd0687e8d89d283e0547f268b1e5154665d30dc0bdf3fb1eb676f5f9405"
+    },
+    {
+      "ref": "a-u2",
+      "generator": "public_libri",
+      "seconds": 6.904,
+      "seed": 0,
+      "sha256": "2e30113dd7d05cb8b8eb7299119d8119a1e3907688fe61b8ec3d379e8f229d74"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b27-eof-word-within-tolerance-c-u1",
+      "device": "d1"
+    },
+    {
+      "ref": "u2",
+      "owner": "o1",
+      "audio": [
+        "a-u2"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+40s",
+      "conversation": "replay-c-b27-eof-word-within-tolerance-c-u2",
+      "device": "d1"
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "upload",
+      "upload": "u2"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "transcript_clock"
+  ]
+}

@@ -38,6 +38,9 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   bool get hasRememberedDevice => paired?.id.isNotEmpty ?? false;
 
   @override
+  bool get supportsInteractiveTutorial => connected && lastDevice != null;
+
+  @override
   BtDevice? get connectedDevice => lastDevice;
 
   @override
@@ -62,6 +65,8 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
 
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}

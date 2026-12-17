@@ -21,7 +21,6 @@ from database import conversation_tombstones
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
-from config.rollout_cohorts import warm_rollout_cohorts
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import (
     FREEMIUM_ACTION_SETUP_ON_DEVICE_STT,
@@ -29,22 +28,21 @@ from models.message_event import (
     MessageEvent,
     MessageServiceStatusEvent,
 )
-from models.users import PlanType, WebhookType
-from database.redis_db import user_webhook_status_db
+from models.users import PlanType
 from utils.analytics import billable_transcription_seconds, billable_transcription_window_seconds, record_usage
 from utils.usage_provenance import live_usage_metadata
-from utils.apps import is_audio_bytes_app_enabled, get_enabled_apps
-from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobile_standard_batch_rollout_enabled
+from utils.apps import is_audio_bytes_app_enabled
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
-from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
 from utils.journey_metrics_contract import resolve_client_kind_from_headers
+from config.listen_finalization import pushd_endpoint, pushd_mirror_endpoint
+from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.fair_use import (
     FAIR_USE_CHECK_INTERVAL_SECONDS,
@@ -60,14 +58,26 @@ from utils.fair_use import (
     trigger_classifier_if_needed,
 )
 from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
-from utils.listen_session_bootstrap import finalize_listen_connect_context, load_listen_connect_base
+from utils.listen_session_bootstrap import (
+    finalize_listen_connect_context,
+    load_first_run_live_words,
+    load_listen_connect_base,
+)
 from utils.listen_reconnect_budget import listen_reconnect_budget
 from utils.metrics import BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
 from utils.notifications import send_credit_limit_notification, send_silent_user_notification
 from utils.onboarding import OnboardingHandler
 from utils.observability.journeys import ClientJourneyAttempt
-from utils.observability.listen_close import CLOSE_FRAME_DRAIN_SECONDS, note_ws_close, record_listen_ws_close
+from utils.observability.listen_close import (
+    CLOSE_FRAME_DRAIN_SECONDS,
+    live_failure_source,
+    log_live_teardown_failure,
+    note_ws_close,
+    record_listen_ws_close,
+    teardown_failure_cause,
+)
 from utils.observability.listen_loop import ensure_loop_lag_probe
+from utils.observability.listen_rollout import socket_for as rollout_socket_for
 from utils.observability.live_speaker_ordinals import LiveSpeakerOrdinalTracker, record_live_speaker_ordinals
 from utils.observability.routing_cohort import RoutingCohort, current_routing_cohort
 from utils.observability.transcription import (
@@ -187,6 +197,9 @@ class ListenSessionRuntime:
         self.allowance_operation = Operation(request.uid, 'live_open', operation=f'live:{self.session_id}', live=True)
         self.allowance_operation.clock = self._allowance_billable_clock
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
+        self.rollout_socket = rollout_socket_for(request.websocket)
+        if self.rollout_socket is not None:
+            self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
         self.client_device_context = request.client_device_context or resolve_client_device_from_headers(
@@ -221,6 +234,7 @@ class ListenSessionRuntime:
         self.state.shutdown_event = self.task_supervisor.shutdown_event
         self.request_conversation_processing: Optional[Callable[..., Awaitable[Any]]] = None
         self.request_recording_close: Optional[Callable[..., Awaitable[Any]]] = None
+        self.send_external_finalization_notice: Optional[Callable[..., Awaitable[bool]]] = None
         self.transcript_send: Optional[Callable[..., Any]] = None
         self.audio_bytes_send: Optional[Callable[..., Any]] = None
         self.send_speaker_sample_request: Optional[Callable[..., Awaitable[Any]]] = None
@@ -229,6 +243,7 @@ class ListenSessionRuntime:
         self.onboarding_handler: Optional[OnboardingHandler] = None
         self.onboarding_admitted = False
         self.onboarding_session_id: Optional[str] = None
+        self.first_run_live_words = False  # config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS
         self.onboarding_omi_speaker_id = OnboardingHandler.OMI_SPEAKER_ID
         self.receiver: Any = None
         self.speakers: Any = None
@@ -349,7 +364,10 @@ class ListenSessionRuntime:
             if self.state.live_transcription_failed or self.state.stt_terminal_failure or self.state.close_code == 1011
             else 'cancelled'
         )
+        was_finished = getattr(attempt, 'finished', False) is True
         attempt.finish(outcome, phase='teardown')
+        if outcome == 'failure' and not was_finished:
+            self.state.live_teardown_failure = (attempt, teardown_failure_cause(self.state))
         client_attempt = getattr(self.state, 'client_live_transcription_attempt', None)
         if client_attempt is not None and not client_attempt.finished:
             if outcome == 'failure':
@@ -461,6 +479,11 @@ class ListenSessionRuntime:
             return
         try:
             outcome = self._session_transcript_outcome()
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                if rollout.terminal == 'other' and self.state.stt_terminal_failure:
+                    rollout.terminal = 'explicit_stt_terminal'
+                rollout.session_outcome(outcome)
             record_live_session_transcript_outcome(
                 outcome=outcome,
                 demand_cohort=host_cohort(self),
@@ -599,6 +622,9 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+        self.first_run_live_words = await load_first_run_live_words(
+            request, getattr(self, 'client_device_context', None)
+        )
         policy = await initialize_session_policy(self)
         current_listen_policy.set(policy)
         current_recovery_enabled.set(policy.failover_recovery_enabled)
@@ -1028,56 +1054,16 @@ class ListenSessionRuntime:
                 await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
         return seconds
 
-    async def refresh_mobile_batch_admission(self) -> None:
+    def refresh_mobile_batch_admission(self) -> bool:
+        """Renew the pinned local-preview grant and restore routing on revocation."""
         was_local_preview = bool(getattr(self, 'local_preview_batch', False))
-        if renew_local_preview(self):
-            # Local-preview admission is pinned; integrations degrade by ruling.
-            self.mobile_standard_batch = True
-            return
-        if was_local_preview:
+        admitted = renew_local_preview(self)
+        if was_local_preview and not admitted:
             restore_non_preview_path(self.receiver)
-        if mobile_standard_batch_rollout_enabled():
-            await warm_rollout_cohorts(self.request.uid)
-        # Keep live delivery for any enabled integration; inventory errors retain live.
-        checked = getattr(self, '_mobile_batch_checked_at', -float('inf'))
-        now = time.monotonic()
-        if now - checked < 30:
-            if not mobile_standard_batch_enabled(self.request.uid):
-                self.mobile_standard_batch = False
-            return
-        self._mobile_batch_checked_at = now
-        self.mobile_standard_batch = False
-        if mobile_standard_batch_enabled(self.request.uid) and self.private_cloud_sync_enabled:
-            try:
-                private_enabled = bool(
-                    await self.persistence.call(user_db.get_user_private_cloud_sync_enabled, self.request.uid)
-                )
-                has_apps = bool(await self.persistence.call(get_enabled_apps, self.request.uid))
-                has_webhook = bool(await self.persistence.call(get_audio_bytes_webhook_seconds, self.request.uid))
-                transcript_webhook = bool(
-                    await self.persistence.call(
-                        user_webhook_status_db, self.request.uid, WebhookType.realtime_transcript
-                    )
-                )
-                self.mobile_standard_batch = (
-                    private_enabled
-                    and not has_apps
-                    and not has_webhook
-                    and not transcript_webhook
-                    and not self.use_custom_stt
-                )
-            except Exception:
-                record_fallback(
-                    component='stt_selection',
-                    from_mode='batch',
-                    to_mode='live',
-                    reason='other',
-                    outcome='recovered',
-                    log=logger,
-                )
+        return admitted
 
     async def _start_pusher(self) -> None:
-        await self.refresh_mobile_batch_admission()
+        self.refresh_mobile_batch_admission()
         if not PUSHER_ENABLED:
             return
         audio_bytes_enabled = (
@@ -1103,6 +1089,12 @@ class ListenSessionRuntime:
                 # persistence admission AND a pusher capability acknowledgment.
                 audio_timeline_v2=bool(getattr(self.state, 'capture_timeline_v2', False)),
                 audio_timeline_spans=bool(getattr(self.state, 'capture_timeline_spans', False)),
+                mirror_url=pushd_mirror_endpoint(self.request.uid, private_cloud=self.private_cloud_sync_enabled),
+                pushd_url=pushd_endpoint(
+                    self.request.uid,
+                    cloud_tasks=is_listen_finalization_dispatch_enabled(),
+                    listen_local_byok=self.conversations.listen_local_byok,
+                ),
             ),
             ListenPusherSessionDeps(
                 get_current_conversation_id=lambda: self.state.current_conversation_id,
@@ -1122,6 +1114,7 @@ class ListenSessionRuntime:
         self.audio_bytes_send = session.audio_bytes_send if session.config.audio_bytes_enabled else None
         self.request_conversation_processing = session.request_conversation_processing
         self.request_recording_close = session.request_recording_close
+        self.send_external_finalization_notice = session.send_external_finalization_notice
         self.send_speaker_sample_request = session.send_speaker_sample_request
         try:
             await session.connect()
@@ -1157,12 +1150,13 @@ class ListenSessionRuntime:
         if self.use_custom_stt:
             # Custom-STT clients produce their own transcripts; no backend provider serves.
             return MessageServiceStatusEvent(status='ready')
+        local_preview = bool(getattr(self, 'local_preview_batch', False))
         if getattr(self.receiver, 'cloud_live_suppressed', False):
             # Deferred stream: nothing serves yet, so name no provider.
             return MessageServiceStatusEvent(
                 status='ready',
-                mobile_standard_batch=getattr(self, 'mobile_standard_batch', False),
-                local_preview=True if getattr(self, 'local_preview_batch', False) else None,
+                mobile_standard_batch=local_preview,
+                local_preview=True if local_preview else None,
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
             )
         serving = self.receiver._serving_provider()
@@ -1171,7 +1165,8 @@ class ListenSessionRuntime:
         return MessageServiceStatusEvent(
             status='ready',
             provider=serving,
-            mobile_standard_batch=getattr(self, 'mobile_standard_batch', False),
+            mobile_standard_batch=local_preview,
+            local_preview=True if local_preview else None,
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 
@@ -1224,8 +1219,13 @@ class ListenSessionRuntime:
             # initialization failures and fail-open sessions in the on arm.
             self._capture_cost_routing_arm()
             current_routing_cohort.set(self._routing_cohort)
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                rollout.terminal = 'initializing'
             if not await self.receiver.initialize_stt():
                 return
+            if rollout is not None:
+                rollout.terminal = 'other'
             demand_task = self.receiver.ensure_live_demand_routing()
             if demand_task is not None:
                 background.append(demand_task)
@@ -1272,6 +1272,7 @@ class ListenSessionRuntime:
             ordinary_close = self._ordinary_client_close(result)
             if self._supervisor_failed_transcription(result, ordinary_close=ordinary_close):
                 self.state.live_transcription_failed = True
+                self.state.live_transcription_failure_source = live_failure_source(result.reason)
             if receive_task.done() and not receive_task.cancelled():
                 receive_error = receive_task.exception()
                 if receive_error is not None:
@@ -1310,6 +1311,8 @@ class ListenSessionRuntime:
         except Exception as error:
             logger.error('Listen WebSocket operation failed type=%s', type(error).__name__)
             self.state.live_transcription_failed = True
+            if getattr(self.state, 'live_transcription_failure_source', None) is None:
+                self.state.live_transcription_failure_source = live_failure_source(operation_error=True)
         finally:
             await self._teardown()
 
@@ -1392,6 +1395,8 @@ class ListenSessionRuntime:
             await self._teardown_components()
         finally:
             record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            if (failed_attempt := getattr(self.state, 'live_teardown_failure', None)) is not None:
+                log_live_teardown_failure(self.state, *failed_attempt)
             try:
                 record_background_transport_teardown(self, ended_at=teardown_started_at)
             except Exception as error:

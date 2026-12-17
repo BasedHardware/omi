@@ -3,6 +3,9 @@ package docstore_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -71,6 +74,36 @@ func TestFencedWritesForAnOwnerWhoIsNotBeingDeleted(t *testing.T) {
 		if err != nil || got.Text != "kept" {
 			t.Fatalf("%s: read back %+v, %v", owner, got, err)
 		}
+	}
+}
+
+func TestFencedCommitTimeReturnsTheDocumentVersionAndRefusesDeletion(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const owner = "commit-time"
+	const path = "users/" + owner + "/notes/n1"
+	doc := ref(t, "users", owner, "notes", "n1")
+	live := &alive{tenant: owner}
+	commit, err := b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Create(doc, note{Text: "kept"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.Raw.Doc(path).Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commit.IsZero() || !commit.Equal(snapshot.UpdateTime) {
+		t.Fatalf("commit %v, document update time %v", commit, snapshot.UpdateTime)
+	}
+
+	b.Mark(t, owner, map[string]any{"wipe_status": "pending_deletion"})
+	commit, err = b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Delete(doc)
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) || !commit.IsZero() || !b.Exists(t, path) {
+		t.Fatalf("deletion fence returned time %v and error %v, want zero time and ErrOwnerDeleting with the document preserved", commit, err)
 	}
 }
 
@@ -302,5 +335,74 @@ func TestReadDeletionMarkerClassifiesFailedRead(t *testing.T) {
 	failure, ok := errors.AsType[*docstore.CallError](err)
 	if got != nil || !ok || failure.Kind != docstore.KindTransient || failure.Code != "Canceled" {
 		t.Fatalf("canceled read: got %v, err %v", got, err)
+	}
+}
+
+func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
+	b := open(t)
+	const owner = "accounting-owner"
+	doc := ref(t, "users", owner, "conversations", "note")
+	parent := ref(t, "users", owner)
+	host := os.Getenv(docstoretest.HostEnv)
+	// The SDK's implicit emulator connection ignores dial options. Use the
+	// Store's explicit endpoint to exercise the same interceptors as production.
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(b.Raw.Doc("users/"+owner).Path, "/")[1]
+	type scoped struct{}
+	reads, writes := map[string]int{}, map[string]int{}
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(ctx context.Context) bool { return ctx.Value(scoped{}) != nil },
+		Read:    func(collection, kind, _ string, count int) { reads[collection+":"+kind] += count },
+		Write:   func(collection, op, _ string) { writes[collection+":"+op]++ },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	ctx := context.WithValue(t.Context(), scoped{}, true)
+	live := &alive{tenant: owner}
+	if _, err = store.ReadDeletionMarker(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+		found, scanErr := tx.HasChildren(parent, "conversations")
+		if scanErr != nil || found {
+			t.Fatalf("empty query: found=%v err=%v", found, scanErr)
+		}
+		return tx.Create(doc, note{Text: "ok"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+		found, scanErr := tx.HasChildren(parent, "conversations")
+		if scanErr != nil || !found {
+			t.Fatalf("nonempty query: found=%v err=%v", found, scanErr)
+		}
+		return tx.Create(doc, note{Text: "conflict"})
+	}); !errors.Is(err, docstore.ErrExists) {
+		t.Fatalf("duplicate create: %v", err)
+	}
+	var saved note
+	if found, readErr := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); readErr != nil || !found {
+		t.Fatalf("lookup: found=%v readErr=%v", found, readErr)
+	}
+	if err = store.ReadTenant(ctx, live, func(tx docstore.TenantReadTx) error {
+		if _, countErr := tx.CountChildren("conversations"); countErr != nil {
+			return countErr
+		}
+		_, countErr := tx.CountChildren("action_items")
+		return countErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantReads := map[string]int{
+		"account_deletions:not_found": 3, "users/conversations:lookup": 1, "users/conversations:query": 2}
+	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
+	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {
+		t.Fatalf("reads=%v writes=%v", reads, writes)
 	}
 }

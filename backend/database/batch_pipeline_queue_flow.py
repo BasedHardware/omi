@@ -42,7 +42,7 @@ def _transition(before, after):
 
 def _recovery_state(row):
     state = row.get('recovery_state')
-    if state == 'failed_held':
+    if state in ('failed_held', 'parked'):
         return 'parked'
     if state in ('held', 'prepared', 'running'):
         return 'live'
@@ -50,6 +50,8 @@ def _recovery_state(row):
 
 
 def _quarantine_state(row):
+    if row.get('state') == 'quarantine_parked':
+        return 'parked'
     if row.get('state') == 'quarantined':
         return 'parked' if row.get('recovery_state') == 'failed_held' else 'live'
     return None

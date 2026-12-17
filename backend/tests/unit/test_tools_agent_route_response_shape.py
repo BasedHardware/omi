@@ -117,6 +117,10 @@ def _install_route_stubs(monkeypatch):
     client_mod.document_id_from_seed = MagicMock(return_value='test-document-id')
     monkeypatch.setitem(sys.modules, 'database._client', client_mod)
 
+    atom_keyword_index_mod = types.ModuleType('utils.memory.atom_keyword_index')
+    atom_keyword_index_mod.keyword_search_memory_ids = MagicMock(return_value=[])
+    monkeypatch.setitem(sys.modules, 'utils.memory.atom_keyword_index', atom_keyword_index_mod)
+
     executors_mod = types.ModuleType('utils.executors')
     executors_mod.db_executor = object()
     executors_mod.postprocess_executor = object()

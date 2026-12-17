@@ -1,4 +1,4 @@
-FROM python:3.11 AS builder
+FROM mirror.gcr.io/library/python:3.11@sha256:540a82a61964e04df689de5f0a278cf15e192b5689df41a252f76b46786c6867 AS builder
 
 ENV PATH="/opt/venv/bin:$PATH"
 RUN python -m venv /opt/venv
@@ -8,7 +8,7 @@ COPY plugins/omi-plugin-sdk /app/omi-plugin-sdk
 WORKDIR /app
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-FROM python:3.11-slim
+FROM mirror.gcr.io/library/python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 RUN apt-get update && apt-get -y dist-upgrade && rm -rf /var/lib/apt/lists/*
 

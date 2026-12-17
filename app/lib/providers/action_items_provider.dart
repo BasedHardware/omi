@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as api;
 import 'package:omi/backend/http/api/task_suggestions.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/backend/http/api/review.dart' as review;
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_presentation.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -43,6 +46,7 @@ typedef CreateActionItemRequest = Future<ActionItemWithMetadata?> Function({
   String? conversationId,
   bool completed,
   String? idempotencyKey,
+  String? workstreamId,
 });
 typedef UpdateDueDateRequest = Future<ActionItemWithMetadata?> Function(String id, {DateTime? dueAt, bool clearDueAt});
 
@@ -59,10 +63,13 @@ class ActionItemsProvider extends ChangeNotifier {
     UpdateDueDateRequest? updateDueDateRequest,
     api.ActionItemsApi? actionItemsApi,
     TaskSuggestionsApi? taskSuggestionsApi,
+    TaskProjectsApi? projectsApi,
     AutomaticAppleRemindersExport? automaticAppleRemindersExport,
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
+    TaskReminders? taskReminders,
   })  : _deleteLinkedReminder = deleteLinkedReminder,
+        _reminders = taskReminders ?? TaskReminders(),
         _getActionItems = getActionItems ?? api.tryGetActionItems,
         _deleteActionItemRequest = deleteActionItemRequest ?? api.deleteActionItem,
         _updateActionItemRequest = updateActionItemRequest ?? api.updateActionItem,
@@ -70,6 +77,7 @@ class ActionItemsProvider extends ChangeNotifier {
         _createActionItemRequest = createActionItemRequest ?? api.createActionItem,
         _updateDueDateRequest = updateDueDateRequest ?? api.updateActionItem,
         _actionItemsApi = actionItemsApi,
+        _projectsApi = projectsApi,
         _automaticAppleRemindersExport = automaticAppleRemindersExport ?? AutomaticAppleRemindersExport(),
         _exportActionItem = exportActionItem ?? ActionItemExportService.export {
     suggestions = taskSuggestionsApi == null
@@ -84,6 +92,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Tests observe the linked Apple Reminder delete; production deletes it on Apple platforms.
   final void Function(ActionItemWithMetadata item)? _deleteLinkedReminder;
 
+  final TaskReminders _reminders;
   final ActionItemsFetcher _getActionItems;
   final DeleteActionItemRequest _deleteActionItemRequest;
   final UpdateActionItemRequest _updateActionItemRequest;
@@ -224,6 +233,11 @@ class ActionItemsProvider extends ChangeNotifier {
 
   // Group action items by completion status
   List<ActionItemWithMetadata> get incompleteItems => _actionItems.where((item) => item.completed == false).toList();
+
+  int? get unresolvedTaskCount {
+    if (!_loadedPageSetComplete || _hasMore || hasActiveFilter || _isLoading || _isFetching) return null;
+    return _actionItems.where((item) => !item.completed).length;
+  }
 
   List<ActionItemWithMetadata> get completedItems => _actionItems.where((item) => item.completed == true).toList();
 
@@ -540,6 +554,7 @@ class ActionItemsProvider extends ChangeNotifier {
       SiriIntegration.current.queueUpsertTasks(_actionItems);
     }
 
+    _reminders.sync(_actionItems);
     _revealNewIncompleteTasks();
     if (!_showCompletedView && shouldAutoRevealCompleted(_actionItems)) {
       _showCompletedView = true;
@@ -602,6 +617,7 @@ class ActionItemsProvider extends ChangeNotifier {
             .where((item) => !_pendingDeletionIds.contains(item.id) && seenIds.add(item.id))
             .toList();
         _actionItems.addAll(filtered);
+        _reminders.sync(filtered);
         _revealNewIncompleteTasks();
         _hasMore = response.hasMore;
         if (!_hasMore &&
@@ -651,14 +667,7 @@ class ActionItemsProvider extends ChangeNotifier {
         return false;
       }
       SiriIntegration.current.queueUpsertTasks([success]);
-      // Cancel notification if the action item is marked as completed
-      if (newState == true) {
-        await ActionItemNotificationHandler.cancelNotification(item.id);
-      }
-      if (generation != _sessionGeneration) {
-        attempt.complete(ProductOutcome.cancelled);
-        return false;
-      }
+      _reminders.sync([success]);
       _pushUpdateToAppleReminder(item, completed: newState);
       attempt.complete(ProductOutcome.success);
       if (newState) {
@@ -735,6 +744,7 @@ class ActionItemsProvider extends ChangeNotifier {
         notifyListeners();
       }
       SiriIntegration.current.queueUpsertTasks([updatedItem]);
+      _reminders.sync([updatedItem]);
       _pushUpdateToAppleReminder(item, title: newDescription);
       return true;
     } catch (e) {
@@ -784,6 +794,7 @@ class ActionItemsProvider extends ChangeNotifier {
           notifyListeners();
         }
         SiriIntegration.current.queueUpsertTasks([updatedItem]);
+        _reminders.sync([updatedItem]);
         _pushUpdateToAppleReminder(item, dueDate: dueDate);
         return true;
       } else {
@@ -849,6 +860,7 @@ class ActionItemsProvider extends ChangeNotifier {
             _actionItems[index] = updatedItem;
           }
           SiriIntegration.current.queueUpsertTasks([updatedItem]);
+          _reminders.sync([updatedItem]);
           successCount++;
         } else if (index != -1) {
           final originalItem = originalItemsById[item.id];
@@ -898,6 +910,7 @@ class ActionItemsProvider extends ChangeNotifier {
         // The linked Apple Reminder goes only once the server confirmed (T4): a failed delete
         // brings the task back, and its Reminder must still be there.
         _deleteAppleReminderIfLinked(item);
+        _reminders.cancel(item.id);
         _deletionAcknowledgedAtRead[item.id] = _listReadOrdinal;
         SiriIntegration.current.queueDelete('task', item.id);
       }
@@ -971,6 +984,7 @@ class ActionItemsProvider extends ChangeNotifier {
       }
     } else {
       _deleteAppleReminderIfLinked(staged.item);
+      _reminders.cancel(id);
       _deletionAcknowledgedAtRead[id] = _listReadOrdinal;
       SiriIntegration.current.queueDelete('task', id);
     }
@@ -987,12 +1001,106 @@ class ActionItemsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  final TaskProjectsApi? _projectsApi;
+  TaskProjectsApi get projectsApi => _projectsApi ?? TaskProjectsApi();
+  Map<String, EntityRef> _projects = const {};
+  Map<String, EntityRef> get projects => _projects;
+  List<EntityRef> orderedProjects = const [];
+  set projects(Map<String, EntityRef> next) {
+    _projects = next;
+    orderedProjects = next.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  }
+
+  // The project index contains names only. Preserve statuses learned from a
+  // detail read across reopenings without issuing a request per list row.
+  final Set<String> archivedProjects = {};
+  bool get projectsLoading => _projectLoad != null;
+  bool projectsFailed = false;
+  int _projectRead = 0;
+  Future<void>? _projectLoad;
+  bool Function() projectSession() {
+    final generation = _sessionGeneration;
+    return () => !_disposed && generation == _sessionGeneration;
+  }
+
+  /// A task-origin intent can return a preexisting project. Verify its title
+  /// before reporting that the requested project was created.
+  Future<String?> createProjectForTask(String taskId, String title, bool Function() current) async {
+    if (!current()) return null;
+    try {
+      final response = await projectsApi.create(taskId, title, current);
+      if (response is! ApiSuccess<String> || !current()) return null;
+      final id = response.data;
+      await receiveSavedTask(taskId);
+      if (!current()) return null;
+      await loadProjects();
+      return current() && !projectsFailed && projects[id]?.name == title ? id : null;
+    } catch (_) {
+      // The task is saved independently and must never be resubmitted.
+      return null;
+    }
+  }
+
+  Future<void> loadProjects() => _projectLoad ??= _loadProjects();
+  Future<void> _loadProjects() async {
+    final read = ++_projectRead;
+    final result = await review.getProjectEntities(send: projectsApi.send);
+    if (_disposed || read != _projectRead) return;
+    _projectLoad = null;
+    projectsFailed = result is! ApiSuccess<List<EntityRef>>;
+    if (result case ApiSuccess(:final data)) {
+      projects = {for (final project in data) project.entityId: project};
+    }
+    notifyListeners();
+  }
+
+  void recordProject(ProjectDetail detail) {
+    if (detail.status == 'archived') {
+      archivedProjects.add(detail.ref.entityId);
+    } else {
+      archivedProjects.remove(detail.ref.entityId);
+    }
+    _projectRead++;
+    _projectLoad = null;
+    projects = {...projects, detail.ref.entityId: detail.ref};
+    notifyListeners();
+  }
+
+  Future<bool> undoAutomaticProject(ActionItemWithMetadata task, {required bool Function() current}) async {
+    bool unchanged() => current() && _actionItems.any((t) => t.id == task.id && t.workstreamId == task.workstreamId);
+    if (!unchanged() || task.workstreamId == null) return false;
+    final remote = await _actionItemsApi?.getById(task.id);
+    if (!unchanged() ||
+        remote is! ApiSuccess<ActionItemWithMetadata> ||
+        remote.data.id != task.id ||
+        remote.data.workstreamId != task.workstreamId) {
+      return false;
+    }
+    return moveToProject(task.id, null, current: unchanged);
+  }
+
+  Future<bool> moveToProject(String id, String? projectId, {required bool Function() current}) async {
+    if (!current()) return false;
+    final result = await _actionItemsApi?.moveProject(id, projectId, current);
+    if (!current() || result is! ApiSuccess<ActionItemWithMetadata>) return false;
+    final saved = result.data;
+    if (saved.id != id || saved.workstreamId != projectId) return false;
+    _taskWriteRevision++;
+    for (final list in [_actionItems, _homeDayItems]) {
+      final index = list.indexWhere((item) => item.id == id);
+      if (index >= 0) list[index] = list[index].copyWith(workstreamId: projectId);
+    }
+    notifyListeners();
+    return true;
+  }
+
   Future<ActionItemWithMetadata?> createActionItem({
     required String description,
     DateTime? dueAt,
     String? conversationId,
     bool completed = false,
     String? idempotencyKey,
+    String? workstreamId,
   }) async {
     final generation = _sessionGeneration;
     final optimisticItem = ActionItemWithMetadata(
@@ -1015,6 +1123,7 @@ class ActionItemsProvider extends ChangeNotifier {
         conversationId: conversationId,
         completed: completed,
         idempotencyKey: idempotencyKey,
+        workstreamId: workstreamId,
       );
       if (generation != _sessionGeneration) return null;
 
@@ -1079,6 +1188,7 @@ class ActionItemsProvider extends ChangeNotifier {
     if (filterTodayTasks([item], now: DateTime.now()).isNotEmpty) _homeDayItems.insert(0, item);
     _listViewState = ApiViewState(phase: ApiViewPhase.data, data: _actionItems);
     SiriIntegration.current.queueUpsertTasks([item]);
+    _reminders.sync([item]);
     notifyListeners();
   }
 
@@ -1283,10 +1393,10 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
-  void selectAllItems() {
+  void selectAllItems(Iterable<ActionItemWithMetadata> items) {
     _selectedItems
       ..clear()
-      ..addAll(_actionItems.map((i) => i.id));
+      ..addAll(items.map((i) => i.id));
     notifyListeners();
   }
 
@@ -1318,6 +1428,13 @@ class ActionItemsProvider extends ChangeNotifier {
   void clearUserData() {
     _taskWriteRevision++;
     _sessionGeneration++;
+    _reminders.cancelAll(); // the next account must not get this account's reminders
+    projects = const {};
+    archivedProjects.clear();
+    _projectRead++;
+    _projectLoad = null;
+    projectsFailed = false;
+
     _initialLoad = null;
     _initialLoadCompleted = false;
     _isLoading = false;
@@ -1405,7 +1522,9 @@ class ActionItemsProvider extends ChangeNotifier {
     // that come back.
     final confirmedSet = confirmed.toSet();
     for (final item in itemsToDelete) {
-      if (confirmedSet.contains(item.id)) _deleteAppleReminderIfLinked(item);
+      if (!confirmedSet.contains(item.id)) continue;
+      _deleteAppleReminderIfLinked(item);
+      _reminders.cancel(item.id);
     }
     if (generation != _sessionGeneration) return (deleted: null, stale: true);
     final List<String>? deleted = failed && confirmed.isEmpty ? null : confirmed;

@@ -1,0 +1,25 @@
+{
+  "description": "A frame that decoded to zero bytes without an error is an ordinary frame with pcm_len 0; Python archives it raw.",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": false,
+    "seq": 9,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "010203",
+        "claim": "",
+        "pcm_hex": ""
+      },
+      {
+        "recv_unix_ns": 1765324800020000000,
+        "raw_hex": "040506",
+        "claim": "",
+        "pcm_hex": "0500"
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310100090000000200803e0000000030718db17f180300000000000000002d61728db17f1803000200000000000102030405060500"
+}

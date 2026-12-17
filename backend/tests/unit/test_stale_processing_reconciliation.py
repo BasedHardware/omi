@@ -83,7 +83,9 @@ def test_aged_orphan_reaches_exactly_one_terminal_through_the_fence(monkeypatch)
     result = service.reconcile_stale_processing_conversations()
 
     assert result['completed'] == 1
-    complete.assert_called_once_with('uid', 'aged-1', expected_admitted_at=_ADMITTED, firestore_client=None)
+    complete.assert_called_once_with(
+        'uid', 'aged-1', expected_admitted_at=_ADMITTED, expected_idle_open_at=None, firestore_client=None
+    )
 
 
 def test_fence_skip_is_a_skip_not_an_error(monkeypatch):

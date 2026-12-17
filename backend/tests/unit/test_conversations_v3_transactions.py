@@ -4,6 +4,7 @@ from database import conversations_v3_leases as leases
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 
 from database import conversations_v3_processing as writers
+from database import summary_auto_retry_arm
 
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
@@ -13,7 +14,7 @@ import importlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.cloud import firestore
 
 
@@ -99,13 +100,13 @@ def test_atomic_projection_and_claim(strict, monkeypatch, mode, wipe_status):
     monkeypatch.delenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', raising=False)
     if mode == 'off':
         monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'off')
-    batch_get = Mock(wraps=strict.get_all)
-    monkeypatch.setattr(strict, 'get_all', batch_get)
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = recording.copy()
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    batch_get = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', batch_get)
     if wipe_status is not None:
         strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
-    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     source = {'id': 'r', 'recording': True, '_v3_revision': 1}
     row = {
         'id': 'c',
@@ -916,6 +917,35 @@ def test_projection_partitions_bytes_and_keeps_pending_until_last_batch(
     assert len(strict.rows[R]['claims']) == 128
 
 
+def test_committed_outline_failures_arm_the_automatic_summary_retry(strict, monkeypatch):
+    """SCA-6950: outline failures are the largest retryable cohort; transcription failures never arm."""
+    strict.rows[R] = {'id': 'r', 'recording': True, 'v3_pending': True, 'status': 'completed'}
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    rows = [
+        {
+            'id': cid,
+            'started_at': AT,
+            'finished_at': AT,
+            'v3_recording_ids': ['r'],
+            'transcript_segments': [{'text': 'hello there'}],
+            **writers.failure_patch(reason=reason),
+        }
+        for cid, reason in (('outline', 'outline'), ('transcription', 'transcription'))
+    ]
+    armed = []
+
+    def arm(uid, row, *, firestore_client=None):
+        if summary_auto_retry_arm.v3_armable(row, row):
+            armed.append((uid, row['id']))
+        return True
+
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', arm)
+    store.commit_projection(
+        'synthetic', token, {'r': {**strict.rows[R], '_v3_revision': 1}}, {}, rows, [], firestore_client=strict
+    )
+    assert armed == [('synthetic', 'outline')]
+
+
 def test_terminal_failure_metric_failure_does_not_stop_later_projection_batches(strict, monkeypatch):
     strict.rows[R] = {'id': 'r', 'recording': True, 'v3_pending': True, 'status': 'completed'}
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
@@ -1282,8 +1312,8 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
     original = {'id': 'card', 'status': 'processing', 'v3_derived': True}
     strict.rows[card] = original.copy()
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     structured = {'title': 'Synthetic'}
 
     if wipe_status == 'pending':
@@ -1607,10 +1637,39 @@ def test_open_can_promote_summary_only_until_background_result_returns(strict):
         leases.mark_llm_preemptible(uid, key, token, False, firestore_client=strict)
 
 
+@pytest.mark.parametrize('failures', [1, 3])
+def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch, failures):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    attempts = []
+
+    def transactional(body):
+        def run(tx):
+            attempts.append(tx)
+            if len(attempts) <= failures:
+                raise InvalidArgument('The referenced transaction has expired or is no longer valid.')
+            return body(tx)
+
+        return run
+
+    monkeypatch.setattr(leases.firestore, 'transactional', transactional)
+    if failures == 3:
+        with pytest.raises(FirestoreContentionExhausted):
+            leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert 'llm_preemptible' not in strict.rows[L]
+        assert len(attempts) == 3
+    else:
+        leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert strict.rows[L]['llm_preemptible'] is True
+        assert len(attempts) == 2
+    assert len({id(tx) for tx in attempts}) == len(attempts)
+
+
 @pytest.mark.asyncio
 async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from utils.conversations.v3 import models
+
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: True)  # a bounded Cloud Tasks pass (outline Flex on)
 
     uid, cid = 'synthetic', 'conversation'
     key = 'summary-' + cid
@@ -1652,6 +1711,49 @@ async def test_notes_drain_reloads_foreground_coverage_after_acquiring_lease(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('flex', [False, True])
+async def test_historical_append_before_outline_attempt_stops_both_routes(strict, monkeypatch, flex):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    # The builder saw an ordinary recording. Its tier changed before the paid attempt.
+    group = {'lines': [{'conversation_id': 'r'}] * 3, 'finished': True, 'manual_end': False, 'end': AT}
+    strict.rows[R] = {'recording': True, 'processing_tier': 'historical'}
+    read = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', read)
+    model = Mock(side_effect=AssertionError('standard model'))
+    monkeypatch.setattr(service.models, 'outline', model)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(service, 'outline_cache_prefix_enabled', lambda: False)
+
+    async def background(*args, claim):
+        await claim()
+        pytest.fail('flex model')
+
+    monkeypatch.setattr(service.models, 'background_outline', background)
+    with pytest.raises(store.Conflict, match='source_changed'):
+        await service._derive_outline(
+            uid,
+            key,
+            token,
+            group,
+            [],
+            'fp',
+            {},
+            cohesion=False,
+            silence_gap=timedelta(minutes=5),
+            preview_key=None,
+            flex_owner_deadline=service.time.monotonic() + 120 if flex else None,
+        )
+    read.assert_called_once()
+    assert [ref.path for ref in read.call_args.args[0]] == [R]
+    assert read.call_args.kwargs['field_paths'] == ['processing_tier']
+    assert read.call_args.kwargs['transaction'] is not None
+    assert not strict.transactions[-1].has_written
+    model.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(strict, monkeypatch):
     from utils.conversations.v3 import models
 
@@ -1672,6 +1774,7 @@ async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(stri
         async def ainvoke(self, *_args, **_kwargs):
             calls.append('dispatch')
 
+    monkeypatch.setenv('OMI_OUTLINE_CACHE_PREFIX', 'off')  # a bare group: keep the legacy prompt path
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(store, 'outline_attempt', promote_after_claim)
     monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)

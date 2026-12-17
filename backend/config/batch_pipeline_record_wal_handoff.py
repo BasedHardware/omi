@@ -23,6 +23,10 @@ def settle_enabled():
     return os.getenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true').strip().lower() not in _OFF
 
 
+def live_receipt_overlap_enabled() -> bool:
+    return os.getenv('BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED', '').strip().lower() in {'1', 'true', 'on', 'yes'}
+
+
 def pending_limits():
     """Zero closes admission; malformed limits fail closed before any object write."""
     return {

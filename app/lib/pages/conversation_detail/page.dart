@@ -83,7 +83,6 @@ import 'widgets/conversation_scrolling_header.dart';
 import 'widgets/detail_search_bar.dart';
 import 'summary_tab_presence.dart';
 import 'widgets/summary_tab.dart';
-import 'widgets/ask_agent_sheet.dart';
 import 'widgets/share_to_contacts_sheet.dart';
 import 'widgets/summarized_apps_sheet.dart';
 import 'widgets/transcript_tab.dart';
@@ -214,6 +213,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   final focusTitleField = FocusNode();
   final focusOverviewField = FocusNode();
   final GlobalKey _shareButtonKey = GlobalKey();
+  int _selectionSerial = 0;
+  ({String id, int serial})? _selectRequest;
   late final GlobalKey _homeTranscriptKey = GlobalKey();
   TabController? _controller;
   ConversationTab selectedTab = ConversationTab.summary;
@@ -1015,8 +1016,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       case 'rename':
         final controller = provider.titleController;
         provider.titleFocusNode?.requestFocus();
-        if (controller != null)
+        if (controller != null) {
           controller.selection = TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+        }
         break;
       case 'move_to_folder':
         await showConversationFolderSheet(context, provider.conversation, source: 'detail_page_menu');
@@ -1303,7 +1305,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           },
         ),
         PullDownMenuItem(
-          title: l10n.reprocessConversation,
+          title: l10n.reprocessShort,
           iconWidget: outline
               ? const OutlineMenuIcon(OutlineGlyph.reprocess)
               : const FaIcon(FontAwesomeIcons.arrowsRotate, size: 16),
@@ -1356,19 +1358,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     ];
     // Search covers both tabs (summary and transcript), so it stays in the page menu.
     final wordsGroup = <PullDownMenuEntry>[
-      // A locked conversation is refused to connectors until it is unlocked, so it is not offered.
-      if (!conversation.discarded && !conversation.isLocked)
-        PullDownMenuItem(
-          title: l10n.askAboutConversation,
-          iconWidget: const FaIcon(FontAwesomeIcons.message, size: 16),
-          onTap: () {
-            PlatformManager.instance.analytics.conversationThreeDotsMenuActionSelected(
-              conversationId: conversation.id,
-              action: 'ask_agent',
-            );
-            showAskAgentSheet(context, conversation);
-          },
-        ),
       PullDownMenuItem(
         title: l10n.search,
         iconWidget: outline
@@ -1388,6 +1377,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           HapticFeedback.mediumImpact();
         },
       ),
+      const PullDownMenuDivider.large(),
       PullDownMenuItem(
         title: l10n.copyTranscript,
         iconWidget: const FaIcon(FontAwesomeIcons.copy, size: 16),
@@ -1959,7 +1949,23 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
-                    ConversationDetailHeader(onOpenRecordings: _openRecordings, ended: _endKeepsPage),
+                    ConversationDetailHeader(
+                        onOpenRecordings: _openRecordings,
+                        ended: _endKeepsPage,
+                        onSelectPeople: _isLiveV3(conversation) ||
+                                conversation.isLocked ||
+                                conversation.transcriptSegments.isEmpty ||
+                                conversation.transcriptSegments
+                                    .any((line) => line.sttProvider?.startsWith('on_device:') == true)
+                            ? null
+                            : () {
+                                _hasExplicitTabSelection = true;
+                                setState(() {
+                                  selectedTab = ConversationTab.transcript;
+                                  _selectRequest = (id: conversation.id, serial: ++_selectionSerial);
+                                });
+                                _controller!.animateTo(_transcriptTabIndex);
+                              }),
                     if (Platform.isIOS && needsPreviewSetup && capture != null && !_endKeepsPage && !_liveEndRequested)
                       LivePreviewSetupRow(active: _showsOpenConversationThisPhoneFeeds(conversation, capture)),
                     if (conversation.processingDeferred)
@@ -1979,7 +1985,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       )
                     else
                       ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
-                    ConversationActivityStrip(summaryTabVisible: selectedTab == ConversationTab.summary),
+                    ConversationActivityStrip(visibleTab: selectedTab),
                   ];
                   // Each tab owns the page's side margin, so a section can scroll edge to edge
                   // (the Summary tab's screenshot strip) instead of clipping at the margin.
@@ -2030,6 +2036,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                               child: TranscriptWidgets(
+                                selectRequest: _selectRequest,
+                                onRequestHandled: () => _selectRequest = null,
                                 transcriptKey: widget.homeSpeechEnd == null ? null : _homeTranscriptKey,
                                 searchQuery: _searchQuery,
                                 currentResultIndex: getCurrentResultIndexForHighlighting(),

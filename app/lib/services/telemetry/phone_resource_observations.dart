@@ -10,7 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
+import 'package:omi/services/experiments/resource_release_sample_gate.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+import 'package:omi/services/telemetry/foreground_poll.dart';
+import 'package:omi/services/telemetry/resource_release_sample.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// Process-local work counters. A sample takes their difference in one process;
@@ -71,6 +75,8 @@ class PhoneResourceObservations {
   final _clock = Stopwatch()..start();
   final _rows = <Map<String, Object>>[];
   PhoneResourcePoint? _previous;
+  bool _previousReportEligible = false;
+  final _releaseSampler = ResourceReleaseSampler();
   Object? _captureOwner;
   String _capture = 'idle';
   String? _presentation;
@@ -113,6 +119,8 @@ class PhoneResourceObservations {
 
   void _reset() {
     _generation++;
+    _releaseSampler.clearEndpoints();
+    _previousReportEligible = false;
     _previous = null;
     _presentation = null;
     _lastAttempt = -1;
@@ -174,10 +182,10 @@ class PhoneResourceObservations {
     };
   }
 
+  bool get _observing => _running && AnalyticsManager.trackingEnabled && AnalyticsManager.settledIdentity.value != null;
+
   bool get _eligible =>
-      _running &&
-      AnalyticsManager.trackingEnabled &&
-      AnalyticsManager.settledIdentity.value != null &&
+      _observing &&
       (SyncBacklogFleetGate.cached ||
           AnalyticsManager().isBooleanFeatureEnabledCached(ChunkDiagnosticsGate.enabledFlag));
 
@@ -227,7 +235,9 @@ class PhoneResourceObservations {
   }
 
   Future<void> sample({bool boundary = false, String? precedingMode}) async {
-    if (!_eligible) {
+    if (ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) return;
+    bool canSample() => _eligible || (_observing && ResourceReleaseSampleGate.cached);
+    if (!canSample()) {
       _previous = null;
       return;
     }
@@ -240,7 +250,7 @@ class PhoneResourceObservations {
       return;
     }
     if (!boundary &&
-        _loaded &&
+        (_loaded || !_eligible) &&
         (_mode == 'idle' || (_lastAttempt >= 0 && tick - _lastAttempt < _quarter.inMilliseconds))) {
       return;
     }
@@ -251,7 +261,7 @@ class PhoneResourceObservations {
     final owner = AnalyticsManager.settledIdentity.value;
     final epoch = AnalyticsManager.identityEpoch;
     bool current() =>
-        _eligible &&
+        canSample() &&
         gen == _generation &&
         owner == AnalyticsManager.settledIdentity.value &&
         epoch == AnalyticsManager.identityEpoch;
@@ -262,12 +272,15 @@ class PhoneResourceObservations {
       PhoneWorkCounters.socketSent
     ];
     try {
-      await ensureLoaded();
-      if (!current() || !_loaded) return;
-      if (presentation == 'resumed') unawaited(refreshStorage());
+      if (_eligible) {
+        await ensureLoaded();
+        if (!_loaded) return;
+        if (presentation == 'resumed') unawaited(refreshStorage());
+      }
+      if (!current()) return;
       if (_mode == 'idle' && _previous == null) return;
       final battery = await _readNative(() => _channel.invokeMapMethod<String, Object?>('read'));
-      final cpu = await _readNative(() => _channel.invokeMethod<int>('cpuMillis'));
+      final cpu = battery?['app_cpu_ms'] as int? ?? await _readNative(() => _channel.invokeMethod<int>('cpuMillis'));
       if (!current() || transition != _transition) return;
       final now = DateTime.now().millisecondsSinceEpoch;
       final thermal = battery?['thermal_state'] as String?;
@@ -283,14 +296,39 @@ class PhoneResourceObservations {
       final mode = precedingMode ?? _mode;
       final row = _previous?.intervalTo(next, mode);
       _previous = _mode == 'idle' ? null : next;
-      if (row != null && mode != 'idle') {
-        if (_rows.isNotEmpty && (_rows.last['end_ms'] as int) > (row['start_ms'] as int)) _rows.clear();
+      final saveReport = _eligible && _loaded && _previousReportEligible;
+      _previousReportEligible = _eligible && _loaded;
+      if (row != null) {
         row['app_state'] = presentation == _presentation ? presentation : 'mixed';
         row['network'] = network == _network ? network : 'mixed';
-        _rows.add(row);
       }
       _presentation = presentation;
       _network = network;
+      final admitted = ResourceReleaseSampleGate.cached;
+      final build = AnalyticsManager.appBuild;
+      const journalKey = 'wal_index_journal';
+      final journal = admitted && ReliabilityExperiments.registered.containsKey(journalKey)
+          ? (ReliabilityExperiments.enabled(journalKey) ? 'on' : 'off')
+          : 'unsupported';
+      final sample = _releaseSampler.observe(
+        interval: row,
+        tick: next.ticks,
+        admittedBuild: admitted && build != 'unknown' && build.isNotEmpty ? build : null,
+        journal: journal,
+      );
+      if (sample != null) {
+        unawaited(ResourceReleaseSampler.publish(
+          sample,
+          refresh: ResourceReleaseSampleGate.refresh,
+          stillEligible: () => current() && ResourceReleaseSampleGate.cached,
+          send: (sample) => AnalyticsManager().track(ResourceReleaseSampler.eventName, properties: sample),
+        ));
+      }
+      if (!saveReport) return;
+      if (row != null && mode != 'idle') {
+        if (_rows.isNotEmpty && (_rows.last['end_ms'] as int) > (row['start_ms'] as int)) _rows.clear();
+        _rows.add(row);
+      }
       _rows.removeWhere((r) => now - (r['start_ms'] as int) > const Duration(days: 1).inMilliseconds);
       if (_rows.length > 128) _rows.removeRange(0, _rows.length - 128);
       if (row != null && mode != 'idle') _persist();

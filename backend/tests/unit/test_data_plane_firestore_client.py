@@ -25,6 +25,7 @@ def test_pins_project_when_var_is_set_and_emulator_is_not(monkeypatch):
     _reset_caches(monkeypatch)
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
 
     fake_client = SimpleNamespace(collection=MagicMock(return_value="pinned-ref"))
     firestore_client_ctor = MagicMock(return_value=fake_client)
@@ -41,13 +42,14 @@ def test_pins_project_when_var_is_set_and_emulator_is_not(monkeypatch):
 
     assert result is fake_client
     prepare_credentials.assert_called_once_with()
-    firestore_client_ctor.assert_called_once_with(project="based-hardware")
+    firestore_client_ctor.assert_called_once_with(project="based-hardware", database="omi-uc1")
 
 
 def test_caches_the_pinned_client_across_calls(monkeypatch):
     _reset_caches(monkeypatch)
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
 
     fake_client = SimpleNamespace()
     firestore_client_ctor = MagicMock(return_value=fake_client)
@@ -138,6 +140,7 @@ def test_uses_mounted_data_plane_credentials_when_available(monkeypatch):
     _reset_caches(monkeypatch)
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
 
     fake_credentials = object()
     monkeypatch.setattr(
@@ -157,13 +160,16 @@ def test_uses_mounted_data_plane_credentials_when_available(monkeypatch):
     result = client_module.get_data_plane_firestore_client()
 
     assert result is fake_client
-    firestore_client_ctor.assert_called_once_with(credentials=fake_credentials, project="based-hardware")
+    firestore_client_ctor.assert_called_once_with(
+        credentials=fake_credentials, project="based-hardware", database="omi-uc1"
+    )
 
 
 def test_refuses_mounted_credentials_for_a_different_project(monkeypatch):
     _reset_caches(monkeypatch)
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
 
     monkeypatch.setattr(
         client_module,
@@ -180,6 +186,7 @@ def test_refuses_mounted_credentials_for_a_different_project(monkeypatch):
 def test_named_database_is_rejected_outside_emulator(monkeypatch):
     _reset_caches(monkeypatch)
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "based-hardware-dev")
     monkeypatch.setenv("FIRESTORE_DATABASE_ID", "isolated-test")
     with pytest.raises(RuntimeError, match="restricted to local Firestore emulators"):
         client_module._build_firestore_client()
@@ -189,6 +196,7 @@ def test_falls_back_to_pinned_adc_without_mounted_credentials(monkeypatch):
     _reset_caches(monkeypatch)
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
 
     monkeypatch.setattr(client_module, "customer_entitlement_service_account", MagicMock(return_value=None))
     fake_client = SimpleNamespace()
@@ -201,4 +209,4 @@ def test_falls_back_to_pinned_adc_without_mounted_credentials(monkeypatch):
 
     assert result is fake_client
     prepare_credentials.assert_called_once()
-    firestore_client_ctor.assert_called_once_with(project="based-hardware")
+    firestore_client_ctor.assert_called_once_with(project="based-hardware", database="omi-uc1")

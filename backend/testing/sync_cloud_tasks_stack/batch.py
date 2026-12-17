@@ -121,6 +121,8 @@ class BatchStack(Stack):
         env = super()._environment()
         env.update(
             {
+                'AUDIO_CUSTODY_FRAMED_PERCENT': '100',
+                'CAPTURE_COVERAGE_MODE': 'serve',
                 # Batch namespaces are stage-qualified (prod|dev); this
                 # emulator project is private to one gauntlet invocation.
                 'OMI_ENV_STAGE': 'dev',
@@ -1245,8 +1247,15 @@ def _two_workers(stack: BatchStack) -> None:
         stack.wait_worker()
 
 
+def _shared_receipt(stack):
+    from .shared_receipt_case import run
+
+    run(stack)
+
+
 SCENARIOS: tuple[tuple[str, Callable[[BatchStack], None]], ...] = (
     ('batch-happy', _happy_path),
+    ('batch-shared-receipt', _shared_receipt),
     ('batch-empty-asr-recovery', _empty_asr_recovery),
     ('batch-empty-asr-recovery-failure', _empty_asr_recovery_failure),
     ('batch-worker-sigterm-drain', _worker_sigterm_drains),

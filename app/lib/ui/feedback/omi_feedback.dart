@@ -15,6 +15,9 @@ abstract final class OmiFeedbackTiming {
   /// Deferred deletes. Providers that hold a server delete back must hold it at least this long.
   static const undo = Duration(seconds: 5);
 
+  /// An offer the reader may take ("Update"): long enough to reach the action.
+  static const offer = Duration(seconds: 6);
+
   /// Errors carry a close button and stay this long unless dismissed.
   static const error = Duration(seconds: 8);
 
@@ -22,7 +25,7 @@ abstract final class OmiFeedbackTiming {
   static const progress = Duration(minutes: 1);
 }
 
-enum OmiFeedbackKind { confirm, info, error, undo, progress }
+enum OmiFeedbackKind { confirm, info, error, undo, progress, offer }
 
 Color get _successIconColor => OmiColors.success;
 Color get _errorIconColor => OmiColors.danger;
@@ -80,6 +83,28 @@ abstract final class OmiFeedback {
   static void info(BuildContext context, String message) {
     if (_infoOwners > 0) return;
     _show(context, message, kind: OmiFeedbackKind.info, duration: OmiFeedbackTiming.info);
+  }
+
+  /// Offers something the reader did not ask for but may want now (a new app version), with one
+  /// action. 6 s; resolves once it is gone, `true` if the reader took the action.
+  static Future<bool> offer(
+    BuildContext context,
+    String message, {
+    required String actionLabel,
+    required VoidCallback onAction,
+    IconData? icon,
+  }) async {
+    final controller = _show(
+      context,
+      message,
+      kind: OmiFeedbackKind.offer,
+      duration: OmiFeedbackTiming.offer,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      icon: icon,
+    );
+    if (controller == null) return false;
+    return await controller.closed == SnackBarClosedReason.action;
   }
 
   /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again").
@@ -201,7 +226,9 @@ abstract final class OmiFeedback {
       OmiFeedbackKind.confirm => Icon(Icons.check_circle_rounded, size: 20, color: _successIconColor),
       OmiFeedbackKind.error => Icon(Icons.error_rounded, size: 20, color: _errorIconColor),
       OmiFeedbackKind.undo => Icon(Icons.delete_outline_rounded, size: 20, color: _infoIconColor),
-      OmiFeedbackKind.info => Icon(Icons.info_outline_rounded, size: 20, color: _infoIconColor),
+      OmiFeedbackKind.info ||
+      OmiFeedbackKind.offer =>
+        Icon(Icons.info_outline_rounded, size: 20, color: _infoIconColor),
       OmiFeedbackKind.progress => SizedBox.square(
           dimension: 20,
           child: Padding(

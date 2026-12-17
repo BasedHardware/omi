@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.policy import BatchUnitPolicy
-
+from utils.batch_pipeline import intake_support
 from utils.stt import batch_language as lid
 from utils.stt import pre_recorded as stt
 
@@ -23,6 +23,7 @@ def legacy_admission_for_audio_lid_tests(monkeypatch):
     # Keep testing per-unit LID for rollback and already admitted work. New
     # custody exclusions are exercised in test_batch_admission_language.
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
 
 
 def wav(seconds=6):
@@ -468,7 +469,7 @@ async def test_cpu_intake_freezes_detection_proof_with_inheritance_disabled(monk
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     response = await intake.accept_upload(
         uid='synthetic-owner',
@@ -534,7 +535,7 @@ async def test_self_lid_outage_fallback_context_roundtrips_through_real_batch_wo
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     response = await intake.accept_upload(
         uid='synthetic-owner',
@@ -620,7 +621,7 @@ async def test_legacy_off_keeps_language_probe_and_never_parakeet_for_unsupporte
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     response = await intake.accept_upload(
         uid='synthetic-owner',

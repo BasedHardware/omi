@@ -71,6 +71,7 @@ class Operation:
 class StoredResponse:
     status: int
     body: bytes
+    gateway_daily_usage: bool = False
 
 
 def idempotency_firestore_client() -> Any:

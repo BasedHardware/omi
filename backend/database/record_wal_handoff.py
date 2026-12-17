@@ -14,6 +14,7 @@ from google.cloud import firestore
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
+from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
 from database.batch_pipeline_privacy import (
@@ -153,9 +154,13 @@ def begin(client, namespace, uid, cid, files, source, device):
         for entry in files:
             file_id = file_identity(uid, cid, generation, entry)
             prior = _file_ref(client, namespace, file_id).get(transaction=tx).to_dict() or {}
-            file_rows.append({'file_id': file_id, **entry, 'receipt': prior.get('receipt')})
+            # Existing reservations without a route already belong to the private bucket.
+            # Rebundled files use the first reservation, independent of rollout changes.
+            route = prior.get('archive_bucket') if prior else new_record_wal_route(uid)
+            destination = {'archive_bucket': route} if route else {}
+            file_rows.append({'file_id': file_id, **entry, 'receipt': prior.get('receipt'), **destination})
             if not prior:
-                new_files.append((file_id, entry))
+                new_files.append((file_id, {**entry, **destination}))
         fence = {
             'schema': SCHEMA,
             'version': VERSION,
@@ -191,6 +196,7 @@ def begin(client, namespace, uid, cid, files, source, device):
                     'file_id': file_id,
                     'quota_bytes': entry['size'] + capacity.ENCRYPTION_OVERHEAD,
                     'wal_pending_since': time.time(),
+                    **({'archive_bucket': entry['archive_bucket']} if entry.get('archive_bucket') else {}),
                 },
             )
         tx.set(ref, fence)
@@ -237,6 +243,11 @@ def commit(client, namespace, fence, receipts):
                 raise HandoffConflict('unverified original file')
             file_ref = _file_ref(client, namespace, entry['file_id'])
             prior = file_ref.get(transaction=tx).to_dict() or {}
+            route = entry.get('archive_bucket')
+            if route != prior.get('archive_bucket') or (
+                route and not receipt['uri'].startswith(f'gs://{route}/record-wal/{uid}/{cid}/{entry["file_id"]}/')
+            ):
+                raise HandoffConflict('immutable WAL route conflict')
             if prior.get('receipt') and prior['receipt'] != receipt:
                 raise HandoffConflict('immutable file receipt conflict')
             entries.append((entry, receipt, file_ref, prior))
@@ -275,6 +286,7 @@ def commit(client, namespace, fence, receipts):
                     'obligation': work,
                     'outbox': work,
                     'wal_pending_since': prior.get('wal_pending_since', now),
+                    **({'archive_bucket': entry['archive_bucket']} if entry.get('archive_bucket') else {}),
                     **({'quota_bytes': prior['quota_bytes']} if 'quota_bytes' in prior else {}),
                 },
             )

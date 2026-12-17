@@ -288,10 +288,10 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     return v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
   }
 
-  /// Colour carries state only: on track (green), under way (amber), not started (grey).
+  /// A meter is neutral: done (green), under way (the accent), not started (grey).
   Color _getColor(double progress) {
-    if (progress >= 0.8) return OmiColors.success;
-    if (progress >= 0.2) return OmiColors.warning;
+    if (progress >= 1.0) return OmiColors.success;
+    if (progress > 0) return OmiColors.accent;
     return OmiColors.textTertiary;
   }
 

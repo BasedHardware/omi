@@ -924,14 +924,14 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
           child: Container(
             key: matchKey,
             decoration: BoxDecoration(
-              color: isCurrentResult ? OmiColors.warning : OmiColors.textTertiary,
+              color: isCurrentResult ? OmiColors.highlight : OmiColors.surface3,
               borderRadius: const BorderRadius.all(Radius.circular(2)),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 1),
             child: Text(
               text.substring(matchStart, matchEnd),
               style: TextStyle(
-                color: isCurrentResult ? OmiColors.onAccent : OmiColors.textPrimary,
+                color: OmiColors.textPrimary,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -1154,6 +1154,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final startsTurn = previous == null ||
         previous.isUser ||
         previous.speakerId != data.speakerId ||
+        previous.isUnplacedSpeech != data.isUnplacedSpeech ||
         previous.personId != data.personId ||
         previous.speakerLabelSource != data.speakerLabelSource;
     final confirm = widget.onConfirmSpeakerLabel;
@@ -1392,6 +1393,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final startsTurn = previous == null ||
         previous.isUser != data.isUser ||
         previous.speakerId != data.speakerId ||
+        previous.isUnplacedSpeech != data.isUnplacedSpeech ||
         previous.personId != data.personId ||
         (data.speakerId == omiSpeakerId && !data.isUser);
     final selected = widget.selectedSegmentIds;
@@ -1584,6 +1586,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         child: line,
       );
     }
+    // Reserve the same inset on every line. Moving the playhead must not reflow the transcript.
+    line = Padding(padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm), child: line);
     if (isCurrent) {
       line = Semantics(
         selected: true,
@@ -1595,7 +1599,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     }
     return Container(
       key: _segmentKeys[data.id],
-      padding: EdgeInsets.symmetric(horizontal: widget.horizontalMargin ? 16 : 0),
+      padding: EdgeInsets.symmetric(horizontal: widget.horizontalMargin ? 16 - OmiSpacing.sm : 0),
       child: line,
     );
   }

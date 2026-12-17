@@ -31,6 +31,26 @@ void main() {
     });
   });
 
+  group('DeviceUtils.pausesAudioInSilence', () {
+    BtDevice device(DeviceType type, String model, {String? firmware = '3.0.21'}) =>
+        BtDevice(id: 'device-id', name: 'Omi', type: type, rssi: -50, modelNumber: model, firmwareRevision: firmware);
+
+    test('CV1 firmware 3.0.18 and later pauses audio in silence', () {
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.18')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Unknown')), isTrue,
+          reason: 'a failed model read falls back to the advertised CV1 name');
+    });
+
+    test('earlier or unknown CV1 firmware and other devices stream continuously', () {
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.17')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: 'Unknown')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi DevKit 2')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.limitless, 'Limitless Pendant')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.raybanMeta, 'Ray-Ban Meta')), isFalse);
+    });
+  });
+
   group('DeviceUtils.isOmiDevKit', () {
     test('detects DevKit 2 by model number', () {
       expect(DeviceUtils.isOmiDevKit(modelNumber: 'OMI DEVKIT 2'), isTrue);
@@ -125,6 +145,39 @@ void main() {
       expect(DeviceUtils.isOmiCv1(), isFalse);
       expect(DeviceUtils.isOmiCv1(modelNumber: '', deviceName: ''), isFalse);
       expect(DeviceUtils.isOmiCv1(modelNumber: '   ', deviceName: '  '), isFalse);
+    });
+  });
+
+  group('DeviceUtils.firmwareFloor', () {
+    FirmwareFloor floor(String current, Object? min) =>
+        DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: min);
+
+    test('below, equal and above the minimum', () {
+      expect(floor('3.0.21', '3.0.22'), FirmwareFloor.belowMinimum);
+      expect(floor('3.0.22', '3.0.22'), FirmwareFloor.met);
+      expect(floor('3.0.27', '3.0.22'), FirmwareFloor.met);
+    });
+
+    test('reads a v prefix and whitespace on either side like the backend', () {
+      expect(floor('3.0.21', 'v3.0.22'), FirmwareFloor.belowMinimum);
+      expect(floor('3.0.21', ' V3.0.22 '), FirmwareFloor.belowMinimum);
+      expect(floor(' 3.0.22 ', 'v3.0.22'), FirmwareFloor.met);
+      expect(floor('v3.0.21', '3.0.22'), FirmwareFloor.belowMinimum);
+    });
+
+    test('a malformed declared minimum fails closed; an absent one refuses nothing', () {
+      expect(floor('3.0.27', 'not-a-version'), FirmwareFloor.floorUnreadable);
+      expect(floor('3.0.27', 'v'), FirmwareFloor.floorUnreadable);
+      expect(floor('3.0.21', null), FirmwareFloor.met);
+      expect(floor('3.0.21', '  '), FirmwareFloor.met);
+    });
+
+    test('a failed revision read is unknown; a custom non-semver build may proceed', () {
+      for (final sentinel in ['', ' ', 'Unknown', 'unknown']) {
+        expect(floor(sentinel, '3.0.22'), FirmwareFloor.currentUnknown, reason: sentinel);
+      }
+      expect(floor('not-a-version', '3.0.22'), FirmwareFloor.met);
+      expect(floor('dev', '3.0.22'), FirmwareFloor.met);
     });
   });
 }

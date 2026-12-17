@@ -43,7 +43,9 @@ OPS_KILL_DEFAULT_OFF_ALLOWLIST = frozenset({
 })
 
 
-POSTHOG_ROLES = {"enable", "kill", "exposure", "payload"}
+# readout: an experiment assigned outside PostHog (Omi flag store, Superwall) keeps a PostHog row only
+# for its Experiment results view; the row stays at 0% and nothing evaluates it.
+POSTHOG_ROLES = {"enable", "kill", "exposure", "payload", "readout"}
 FLAG_SUFFIX = re.compile(r"(?:_ENABLED|_MODE|_KILL_SWITCH|_COHORT|_PERCENT|_PAUSED|_STOP|_SHADOW(?:_[A-Z0-9]+)?)$")
 SWIFT_FLAG = re.compile(
     r'\bstatic\s+let\s+\w*(?:flagName|FlagName|FlagKey|Flag|enabledFlag|killSwitchFlag|enableFlag)\s*=\s*"([^"\n]+)"'
@@ -374,8 +376,12 @@ def validate_registry(
                         or ph.get("role") not in POSTHOG_ROLES
                     ):
                         errors.append(
-                            f"{label}: posthog requires row expected|absent and role enable|kill|exposure|payload"
+                            f"{label}: posthog requires row expected|absent and role enable|kill|exposure|payload|readout"
                         )
+                    elif ph.get("role") == "readout" and (
+                        ph.get("row") != "expected" or entry.get("lifecycle") != "experiment"
+                    ):
+                        errors.append(f"{label}: posthog role readout requires lifecycle experiment and row expected")
                 elif ph is not None:
                     errors.append(f"{label}: posthog block requires kind: posthog")
                 if "pairs_with" in entry and (

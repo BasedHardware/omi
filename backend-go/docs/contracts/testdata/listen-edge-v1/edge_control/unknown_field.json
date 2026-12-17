@@ -1,0 +1,6 @@
+{
+  "description": "Fields are not added within v1.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200, \"vad\": true, \"lane\": \"batch\"}",
+  "result": "error",
+  "error": "unknown_field"
+}

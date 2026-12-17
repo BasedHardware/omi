@@ -20,7 +20,12 @@ import type {
   PricingOption,
   AvailablePlansResponse,
 } from '@/types/user';
-import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
+import {
+  decodePlan,
+  hasRecurringStripeSubscription,
+  planDisplayName,
+  planGrantsPaidCapability,
+} from '@/types/user';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { TranscriptionUsageMeter } from './TranscriptionUsageMeter';
 import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
@@ -45,7 +50,7 @@ interface PlansSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   cachedPlans?: PricingOption[] | null;
 }
 
@@ -70,6 +75,7 @@ export function PlansSheet({
     ? subscription.plan_identity ?? decodePlan(subscription.plan)
     : null;
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
+  const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
     : 'Plan unavailable';
@@ -183,8 +189,8 @@ export function PlansSheet({
       const interval = option?.interval ?? option?.title ?? 'unknown';
 
       trackUpgradePlanSelected(tier, interval, 'web_plans');
-      // If already subscribed and selecting a different plan, use upgrade endpoint
-      if (isPaid && !isCanceling_ && !isCurrentPlan) {
+      // If already subscribed on a recurring Stripe subscription and selecting a different plan, use upgrade endpoint
+      if (isPaid && hasStripeSubscription && !isCanceling_ && !isCurrentPlan) {
         purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(priceId);
         if (result?.status === 'success' || result?.scheduled_start) {
@@ -260,10 +266,11 @@ export function PlansSheet({
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
       if (result?.status === 'ok') {
-        onSubscriptionUpdate();
+        onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
         onOpenChange(false);
       } else {
+        if (result?.status === 'conflict') onSubscriptionUpdate();
         setError(result?.message || 'Failed to cancel subscription');
       }
     } catch (err) {
@@ -348,7 +355,11 @@ export function PlansSheet({
                                   currentPlanName,
                                   formatDate(subscription.current_period_end),
                                 )
-                              : `Renews ${formatDate(subscription.current_period_end)}`}
+                              : hasStripeSubscription
+                              ? `Renews ${formatDate(subscription.current_period_end)}`
+                              : `Active until ${formatDate(
+                                  subscription.current_period_end,
+                                )}`}
                           </p>
                         ) : null}
                       </div>
@@ -499,8 +510,10 @@ export function PlansSheet({
                           ) : isPaid ? (
                             selectedOption?.is_active ? (
                               'Current Plan'
-                            ) : (
+                            ) : hasStripeSubscription ? (
                               'Change Plan'
+                            ) : (
+                              'Continue to Payment'
                             )
                           ) : (
                             'Continue to Payment'
@@ -519,7 +532,7 @@ export function PlansSheet({
                         )}
 
                         {/* Secondary Actions */}
-                        {isPaid && (
+                        {isPaid && hasStripeSubscription && (
                           <div className="space-y-3 border-t border-bg-tertiary pt-4">
                             <button
                               onClick={handleManagePayment}

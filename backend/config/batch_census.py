@@ -395,8 +395,8 @@ JOB_ENTRIES = (
     _job(
         'allowance_held',
         note=(
-            'Policy parked; no late-work alarm; entitlement-generation release. The staged input still ages: '
-            'staged_input age warning at 51d, day-59 input_expiring backstop.'
+            'Policy parked; no late-work alarm; entitlement-generation release. The staged input is kept at any age '
+            '(#27930); staged_input age warning at 51d applies only to age-deleted (session-staging/) holds.'
         ),
     ),
     _job(
@@ -430,6 +430,11 @@ JOB_ENTRIES = (
         reasons=QUARANTINE_REASONS,
         age_alarm_seconds=86400,
         note='dwell since admission; the 7-day held deadline stays in custody metadata',
+    ),
+    _job(
+        'quarantine_parked',
+        alarm=Alarm(),
+        note='custody only; excluded from deep backlog and merge-pending census; operator requeue within staged retention',
     ),
     _job(
         'privacy_blocked',
@@ -929,6 +934,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_allowance_hold.py',
     'utils/batch_pipeline/scheduler.py',
     'utils/batch_pipeline/live.py',
+    'utils/batch_pipeline/go_native_record.py',
     'utils/batch_pipeline/retry_policy.py',
     'utils/batch_pipeline/provider_stt.py',
     'utils/batch_pipeline/provider_stt_admission.py',
@@ -979,6 +985,9 @@ NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
 # classified. Collection-scoped result and request-lane documents stay out of
 # the job census entirely.
 NON_JOB_STATE_MODULES = {
+    'utils/batch_pipeline/pendant_journal_service.py': 'journal owner generation opened by epoch registration',
+    'utils/batch_pipeline/pendant_journal_worker.py': 'journal dispatch obligation handed to the batch job ledger',
+    'utils/batch_pipeline/pendant_journal_transport.py': 'range storage status returned to the phone, never a job state',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
     'database/batch_pipeline_shadow.py': 'shadow-lane documents',
@@ -992,6 +1001,7 @@ NON_JOB_STATE_MODULES = {
 PROJECTION_STATE_MODULES = (
     'database/batch_pipeline_source_fallback.py',
     'database/batch_pipeline_projection.py',
+    'database/batch_pipeline_projection_hold.py',
     'database/batch_pipeline_projection_privacy.py',
     'database/batch_pipeline_projection_release.py',
     'database/batch_pipeline_projection_session.py',

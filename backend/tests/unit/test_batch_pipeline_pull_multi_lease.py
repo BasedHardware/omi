@@ -319,4 +319,5 @@ def test_fresh_batch_never_spends_backfill_and_priority_stays_strict():
     for n in range(3):
         queue.enqueue(item(f'fresh-{n}', capture=n, priority=Priority.FRESH), 0)
         queue.enqueue(item(f'deep-{n}', owner='deep', capture=n), 0)
-    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['fresh-0', 'fresh-1', 'fresh-2', 'deep-0']
+    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['fresh-0', 'fresh-1', 'fresh-2']
+    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['deep-0', 'deep-1', 'deep-2']

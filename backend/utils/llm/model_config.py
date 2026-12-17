@@ -142,6 +142,15 @@ _BYOK_GEMINI_ROUTES: Dict[str, Tuple[str, str]] = {
 
 # The public Luna model also serves requests with an OpenAI user key.
 BYOK_OPENAI_MODEL = LUNA_MODEL
+
+# OpenRouter removes endpoints the account's data policy excludes, and answers a
+# route with no remaining endpoint as a 404 before any model runs (SCA-5512).
+# The BYOK OpenRouter fallback model is a Google model whose only endpoint is
+# Google AI Studio, so an account that enforces ZDR cannot serve it at all.
+# This retry model keeps a ZDR-eligible endpoint that is never the first-party
+# Google surface, so notes still run on the user's own key.
+# https://openrouter.ai/docs/features/zdr
+BYOK_OPENROUTER_ZDR_NOTES_MODEL = 'openai/gpt-5-mini'
 _BYOK_MODEL_PROFILE = {**_MANAGED_MODEL_PROFILE, **_BYOK_GEMINI_ROUTES}
 MODEL_QOS_PROFILES: Dict[str, Dict[str, Tuple[str, str]]] = {
     'premium': dict(_MANAGED_MODEL_PROFILE),
@@ -270,6 +279,15 @@ _FOREGROUND_TIMEOUT_FEATURES = frozenset(
         # invoke_failed:APITimeoutError" 9-21×/day, no retry. The extractor reads
         # the whole transcript in one structured call, like its siblings above.
         'memory_l1',
+        # Sixth instance of the class, 2026-12-08 (SCA-7415): POST
+        # /v1/dev/user/conversations text-source creates push the whole 7-11 KB
+        # submission through get_llm('external_structure')
+        # (external_integrations.get_message_structure / summarize_experience_text)
+        # while the client waits. On the background 15s first-byte deadline the
+        # provider timeout surfaced as a retryable 503
+        # (conversation_processing_retryable) — 5 of 8 creates failed in the 24h
+        # to 2026-12-08T10:31Z.
+        'external_structure',
     }
 )
 

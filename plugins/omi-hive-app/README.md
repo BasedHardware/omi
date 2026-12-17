@@ -128,6 +128,14 @@ The server will start at `http://localhost:8080`.
 # Server Configuration
 PORT=8080
 
+# Omi account binding (required; chat tools and settings fail closed when unset).
+# This app's Omi app ID and the 32+ byte key registered for it in the backend's
+# OMI_PLUGIN_TRANSPORT_JSON. See omi_plugin_auth.py.
+OMI_PLUGIN_APP_ID=
+OMI_PLUGIN_VERIFY_KEYS=
+OMI_PLUGIN_COOKIE_SECRET=
+OMI_PLUGIN_REPLAY_REDIS_URL=
+
 # Redis (optional - for production use)
 # If not set, the app will use file-based storage
 REDIS_URL=
@@ -196,8 +204,8 @@ Update your app URLs in the Omi App Store:
 | `/` | GET | Home page / App settings |
 | `/health` | GET | Health check |
 | `/settings/api-key` | POST | Connect API key |
-| `/setup/hive` | GET | Check setup status |
-| `/disconnect` | GET | Disconnect account |
+| `/setup/hive` | GET | Check setup status (needs the status grant Omi sends) |
+| `/disconnect` | POST | Disconnect account (needs the settings session opened from Omi) |
 | `/tools/get_projects` | POST | Chat tool: Get projects |
 | `/tools/get_tasks` | POST | Chat tool: Get tasks |
 | `/tools/create_task` | POST | Chat tool: Create task |
@@ -258,3 +266,6 @@ For issues or feature requests, please open an issue on GitHub or contact the Om
 Made with ❤️ for Omi
 
 
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

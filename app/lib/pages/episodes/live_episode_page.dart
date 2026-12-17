@@ -33,6 +33,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -187,9 +188,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     try {
       OmiHaptics.medium();
       if (provider.isPaused) {
-        await provider.resumeCapture();
+        await provider.resumeCapture(source: CaptureMuteSource.livePage);
       } else {
-        await provider.pauseCapture();
+        await provider.pauseCapture(source: CaptureMuteSource.livePage);
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
@@ -959,7 +960,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
 
   Future<void> _resume(CaptureProvider provider) async {
     try {
-      await provider.resumeCapture();
+      await provider.resumeCapture(source: CaptureMuteSource.livePage);
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
     }

@@ -1,0 +1,11 @@
+# Temporary route-recovery/bootstrap stage: both Services select primary and
+# warm fallback pods. The chart omits the release-only instance selector while
+# warmFallback.routeThroughService is true.
+warmFallback:
+  enabled: true
+  routeThroughService: true
+service:
+  selectorLabels:
+    app.kubernetes.io/instance: prod-omi-diarizer-batch
+    app.kubernetes.io/name: diarizer
+    omi.ai/diarizer-batch-route: prod

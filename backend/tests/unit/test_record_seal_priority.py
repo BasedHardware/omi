@@ -101,7 +101,7 @@ def test_coordinator_orders_urgent_first_deduplicates_and_keeps_existing_budget(
     cursors = {}
 
     class Frontier:
-        def __init__(self, client, secret, *, jobs=False, urgent=False):
+        def __init__(self, client, secret, *, jobs=False, urgent=False, partition=None):
             self.writes = []
             cursors[(jobs, urgent)] = self
 
@@ -155,7 +155,7 @@ def test_coordinator_orders_urgent_first_deduplicates_and_keeps_existing_budget(
     monkeypatch.setattr(config, 'settings', lambda: (4, 270, 1500, mode))
     monkeypatch.setattr(config, 'jobs_enabled', lambda: True)
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: object())
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', lambda: None)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', lambda: None)
     monkeypatch.setattr(record_seal_sweeper, 'require_fresh_proof', lambda _: None)
     monkeypatch.setattr(record_seal_repair_cursor, 'RepairCursor', Frontier)
     monkeypatch.setattr(cluster, 'discover_jobs', jobs)
@@ -383,7 +383,7 @@ def test_ordinary_reserve_survives_sustained_urgent_backlog_and_returns_unused_c
     allocation = max(1, workers // 2)
     reserve = max(1, allocation // 4)
     expected_ordinary = min(reserve, ordinary_count)
-    normal = RepairCursor(client, b'k' * 32, jobs=True)
+    normal = RepairCursor(client, b'k' * 32, jobs=True, partition=(0, 1))
     # An exhausted ordinary pass can be empty while urgent has independent work.
     normal.write(
         {
@@ -420,7 +420,7 @@ def test_ordinary_reserve_survives_sustained_urgent_backlog_and_returns_unused_c
     monkeypatch.setattr(config, 'settings', lambda: (workers, 270, 1500, 'apply'))
     monkeypatch.setattr(config, 'jobs_enabled', lambda: True)
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', lambda: None)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', lambda: None)
     monkeypatch.setattr(record_seal_sweeper, 'require_fresh_proof', lambda _: None)
     monkeypatch.setattr(cluster, 'discover', conversations)
     monkeypatch.setattr(cluster, 'coordinate', coordinate)

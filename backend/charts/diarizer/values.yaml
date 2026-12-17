@@ -8,11 +8,15 @@ shadowCanary: false
 
 # This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
 replicaCount: 1
+# 15s preStop, then uvicorn finishes in-flight requests before SIGKILL.
+terminationGracePeriodSeconds: 120
 
 # One fixed warm Deployment in this SAME Helm release. Derives its image,
 # runtime settings and probes from the primary, so every deploy rolls both.
 warmFallback:
   enabled: false
+  # When false, the fallback Deployment remains live but must not match Services.
+  routeThroughService: true
   maxTotalReplicas: 18
   nodeSelector: {}
 
@@ -115,6 +119,8 @@ resources: {}
 autoscaling:
   # Optional Pods metric; requires a Prometheus custom-metrics adapter mapping.
   queueDepthAverageValue: null
+  # Optional external max-ready-pod metric; requires an external-metrics adapter mapping.
+  queueDepthExternalValue: null
   enabled: false
   minReplicas: 1
   maxReplicas: 100

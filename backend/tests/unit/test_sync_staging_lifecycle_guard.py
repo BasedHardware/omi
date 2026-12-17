@@ -262,7 +262,12 @@ def test_ceilings_are_reported_without_changing_pass_or_naming_buckets():
 
 def test_main_reads_the_checked_in_contract(monkeypatch, capsys):
     monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
-    for key in ('BUCKET_TEMPORAL_SYNC_LOCAL', 'BUCKET_AUDIO_DERIVED', 'BUCKET_BATCH_PIPELINE'):
+    for key in (
+        'BUCKET_TEMPORAL_SYNC_LOCAL',
+        'BUCKET_AUDIO_DERIVED',
+        'BUCKET_BATCH_PIPELINE',
+        'BUCKET_AUDIO_CANONICAL_REGIONAL',
+    ):
         monkeypatch.delenv(key, raising=False)
     staging = {'metageneration': 15, 'lifecycle': {}, 'soft_delete_seconds': '604800', 'versioning': True}
     assert guard.main(['--bucket', 'syncing-local'], reader=lambda _: staging) == 0
@@ -271,15 +276,43 @@ def test_main_reads_the_checked_in_contract(monkeypatch, capsys):
     assert target['ceilings'] == ['ceiling_soft_delete:pending', 'ceiling_noncurrent_unbounded:pending']
 
 
+@pytest.mark.parametrize('prefix', [None, 'record-wal/', 'raw-live/', 'audio-outbox/'])
+def test_main_audits_configured_canonical_successor(monkeypatch, capsys, prefix):
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    for key in ('BUCKET_TEMPORAL_SYNC_LOCAL', 'BUCKET_AUDIO_DERIVED', 'BUCKET_BATCH_PIPELINE'):
+        monkeypatch.delenv(key, raising=False)
+    bucket = 'omi-audio-canonical-uc1'
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', bucket)
+    metadata = {'metageneration': 1, 'versioning': True, 'soft_delete_seconds': 0}
+
+    def read_metadata(name):
+        assert name == bucket
+        return metadata
+
+    assert guard.main([], reader=read_metadata) == 0
+    assert json.loads(capsys.readouterr().out)['targets'][0]['contract'] is True
+
+    condition = {'age': 60}
+    if prefix:
+        condition['matchesPrefix'] = [prefix]
+    metadata['lifecycle'] = {'rule': [{'action': {'type': 'Delete'}, 'condition': condition}]}
+    assert guard.main([], reader=read_metadata) == 1
+    assert json.loads(capsys.readouterr().out)['targets'][0]['reason'] == 'lifecycle_delete'
+
+
 @pytest.mark.parametrize('age', [30, 59, 60])
-def test_live_batch_metadata_is_checked_against_the_runtime_terminal(age):
+@pytest.mark.parametrize('held_audio_kept', [True, False])
+def test_live_batch_metadata_is_checked_against_the_runtime_terminal(age, held_audio_kept):
     from scripts import retention_contract
     from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
     contract = copy.deepcopy(retention_contract.load())
     contract['holds']['batch_finalization_alarm']['control_verified'] = True
+    if not held_audio_kept:  # Show the runtime terminal floor alone.
+        contract['buckets'][STAGING_BUCKET]['holds'].remove('allowance_held')
     metadata = {
         'metageneration': 15,
         'lifecycle': {'rule': [{'action': {'type': 'Delete'}, 'condition': {'age': age}}]},
     }
-    assert guard.policy_failure(metadata, STAGING_BUCKET, contract) == (None if age == 60 else 'lifecycle_delete')
+    expected = None if age == 60 and not held_audio_kept else 'lifecycle_delete'
+    assert guard.policy_failure(metadata, STAGING_BUCKET, contract) == expected

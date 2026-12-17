@@ -598,8 +598,8 @@ def test_deploy_manifests_pin_shadow_and_ship_reuse_off():
 
 
 def test_every_env_that_enables_the_marker_cache_declares_found_status_caching_off():
-    # Panel F3: the parser is a kill switch (unset is on), so each process that enables
-    # deletion_marker_cache must declare DELETION_MARKER_FOUND_CACHE=false explicitly.
+    # Production Pusher applies its unset default at startup. Other processes
+    # that enable deletion_marker_cache must declare the found-status switch off.
     import json
     from pathlib import Path
 
@@ -614,6 +614,12 @@ def test_every_env_that_enables_the_marker_cache_declares_found_status_caching_o
         if not isinstance(levers, str) or not json.loads(levers).get('deletion_marker_cache'):
             return
         checked.append(where)
+        if where in {
+            ('prod_omi_pusher_values.yaml', 'env'),
+            ('runtime_env', 'environments', 'prod', 'gke', 'pusher', 'env'),
+        }:
+            assert 'DELETION_MARKER_FOUND_CACHE' not in env
+            return
         if value_of(env.get('DELETION_MARKER_FOUND_CACHE')) != 'false':
             missing.append(where)
 

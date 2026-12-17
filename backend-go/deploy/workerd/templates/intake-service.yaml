@@ -1,0 +1,18 @@
+{{- if .Values.intake.enabled }}
+{{- include "workerd.validateIntake" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-intake
+  annotations:
+    networking.gke.io/load-balancer-type: "Internal"
+spec:
+  type: LoadBalancer
+  loadBalancerIP: {{ .Values.intake.loadBalancerIP | quote }}
+  selector:
+    {{- include "workerd.labels" . | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: intake
+{{- end }}

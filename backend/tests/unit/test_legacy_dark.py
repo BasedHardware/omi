@@ -41,43 +41,44 @@ def runtime_mode(monkeypatch):
     return state
 
 
-def test_missing_reader_module_serves_on(monkeypatch):
+def test_missing_reader_module_serves_dark(monkeypatch):
     monkeypatch.setitem(sys.modules, 'utils.rollout', None)
-    assert legacy_dark.current_mode() is ON
+    assert legacy_dark.current_mode() is DARK
 
 
 def test_stale_window_matches_ledger():
     assert legacy_dark.CLAIM_STALE_SECONDS == sync_ledger.CLAIM_STALE_SECONDS
 
 
-def test_unimplemented_stub_serves_on_without_error_log(runtime_mode, caplog):
+def test_unimplemented_stub_serves_dark_without_error_log(runtime_mode, caplog):
     runtime_mode['value'] = NotImplementedError('legacy_sync_mode: lane 6')
     counter = legacy_dark.OMI_LEGACY_SYNC_MODE_READ_TOTAL.labels(source='absent')
     before = counter._value.get()
-    assert legacy_dark.current_mode() is ON
+    assert legacy_dark.current_mode() is DARK
     assert counter._value.get() == before + 1
     assert 'outcome=error' not in caplog.text
-    assert legacy_dark.legacy_admission_allowed()
-    assert legacy_dark.sequencer_registration_allowed()
-    assert legacy_dark.sequencer_dispatch_allowed()
+    assert not legacy_dark.legacy_admission_allowed()
 
 
 @pytest.mark.parametrize('raw', [RuntimeError('firestore'), 'off', None, 'DARK'])
-def test_mode_failures_serve_on(runtime_mode, raw):
+def test_mode_failures_serve_dark(runtime_mode, raw):
     runtime_mode['value'] = raw
-    assert legacy_dark.current_mode() is ON
+    assert legacy_dark.current_mode() is DARK
 
 
 def test_mode_switches(runtime_mode):
     runtime_mode['value'] = 'draining'
     assert legacy_dark.current_mode() is DRAINING
     assert not legacy_dark.legacy_admission_allowed()
-    assert not legacy_dark.sequencer_registration_allowed()
-    assert legacy_dark.sequencer_dispatch_allowed()
     runtime_mode['value'] = 'dark'
-    assert not legacy_dark.sequencer_dispatch_allowed()
+    assert not legacy_dark.legacy_admission_allowed()
+    # Legacy sync transcription is deleted (plan C C11): a stored 'on' serves dark.
     runtime_mode['value'] = 'on'
-    assert legacy_dark.legacy_admission_allowed()
+    counter = legacy_dark.OMI_LEGACY_SYNC_MODE_READ_TOTAL.labels(source='on_retired')
+    before = counter._value.get()
+    assert legacy_dark.current_mode() is DARK
+    assert counter._value.get() == before + 1
+    assert not legacy_dark.legacy_admission_allowed()
 
 
 def test_mode_gauge_marks_one_mode(runtime_mode):
@@ -85,33 +86,6 @@ def test_mode_gauge_marks_one_mode(runtime_mode):
     legacy_dark.current_mode()
     values = {m.value: legacy_dark.OMI_LEGACY_SYNC_MODE.labels(mode=m.value)._value.get() for m in LegacySyncMode}
     assert values == {'on': 0, 'draining': 0, 'dark': 1}
-
-
-def test_partial_dark_checks_the_owner_before_any_sequencer_claim(monkeypatch):
-    from unittest.mock import Mock
-    from utils.sync import uid_sequencer
-
-    seen = []
-
-    def mode(uid=None):
-        seen.append(uid)
-        return DARK if uid == 'test-uid' else ON
-
-    monkeypatch.setattr(legacy_dark, 'current_mode', mode)
-    monkeypatch.setattr(uid_sequencer.registry, 'production_stage', lambda: True)
-    sample = Mock(side_effect=RuntimeError('outside cohort reached existing sequencer'))
-    monkeypatch.setattr(uid_sequencer.registry, 'waiting_sample', sample)
-    deferred = Mock()
-    monkeypatch.setattr(uid_sequencer.registry, 'defer_owner', deferred)
-    assert not legacy_dark.sequencer_registration_allowed(uid='test-uid')
-    assert legacy_dark.sequencer_dispatch_allowed()  # the partial sweep must still run
-    assert uid_sequencer.kick('test-uid') is False
-    assert uid_sequencer.reconcile_uid('test-uid', {}) == 'legacy_dark'
-    deferred.assert_called_once()
-    sample.assert_not_called()
-    with pytest.raises(RuntimeError, match='outside cohort'):
-        uid_sequencer.reconcile_uid('synthetic-owner', {})
-    assert seen[-1] == 'synthetic-owner'
 
 
 @pytest.mark.parametrize(
@@ -232,11 +206,9 @@ def test_admission_counter_bounds_labels_and_flags_violations(caplog):
     assert 'invariant_violation' in caplog.text
 
 
-def test_refusal_and_sequencer_responses_are_not_5xx():
+def test_refusal_response_is_not_5xx():
     refused = legacy_dark.admission_refused_response()
     assert refused.status_code == 409 and 'retry-after' in refused.headers
-    swept = legacy_dark.sequencer_dark_response()
-    assert swept.status_code == 200 and json.loads(swept.body)['status'] == 'legacy_dark'
 
 
 def census(at, **overrides):
@@ -272,6 +244,13 @@ def test_census_counts_the_cap_hold_redrive_pending_states():
     assert drain_census.CAP_HOLD_PENDING_STATES == PENDING_STATES
 
 
+def test_staging_census_ignores_the_shell_database(monkeypatch):
+    from scripts.legacy_dark import drain_census
+
+    monkeypatch.setenv('FIRESTORE_DATABASE_ID', '(default)')
+    assert drain_census.firestore_target('staging') == ('based-hardware-dev', 'staging')
+
+
 def test_queue_spec_round_trips_to_gcloud_flags():
     from scripts.legacy_dark import legacy_queues
 
@@ -296,24 +275,6 @@ def test_queue_spec_round_trips_to_gcloud_flags():
     assert legacy_queues._queue_name('prod', 'sync-jobs') == 'sync-jobs'
     assert legacy_queues._queue_name('staging', 'sync-jobs') == 'staging-sync-jobs'
     assert set(legacy_queues.QUEUES) == set(legacy_dark.LEGACY_QUEUES)
-
-
-def test_sequencer_kick_and_sweep_are_inert_in_dark(monkeypatch):
-    from unittest.mock import MagicMock
-
-    from utils.sync import uid_sequencer
-
-    monkeypatch.setattr(uid_sequencer.registry, 'production_stage', lambda: True)
-    claim = MagicMock()
-    monkeypatch.setattr(uid_sequencer, '_claim_next', claim)
-    monkeypatch.setattr(uid_sequencer.registry, 'due_owners', claim)
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: DARK)
-    assert uid_sequencer.kick('test-uid') is False
-    assert uid_sequencer.sweep() == {'legacy_dark': 1}
-    claim.assert_not_called()
-
-
-# --- M1 review (Grok) fixes ---
 
 
 def test_claim_without_timestamp_is_stranded_like_claim_transaction():

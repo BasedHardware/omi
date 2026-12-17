@@ -13,6 +13,7 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
 from utils.conversations.factory import deserialize_conversation
@@ -291,6 +292,7 @@ def get_conversations_tool(
 
     **IMPORTANT for summarization queries:**
     When user asks for weekly, monthly, or yearly summaries/overviews:
+    - If get_daily_recaps_tool is available, call it first; use this tool only for detail or days without a recap
     - Set a high limit (e.g. 200) and max_transcript_segments=0 to retrieve summaries without transcripts
     - For very wide ranges the result is automatically capped to the most recent conversations so it cannot
       overflow context; summarize what is returned and offer to narrow the range if the user needs more detail
@@ -782,7 +784,7 @@ def search_conversations_tool(
             if query.strip():
                 record_path('keyword', len(keyword_ids), keyword_degraded)
             active_path = 'vector'
-            index_available = getattr(vector_db, 'index', None) is not None
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
             query_vector = vector_db.embeddings.embed_query(query) if index_available else None
             vector_ids = vector_db.query_vectors(
                 query=query,

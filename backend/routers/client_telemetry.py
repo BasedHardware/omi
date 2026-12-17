@@ -47,8 +47,8 @@ def _error(error: TelemetryContractError) -> HTTPException:
     )
 
 
-def _verify_admin(presented: str | None) -> None:
-    if not has_valid_admin_key(presented):
+def _verify_admin(presented: str | None, request: Request | None = None) -> None:
+    if not has_valid_admin_key(presented, request):
         record_ingest("forbidden")
         raise HTTPException(
             status_code=403,
@@ -217,7 +217,7 @@ async def post_seal_day(
     x_admin_key: str | None = Header(default=None),
 ) -> Any:
     """Cron-invocable rollup sealing for settled UTC days. Admin key required."""
-    _verify_admin(x_admin_key)
+    _verify_admin(x_admin_key, request)
     try:
         payload = await request.json()
     except Exception:
@@ -243,7 +243,7 @@ async def post_purge_expired(
     x_admin_key: str | None = Header(default=None),
 ) -> Any:
     """Cron-invocable durable retention cleanup. Admin key required."""
-    _verify_admin(x_admin_key)
+    _verify_admin(x_admin_key, request)
     try:
         removed = await run_blocking(db_executor, purge_expired_observations)
     except TelemetryContractError as error:
@@ -259,7 +259,7 @@ async def post_enroll_channel(
     x_admin_key: str | None = Header(default=None),
 ) -> Any:
     """Seed the durable channel roster for one owner. Admin key required."""
-    _verify_admin(x_admin_key)
+    _verify_admin(x_admin_key, request)
     try:
         payload = await request.json()
     except Exception:
