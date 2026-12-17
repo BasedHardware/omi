@@ -225,6 +225,7 @@ flutter {
 dependencies {
     implementation 'androidx.work:work-runtime-ktx:2.10.0'
     testImplementation 'org.robolectric:robolectric:4.16.1'
+    testImplementation 'androidx.work:work-testing:2.10.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20231013'
     testImplementation project(':flutter_sound_core') // FlautoRecorderEngineTest
