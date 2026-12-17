@@ -712,9 +712,7 @@ def vendor_turns(words: list[dict], duration: float, *, fallback: bool = False) 
     return turns
 
 
-async def transcribe_async(
-    item: WorkItem, language: str | None, inspected: tuple, *, service: str, language_hint: bool = True
-) -> dict:
+async def transcribe_async(item: WorkItem, language: str | None, inspected: tuple, *, service: str) -> dict:
     """One vendor call, awaited on the event loop: Velma batch has no submit/poll mode, so the
     open request holds a socket, never an executor thread. No client retry (one paid POST)."""
     from utils.batch_pipeline.word_validation import validate_words
@@ -728,11 +726,10 @@ async def transcribe_async(
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
     terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
-    vendor_language = language if language_hint else 'multi'
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, vendor_language, terms)
+            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -770,11 +767,9 @@ async def transcribe_async(
     return payload
 
 
-def transcribe(
-    item: WorkItem, language: str | None, inspected: tuple, *, service: str, language_hint: bool = True
-) -> dict:
+def transcribe(item: WorkItem, language: str | None, inspected: tuple, *, service: str) -> dict:
     """Synchronous seam for callers without an event loop (pull consumers, offline tools)."""
-    return asyncio.run(transcribe_async(item, language, inspected, service=service, language_hint=language_hint))
+    return asyncio.run(transcribe_async(item, language, inspected, service=service))
 
 
 UnitOutcomeName = Literal['done', 'deferred', 'discarded', 'retry']
@@ -1032,10 +1027,9 @@ class ProviderSttStage:
             billing_period=plan.allowance_period,
         )
         scope_token = current.set(scope)
-        hint_kwargs = {'language_hint': plan.route.language_hint} if self.stt is transcribe else {}
         try:
             with permit:
-                return self.stt(plan.item, plan.route.language, plan.vendor_input, service=plan.service, **hint_kwargs)
+                return self.stt(plan.item, plan.route.language, plan.vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
@@ -1073,14 +1067,11 @@ class ProviderSttStage:
             billing_period=plan.allowance_period,
         )
         scope_token = current.set(scope)
-        hint_kwargs = {'language_hint': plan.route.language_hint} if self.stt_async is transcribe_async else {}
         try:
             # The vendor call runs on this event loop (no executor thread), so the
             # permit's drain count ends only when the call itself has ended.
             with permit:
-                return await self.stt_async(
-                    plan.item, plan.route.language, vendor_input, service=plan.service, **hint_kwargs
-                )
+                return await self.stt_async(plan.item, plan.route.language, vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:

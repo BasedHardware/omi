@@ -160,11 +160,12 @@ identification retain their independent Modulate configuration and endpoints.
 Modulate Velma-2 batch requests (`POST /api/velma-2-stt-batch`, both
 `utils/stt/modulate_batch.py` and `utils/stt/pre_recorded.py`) send the
 optional `language` multipart form field (mapped ISO 639-1 code via
-`config/stt_provider_policy.py:modulate_language_hint`) from admission's
-decided language (`route.language`, `binding.language`, or recording language).
-Unmapped codes, `'multi'`/`'und'`, and `declared_unsupported_language_route`
-multilingual-profile units (`route.language_hint=False`) omit the field so
-Velma-2 auto-detects per utterance.
+`config/stt_provider_policy.py:modulate_language_hint`) only when the declared
+language is a verified Modulate code that batch Parakeet cannot serve (36
+languages, including `he`, `ar`, `ja`, `ko`, `zh`, `hi`, `vi`, plus legacy
+aliases `iw->he`, `in->id`, `fil->tl`, `nb/nn->no`). Parakeet-served codes
+(`en`, `pt`, `es`, etc.), `'multi'`/`'und'`, and unmapped values omit the field
+so Velma-2 auto-detects across batch, recovery, redrive, and fast-finish.
 An explicit `STT_ROUTING_TARGETS_JSON` registry overrides these defaults.
 Parakeet's live RNNT model is English-only.
 Listen startup loads transcription preferences once and uses its

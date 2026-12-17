@@ -70,9 +70,6 @@ class SttRoute:
     provider_reason: ProviderReason
     provider_service: ProviderService
     language: str
-    # False when admission kept a multilingual-profile declaration solely to bypass Parakeet GPU
-    # (declared_unsupported_language_route), so the vendor still auto-detects. Omitted when True.
-    language_hint: bool = True
 
     def __post_init__(self):
         if self.stt_route not in _ROUTES:
@@ -85,14 +82,6 @@ class SttRoute:
             raise ValueError('a provider route names exactly one provider service')
         if not self.language or len(self.language) > 16:
             raise ValueError('bounded language required')
-        if type(self.language_hint) is not bool:
-            raise ValueError('boolean language_hint required')
-
-    def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        if self.language_hint:
-            data.pop('language_hint')
-        return data
 
 
 def resolve_route(language: str | None, *, byok: bool = False) -> SttRoute:
@@ -138,14 +127,11 @@ def enqueue_in_transaction(
         raise ValueError('pending recording owner cannot change')
     if previous and not pending_record:
         stored = stored_identity(previous)
-        if (
-            any(
-                stored.get(key) != value
-                for key, value in immutable.items()
-                if not (key == 'privacy_generation' and value is None)
-            )
-            or previous.get('stt_route') != route.to_dict()
-        ):
+        if any(
+            stored.get(key) != value
+            for key, value in immutable.items()
+            if not (key == 'privacy_generation' and value is None)
+        ) or previous.get('stt_route') != asdict(route):
             raise ValueError('segment ID reused with different immutable work')
         return False
     key = owner_key(item.owner_id)
@@ -168,7 +154,7 @@ def enqueue_in_transaction(
         'available_at': now,
         'merge_pending': True,
         'next': '',
-        'stt_route': route.to_dict(),
+        'stt_route': asdict(route),
         'late_capture': bool(
             watermark and (item.capture_at, item.segment_id) <= (watermark['capture_at'], watermark['segment_id'])
         ),
