@@ -166,11 +166,18 @@ class PostHogAnalyticsAdapter
       await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
     }
     // Experiment arms from the last launch: a launch that keeps the SDK identity (see
-    // settleIdentity) must start without them, as one that reset it did.
-    for (final key in preferences.getStringList(_featureSuperKeysPref) ?? const <String>[]) {
-      await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+    // settleIdentity) must start without them, as one that reset it did. Builds predating
+    // this ledger could leave unrecorded `$feature/*` super properties in the SDK, so
+    // force one reset on the first launch after upgrade before activating the skip.
+    if (preferences.containsKey(_featureSuperKeysPref)) {
+      for (final key in preferences.getStringList(_featureSuperKeysPref) ?? const <String>[]) {
+        await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+      }
+      await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      _needsLegacySuperPropReset = false;
+    } else {
+      _needsLegacySuperPropReset = true;
     }
-    await preferences.remove(_featureSuperKeysPref);
     _initialized = true;
   }
 
@@ -179,6 +186,10 @@ class PostHogAnalyticsAdapter
 
   /// `$feature/<key>` super properties registered this launch, cleared at the next [init].
   static const _featureSuperKeysPref = 'posthog_feature_super_keys';
+
+  /// True on the first launch after upgrading from a build without [_featureSuperKeysPref],
+  /// ensuring one reset clears any unrecorded legacy `$feature/*` super properties.
+  bool _needsLegacySuperPropReset = false;
 
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
@@ -332,13 +343,19 @@ class PostHogAnalyticsAdapter
     await _serialize(() async {
       // SCA-5516: the manager asks for a reset on the first bind of every launch. When the SDK
       // already holds this account, reset() mints a new anonymous id and the identify after it a
-      // billed `$identify` on every cold start, to arrive back at the same identity. Keep it.
-      final sameAccount = reset && identity != null && await Posthog().getDistinctId() == identity;
+      // billed `$identify` on every cold start, to arrive back at the same identity. Keep it
+      // once the `$feature/*` super-property ledger has been initialized by a post-upgrade reset.
+      final sameAccount =
+          reset && !_needsLegacySuperPropReset && identity != null && await Posthog().getDistinctId() == identity;
       if (sameAccount) {
         _lastIdentifiedUserId = identity;
       } else if (reset) {
         await Posthog().reset();
         _lastIdentifiedUserId = null;
+        if (_needsLegacySuperPropReset) {
+          _needsLegacySuperPropReset = false;
+          await _activateFeatureSuperKeysLedger();
+        }
       }
       if (identity != null && identity != _lastIdentifiedUserId) {
         await Posthog().identify(userId: identity);
@@ -358,6 +375,15 @@ class PostHogAnalyticsAdapter
     }
     final features = properties.keys.where((k) => k.startsWith(r'$feature/'));
     if (features.isNotEmpty) unawaited(_rememberFeatureSuperKeys(features));
+  }
+
+  Future<void> _activateFeatureSuperKeysLedger() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!preferences.containsKey(_featureSuperKeysPref)) {
+        await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      }
+    } catch (_) {}
   }
 
   Future<void> _rememberFeatureSuperKeys(Iterable<String> keys) async {

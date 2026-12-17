@@ -50,23 +50,33 @@ void main() {
     expect(named('identify'), hasLength(6));
   });
 
-  test('a launch already bound to the account skips the reset and its \$identify (SCA-5516)', () async {
+  test('first post-upgrade launch resets once to clear legacy super props; subsequent launches skip reset (SCA-5516)',
+      () async {
     var distinctId = 'u';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       return call.method == 'distinctId' ? distinctId : null;
     });
-    final adapter = PostHogAnalyticsAdapter(apiKey: 'test');
-    await adapter.init();
-    expect(await adapter.settleIdentity('u', reset: true), 'u');
-    adapter.identify(userId: 'u');
+    // First launch after upgrade (no ledger pref yet): resets once and activates the ledger.
+    final upgradeLaunch = PostHogAnalyticsAdapter(apiKey: 'test');
+    await upgradeLaunch.init();
+    expect(await upgradeLaunch.settleIdentity('u', reset: true), 'u');
+    expect(named('reset'), hasLength(1));
+    expect(named('identify'), hasLength(1));
+
+    // Subsequent launch with the ledger active and SDK already bound to 'u': skips reset & $identify.
+    calls.clear();
+    final steadyLaunch = PostHogAnalyticsAdapter(apiKey: 'test');
+    await steadyLaunch.init();
+    expect(await steadyLaunch.settleIdentity('u', reset: true), 'u');
+    steadyLaunch.identify(userId: 'u');
     await settle();
     expect(named('reset'), isEmpty);
     expect(named('identify'), isEmpty);
 
     // Another account (or an anonymous SDK id) still resets and identifies.
     distinctId = 'anon';
-    await adapter.settleIdentity('v', reset: true);
+    await steadyLaunch.settleIdentity('v', reset: true);
     expect(named('reset'), hasLength(1));
     expect(named('identify'), hasLength(1));
   });
