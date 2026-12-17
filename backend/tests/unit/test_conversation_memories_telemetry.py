@@ -94,7 +94,6 @@ def test_emits_one_bounded_event_after_successful_persistence():
         'emitter',
         'environment',
         'test',
-        '$process_person_profile',
     }
     assert call['properties']['memory_count_bucket'] == '2'
     assert call['properties']['source'] == 'transcription'
@@ -189,7 +188,6 @@ def test_payload_properties_carry_no_content_or_identifiers():
         'emitter',
         'environment',
         'test',
-        '$process_person_profile',
     }
     blob = repr(props)
     for forbidden in (

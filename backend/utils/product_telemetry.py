@@ -33,7 +33,6 @@ from datetime import datetime
 from threading import Lock
 from typing import Any, Mapping, Optional
 
-from config.refactor_modes import default_on
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -113,36 +112,6 @@ EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
     }
 )
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})
-# SCA-5516: server diagnostics that no reader breaks down by person (contract
-# events[*].reader is empty) are sent with $process_person_profile=false, so
-# PostHog bills them as anonymous events. distinct_id is still sent, so a row
-# can still be filtered by account; only person-profile processing is skipped.
-# Kill switch: POSTHOG_SERVER_PROPERTYLESS_EVENTS=false restores identified rows.
-PROPERTYLESS_EVENTS_ENV = 'POSTHOG_SERVER_PROPERTYLESS_EVENTS'
-PROPERTYLESS_SERVER_EVENTS = frozenset(
-    {
-        'Listen Session Realtime Demand',
-        'Encoded Audio Duration Measured',
-        'Speech Positive Duration Measured',
-        'Diarization Completed',
-        'Batch Speaker Identity Mix',
-        'Speaker Identity Proposed',
-        'Listen Socket Zero Transcript',
-        'Transcript Started',
-        'Transcript Completed',
-        'Transcript Failed',
-        'Transcript Cancelled',
-        'Relevance Decision Recorded',
-        'Conversation Memories Extracted',
-        'Integration Sync Attempted',
-        'Integration Sync Succeeded',
-        'Integration Sync Failed',
-        'Integration Auth Refresh Attempted',
-        'Integration Auth Refresh Succeeded',
-        'Integration Auth Refresh Failed',
-        'Push Token Status',
-    }
-)
 # SCA-3665: per-process cap on debug-named events (same tokens as DEBUG_TOKENS in
 # scripts/check_posthog_config.py), so a server retry loop cannot flood PostHog.
 # Billing, capture-mark, MCP and experiment events are never capped.
@@ -372,10 +341,9 @@ def emit_product_event(
         if client is None:
             _fallback('config_incomplete')
             return False
-        enriched = server_event_properties(uid, properties)
-        if event in PROPERTYLESS_SERVER_EVENTS and default_on(PROPERTYLESS_EVENTS_ENV):
-            enriched['$process_person_profile'] = False
-        capture_args: dict[str, Any] = dict(distinct_id=uid, event=event, properties=enriched)
+        capture_args: dict[str, Any] = dict(
+            distinct_id=uid, event=event, properties=server_event_properties(uid, properties)
+        )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
         if event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') and properties.get('$insert_id'):
