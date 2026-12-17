@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test harness only: the locked-minute budget test grants local preview, as Standard batch requires since #27139. No app code changes."
+}
