@@ -310,6 +310,42 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     assert QUEUE_PATH not in database.rows  # Succeeded and not re-armed: the queue document is dropped.
 
 
+def test_deletion_between_summary_effects_stops_the_next_effect(database, monkeypatch):
+    now = datetime.now(timezone.utc)
+    dead_letter(database, now=now - timedelta(hours=1))
+    database.rows[QUEUE_PATH]['due_at'] = now - timedelta(minutes=1)
+    snapshot = SimpleNamespace(
+        id='c1', reference=SimpleNamespace(parent=SimpleNamespace(parent=SimpleNamespace(id=UID)))
+    )
+    monkeypatch.setattr(queue, 'due_page', lambda now, limit: [snapshot])
+    monkeypatch.setattr(sweep, 'read_product', lambda reader, uid, cid: dict(PRODUCT))
+    deleting = False
+    checked = []
+
+    def deletion(uid, *, fresh):
+        checked.append((uid, fresh))
+        return deleting
+
+    async def first_effect():
+        nonlocal deleting
+        deleting = True
+
+    async def second_effect():
+        pytest.fail('ran an effect after deletion began')
+
+    def runner(uid, item_id, operation, tasks, **kwargs):
+        store.finish(uid, operation, 'succeeded', item_id)
+        operation['state'] = 'succeeded'
+        tasks.add_task(first_effect)
+        tasks.add_task(second_effect)
+
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', deletion)
+    result = asyncio.run(sweep.run_pass(runner, now=now))
+    assert result['succeeded'] == 1
+    assert checked == [(UID, True)] * 4
+    assert deleting
+
+
 def test_a_deletion_marker_after_the_claim_stops_the_paid_retry(database, monkeypatch):
     item_id = dead_letter(database)
     outcome, operation, claimed_item = claim(database)
