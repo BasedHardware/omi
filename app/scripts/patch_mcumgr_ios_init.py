@@ -8,7 +8,9 @@ import sys
 import tempfile
 
 ORIGINAL_SHA256 = 'e7ae8ce66fcdaacff6b6a10c73ca73fe0afd01ad2e471944c0e5b96edda5854d'
-PATCHED_SHA256 = '765a6d0552af75a0dae63a7e5269bee58226bb9c6eefca5bf207c5301f007833'
+# Output of REPLACEMENTS alone. Pod install patches in place, so existing pub caches hold it.
+INIT_PATCHED_SHA256 = '765a6d0552af75a0dae63a7e5269bee58226bb9c6eefca5bf207c5301f007833'
+PATCHED_SHA256 = '5b08c3fb6e26657f0655541f87f21980111170d85bb61b402df4b77dd45b0b13'
 
 REPLACEMENTS = (
     (
@@ -85,20 +87,53 @@ REPLACEMENTS = (
     ),
 )
 
+# The plugin creates its own CBCentralManager on the first initializeUpdateManager call. Created
+# while the app is in the background (the screen locked during the download), it can report
+# poweredOff before poweredOn, and the plugin failed the update on that first state.
+POWERED_OFF_REPLACEMENTS = (
+    (
+        """\
+        case .poweredOff:
+            while let managerRequest = initManagerResultQueue.dequeue() {
+                let error = FlutterError(code: ErrorCode.wrongArguments.rawValue, message: "Bluetooth is powered off", details: managerRequest.call.debugDetails)
+                managerRequest.result(error)
+            }""",
+        """\
+        case .poweredOff:
+            // A new central can report poweredOff before poweredOn. Fail
+            // queued requests only if Bluetooth is still not on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2)) { [weak self] in
+                guard let self, central.state != .poweredOn else { return }
+                while let managerRequest = self.initManagerResultQueue.dequeue() {
+                    let error = FlutterError(code: ErrorCode.wrongArguments.rawValue, message: "Bluetooth is powered off", details: managerRequest.call.debugDetails)
+                    managerRequest.result(error)
+                }
+            }""",
+    ),
+)
+
+
+def _apply(text: str, replacements) -> str:
+    for before, after in replacements:
+        if text.count(before) != 1:
+            raise ValueError("Expected one occurrence of the mcumgr_flutter patch anchor")
+        text = text.replace(before, after)
+    return text
+
 
 def patch(source: bytes) -> bytes:
     digest = hashlib.sha256(source).hexdigest()
     if digest == PATCHED_SHA256:
         return source
-    if digest != ORIGINAL_SHA256:
+    if digest not in (ORIGINAL_SHA256, INIT_PATCHED_SHA256):
         raise ValueError(f"Pinned mcumgr_flutter Swift source changed (SHA-256 {digest})")
 
     patched = source.decode()
-    for before, after in REPLACEMENTS:
-        if patched.count(before) != 1:
-            raise ValueError("Expected one occurrence of the mcumgr_flutter patch anchor")
-        patched = patched.replace(before, after)
-    result = patched.encode()
+    if digest == ORIGINAL_SHA256:
+        patched = _apply(patched, REPLACEMENTS)
+        if hashlib.sha256(patched.encode()).hexdigest() != INIT_PATCHED_SHA256:
+            raise ValueError("Unexpected mcumgr_flutter patch output")
+    result = _apply(patched, POWERED_OFF_REPLACEMENTS).encode()
     if hashlib.sha256(result).hexdigest() != PATCHED_SHA256:
         raise ValueError("Unexpected mcumgr_flutter patch output")
     return result
