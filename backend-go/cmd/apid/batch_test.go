@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -29,6 +30,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const batchUnits = "--allowlist=edge,updates,appscatalog,desktop"
@@ -75,17 +77,18 @@ func TestBatchManifest(t *testing.T) {
 func TestBatchRejectsBeforeBoot(t *testing.T) {
 	for _, args := range [][]string{{"--mode=read-only"}, {"--mode=read-only", "--allowlist=edge,unknown"}, {"--mode=read-only", "--allowlist=edge", "--allowlist=edge"}, {"--mode=read-only", "--allowlist=edge,edge"},
 		{"--dump-routes", "--ops-listen=127.0.0.1:0"},
-		{"--mode=read-only", batchUnits, "--ops-listen=0.0.0.0:9090"}} {
+		{"--mode=read-only", batchUnits, "--ops-listen=10.0.0.1:9090"}} {
 		if err := run(t.Context(), args, io.Discard, registeredUnits()); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
 	}
 	for _, effect := range []apix.Effect{apix.EffectMutation, apix.EffectReadWithCache} {
 		reg := registeredUnits()
-		r := &reg[0].Declaration.Routes[0]
+		i := slices.IndexFunc(reg, func(d UnitDescriptor) bool { return d.Declaration.Name == "edge" })
+		r := &reg[i].Declaration.Routes[0]
 		r.Policy.Effect = effect
 		if effect == apix.EffectMutation {
-			reg[0].CacheReads[RouteKey{r.Method, r.Pattern}] = true
+			reg[i].CacheReads[RouteKey{r.Method, r.Pattern}] = true
 		}
 		if _, err := reg.resolve(ModeReadOnly, []string{"edge"}); err == nil {
 			t.Fatalf("accepted effect %v", effect)
@@ -218,7 +221,7 @@ func testBatchHTTP(t *testing.T, wantAuth []string, wantSHA string) {
 	}
 	const feed = "/v1/proactivity/feed"
 	apidRequest(t, client, "GET", base+feed, admin+uid, 200)
-	bench.Mark(t, uid, map[string]any{"wipe_status": "running"})
+	deletionmarkercachetest.Mark(t, redistest.Open(t, os.Getenv), bench, uid, map[string]any{"wipe_status": "running"})
 	apidRequest(t, client, "GET", base+feed, admin+uid, 403)
 	// backend/utils/other/endpoints.py distinguishes absent and invalid credentials.
 	for token, detail := range map[string]string{"": "Authorization header not found", "malformed": "Invalid authorization token"} {
@@ -307,6 +310,7 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("ADMIN_KEY", admin)
 	t.Setenv("ADMIN_KEY_AUTH_ENABLED", "true")
 	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	t.Setenv("GO_BATCH_SESSION_UID_ALLOWLIST", "fixture-protected")
 	keys, token := firebaseFixture(t, os.Getenv("FIRESTORE_PROJECT"), uid)
 	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
 	t.Setenv("REVIEW_SURFACE_MODE", "off")
@@ -324,7 +328,8 @@ func TestCombinedHTTP(t *testing.T) {
 					names = append(names, d.Declaration.Name)
 				}
 			}
-			api, ops := startSelected(t, &batch{}, mode, "--allowlist="+strings.Join(names, ","))
+			deps := &batch{uploadObjects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
+			api, ops := startSelected(t, deps, mode, "--allowlist="+strings.Join(names, ","))
 			client := &http.Client{Timeout: 5 * time.Second}
 			defer client.CloseIdleConnections()
 			awaitReady(t, client, "http://"+ops.String()+"/readyz")

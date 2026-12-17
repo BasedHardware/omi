@@ -1089,8 +1089,19 @@ async def test_custody_fence_old_partial_pass_then_bytes_land_is_rerun(source, a
 
 @pytest.mark.parametrize('writer', ['renew', 'begin'])
 @pytest.mark.parametrize('status', ['completed', 'processing', 'recording'])
+@pytest.mark.parametrize(
+    'pin',
+    [
+        {},
+        {'batch_engine': 'to_go', 'batch_engine_epoch': 3},
+        {'batch_engine': 'go', 'batch_engine_epoch': 3},
+        {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True},
+        {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True},
+        {'batch_engine': 'to_python', 'batch_engine_epoch': 3, 'go_batch_external': True},
+    ],
+)
 async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_work(
-    source, audio, monkeypatch, writer, status
+    source, audio, monkeypatch, writer, status, pin
 ):
     from database.batch_pipeline_record_lease_recovery import recovery_segment
 
@@ -1143,6 +1154,8 @@ async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_wo
         set_record_upload_pending('synthetic', 'record', 'resumed', False, firestore_client=source[1])
         assert seal_record_audio('synthetic', 'record', firestore_client=source[1]) is None
     segment = recovery_segment('synthetic', 'record')
+    if pin:
+        source[1].rows['batch_pipeline_dev_owners', record_partial.owner_key('synthetic')] = pin
     await live.admit_recording(source[0], source[0].run(lambda tx: tx.get('jobs', segment)), now=NOW)
     await live.admit_recording(source[0], source[0].run(lambda tx: tx.get('jobs', segment)), now=NOW)
     jobs = [
@@ -1259,7 +1272,10 @@ async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first,
     assert calls == ([2, 2] if speech_first else [30])
 
 
-async def test_partial_page_cannot_cross_go_parent_custody(source, audio):
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+@pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
+@pytest.mark.parametrize('claim', [{'engine': 'go'}, {'batch_go': {}}])
+async def test_partial_page_cannot_cross_go_parent_custody(source, audio, marker, engine, claim):
     store, client, _ = source
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -1267,12 +1283,46 @@ async def test_partial_page_cannot_cross_go_parent_custody(source, audio):
     parent = pending(source)
     page = record_partial.page_content(parent['partial_run'])
     owner = record_partial.owner_key('synthetic')
-    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 3}
+    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': engine, 'batch_engine_epoch': 3, **marker}
     key = 'synthetic/' + parent['record_content_id']
-    store.run(lambda tx: tx.put('content', key, {'engine': 'go', 'kind': 'native_record', 'job_id': 'held'}))
+    store.run(lambda tx: tx.put('content', key, {**claim, 'kind': 'native_record', 'job_id': 'held'}))
     await audio.drain()
     assert not store.run(lambda tx: tx.get('content', 'synthetic/' + page))
     assert pending(source)['state'] == 'record_pending'
     store.run(lambda tx: tx.put('content', key, {}))
     await audio.drain()
     assert store.run(lambda tx: tx.get('content', 'synthetic/' + page))['dispatch_protocol'] == 'batch_v1'
+
+
+@pytest.mark.parametrize('use_recovery_key', [False, True])
+async def test_external_pin_rejects_a_copied_partial_parent_at_another_key(
+    source, audio, monkeypatch, use_recovery_key
+):
+    from database.batch_pipeline_record_lease_recovery import recovery_segment
+    from database.batch_engine_pin import GoAdmissionRequired
+
+    store, client, _ = source
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    parent = pending(source)
+    owner = record_partial.owner_key('synthetic')
+    client.rows[('batch_pipeline_dev_owners', owner)] = {
+        'batch_engine': 'go',
+        'batch_engine_epoch': 3,
+        'go_batch_external': True,
+    }
+    other = recovery_segment('synthetic', 'record') if use_recovery_key else 'other'
+    store.run(lambda tx: tx.put('jobs', other, dict(parent, segment_id=other)))
+    original = record_partial.admit_record_units
+
+    def redirect(*args, **kwargs):
+        kwargs['intake']['record_partial_parent'] = other
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(record_partial, 'admit_record_units', redirect)
+    with pytest.raises(GoAdmissionRequired):
+        await audio.drain()
+    page = record_partial.page_content(parent['partial_run'])
+    assert not store.run(lambda tx: tx.get('content', 'synthetic/' + page))
+    assert pending(source)['state'] == 'record_pending'

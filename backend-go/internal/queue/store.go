@@ -62,7 +62,7 @@ func Open(
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	main.MaxConns = pg.Int32(cfg.Workers + mainPoolSpare)
+	main.MaxConns = pg.Int32(cfg.Workers + mainPoolSpare + cfg.ExtraConns)
 	main.BeforeConnect = cfg.BeforeConnect
 	main.ConnConfig.RuntimeParams["statement_timeout"] = "15000"
 	main.ConnConfig.RuntimeParams["lock_timeout"] = "12000"
@@ -203,6 +203,10 @@ type schedule struct {
 	overdue bool
 }
 
+const nextDueSQL = `SELECT
+ (SELECT ready_at FROM queue_jobs WHERE ready_at > statement_timestamp() AND kind=ANY($1) ORDER BY ready_at LIMIT 1),
+ EXISTS(SELECT 1 FROM queue_jobs WHERE ready_at <= statement_timestamp() AND kind=ANY($1))`
+
 // nextDue reads the schedule for the kinds this replica runs. Both halves are single index
 // probes on queue_jobs_next_due.
 func (s *Store) nextDue(ctx context.Context, can supported) (schedule, error) {
@@ -210,9 +214,7 @@ func (s *Store) nextDue(ctx context.Context, can supported) (schedule, error) {
 		next *time.Time
 		out  schedule
 	)
-	err := s.pool.QueryRow(ctx, `SELECT
- (SELECT ready_at FROM queue_jobs WHERE ready_at > clock_timestamp() AND kind=ANY($1) ORDER BY ready_at LIMIT 1),
- EXISTS(SELECT 1 FROM queue_jobs WHERE ready_at <= clock_timestamp() AND kind=ANY($1))`, can.kinds).Scan(&next, &out.overdue)
+	err := s.pool.QueryRow(ctx, nextDueSQL, can.kinds).Scan(&next, &out.overdue)
 	if err != nil {
 		return schedule{}, fmt.Errorf("next due: %w", err)
 	}
@@ -324,15 +326,17 @@ func (s *Store) Stranded(ctx context.Context) (int64, float64, error) {
 	return s.stranded(ctx, s.kinds.pairs(s.kinds.names()))
 }
 
+const strandedSQL = `SELECT count(*),
+COALESCE(max(extract(epoch FROM statement_timestamp()-ready_at)),0)::float8
+FROM queue_jobs WHERE ready_at <= statement_timestamp() AND timed_deadline IS NULL
+ AND (kind,format) NOT IN (SELECT k,f FROM unnest($1::text[],$2::int[]) AS s(k,f))`
+
 func (s *Store) stranded(ctx context.Context, can supported) (int64, float64, error) {
 	var (
 		count  int64
 		oldest float64
 	)
-	err := s.pool.QueryRow(ctx, `SELECT count(*),
-COALESCE(max(extract(epoch FROM clock_timestamp()-ready_at)),0)::float8
-FROM queue_jobs WHERE ready_at <= clock_timestamp() AND timed_deadline IS NULL
- AND (kind,format) NOT IN (SELECT k,f FROM unnest($1::text[],$2::int[]) AS s(k,f))`,
+	err := s.pool.QueryRow(ctx, strandedSQL,
 		can.kinds, can.formats).Scan(&count, &oldest)
 	if err != nil {
 		return 0, 0, fmt.Errorf("stranded: %w", err)

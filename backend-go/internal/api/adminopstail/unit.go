@@ -57,7 +57,7 @@ func inventory() []endpoint {
 		{"census", "GET", "/v2/pipeline-ledger/census", apix.AuthInternalOIDC, apix.DomainConversations},
 		{"explain", "GET", "/v2/pipeline-ledger/explain/{conversation_id}", apix.AuthInternalOIDC, apix.DomainConversations},
 		{"retry", "POST", "/v2/summary-auto-retry/sweep", apix.AuthInternalOIDC, apix.DomainConversations},
-		{"prompts", "GET", "/v2/desktop/prompts", apix.AuthFirebaseUser, apix.DomainApps},
+		{"prompts", "GET", "/v2/desktop/prompts", apix.AuthFirebaseUser, apix.DomainUserProfile},
 	}
 }
 
@@ -80,24 +80,29 @@ func build(p *Ports) apix.Unit {
 			if e.auth == apix.AuthSignedToken {
 				r.Verify = p.verify
 			}
-			r.Handle = apix.Typed(e.decode, func(ctx context.Context, c apix.Call, q request) (apix.Output, error) {
-				if c.Principal().Class != e.auth || !e.authorized(c) {
-					return apix.Output{}, fault(403, "access denied")
-				}
-				if err := c.Err(); err != nil {
-					return apix.Output{}, err
-				}
-				out, err := p.serve(ctx, c, q)
-				var known *apix.Error
-				if err != nil && !errors.As(err, &known) {
-					return apix.Output{}, fault(503, "operation unavailable")
-				}
-				return out, err
-			}, func(out apix.Output) apix.Output { return out })
+			r.Handle = e.handle(p.serve)
 		}
 		u.Routes = append(u.Routes, r)
 	}
 	return u
+}
+
+// handle checks the principal and maps unknown port faults to 503 around serve.
+func (e endpoint) handle(serve func(context.Context, apix.Call, request) (apix.Output, error)) apix.HandlerFunc {
+	return apix.Typed(e.decode, func(ctx context.Context, c apix.Call, q request) (apix.Output, error) {
+		if !slices.Contains(e.policy().Auth, c.Principal().Class) || !e.authorized(c) {
+			return apix.Output{}, fault(403, "access denied")
+		}
+		if err := c.Err(); err != nil {
+			return apix.Output{}, err
+		}
+		out, err := serve(ctx, c, q)
+		var known *apix.Error
+		if err != nil && !errors.As(err, &known) {
+			return apix.Output{}, fault(503, "operation unavailable")
+		}
+		return out, err
+	}, func(out apix.Output) apix.Output { return out })
 }
 
 func (e endpoint) authorized(c apix.Call) bool {
@@ -167,6 +172,9 @@ func (e endpoint) policy() apix.Policy {
 		p.RateLimit = apix.RateLimit{Name: "app_review_config_submission", Subject: apix.SubjectIP, Max: 10, Window: time.Minute, Outage: apix.OutageRefuse}
 	case "health":
 		p.Surface = apix.SurfaceMonitoring
+	case "prompts":
+		// Python's get_current_user_uid also admits the admin-key UID form.
+		p.Auth = append(p.Auth, apix.AuthAdminKeyUID)
 	}
 	return p
 }

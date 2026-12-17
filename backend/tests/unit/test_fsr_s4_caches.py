@@ -722,7 +722,7 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
             'month': now.month,
             'transcription_seconds': 10,
         }
-    monkeypatch.setattr(auth, 'verify_token', lambda token: 'u')
+    monkeypatch.setattr(auth, 'verify_token', lambda token, **_: 'u')
     monkeypatch.setattr(auth, 'record_user_platform', lambda *args: None)
     monkeypatch.setattr(auth, 'record_client_device', lambda *args, **kwargs: None)
     monkeypatch.setattr(auth, 'validate_byok_request', lambda uid: None)

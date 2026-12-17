@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 
 import 'package:shorebird_code_push/shorebird_code_push.dart';
 
@@ -22,10 +23,39 @@ class PatchUpdates {
   bool _busy = false;
   bool _reported = false;
 
+  /// Start only the local read during bootstrap. Even the SDK constructor
+  /// probes native state synchronously, so keep it off the UI isolate.
+  static Future<PatchUpdates?> prepare({
+    required void Function(int) onRunningPatch,
+    required void Function(Object) onError,
+    Future<ShorebirdUpdater> Function()? createUpdater,
+  }) async {
+    try {
+      final updater = await (createUpdater?.call() ?? Isolate.run(ShorebirdUpdater.new));
+      if (!updater.isAvailable) return null;
+      final updates = PatchUpdates(updater: updater, onRunningPatch: onRunningPatch, onError: onError);
+      await updates._reportCurrent();
+      return updates;
+    } catch (error) {
+      onError(error);
+      return null;
+    }
+  }
+
+  Future<void> _reportCurrent() async {
+    if (_reported) return;
+    try {
+      final current = await updater.readCurrentPatch().timeout(const Duration(seconds: 2));
+      onRunningPatch(current?.number ?? 0);
+      _reported = true;
+    } catch (error) {
+      onError(error);
+    }
+  }
+
   void resume() {
     if (!updater.isAvailable || _timer != null) return;
-    _timer = Timer.periodic(interval, (_) => unawaited(_refresh()));
-    unawaited(_refresh());
+    _schedule();
   }
 
   void pause() {
@@ -33,20 +63,28 @@ class PatchUpdates {
     _timer = null;
   }
 
-  Future<void> _refresh() async {
-    if (_busy) return;
+  void _schedule() {
     final now = _now();
     final last = _lastCheck;
-    if (last != null && !now.isBefore(last) && now.difference(last) < interval) return;
+    if (last != null && !now.isBefore(last)) {
+      // A brief trip to the background must not restart the full interval.
+      final remaining = interval - now.difference(last);
+      if (remaining > Duration.zero) {
+        _timer = Timer(remaining, _schedule);
+        return;
+      }
+    }
+    _timer = Timer(interval, _schedule);
+    if (_busy) return;
     _lastCheck = now;
+    unawaited(_refresh(first: last == null));
+  }
+
+  Future<void> _refresh({required bool first}) async {
     _busy = true;
     try {
-      if (!_reported) {
-        final current = await updater.readCurrentPatch();
-        onRunningPatch(current?.number ?? 0);
-        _reported = true;
-      }
-      if (last == null || _timer == null) return;
+      await _reportCurrent();
+      if (first || _timer == null) return;
       final status = await updater.checkForUpdate();
       if (_timer != null && status == UpdateStatus.outdated) await updater.update();
     } catch (error) {

@@ -1,0 +1,2 @@
+# Upstream flutter_sound_core sources, kept as published so they diff cleanly against the tag.
+*.java -whitespace

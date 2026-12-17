@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 
 from config.queue_flow import HOLDS
+from paging.queue_routes import QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
+from scripts.redis_pager_route import CENSUS_INFO_RECEIVER
 from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _stock
 
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
@@ -25,8 +27,10 @@ DASHBOARD_URL = f'https://monitor.omi.me/d/{DASHBOARD_UID}'
 # An age reading is only useful while its own observation is fresh. The
 # scheduler runs every ten minutes; thirty minutes leaves two missed runs.
 FRESH_SECONDS = 1800
+SNAPSHOT_FRESH_SECONDS = 15 * 60
 BLIND_UID = 'omi-census-stocks-blind'
 SNAPSHOT_BLIND_UID = 'omi-census-snapshot-blind'
+QUEUE_SILENT_REVIEW_BY = '2026-12-23'
 
 
 def _query(ref_id: str, expr: str) -> dict:
@@ -90,7 +94,7 @@ def _reduce(ref_id: str, expression: str) -> dict:
     }
 
 
-def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
+def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m') -> dict:
     return {
         'uid': uid,
         'orgID': 1,
@@ -98,11 +102,11 @@ def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
         'ruleGroup': RULE_GROUP,
         'title': title,
         'condition': 'C',
-        'data': [_query('A', expr), _math('B', '$A > 0'), _reduce('C', 'B')],
+        'data': [_query('A', expr), _math('B', f'$A > {threshold}'), _reduce('C', 'B')],
         'updated': '2026-11-14T00:00:00Z',
         'noDataState': 'Alerting',
         'execErrState': 'KeepLast',
-        'for': '15m',
+        'for': pending,
         'keep_firing_for': '0s',
         'annotations': {
             'summary': summary,
@@ -166,8 +170,27 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
         severity='critical' if critical else 'warning',
     )
     if critical:
-        rule['labels']['paging_target'] = 'prod-queue-flow'
-        rule['notification_settings']['receiver'] = 'Omi - Queue flow phone wake'
+        if uid in QUEUE_SILENT_UIDS:
+            rule['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
+            rule['labels'].pop('paging_target', None)
+            rule['annotations'].update(
+                owner='Pipeline',
+                review_by=QUEUE_SILENT_REVIEW_BY,
+                safe_next_action=(
+                    rule['annotations']['safe_next_action']
+                    + f' Keep this alert on the silent route until Pipeline reviews it by {QUEUE_SILENT_REVIEW_BY}.'
+                ),
+            )
+            rule['notification_settings'].update(
+                receiver=QUEUE_OWNER_RECEIVER,
+                group_wait='5m',
+                group_interval='1h',
+                repeat_interval='24h',
+                mute_time_intervals=['omi-tier-silent'],
+            )
+        else:
+            rule['labels']['paging_target'] = 'prod-queue-flow'
+            rule['notification_settings']['receiver'] = 'Omi - Queue flow phone wake'
     else:
         rule['notification_settings']['receiver'] = 'Omi - Goal Pipeline (Telegram)'
         rule['notification_settings'].update(
@@ -297,14 +320,24 @@ def rules() -> list[dict]:
     )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
-    rendered.append(
-        _blind_rule(
-            SNAPSHOT_BLIND_UID,
-            'Batch stuck-state census has not completed',
-            '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
-            'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
-        )
+    snapshot_blind = _blind_rule(
+        SNAPSHOT_BLIND_UID,
+        'Batch stuck-state census has not completed',
+        '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
+        'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
+        threshold=SNAPSHOT_FRESH_SECONDS,
+        pending='0s',
     )
+    snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
+    snapshot_blind['annotations'].update(owner='Pipeline')
+    snapshot_blind['notification_settings'].update(
+        receiver=CENSUS_INFO_RECEIVER,
+        group_wait='30s',
+        group_interval='1h',
+        repeat_interval='24h',
+        mute_time_intervals=[],
+    )
+    rendered.append(snapshot_blind)
     rendered.append(
         _blind_rule(
             BLIND_UID,

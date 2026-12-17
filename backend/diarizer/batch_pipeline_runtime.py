@@ -138,8 +138,11 @@ class SynchronizedWorker:
     def run_prepared_vad(self, candidate, pending):
         return self.worker.run_prepared_vad(candidate, pending, self.synchronize)
 
-    def process_batch_deferred(self, items, **kwargs):
+    def process_batch_deferred(self, items, dispatch_receipts=None, **kwargs):
         process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
+        if dispatch_receipts is not None:
+            # SCA-5987 PR B: Pump hands receipts only to a wrapper that names this parameter.
+            kwargs['dispatch_receipts'] = dispatch_receipts
         return self._process(items, process, **kwargs)
 
     def _process(self, items, process, **kwargs):

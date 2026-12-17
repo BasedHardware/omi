@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
+import queue
 import random
 import string
 import threading
@@ -373,6 +374,77 @@ class PhraseBoost:
             log=logger,
         )
         return None
+
+
+# Owners whose latest vocabulary a worker remembers between authorize and ASR.
+MAX_OWNERS = 1024
+# Vocabularies waiting for the prepare thread; past this an offer is dropped and
+# the GPU thread builds that tree inline if the owner reaches ASR first.
+PREPARE_QUEUE = 256
+
+
+class OwnerVocabularies:
+    """Latest vocabulary per owner from ``/authorize-compute`` (SCA-9157 PR 2).
+
+    ``offer`` is the compute client's sink: it records each owner's latest
+    vocabulary and queues it for ``prepare`` on one daemon thread, so tree builds
+    never run on the authorize caller's thread or the GPU thread. ``of`` gives
+    the ASR call site its per-row vocabulary. An owner the server sent with no
+    phrases is forgotten (unboosted); an owner it omitted keeps its last one.
+    """
+
+    def __init__(self, prepare: Callable[[Vocabulary], Any], *, max_owners: int = MAX_OWNERS):
+        self._prepare = prepare
+        self._max_owners = max_owners
+        self._latest: OrderedDict[str, Vocabulary] = OrderedDict()
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[Vocabulary] = queue.Queue(maxsize=PREPARE_QUEUE)
+        self._thread: threading.Thread | None = None
+
+    def offer(self, vocabularies: dict[str, tuple[str, tuple[str, ...]]]) -> None:
+        for owner_id, (vocab_hash, phrases) in vocabularies.items():
+            cleaned = sanitize(phrases)
+            vocabulary = Vocabulary(owner_id, vocab_hash, cleaned) if vocab_hash and cleaned else None
+            with self._lock:
+                self._latest.pop(owner_id, None)
+                if vocabulary is None:
+                    continue
+                self._latest[owner_id] = vocabulary
+                while len(self._latest) > self._max_owners:
+                    self._latest.popitem(last=False)
+            # prepare is a cheap no-op for a resident, prepared or failed key.
+            self._enqueue(vocabulary)
+
+    def of(self, owner_id: str) -> Vocabulary | None:
+        with self._lock:
+            return self._latest.get(owner_id)
+
+    def _enqueue(self, vocabulary: Vocabulary) -> None:
+        if self._thread is None:
+            with self._lock:
+                if self._thread is None:
+                    self._thread = threading.Thread(target=self._run, name='phrase-boost-prepare', daemon=True)
+                    self._thread.start()
+        try:
+            self._queue.put_nowait(vocabulary)
+        except queue.Full:
+            logger.warning('event=batch_asr_phrase_boost_prepare_dropped')
+
+    def _run(self) -> None:
+        while True:
+            vocabulary = self._queue.get()
+            try:
+                self._prepare(vocabulary)
+            except Exception as exc:
+                logger.warning('event=batch_asr_phrase_boost_prepare_failed exception_type=%s', type(exc).__name__)
+
+
+def biasing_for(words) -> Callable[[Sequence[str]], list[Vocabulary | None]] | None:
+    """Row-aligned vocabularies for a words provider with an armed boost; None leaves its ASR call unchanged."""
+    vocabularies = getattr(words, 'vocabularies', None)
+    if not isinstance(vocabularies, OwnerVocabularies):
+        return None
+    return lambda owners: [vocabularies.of(owner_id) for owner_id in owners]
 
 
 def install(model, *, cuda_graphs: bool, capacity=CAPACITY, build_tree=None) -> tuple[PhraseBoost, BiasingIdsProxy]:

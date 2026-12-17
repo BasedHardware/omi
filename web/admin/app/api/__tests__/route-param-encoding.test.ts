@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   process.env.NEXT_PUBLIC_OMI_API_URL = "https://backend.test";
   process.env.OMI_API_SECRET_KEY = "secret";
-  process.env.ENCRYPTION_SECRET = "enc-secret";
   return {
     docIds: [] as string[],
     fetchUrls: [] as string[],

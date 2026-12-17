@@ -23,7 +23,7 @@ Map<String, dynamic> _price(String planId, String title, String interval, int am
     };
 
 class _RecordingUsage extends UsageProvider {
-  final List<String> checkouts = [];
+  final checkouts = <(String, bool)>[];
   final List<String> upgrades = [];
 
   @override
@@ -38,8 +38,9 @@ class _RecordingUsage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
-    checkouts.add(priceId);
+    checkouts.add((priceId, superwallPaywall));
     return null;
   }
 
@@ -190,7 +191,7 @@ void main() {
     await _tapVisible(tester, find.byKey(const ValueKey('plans_sheet_upgrade_button')));
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(usage.checkouts, ['price_unlimited_v2_month']);
+    expect(usage.checkouts, [('price_unlimited_v2_month', false)]);
     expect(usage.upgrades, isEmpty);
   });
 
@@ -213,7 +214,7 @@ void main() {
     await _tapVisible(tester, find.byKey(const ValueKey('plans_sheet_upgrade_button')));
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(usage.checkouts, ['price_unlimited_v2_month']);
+    expect(usage.checkouts, [('price_unlimited_v2_month', false)]);
     expect(usage.upgrades, isEmpty);
   });
 

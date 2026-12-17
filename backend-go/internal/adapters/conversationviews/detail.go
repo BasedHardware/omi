@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var (
@@ -33,6 +33,7 @@ type Store struct {
 	codec      crypt.Codec
 	shares     ShareIndex
 	recordings RecordingObjects
+	list       *listRead
 }
 
 // New constructs a read adapter with the configured transcript codec.
@@ -60,15 +61,6 @@ type ShareIndex interface {
 func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store {
 	s.shares, s.recordings = shares, recordings
 	return s
-}
-
-// Detail reads one owner view with an optional provenance constraint.
-func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
-	detail, err := s.readDetail(ctx, call, query)
-	if errors.Is(err, crypt.ErrUnreadable) {
-		return Detail{}, ErrUnsupported
-	}
-	return detail, err
 }
 
 type storedDetail struct {
@@ -243,7 +235,7 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string) (storedDetail, tim
 	if err != nil {
 		return storedDetail{}, time.Time{}, err
 	}
-	if len(rows) == 0 || rows[0].Path != target {
+	if len(rows) == 0 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
 	version := rows[0].UpdateTime

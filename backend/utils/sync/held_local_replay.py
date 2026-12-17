@@ -29,7 +29,7 @@ import uuid
 
 from database import conversations as conversations_db
 from database import redis_db
-from database.batch_pipeline_privacy import BatchPrivacyReason
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
 from models.structured import Structured
@@ -177,7 +177,9 @@ def fetch_held_unit_audio(
     """Return decrypted WAV bytes for one ``allowance_held`` unit owned by ``uid``.
 
     Never mutates job state or deletes stored bytes. Cross-account or missing units raise
-    :class:`HeldUnitNotFound` before any GCS/decryption call runs.
+    :class:`HeldUnitNotFound` before any GCS/decryption call runs. Units refused by the
+    privacy guard after conversation deletion or a recording privacy change also raise
+    :class:`HeldUnitNotFound`.
     """
     if not segment_id or '/' in segment_id or len(segment_id) > 128:
         raise HeldUnitNotFound('held_unit_not_found')
@@ -187,7 +189,12 @@ def fetch_held_unit_audio(
         raise HeldUnitNotFound('held_unit_not_found')
 
     item = WorkItem.from_dict({**job, 'segment_id': segment_id})
-    return artifacts.fetch_audio(item)
+    try:
+        return artifacts.fetch_audio(item)
+    except BatchPrivacyBlocked as error:
+        if error.reason in (BatchPrivacyReason.CONVERSATION_DELETED, BatchPrivacyReason.RECORDING_PRIVACY_CHANGED):
+            raise HeldUnitNotFound('held_unit_not_found') from error
+        raise
 
 
 def _segment_dedupe_key(segment: dict[str, Any]) -> tuple[float, float, str]:

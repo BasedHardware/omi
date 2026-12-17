@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories are properly guarded
 across all previously-bypassed endpoints by calling the real code paths.
 """
 
+import asyncio
 from unittest.mock import MagicMock, call, patch
 import os
 import pytest
@@ -1111,7 +1112,7 @@ class TestMcpRestLockRedaction:
 
         from routers.mcp import get_conversations
 
-        result = get_conversations(SimpleNamespace(headers={}), uid='test-uid')
+        result = asyncio.run(get_conversations(SimpleNamespace(headers={}), uid='test-uid'))
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []
@@ -1144,7 +1145,10 @@ class TestScheduledDailySummaryLockFilter:
         unlocked_conv = _make_conversation(locked=False, conversation_id='conv-2')
         conversations_db.get_conversations = MagicMock(return_value=[locked_conv, unlocked_conv])
 
-        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True):
+        # The account-deletion fences read Firestore; this test owns only the lock filter.
+        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
+            'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
+        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},

@@ -58,7 +58,7 @@ type BlobStager interface {
 	Recover(context.Context, apix.Call, Sparse, []byte) ([]byte, error)
 }
 
-// Batch contains references only. JobID is the durable workerd operation key.
+// Batch contains references only. JobID keys the content lease, not the public session handle.
 type Batch struct {
 	Locked                                                               bool
 	Files                                                                []File
@@ -87,11 +87,19 @@ type Status struct {
 	Poll       *int    `json:"poll_after_ms,omitempty"`
 }
 
+// AdmissionReceipt binds the durable worker acknowledgement to the original
+// owner-scoped content HMAC. A session handle identifies decoded chunks and
+// cannot itself prove which original WALs the worker accepted.
+type AdmissionReceipt struct {
+	ContentID string
+	Status    Status
+}
+
 // SyncProcessor durably admits work and reads the worker's current projection.
 type SyncProcessor interface {
 	RenewCustody(context.Context, apix.Call, string) error
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
-	Admit(context.Context, apix.Call, Batch) (Status, error)
+	Admit(context.Context, apix.Call, Batch) (AdmissionReceipt, error)
 	Lookup(context.Context, apix.Call, string, bool) (Status, bool, error)
 	Release(context.Context, apix.Call, string) error
 }
@@ -162,6 +170,7 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
+	RecordLog func(string)
 	Store     Metadata
 	Cache     Cache
 	Blobs     BlobStager

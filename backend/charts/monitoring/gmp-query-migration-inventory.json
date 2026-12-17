@@ -4645,7 +4645,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(100 * (sum(rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range]))) / (sum(rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(100 * (sum(rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range]))) / (sum(rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -4660,10 +4660,10 @@
         "title": "Cloud PTT transport"
       },
       "pointer": "/panels/11/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(round(sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(round(sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -4678,7 +4678,7 @@
         "title": "Cloud PTT transport"
       },
       "pointer": "/panels/11/targets/1/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "(100 * (sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s})) or 0 * sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s}))) / sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s}))) and on() (vector(${__range_s}) >= 300)",
@@ -4717,7 +4717,7 @@
       "scope": "explicit-bridge"
     },
     {
-      "expression": "(100 * (sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__interval]))) / sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__interval]))) >= 0",
+      "expression": "(100 * (sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__interval]))) / sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__interval]))) >= 0",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -4732,7 +4732,7 @@
         "title": ""
       },
       "pointer": "/panels/15/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "(100 * (sum(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) / sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) >= 0",
@@ -5554,7 +5554,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(100 * (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\",verdict=\"discard\"}[1h])) or on (service_name, trigger) (0 * sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])))) / sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h]))) and on (service_name, trigger) (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])) > 0)",
+      "expression": "(100 * (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\",verdict=\"discard\"}[1h])) or on (service_name, trigger) (0 * sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])))) / sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h]))) and on (service_name, trigger) (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])) > 0)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [],
       "metrics": [
@@ -5567,7 +5567,7 @@
         "title": "Rolling 1h discard share by service / trigger"
       },
       "pointer": "/panels/57/panels/4/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "max(omi_daily_summary_resumed_cohort_age_seconds{project_id=\"based-hardware\"})",
@@ -5602,7 +5602,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(round(sum(increase(omi_client_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(round(sum(increase(omi_client_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -5617,10 +5617,10 @@
         "title": "PTT attempts"
       },
       "pointer": "/panels/60/panels/0/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(histogram_quantile(0.95, sum by (le) (rate(omi_client_journey_duration_seconds_bucket{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(histogram_quantile(0.95, sum by (le) (rate(omi_client_journey_duration_seconds_bucket{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -5635,10 +5635,10 @@
         "title": "PTT duration p95 (success)"
       },
       "pointer": "/panels/60/panels/1/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
+      "expression": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [],
       "metrics": [
@@ -5651,10 +5651,10 @@
         "title": "PTT terminal outcomes"
       },
       "pointer": "/panels/60/panels/2/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (client_kind) (rate(omi_client_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
+      "expression": "sum by (client_kind) (rate(omi_client_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [],
       "metrics": [
@@ -5667,7 +5667,7 @@
         "title": "PTT attempts by client kind"
       },
       "pointer": "/panels/60/panels/3/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "100 * sum(sum_over_time(increase(omi_client_journey_terminal_total{job=\"prod-omi-backend-listen-bulk\",journey=\"live_transcription\",outcome=\"success\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h])) / (sum(sum_over_time(increase(omi_client_journey_terminal_total{job=\"prod-omi-backend-listen-bulk\",journey=\"live_transcription\",outcome=~\"success|failure\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[1h])[$__range:1h])) > 0)",
@@ -5760,7 +5760,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(100 * sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"desktop_proactivity\",outcome=\"degraded\"}[$__range])) / (sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"desktop_proactivity\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(100 * sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"desktop_proactivity\",outcome=\"degraded\"}[$__range])) / (sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"desktop_proactivity\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -5775,10 +5775,10 @@
         "title": "Desktop proactivity degraded share"
       },
       "pointer": "/panels/61/panels/5/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(round(sum(increase(omi_client_journey_accepted_total{job=~\"backend-listen-metrics|cloud-run-application-metrics\",journey=\"conversation_finalization\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(round(sum(increase(omi_client_journey_accepted_total{job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\",journey=\"conversation_finalization\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -5793,7 +5793,7 @@
         "title": "Conversation finalization accepted"
       },
       "pointer": "/panels/61/panels/6/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "(count(count by (journey) (increase(omi_client_journey_accepted_total[$__range]) > 0)) or (0 * sum(increase(omi_client_journey_accepted_total[$__range])))) and on() (vector(${__range_s}) >= 300)",
@@ -5832,7 +5832,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"memory_retrieval\"}[5m]))",
+      "expression": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"memory_retrieval\"}[5m]))",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [],
       "metrics": [
@@ -5845,7 +5845,7 @@
         "title": "Memory retrieval \u2014 tool-gated volume"
       },
       "pointer": "/panels/61/panels/9/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "sum by (journey, outcome, reason) (rate(omi_client_journey_terminal_total{outcome=~\"failure|degraded|unknown\",reason!=\"\"}[5m])) or sum by (journey, outcome, reason) (label_replace(rate(omi_client_journey_terminal_total{outcome=~\"failure|degraded|unknown\",reason=\"\"}[5m]), \"reason\", \"legacy_unlabeled\", \"journey\", \".*\"))",
@@ -5912,7 +5912,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (plan) (rate(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"cancellation_requested\"}[5m]))",
+      "expression": "sum by (plan) (rate(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_requested\"}[5m]))",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [],
       "metrics": [
@@ -5925,7 +5925,7 @@
         "title": "Cancellation requests by plan"
       },
       "pointer": "/panels/63/panels/3/targets/0/expr",
-      "scope": "explicit-bridge"
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "(sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"failed\"}[1h])) or 0 * sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"started\"}[1h]))) / (sum(increase(omi_sync_upload_total{namespace=\"backend-sync\",job=\"omi-cloud-run-application-metrics\",outcome=\"started\"}[1h])) > 0)",
@@ -7333,7 +7333,7 @@
     }
   ],
   "counts": {
-    "explicit_bridge": 22,
+    "explicit_bridge": 10,
     "query_consumers": 475
   },
   "schema_version": 1,

@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, cast
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
+from config.llm_spend import pinecone_enabled
 from database import transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
@@ -1063,23 +1064,28 @@ def search_conversation_hits(
 
     vectors_ok = keyword_ok = True
     index_error: Optional[FailedPrecondition] = None
-    try:
-        vector_ids = resolve_mcp_conversation_search_ids(
-            uid,
-            query,
-            limit=limit,
-            starts_at=starts_at,
-            ends_at=ends_at,
-            query_vectors=_query_configured_vectors,
-            embed_query=vector_db.embeddings.embed_query,
-        )
-    except FailedPrecondition as exc:
-        # An index still building is one index down: the keyword index may still answer.
-        logger.warning("MCP summary vector index not ready")
-        vector_ids, vectors_ok, index_error = [], False, exc
-    except Exception:
-        logger.warning("MCP summary vector search unavailable")
+    semantic_on = pinecone_enabled()
+    if not semantic_on:
+        # Pinecone Exit: keyword-only by policy (no embedding); coverage reports summary_vectors unavailable.
         vector_ids, vectors_ok = [], False
+    else:
+        try:
+            vector_ids = resolve_mcp_conversation_search_ids(
+                uid,
+                query,
+                limit=limit,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                query_vectors=_query_configured_vectors,
+                embed_query=vector_db.embeddings.embed_query,
+            )
+        except FailedPrecondition as exc:
+            # An index still building is one index down: the keyword index may still answer.
+            logger.warning("MCP summary vector index not ready")
+            vector_ids, vectors_ok, index_error = [], False, exc
+        except Exception:
+            logger.warning("MCP summary vector search unavailable")
+            vector_ids, vectors_ok = [], False
     try:
         keyword_ids = keyword_search_conversation_ids(
             uid,
@@ -1118,7 +1124,9 @@ def search_conversation_hits(
         # ranked holds at most 2*limit ids, so this second read stays bounded.
         conversations += hydrate(ranked[limit:])
     # Degraded when either index could not be asked, or no semantic hit survived hydration.
-    if not (vectors_ok and keyword_ok) or not any(str(c.get('id')) in set(vector_ids) for c in conversations):
+    if not keyword_ok or (
+        semantic_on and (not vectors_ok or not any(str(c.get('id')) in set(vector_ids) for c in conversations))
+    ):
         record_fallback(
             component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
         )

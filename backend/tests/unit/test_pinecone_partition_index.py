@@ -143,14 +143,17 @@ def test_account_purge_queries_are_metered_for_both_copies(harness, monkeypatch)
     scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
     scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
     assert [(args[:3], kwargs) for args, kwargs in calls] == [
-        ((key.family, key.family, 'account_purge_verify'), {'succeeded': True}),
-        ((key.family, key.partition_namespace, 'account_purge_verify'), {'succeeded': True}),
+        ((key.family, key.family, 'account_purge_verify'), {'succeeded': True, 'error': None}),
+        ((key.family, key.partition_namespace, 'account_purge_verify'), {'succeeded': True, 'error': None}),
     ]
     assert all(args[3]['usage'] == {'read_units': 1} for args, _ in calls)
     raw.failure = RuntimeError('provider unavailable')
     with pytest.raises(RuntimeError, match='provider unavailable'):
         scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
-    assert calls[-1] == ((key.family, key.family, 'account_purge_verify', None), {'succeeded': False})
+    assert calls[-1] == (
+        (key.family, key.family, 'account_purge_verify', None),
+        {'succeeded': False, 'error': raw.failure},
+    )
 
 
 def test_reads_switch_primary_without_cache_and_preserve_complete_filter(harness):

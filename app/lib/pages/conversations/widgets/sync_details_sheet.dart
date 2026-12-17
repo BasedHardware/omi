@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
@@ -43,17 +44,38 @@ class SyncDetailsSheet extends StatefulWidget {
   State<SyncDetailsSheet> createState() => _SyncDetailsSheetState();
 }
 
-class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
+class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBindingObserver {
   Timer? _freshness;
+  // Progress, device updates and the 15 s tick reuse the count while uploads, holds and account are unchanged.
+  late final _stalledRecordings = stalledRecordingCount(() => widget.sync.displaySortedWals);
 
   @override
   void initState() {
     super.initState();
-    _freshness = Timer.periodic(const Duration(seconds: 15), (_) => setState(() {}));
+    WidgetsBinding.instance.addObserver(this);
+    _syncFreshness();
+  }
+
+  /// The 15 s freshness tick runs only while the app is in front; returning refreshes once.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasRunning = _freshness != null;
+    _syncFreshness();
+    if (!wasRunning && _freshness != null && mounted) setState(() {});
+  }
+
+  void _syncFreshness() {
+    if ((WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) {
+      _freshness?.cancel();
+      _freshness = null;
+      return;
+    }
+    _freshness ??= Timer.periodic(const Duration(seconds: 15), (_) => setState(() {}));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _freshness?.cancel();
     super.dispose();
   }
@@ -68,6 +90,9 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final backupSeconds = amounts.checkingSeconds + sync.derivedWals.phoneBackupSeconds;
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
+    final views = sync.derivedWals;
+    final stalledCount =
+        _stalledRecordings.of(views, (uid: SharedPreferencesUtil().uid, heldRevision: views.heldRevision));
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
@@ -96,6 +121,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     // Backup copies of saved conversations are internal custody (ruling David 2026-12-14): they
     // are never shown as waiting, only exported for support. A server or account error is named
     // as one instead of reading as audio waiting to upload.
+    final stalledLine =
+        stalledCount > 0 ? (l.deviceUploadsWaitingOnServer, l.captureRecordingsCount(stalledCount)) : null;
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
       (l.storageOnYourOmi, onDevice),
@@ -106,13 +133,17 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
         dur(amounts.waitingOnPhoneSeconds)
       ),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
+      // Uploads past their confirmation window are out of every amount above; count them apart, as
+      // the list's rows do. The file count stays in the support lines below.
+      if (stalledLine != null) stalledLine,
       if (sync.hasPhoneOnlyPending)
         (l.syncDetailsOnDeviceOnly, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
     ];
     final forSupport = <(String, String)>[
       if (backupSeconds > 0) (l.syncDetailsBeingChecked, dur(backupSeconds)),
       if (speed != null && speed > 0) (l.syncDetailsTransferSpeed, '${speed.toStringAsFixed(speed < 10 ? 1 : 0)} KB/s'),
-      (l.syncDetailsAudioFiles, '${sync.allWals.length}'),
+      // Older history lives in wal_index.sqlite (SCA-6336); it still counts.
+      (l.syncDetailsAudioFiles, '${sync.allWals.length + (sync.syncedHistory?.summary?.rows ?? 0)}'),
       if (uploadedFiles > 0) (l.syncDetailsUploadedFilesAwaitingResults, '$uploadedFiles'),
       (l.firmware, device.currentFirmwareVersion),
     ];
@@ -124,7 +155,13 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
         children: [
           OmiSettingsGroup(
             header: l.syncDetailsRightNow,
-            children: [for (final (k, v) in rightNow) OmiSettingsRow(title: k, value: v, showChevron: false)],
+            children: [
+              for (final (k, v) in rightNow)
+                // The longer status stacks its count beneath it, so neither is cut off at large text sizes.
+                (k, v) == stalledLine
+                    ? OmiSettingsRow(title: k, subtitle: v, showChevron: false)
+                    : OmiSettingsRow(title: k, value: v, showChevron: false),
+            ],
           ),
           const SizedBox(height: OmiSpacing.xl),
           OmiButton(

@@ -264,6 +264,22 @@ def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
 
 
+def batched_recheck_enabled() -> bool:
+    """SCA-5987 PR A kill switch: one read-only recheck snapshot per admission batch; false restores per-lease."""
+    return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
+
+
+DISPATCH_GRANT_MAX_AGE_ENV = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+DISPATCH_GRANT_MAX_AGE_CHOICES = {'15': 15, '60': 60}
+
+
+def dispatch_grant_max_age_seconds() -> int:
+    """SCA-5987 PR C: how old a unit's lease-time admission may be for its GPU submit to skip the
+    synchronous recheck. Only the exact strings '15' and '60' enable it; anything else is 0, which
+    rechecks every submit as before."""
+    return DISPATCH_GRANT_MAX_AGE_CHOICES.get(os.getenv(DISPATCH_GRANT_MAX_AGE_ENV, ''), 0)
+
+
 def dispatch_overlap_enabled() -> bool:
     return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 

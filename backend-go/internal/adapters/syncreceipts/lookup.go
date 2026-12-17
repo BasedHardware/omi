@@ -65,8 +65,8 @@ func (Lookup) Preflight(context.Context, apix.Call, api.Batch) (api.Admission, e
 }
 
 // Admit is refused: the lookup admits nothing.
-func (Lookup) Admit(context.Context, apix.Call, api.Batch) (api.Status, error) {
-	return api.Status{}, errReadOnly
+func (Lookup) Admit(context.Context, apix.Call, api.Batch) (api.AdmissionReceipt, error) {
+	return api.AdmissionReceipt{}, errReadOnly
 }
 
 // Release is refused: the lookup releases nothing.
