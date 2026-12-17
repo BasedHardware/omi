@@ -16,7 +16,7 @@ import stripe
 from config import prepaid_code_redeem
 from database import promotion_redemptions as redemptions_db
 from database import users as users_db
-from utils import local_currency
+from utils import local_currency, monthly_coupon
 from utils import stripe as stripe_utils
 from utils.log_sanitizer import sanitize
 
@@ -58,6 +58,20 @@ def _coupon_id(promo: dict) -> str:
     return coupon_id
 
 
+def _leaves_monthly_pro(subscription: dict) -> bool:
+    """A plan change may already be scheduled when the buyer redeems a code."""
+    if not subscription.get('schedule'):
+        return False
+    schedule = stripe.SubscriptionSchedule.retrieve(subscription['schedule'], expand=['phases.items.price'])
+    now = time.time()
+    return any(
+        not monthly_coupon.is_monthly_pro(item['price'])
+        for phase in schedule['phases']
+        if phase['start_date'] > now
+        for item in phase['items']
+    )
+
+
 def _check_eligible(promo: dict, coupon: dict, subscription: dict) -> None:
     items = subscription['items']['data']
     if len(items) != 1:
@@ -70,6 +84,10 @@ def _check_eligible(promo: dict, coupon: dict, subscription: dict) -> None:
     applies_to = (coupon.get('applies_to') or {}).get('products')
     if applies_to and product not in applies_to:
         raise RedemptionError(400, 'This code is for a different plan.')
+
+    if coupon.get('id') in monthly_coupon.MONTHLY_ONLY:
+        if not monthly_coupon.is_monthly_pro(price) or _leaves_monthly_pro(subscription):
+            raise RedemptionError(400, monthly_coupon.WRONG_PLAN)
 
     restrictions = promo.get('restrictions') or {}
     currency = subscription.get('currency')

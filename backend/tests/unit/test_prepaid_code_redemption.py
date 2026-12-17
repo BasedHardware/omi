@@ -23,7 +23,13 @@ UID = 'fixture-user'
 OTHER = 'fixture-other'
 NOW = int(time.time())
 DAY = 86400
-MONTHLY = {'id': 'price_pro_month', 'product': 'prod_pro', 'currency': 'usd', 'unit_amount': 2999}
+MONTHLY = {
+    'id': 'price_pro_month',
+    'product': 'prod_pro',
+    'currency': 'usd',
+    'unit_amount': 2999,
+    'recurring': {'interval': 'month', 'interval_count': 1},
+}
 YEARLY = {'id': 'price_pro_year', 'product': 'prod_pro', 'currency': 'usd', 'unit_amount': 26991}
 
 BUNDLE = {'id': 'omi_shopify_pro_year', 'valid': True, 'percent_off': 100.0, 'amount_off': None, 'currency': None,
