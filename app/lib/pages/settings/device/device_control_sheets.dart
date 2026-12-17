@@ -141,9 +141,13 @@ class _LevelSheetBodyState extends State<_LevelSheetBody> {
     });
     final actual = await widget.onChangeEnd(value);
     if (!mounted) return;
+    if (actual == null) {
+      Navigator.of(context).pop();
+      return;
+    }
     setState(() {
       _saving = false;
-      _confirmed = actual ?? _confirmed;
+      _confirmed = actual;
       _value = _confirmed;
     });
   }
@@ -214,7 +218,7 @@ class _LevelSheetBodyState extends State<_LevelSheetBody> {
   }
 
   Widget _presetButton(String label, double level) {
-    void select() => _commit(level);
+    final select = _saving ? null : () => _commit(level);
 
     final selected = _value.round() == level.round();
     return Semantics(

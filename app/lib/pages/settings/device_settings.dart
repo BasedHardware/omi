@@ -143,20 +143,22 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   Future<double?> _writeLevel(double value, {required bool brightness, bool preview = false}) async {
     final deviceId = context.read<DeviceProvider>().pairedDevice?.id;
+    var attemptedWrite = false;
     int? actual;
     try {
       final connection = deviceId == null ? null : await ServiceManager.instance().device.ensureConnection(deviceId);
       if (connection != null) {
+        attemptedWrite = true;
         if (brightness) {
           await connection.setLedDimRatio(value.round());
-          if (!preview) actual = await connection.getLedDimRatio();
+          if (!preview) actual = await connection.getLedDimRatio() ?? await connection.getLedDimRatio();
         } else {
           await connection.setMicGain(value.round());
-          if (!preview) actual = await connection.getMicGain();
+          if (!preview) actual = await connection.getMicGain() ?? await connection.getMicGain();
         }
       }
     } catch (_) {
-      // A lost link leaves the last confirmed value in place.
+      // Handled below based on whether a write was attempted and confirmed.
     }
     if (preview || !mounted) return null;
     if (actual != value.round()) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
@@ -168,8 +170,20 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           _micGain = actual!.toDouble();
         }
       });
+      return actual.toDouble();
     }
-    return actual?.toDouble();
+    if (attemptedWrite) {
+      // The write may have landed before the link dropped; clear the stale reading instead of restoring it.
+      setState(() {
+        if (brightness) {
+          _dimRatio = null;
+        } else {
+          _micGain = null;
+        }
+      });
+      return null;
+    }
+    return brightness ? _dimRatio : _micGain;
   }
 
   void _showLevelSheet({required bool brightness}) {
