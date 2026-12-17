@@ -5,8 +5,9 @@ Provides endpoints for listing Google Calendar events for the event picker UI
 and surfacing capture gaps (booked meetings with no recorded conversation).
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -16,6 +17,9 @@ import logging
 logger = logging.getLogger(__name__)
 import database.conversations as conversations_db
 import database.users as users_db
+from database import google_calendar_preferences
+from utils.retrieval import google_calendar_selection, google_calendar_catalog_cache
+from utils.retrieval.tools.google_utils import GoogleAPIError
 from utils.conversations.calendar_linking import select_capture_gaps
 from utils.conversations.calendar_utils import extract_attendees, parse_event_times
 from utils.integration_telemetry import (
@@ -31,6 +35,86 @@ from utils.retrieval.tools.calendar_tools import get_google_calendar_events
 from utils.retrieval.tools.google_utils import refresh_google_token
 
 router = APIRouter()
+_CALENDAR_RECONNECT_DETAIL = "Google Calendar authentication expired. Please reconnect."
+
+
+class ReadableCalendar(BaseModel):
+    id: str
+    name: str
+    primary: bool
+    available: bool
+
+
+class CalendarSelection(BaseModel):
+    account_id: str
+    calendars: List[ReadableCalendar]
+    selected_ids: List[str]
+    write_calendar_id: str = 'primary'
+
+
+class CalendarSelectionUpdate(BaseModel):
+    account_id: str = Field(min_length=1, max_length=1024)
+    selected_ids: List[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(
+        min_length=1, max_length=google_calendar_selection.MAX_SELECTED
+    )
+
+
+async def _selection_catalog(uid: str) -> dict[str, Any]:
+    # Explicit refresh/save always revalidates live provider access. Hot event
+    # reads use the short-lived metadata cache instead.
+    google_calendar_catalog_cache.invalidate(uid)
+    try:
+        async with asyncio.timeout(20):
+            return await _selection_catalog_with_refresh(uid)
+    except TimeoutError:
+        raise HTTPException(504, 'Calendar list timed out. Please try again.') from None
+
+
+async def _selection_catalog_with_refresh(uid: str) -> dict[str, Any]:
+    token, integration = await run_blocking(db_executor, _get_google_calendar_token, uid)
+    try:
+        return await google_calendar_selection.catalog(uid, token)
+    except GoogleAPIError as error:
+        if error.is_auth_error:
+            token = await refresh_google_token(uid, integration)
+            if token:
+                try:
+                    return await google_calendar_selection.catalog(uid, token)
+                except Exception:
+                    raise HTTPException(502, 'Calendar list unavailable. Please try again.') from None
+            raise HTTPException(401, 'Google Calendar authentication expired. Please reconnect.') from None
+        if error.is_permission_error:
+            raise HTTPException(403, 'Google Calendar list access denied. Please reconnect.') from None
+        raise HTTPException(502, 'Calendar list unavailable. Please try again.') from None
+    except Exception:
+        raise HTTPException(502, 'Calendar list unavailable. Please try again.') from None
+
+
+@router.get('/v1/calendar/google/calendars', response_model=CalendarSelection, tags=['google_calendar'])
+async def list_readable_google_calendars(
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'google_calendar:selection')),
+):
+    return await _selection_catalog(uid)
+
+
+@router.put('/v1/calendar/google/calendars', response_model=CalendarSelection, tags=['google_calendar'])
+async def save_google_calendar_selection(
+    request: CalendarSelectionUpdate,
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'google_calendar:selection')),
+):
+    current = await _selection_catalog(uid)
+    if request.account_id != current['account_id']:
+        raise HTTPException(409, 'Google account changed. Reload the calendar list before saving.')
+    readable = {row['id'] for row in current['calendars'] if row['available']}
+    ids = list(dict.fromkeys(request.selected_ids))
+    retained = set(current['selected_ids'])
+    if any(value not in readable and value not in retained for value in ids):
+        raise HTTPException(409, 'A selected calendar is unavailable. Reload and choose readable calendars.')
+    # Store canonical primary identity so a differently named Google account
+    # never inherits this selection. Disconnect does not erase preferences.
+    await run_blocking(db_executor, google_calendar_preferences.save_selection, uid, request.account_id, ids)
+    google_calendar_catalog_cache.invalidate(uid)
+    return {**current, 'selected_ids': ids}
 
 
 class GoogleCalendarEvent(BaseModel):
@@ -109,6 +193,13 @@ def _event_to_response(event: Dict[str, Any]) -> Optional[GoogleCalendarEvent]:
     )
 
 
+def _is_insufficient_calendar_scope(error: Exception) -> bool:
+    if not isinstance(error, GoogleAPIError) or not error.is_permission_error:
+        return False
+    message = error.message.lower()
+    return 'insufficient authentication scopes' in message or 'insufficient permission' in message
+
+
 @router.get(
     "/v1/calendar/google/events",
     response_model=List[GoogleCalendarEvent],
@@ -130,6 +221,13 @@ async def list_google_calendar_events(
 
     Used by the event picker UI when manually linking a conversation to a calendar event.
     """
+    if time_min and time_min.tzinfo is None:
+        time_min = time_min.replace(tzinfo=timezone.utc)
+    if time_max and time_max.tzinfo is None:
+        time_max = time_max.replace(tzinfo=timezone.utc)
+    if time_min and time_max and time_max <= time_min:
+        raise HTTPException(status_code=400, detail="time_max must be after time_min")
+
     access_token, integration = await run_blocking(db_executor, _get_google_calendar_token, uid)
     telemetry_context = IntegrationTelemetryContext(
         integration_name=GOOGLE_CALENDAR,
@@ -141,13 +239,9 @@ async def list_google_calendar_events(
     )
     emit_sync_attempted(telemetry_context)
 
-    if time_min and time_min.tzinfo is None:
-        time_min = time_min.replace(tzinfo=timezone.utc)
-    if time_max and time_max.tzinfo is None:
-        time_max = time_max.replace(tzinfo=timezone.utc)
-
     try:
         events = await get_google_calendar_events(
+            uid=uid,
             access_token=access_token,
             time_min=time_min,
             time_max=time_max,
@@ -155,12 +249,16 @@ async def list_google_calendar_events(
             search_query=q,
         )
     except Exception as e:
+        if _is_insufficient_calendar_scope(e):
+            emit_sync_failed(telemetry_context, e)
+            raise HTTPException(status_code=401, detail=_CALENDAR_RECONNECT_DETAIL) from None
         error_msg = str(e)
         if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
             new_token = await refresh_google_token(uid, integration)
             if new_token:
                 try:
                     events = await get_google_calendar_events(
+                        uid=uid,
                         access_token=new_token,
                         time_min=time_min,
                         time_max=time_max,
@@ -169,15 +267,19 @@ async def list_google_calendar_events(
                     )
                 except Exception as retry_error:
                     emit_sync_failed(telemetry_context, retry_error)
-                    logger.error(f"Failed after token refresh: {retry_error}")
-                    raise HTTPException(status_code=500, detail="Failed to fetch calendar events after token refresh.")
+                    if _is_insufficient_calendar_scope(retry_error):
+                        raise HTTPException(status_code=401, detail=_CALENDAR_RECONNECT_DETAIL) from None
+                    logger.error("Failed to fetch calendar events after token refresh")
+                    raise HTTPException(
+                        status_code=500, detail="Failed to fetch calendar events after token refresh."
+                    ) from None
             else:
                 emit_sync_failed(telemetry_context, e)
-                raise HTTPException(status_code=401, detail="Google Calendar authentication expired. Please reconnect.")
+                raise HTTPException(status_code=401, detail=_CALENDAR_RECONNECT_DETAIL) from None
         else:
             emit_sync_failed(telemetry_context, e)
-            logger.error(f"Failed to fetch calendar events: {e}")
-            raise HTTPException(status_code=500, detail="Failed to fetch calendar events from provider.")
+            logger.error("Failed to fetch calendar events from provider")
+            raise HTTPException(status_code=500, detail="Failed to fetch calendar events from provider.") from None
 
     converted_events = [converted for event in events if (converted := _event_to_response(event))]
     emit_sync_succeeded(telemetry_context, item_count=len(converted_events))
@@ -219,6 +321,7 @@ async def get_calendar_capture_gaps(
     emit_sync_attempted(telemetry_context)
     try:
         events = await get_google_calendar_events(
+            uid=uid,
             access_token=access_token,
             time_min=start,
             time_max=end,
@@ -231,6 +334,7 @@ async def get_calendar_capture_gaps(
             if new_token:
                 try:
                     events = await get_google_calendar_events(
+                        uid=uid,
                         access_token=new_token,
                         time_min=start,
                         time_max=end,

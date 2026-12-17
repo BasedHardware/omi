@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from database import conversations as db, recording_speakers as decisions_db
-from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingVoice
+from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingTappedLine, RecordingVoice
 from routers.recording_speakers import edit
 from tests.unit.test_manual_speaker_assignments import world
 from utils import recording_speakers as service
@@ -40,9 +40,8 @@ def recording(world, monkeypatch):
             ],
         )
     monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda uid, cid: decode(store, cid))
-    episode = {'id': 'e', 'conversation_ids': ['c0', 'c1', 'c2']}
-    monkeypatch.setattr(service.episodes_db, 'get_episode_for_conversation', lambda *a: episode)
-    monkeypatch.setattr(service.episodes_db, 'get_episode', lambda *a: episode)
+    # The speaker-scope index holds every member of the recording.
+    monkeypatch.setattr(service, 'scope_conversation_ids', lambda uid, scopes: ['c0', 'c1', 'c2'])
     monkeypatch.setattr(decisions_db, 'get_firestore_client', lambda: store)
     return store
 
@@ -65,7 +64,7 @@ def request(*, whole=True, selections=None, proof=True):
 
 
 def test_middle_member_rename_reaches_earlier_later_and_replays(recording):
-    result = edit('u', 'c1', request(), None, episode_id='e')
+    result = edit('u', 'c1', request(), None)
     assert result['applied_count'] == 3
     assert {r['conversation_id'] for r in result['conversations']} == {'c0', 'c1', 'c2'}
     for cid in ['c0', 'c1', 'c2']:
@@ -142,8 +141,7 @@ def test_legacy_unstored_ids_remain_stable_and_editable(recording, whole):
     assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'old'
 
 
-def test_non_episode_scope_fallback_includes_same_scope_only(recording, monkeypatch):
-    monkeypatch.setattr(service.episodes_db, 'get_episode_for_conversation', lambda *a: None)
+def test_scope_fallback_includes_same_scope_only(recording, monkeypatch):
     snapshots = [
         SimpleNamespace(id=cid, to_dict=lambda cid=cid: recording.rows[('users', 'u', 'conversations', cid)])
         for cid in ['c0', 'c1', 'c2']
@@ -199,6 +197,39 @@ def test_recording_transcript_response_models_and_preserves_voice_proof(recordin
     assert (line['speaker_id_scope'], line['stream_speaker']) == ('stream:1', 'SPEAKER_0')
 
 
+def test_v3_transcript_and_speaker_picker_never_expand_into_source_siblings(recording, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import recording_speakers as routes
+
+    recording.rows[('users', 'u', 'conversations', 'c1')]['v3_derived'] = True
+    for target, name in [
+        (service, 'scope_conversation_ids'),
+        (service, 'legacy_recording_conversation_ids'),
+    ]:
+        monkeypatch.setattr(target, name, lambda *a: pytest.fail('canonical window must not discover siblings'))
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
+    with TestClient(app) as client:
+        response = client.get('/v1/conversations/c1/recording-speakers')
+    assert response.status_code == 200
+    data = response.json()
+    assert data['episode_id'] is None and data['coverage'] == 'complete'
+    assert [row['id'] for row in data['conversations']] == ['c1']
+    assert data['conversations'][0]['recording_offset_seconds'] == 0
+    result = edit('u', 'c1', request(), None)
+    assert result['applied_count'] == 1
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'old'
+    assert decode(recording, 'c2')['transcript_segments'][0]['person_id'] == 'old'
+
+
+def test_locked_v3_window_remains_unavailable(recording):
+    recording.rows[('users', 'u', 'conversations', 'c1')].update(v3_derived=True, is_locked=True)
+    with pytest.raises(PermissionError):
+        service.transcript('u', 'c1')
+
+
 def test_voice_request_and_latest_decision_win_on_next_rollover(recording):
     from models.recording_speakers import RecordingVoice
 
@@ -233,13 +264,13 @@ def test_live_receipt_lookup_cannot_join_a_different_scope(recording):
     assert manual_voice_decision(receipt, 4, 'different-stream') is None
 
 
-def test_recording_transcript_is_ordered_at_recorded_offsets(recording):
+def test_recording_transcript_is_ordered_at_recorded_offsets(recording, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for n in range(3):
         recording.rows[('users', 'u', 'conversations', f'c{n}')]['started_at'] = start + timedelta(minutes=n)
-    service.episodes_db.get_episode_for_conversation('u', 'c1')['conversation_ids'].reverse()
+    monkeypatch.setattr(service, 'scope_conversation_ids', lambda uid, scopes: ['c2', 'c0', 'c1'])
     rows = service.transcript('u', 'c1')['conversations']
     assert [row['id'] for row in rows] == ['c0', 'c1', 'c2']
     assert [row['recording_offset_seconds'] for row in rows] == [0, 60, 120]
@@ -283,34 +314,6 @@ def test_sync_merge_redirect_keeps_recording_rename_available(recording):
     assert edit('u', 'donor', body, None)['applied_count'] == 3
 
 
-def test_episode_http_route_uses_episode_admission_and_fans_out(recording, monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import episodes as routes
-
-    episode = service.episodes_db.get_episode('u', 'e')
-    admitted = []
-    monkeypatch.setattr(routes, '_admitted', lambda uid, channel: admitted.append((uid, channel)) or True)
-    monkeypatch.setattr(routes.service, 'episode_by_id', lambda *args: episode)
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
-    with TestClient(app) as client:
-        response = client.patch(
-            '/v1/episodes/e/assign-speaker', json=request().model_dump(), headers={routes.APP_CHANNEL_HEADER: 'beta'}
-        )
-        assert response.status_code == 200
-        assert response.json()['applied_count'] == 3
-        assert admitted == [('u', 'beta')]
-        assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'new'
-        assert decode(recording, 'c2')['transcript_segments'][0]['person_id'] == 'new'
-        before = deepcopy(recording.rows)
-        monkeypatch.setattr(routes, '_admitted', lambda *args: False)
-        denied = client.patch('/v1/episodes/e/assign-speaker', json=request().model_dump())
-        assert denied.status_code == 404
-        assert recording.rows == before
-
-
 def test_live_identity_proof_rejects_reconnected_same_number(recording):
     from models.recording_speakers import RecordingVoice
 
@@ -334,10 +337,24 @@ def test_live_identity_proof_rejects_reconnected_same_number(recording):
 
 
 @pytest.mark.parametrize('budget', ['members', 'segments'])
-def test_over_cap_refuses_before_any_write(recording, monkeypatch, budget):
+@pytest.mark.parametrize('whole', [True, False])
+def test_over_cap_recording_still_names_the_open_conversation(recording, monkeypatch, budget, whole):
     from config import recording_speakers as limits
 
     monkeypatch.setattr(limits, 'MAX_MEMBERS' if budget == 'members' else 'MAX_SEGMENTS', 2)
+    picker = service.transcript('u', 'c1')
+    assert [row['id'] for row in picker['conversations']] == ['c1']
+    assert picker['coverage'] == 'partial'
+    result = edit('u', 'c1', request(whole=whole), None)
+    assert (result['applied_count'], result['coverage']) == (1, 'partial')
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'old'
+
+
+def test_open_conversation_over_the_line_cap_refuses_before_any_write(recording, monkeypatch):
+    from config import recording_speakers as limits
+
+    monkeypatch.setattr(limits, 'MAX_SEGMENTS', 1)
     before = deepcopy(recording.rows)
     with pytest.raises(Exception) as error:
         edit('u', 'c1', request(), None)
@@ -497,7 +514,6 @@ def test_scope_budget_is_checked_before_voice_expansion(recording, monkeypatch):
 @pytest.fixture
 def legacy_recording(recording, monkeypatch):
     """Real equality builders over unindexed metadata; never a collection scan."""
-    monkeypatch.setattr(service.episodes_db, 'get_episode_for_conversation', lambda *a: None)
     calls = []
 
     class Query:
@@ -614,16 +630,15 @@ def test_unproven_legacy_coverage_reports_partial_and_stays_local(legacy_recordi
 
 
 @pytest.mark.parametrize('budget', ['members', 'segments'])
-def test_legacy_fallback_enforces_caps_before_any_write(legacy_recording, monkeypatch, budget):
+def test_over_cap_legacy_recording_stays_local(legacy_recording, monkeypatch, budget):
     from config import recording_speakers as limits
 
     store, _ = legacy_recording
     monkeypatch.setattr(limits, 'MAX_MEMBERS' if budget == 'members' else 'MAX_SEGMENTS', 2)
-    before = deepcopy(store.rows)
-    with pytest.raises(Exception) as error:
-        edit('u', 'c1', request(), None)
-    assert error.value.status_code == 413
-    assert store.rows == before
+    result = edit('u', 'c1', request(), None)
+    assert (result['applied_count'], result['coverage']) == (1, 'partial')
+    for cid in ['c0', 'c2']:
+        assert decode(store, cid)['transcript_segments'][0]['person_id'] == 'old'
 
 
 @pytest.mark.parametrize('creation_indexed', [False, True])
@@ -700,16 +715,9 @@ def test_partially_stamped_legacy_lineage_cannot_claim_complete(legacy_recording
     assert decode(store, 'c1')['transcript_segments'][0]['person_id'] == 'old'
 
 
-@pytest.mark.parametrize('membership', ['scope', 'episode'])
 @pytest.mark.parametrize('excluded', ['is_locked', 'discarded', 'deleted', 'missing'])
-def test_excluded_discovered_member_makes_coverage_partial(legacy_recording, monkeypatch, membership, excluded):
+def test_excluded_discovered_member_makes_coverage_partial(legacy_recording, monkeypatch, excluded):
     store, _ = legacy_recording
-    if membership == 'episode':
-        monkeypatch.setattr(
-            service.episodes_db,
-            'get_episode_for_conversation',
-            lambda *args: {'id': 'e', 'conversation_ids': ['c0', 'c1', 'c2']},
-        )
     for cid in ['c0', 'c1', 'c2']:
         store.rows[('users', 'u', 'conversations', cid)]['recording_speaker_scopes'] = ['stream:1', 'stream:2']
         store.rows[('users', 'u', 'conversations', cid)]['recording_speaker_scopes_at_creation'] = True
@@ -777,12 +785,8 @@ def test_c0_c2_repaired_indexes_cannot_hide_an_invisible_c1(legacy_recording):
             )
 
 
-@pytest.mark.parametrize('membership', ['scope', 'episode'])
 @pytest.mark.parametrize('marker', [None, False, 'true'])
-def test_every_member_needs_true_creation_provenance(recording, monkeypatch, membership, marker):
-    if membership == 'scope':
-        monkeypatch.setattr(service.episodes_db, 'get_episode_for_conversation', lambda *args: None)
-        monkeypatch.setattr(service, 'scope_conversation_ids', lambda *args: ['c0', 'c1', 'c2'])
+def test_every_member_needs_true_creation_provenance(recording, monkeypatch, marker):
     row = recording.rows[('users', 'u', 'conversations', 'c2')]
     row['recording_speaker_scopes_at_creation'] = marker
     assert service.transcript('u', 'c1')['coverage'] == 'partial'
@@ -790,11 +794,7 @@ def test_every_member_needs_true_creation_provenance(recording, monkeypatch, mem
     assert recording.rows[('users', 'u', 'conversations', 'c2')].get('recording_speaker_scopes_at_creation') == marker
 
 
-@pytest.mark.parametrize('membership', ['scope', 'episode'])
-def test_creation_indexed_members_can_report_complete(recording, monkeypatch, membership):
-    if membership == 'scope':
-        monkeypatch.setattr(service.episodes_db, 'get_episode_for_conversation', lambda *args: None)
-        monkeypatch.setattr(service, 'scope_conversation_ids', lambda *args: ['c0', 'c1', 'c2'])
+def test_creation_indexed_members_can_report_complete(recording, monkeypatch):
     assert service.transcript('u', 'c1')['coverage'] == 'complete'
     assert edit('u', 'c1', request(), None)['coverage'] == 'complete'
     assert edit('u', 'c1', request(), None)['coverage'] == 'complete'
@@ -825,13 +825,114 @@ def test_skipping_member_without_selected_voice_is_partial(recording):
     assert result['coverage'] == 'partial'
 
 
-@pytest.mark.parametrize('field', ['discarded_conversation_ids', 'duplicate_conversation_ids'])
-def test_episode_exclusion_markers_are_retained_as_partial_evidence(recording, monkeypatch, field):
-    episode = {'id': 'e', 'conversation_ids': ['c0', 'c1'], field: ['c2']}
-    monkeypatch.setattr(service.episodes_db, 'get_episode_for_conversation', lambda *args: episode)
-    before = deepcopy(recording.rows[('users', 'u', 'conversations', 'c2')])
-    assert service.transcript('u', 'c1')['coverage'] == 'partial'
+def _label(store, cid, **label):
+    store.rows[('users', 'u', 'conversations', cid)]['transcript_segments'][0].update(label)
+
+
+def test_whole_voice_keeps_siblings_named_to_someone_else_or_the_wearer(recording):
+    # c1-s is the unnamed line being named; c0-s carries someone else's name and c2-s the wearer's.
+    _label(recording, 'c1', person_id=None)
+    _label(recording, 'c0', person_id='alice')
+    _label(recording, 'c2', person_id=None, is_user=True)
+    c2 = recording.rows[('users', 'u', 'conversations', 'c2')]['transcript_segments']
+    c2.append(dict(c2[0], id='c2-unnamed', is_user=False, start=5, end=6))
+
     result = edit('u', 'c1', request(), None)
-    assert result['coverage'] == 'partial'
+
     assert result['applied_count'] == 2
-    assert recording.rows[('users', 'u', 'conversations', 'c2')] == before
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c2')['transcript_segments'][2]['person_id'] == 'new'
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'alice'
+    wearer = decode(recording, 'c2')['transcript_segments'][0]
+    assert wearer['is_user'] and wearer['person_id'] is None
+    # No voice-wide decision: it would relabel the kept lines when the transcript is read.
+    for cid in ('c1', 'c2'):
+        row = decode(recording, cid)
+        assert 'voices' not in row['manual_speaker_assignments']
+        projected = apply_manual_assignments(row['transcript_segments'], row['manual_speaker_assignments'])
+        assert [(s['is_user'], s['person_id']) for s in projected] == [
+            (s['is_user'], s['person_id']) for s in row['transcript_segments']
+        ]
+
+
+def test_correcting_a_named_voice_moves_its_own_lines_but_keeps_another_name(recording):
+    # Every fixture line starts named 'old'; the corrected line's label carries the rest of its voice.
+    _label(recording, 'c0', person_id='alice')
+
+    edit('u', 'c1', request(), None)
+
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c2')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'alice'
+
+
+def test_whole_voice_still_names_an_explicitly_selected_named_line(recording):
+    _label(recording, 'c1', person_id=None)
+    _label(recording, 'c0', person_id='alice')
+    voice = RecordingVoice(speaker_id_scope='stream:1', stream_speaker='SPEAKER_0')
+    body = request(
+        selections=[
+            RecordingSelection(conversation_id='c1', segment_ids=['c1-s'], speaker_id=4, voice=voice),
+            RecordingSelection(conversation_id='c0', segment_ids=['c0-s'], speaker_id=4, voice=voice),
+        ]
+    )
+
+    edit('u', 'c1', body, None)
+
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'new'
+
+
+def _whole_voice_listed(recording, *, tapped):
+    # A released client's whole-voice save lists every line of the voice; c1-s is the line tapped.
+    voice = RecordingVoice(speaker_id_scope='stream:1', stream_speaker='SPEAKER_0')
+    body = request(
+        selections=[
+            RecordingSelection(conversation_id=cid, segment_ids=[f'{cid}-s'], speaker_id=4, voice=voice)
+            for cid in ('c1', 'c0', 'c2')
+        ]
+    )
+    if tapped:
+        body = body.model_copy(update={'tapped_line': RecordingTappedLine(conversation_id='c1', segment_id='c1-s')})
+    return edit('u', 'c1', body, None)
+
+
+def test_tapped_line_keeps_a_listed_named_sibling_and_writes_its_own_label(recording):
+    # c1-s (tapped) and c2-s share the label 'old'; c0-s is named to alice and listed by the client.
+    _label(recording, 'c0', person_id='alice')
+
+    result = _whole_voice_listed(recording, tapped=True)
+
+    assert result['applied_count'] == 2
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c2')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'alice'
+    assert 'voices' not in decode(recording, 'c1')['manual_speaker_assignments']
+
+
+def test_tapped_line_keeps_a_listed_wearer_sibling(recording):
+    _label(recording, 'c1', person_id=None)
+    _label(recording, 'c2', person_id=None, is_user=True)
+
+    _whole_voice_listed(recording, tapped=True)
+
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    wearer = decode(recording, 'c2')['transcript_segments'][0]
+    assert wearer['is_user'] and wearer['person_id'] is None
+
+
+def test_without_tapped_line_every_listed_line_is_still_written(recording):
+    # Released clients: unchanged, the listed named sibling is renamed.
+    _label(recording, 'c0', person_id='alice')
+
+    result = _whole_voice_listed(recording, tapped=False)
+
+    assert result['applied_count'] == 3
+    assert {decode(recording, cid)['transcript_segments'][0]['person_id'] for cid in ('c0', 'c1', 'c2')} == {'new'}
+
+
+def test_tapped_line_must_be_a_selected_line():
+    selection = RecordingSelection(conversation_id='c1', segment_ids=['c1-s'])
+    with pytest.raises(ValueError):
+        RecordingSpeakerRequest(
+            selections=[selection], tapped_line=RecordingTappedLine(conversation_id='c1', segment_id='c1-other')
+        )

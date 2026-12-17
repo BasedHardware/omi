@@ -14,11 +14,14 @@ SHARED_SOURCES = ("_resolve_python.sh", "_source_local_dev_env.sh")
 CLI_WRAPPERS = (
     ("dev-up.sh", "up"),
     ("dev-down.sh", "down"),
+    ("dev-restart.sh", "restart"),
     ("dev-status.sh", "status"),
     ("dev-summary.sh", "summary"),
     ("dev-reset.sh", "reset"),
+    ("dev-reset-onboarding.sh", "reset-onboarding"),
     ("dev-logs.sh", "logs"),
     ("dev-check.sh", "check"),
+    ("dev-parity.sh", "parity"),
 )
 
 PROVISIONED_CLI = "import sys\nprint('cli', *sys.argv[1:])\n"

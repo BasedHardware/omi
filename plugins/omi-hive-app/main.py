@@ -10,7 +10,9 @@ from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, Query, Form
+import asyncio
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Query, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -23,6 +25,15 @@ from db import (
     store_default_project,
     get_default_project,
     get_user_settings,
+)
+from omi_plugin_auth import (
+    auth_ready,
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_session,
 )
 from models import (
     ChatToolResponse,
@@ -558,7 +569,7 @@ def search_tasks(uid: str, query: str, limit: int = 50) -> List[HiveTask]:
 # ============================================
 
 @app.get("/", response_class=HTMLResponse)
-async def home(request: Request, uid: Optional[str] = None):
+async def home(request: Request, uid: Optional[str] = None, omi_token: Optional[str] = None):
     """Home page / App settings page."""
     if not uid:
         return templates.TemplateResponse("setup.html", {
@@ -566,6 +577,8 @@ async def home(request: Request, uid: Optional[str] = None):
             "connected": False,
             "error": "Missing user ID"
         })
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Hive")
 
     credentials = get_hive_credentials(uid)
     connected = credentials is not None
@@ -584,24 +597,26 @@ async def home(request: Request, uid: Optional[str] = None):
         projects = get_user_projects(uid)
         default_project = get_default_project(uid)
 
-    return templates.TemplateResponse("setup.html", {
+    return start_session(templates.TemplateResponse("setup.html", {
         "request": request,
         "uid": uid,
         "connected": connected,
         "user_info": user_info,
         "projects": projects,
         "default_project": default_project,
-    })
+    }), uid)
 
 
 @app.post("/settings/api-key")
 async def connect_api_key(
+    request: Request,
     uid: str = Query(...),
     api_key: str = Form(...)
 ):
-    """Connect Hive account using API key."""
+    """Connect Hive account using API key. Requires the signed-in settings session."""
     if not uid:
         raise HTTPException(status_code=400, detail="User ID is required")
+    require_session(request, uid)
 
     if not api_key:
         raise HTTPException(status_code=400, detail="API key is required")
@@ -629,24 +644,27 @@ async def connect_api_key(
 
 
 @app.get("/setup/hive", tags=["setup"])
-async def check_setup(uid: str):
+async def check_setup(request: Request, uid: str):
     """Check if the user has completed Hive setup (used by Omi)."""
+    require_status(request, uid)
     connected = is_connected(uid)
     return {"is_setup_completed": connected}
 
 
 @app.post("/settings/default-project")
-async def set_default_project(uid: str, project_id: str, project_name: str):
-    """Set the default project for a user."""
+async def set_default_project(request: Request, uid: str, project_id: str, project_name: str):
+    """Set the default project for a user. Requires the signed-in settings session."""
+    require_session(request, uid)
     store_default_project(uid, project_id, project_name)
     return {"success": True, "message": f"Default project set to: {project_name}"}
 
 
-@app.get("/disconnect")
-async def disconnect_hive(uid: str):
-    """Disconnect Hive account."""
+@app.post("/disconnect")
+async def disconnect_hive(request: Request, uid: str):
+    """Disconnect Hive account. Requires the signed-in settings session."""
+    require_session(request, uid)
     delete_hive_credentials(uid)
-    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}")
+    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}", status_code=303)
 
 
 # ============================================
@@ -677,7 +695,7 @@ def coerce_limit(value: Any, default: int = 10, min_val: int = 1, max_val: int =
     return val
 
 
-@app.post("/tools/hive_get_projects", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/hive_get_projects", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_hive_get_projects(request: Request):
     """
     Get user's Hive projects.
@@ -713,7 +731,7 @@ async def tool_hive_get_projects(request: Request):
         return ChatToolResponse(error="Failed to get projects. Please try again.")
 
 
-@app.post("/tools/hive_get_tasks", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/hive_get_tasks", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_hive_get_tasks(request: Request):
     """
     Get tasks from a Hive project.
@@ -773,7 +791,7 @@ async def tool_hive_get_tasks(request: Request):
         return ChatToolResponse(error="Failed to get tasks. Please try again.")
 
 
-@app.post("/tools/hive_create_task", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/hive_create_task", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_hive_create_task(request: Request):
     """
     Create a new task (Action) in Hive.
@@ -880,7 +898,7 @@ async def tool_hive_create_task(request: Request):
         return ChatToolResponse(error="Failed to create task. Please try again.")
 
 
-@app.post("/tools/hive_search", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/hive_search", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_hive_search(request: Request):
     """
     Search for tasks and projects in Hive.
@@ -924,7 +942,7 @@ async def tool_hive_search(request: Request):
         return ChatToolResponse(error="Search failed. Please try again.")
 
 
-@app.post("/tools/hive_update_task_status", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/hive_update_task_status", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_hive_update_task_status(request: Request):
     """
     Update the status of a task in Hive.
@@ -1151,6 +1169,7 @@ async def get_omi_tools_manifest():
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "hive-omi-integration"}
 

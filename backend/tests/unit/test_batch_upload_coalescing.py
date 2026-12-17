@@ -13,13 +13,18 @@ import pytest
 from tests.support.batch_coalescing_scan import scanner
 
 from config import batch_pipeline_coalescing as config
+from config.policy import BatchUnitPolicy
 from database import batch_pipeline_coalescing as rows
+from database.batch_pipeline_coalescing_identity import digest
 from database.batch_pipeline_staging import reap_one
+from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 
 # Load the supervisor once during collection, outside per-test call CPU accounting.
 from utils.batch_pipeline import serving, upload_coalescing
+from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.upload_coalescing import _pack, _unpack, member_status, queued
+from utils.sync.upload_response_attribution import attribute
 
 
 def store():
@@ -29,11 +34,18 @@ def store():
     return result
 
 
+@pytest.fixture
+def serving_module():
+    # Shared import setup is excluded from the per-test call-phase CPU budget.
+    from utils.batch_pipeline import serving
+
+    return serving
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('pump', ['true', 'false'])
-async def test_supervisor_drains_existing_holds_while_producer_off(monkeypatch, pump):
+async def test_supervisor_drains_existing_holds_while_producer_off(monkeypatch, serving_module):
+    serving = serving_module
     monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'false')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', pump)
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     service = serving.Serving(store())
     service.reconcile_async = AsyncMock()
@@ -132,6 +144,37 @@ def test_reordered_duplicate_uploads_seal_one_fixed_deadline():
     assert rows.enqueue(s, member('next', 140), 'record-key', 71) == 'wait'
 
 
+@pytest.mark.asyncio
+async def test_coalescing_wait_keeps_one_second_retry(monkeypatch, tmp_path):
+    monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
+    monkeypatch.setattr(rows, 'enqueue', Mock(return_value='wait'))
+    response = await upload_coalescing.offer(
+        store(),
+        SimpleNamespace(stage_audio=Mock(return_value='gs://synthetic/audio#1')),
+        item('seed', owner='owner'),
+        arguments={
+            'uid': 'owner',
+            'job_id': 'job',
+            'content_id': 'content',
+            'paths': [pcm(tmp_path, 1750000100, 16000)],
+            'lane': 'fresh',
+            'source': 'omi',
+            'should_lock': False,
+            'conversation_id': 'recording',
+            'client_device_id': 'pendant',
+            'client_platform': 'ios',
+            'intake_context': {'recording_session_id': 'session'},
+        },
+        context=ProtectionContext('standard', 0),
+        language='en',
+        policy=BatchUnitPolicy(batch_enabled=True),
+    )
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
+    assert response.headers['Retry-After'] == '1'
+    assert attribute(response) == ('503', 'sync_batch_unavailable', 'coalescing_wait', '-')
+
+
 def test_overlap_is_not_timestamp_dedup_and_releases_predecessor():
     s = store()
     rows.enqueue(s, member('first'), 'key', 10)
@@ -193,7 +236,7 @@ def test_off_restart_keeps_individual_mode_even_if_enabled_again():
 def test_off_after_merged_admission_never_splits_immutable_units():
     s = store()
     rows.enqueue(s, member('first'), 'key', 10)
-    merged_id = 'bp_' + rows.digest([group(s)['id'], 'merged'])
+    merged_id = 'bp_' + digest([group(s)['id'], 'merged'])
     s.rows['intakes', merged_id] = {'owner_id': 'owner', 'segment_ids': ['persisted-unit']}
     claimed = rows.claim(s, group(s)['id'], 11, producer_enabled=False)
     assert claimed['mode'] == 'merged'

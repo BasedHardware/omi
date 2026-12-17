@@ -9,7 +9,6 @@ import pytest
 from routers import conversations as routes
 from models.conversation import Conversation
 from utils.conversations import empty_capture, home_step, transcribing_hold
-from utils.episodes import home_read
 
 NOW = datetime.now(timezone.utc)
 OLD = NOW - timedelta(hours=25)
@@ -35,18 +34,6 @@ def placeholder(**changes):
     }
 
 
-def episode():
-    return {
-        'id': 'ep',
-        'status': 'closed',
-        'started_at': OLD,
-        'last_activity_at': OLD,
-        'conversation_ids': ['empty'],
-        'moments': [],
-        'provisional_items': [],
-    }
-
-
 @pytest.mark.parametrize('closed', [None, True])
 def test_closed_and_unclosed_expired_empty_shapes_are_read_only_noise(closed):
     row = placeholder(server_batch_audio_closed=closed, record_audio_closed=closed)
@@ -57,10 +44,6 @@ def test_closed_and_unclosed_expired_empty_shapes_are_read_only_noise(closed):
         assert wire['home_step'] == 'noise'
         assert wire['status'] == 'completed' and wire['structured']['title'] == 'No summary'
         assert wire['transcript_segments'] == [] and not wire.get('record_projection_revision')
-    member = home_read.project_episode('synthetic', episode(), members={'empty': row})['members'][0]
-    assert member['home_step'] == 'noise' and member['title'] == 'No summary'
-    assert member['status'] == 'completed'  # deadline must not overwrite noise with failure
-    assert home_read.project_episode('synthetic', episode(), members={'empty': row}, list_row=True) is None
     assert row == before
 
 
@@ -130,8 +113,6 @@ def test_empty_rule_is_independent_of_completed_stt_empty_wire_switch(monkeypatc
     monkeypatch.setenv('HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED', 'false')
     assert home_step.classify(row) is None
     assert empty_capture.project(row) is row
-    member = home_read.project_episode('synthetic', episode(), members={'empty': row})['members'][0]
-    assert member['title'] == 'Transcribing…'
 
 
 def test_old_attention_retry_for_no_job_empty_shape_never_reaches_summary(monkeypatch):
@@ -155,9 +136,6 @@ def test_empty_caption_survives_legacy_home_step_omission(monkeypatch):
     wire = transcribing_hold.project(row)
     assert wire['status'] == 'completed' and wire['structured']['title'] == 'No summary'
     assert 'home_step' not in wire
-    member = home_read.project_episode('synthetic', episode(), members={'empty': row})['members'][0]
-    assert member['status'] == 'completed' and member['title'] == 'No summary'
-    assert 'home_step' not in member
 
 
 def test_unclosed_received_audio_waits_out_the_full_age_bound():

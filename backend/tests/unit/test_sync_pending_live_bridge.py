@@ -2,11 +2,12 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
+import logging
 from pathlib import Path
 import re
 import threading
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -30,7 +31,11 @@ from utils.capture.shadow import SHADOW
 from utils.conversations.recorded_time import conversation_span, segment_span
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL
 from utils.sync import bridge, bridge_pending
-from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
+from utils.sync.assignment_errors import (
+    SyncAssignmentConflict,
+    SyncAssignmentConflictReason,
+    SyncAssignmentSuperseded,
+)
 from utils.sync.intake_completion import complete_sync_intake
 from utils.sync.live_overlap import span_contained
 
@@ -127,6 +132,26 @@ def test_live_target_is_bridged_after_capture_finishes(monkeypatch, pending, fin
     assert [r['id'] for r in db.get_conversations_without_photos('u')] == ['live']
 
 
+def test_pending_bridge_with_a_user_managed_anchor_is_terminal(monkeypatch, caplog, pending):
+    store, row, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
+    monkeypatch.setattr(
+        db,
+        'assign_sync_conversation',
+        lambda *a, **kw: (_ for _ in ()).throw(SyncAssignmentSuperseded('sync anchor is user managed')),
+    )
+
+    with caplog.at_level(logging.DEBUG, logger=bridge.__name__):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+    assert 'event=sync_bridge outcome=superseded reason=pending_live_anchor' in caplog.text
+    # No row was recreated or redirected: the source stays its own record and
+    # its bounded pending marker keeps its own expiry.
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    assert not source.get('deleted') and not source.get('sync_merged_into')
+    assert source[bridge_pending.FIELD] == row[bridge_pending.FIELD]
+
+
 def test_pending_review_intake_enrolls_bridge_even_without_audio(monkeypatch, pending):
     _, row, created, survivors = pending
     row['sync_relevance'] = 'review'
@@ -169,9 +194,6 @@ def test_default_home_http_list_hides_pending_row(monkeypatch, pending, indexed)
     store, _, _, _ = pending
     _install_listing(monkeypatch, _rows_from_store(store))
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
-    monkeypatch.setattr(
-        routes.ListVersionCheck, 'start', lambda *a: SimpleNamespace(not_modified=None, finish=lambda *a, **kw: None)
-    )
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
@@ -627,6 +649,7 @@ def _declared_off_values(path: Path) -> int:
 
 def test_mode_surfaces_agree_on_off_and_the_three_values():
     assert _declared_off_values(REPO_ROOT / 'backend/deploy/runtime_env/_base.yaml') == 5
+    # Per environment: one GKE host and the four Cloud Run services.
     assert _declared_off_values(REPO_ROOT / 'backend/deploy/runtime_env.yaml') == 10
 
     for chart in ('dev', 'prod'):
@@ -690,3 +713,88 @@ def test_flags_off_preserve_standalone_intake_and_skip_target_recovery(monkeypat
     monkeypatch.setattr(bridge, '_finish_pending_live_bridge', recover)
     assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
     recover.assert_not_called()
+
+
+def test_pending_enrichment_bridge_yields_before_assigning_a_foreign_target(monkeypatch):
+    from unittest.mock import call
+
+    source = {'id': 'wal', bridge_pending.FIELD: {'target_id': 'live'}}
+    target = {'id': 'live', 'status': 'completed', 'finalization_engine': 'go', 'finalization_owner_epoch': 1}
+    snapshot = MagicMock(side_effect=[source, target])
+    assign = MagicMock()
+    monkeypatch.setattr(bridge.conversations_db, 'get_conversation', snapshot)
+    monkeypatch.setattr(bridge.conversations_db, 'assign_sync_conversation', assign)
+
+    with pytest.raises(bridge.processing_hold.ProcessingDeferred, match='finalization_owned_elsewhere'):
+        bridge._finish_pending_live_bridge('u', 'wal', require_python_owner=True)
+
+    assert snapshot.call_args_list == [call('u', 'wal'), call('u', 'live')]
+    assign.assert_not_called()
+
+
+def _hold_custody_on_both_sides(store):
+    # Both rows hold v3 claims and audio, so custody can never move the source
+    # into the target: the real assignment refuses with v3_custody (#28140).
+    live = store.rows[('users', 'u', 'conversations', 'live')]
+    live.update(live_row('completed'))
+    live.update(recording=True, claims=[{'conversation_id': 'live', 'start': 0.0, 'end': 1.0}])
+    live['audio_files'] = [{'id': 'live-audio'}]
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    source.update(recording=True, claims=[{'conversation_id': 'wal', 'start': 0.0, 'end': 1.0}])
+    source['audio_files'] = [{'id': 'wal-audio'}]
+
+
+def _admit(monkeypatch, value=None):
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', value or hashlib.sha256(b'u').hexdigest()[:12])
+
+
+def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pending):
+    _admit(monkeypatch)
+    store, row, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with caplog.at_level(logging.INFO):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        # Retrying gives the same answer instead of a new failure.
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+    assert 'event=sync_v3_custody outcome=kept_source reason=audio_or_deletion_custody' in caplog.text
+    assert 'event=sync_bridge outcome=kept_source reason=v3_custody' in caplog.text
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    assert not source.get('deleted') and not source.get('sync_merged_into')
+    assert source[bridge_pending.FIELD] == row[bridge_pending.FIELD]
+    assert 'wal' not in store.rows[('users', 'u', 'conversations', 'live')].get('sync_merged_from', [])
+
+
+@pytest.mark.parametrize('raw', [None, '', 'someone-else', 'u'])
+def test_an_unlisted_owner_keeps_the_refusal(monkeypatch, pending, raw):
+    if raw is None:
+        monkeypatch.delenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raising=False)
+    else:
+        monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raw)  # 'u' is a raw uid, not a tag
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+
+
+@pytest.mark.parametrize('value', ['*', None, f" other, {hashlib.sha256(b'u').hexdigest()[:12].upper()} "])
+def test_a_listed_owner_or_star_keeps_the_source(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+
+def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
+    _admit(monkeypatch)  # even for a listed owner, only v3_custody keeps the source
+    store, _, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
+    conflict = SyncAssignmentConflict('fixture', subtype=SyncAssignmentConflictReason.PROVENANCE_MISMATCH)
+    monkeypatch.setattr(db, 'assign_sync_conversation', lambda *a, **kw: (_ for _ in ()).throw(conflict))
+
+    with pytest.raises(SyncAssignmentConflict):
+        bridge.finish_sync_bridges('u', 'wal')

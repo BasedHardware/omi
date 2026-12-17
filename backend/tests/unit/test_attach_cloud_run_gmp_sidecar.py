@@ -1372,11 +1372,50 @@ def test_desktop_collector_rejects_unqualified_allocation():
         )
 
 
+def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
+    module = _load_module()
+    rendered = module.patch_service(
+        _service(),
+        project_number='123',
+        base_revision='base',
+        latest_created_revision='base',
+        final_revision='final',
+        ingress_container_name='desktop-backend-1',
+        config_secret='cloud-run-gmp-config',
+        config_secret_version='7',
+        cpu_throttling=True,
+    )
+    assert rendered['spec']['template']['metadata']['annotations']['run.googleapis.com/cpu-throttling'] == 'true'
+
+
+@pytest.mark.parametrize('profile', ['backend_integration', 'backend_sync', 'sync', 'sidecar'])
+def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_series(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+
+    def kept(name):
+        labels = {'__name__': name}
+        for rule in rules:
+            value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])
+            if bool(re.fullmatch(rule['regex'], value)) != (rule['action'] == 'keep'):
+                return False
+        return True
+
+    assert kept('omi_batch_allowance_generation_changes_total')
+    assert kept('omi_batch_allowance_held_units')
+    assert kept('omi_batch_pipeline_projection_overlap_register')
+    assert not kept('omi_stt_cost_routing_ignored_deaths_total')
+    for suffix in ('bucket', 'sum', 'count'):
+        assert not kept('privacy_session_cycle_operations_' + suffix)
+        assert not kept('omi_batch_pipeline_inter_upload_gap_seconds_' + suffix)
+        assert kept('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
+
+
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
-    assert endpoint['interval'] == '60s'
+    assert endpoint['interval'] == '120s'
     rules = endpoint['metricRelabeling']
 
     def kept(name, component=''):
@@ -1387,7 +1426,45 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
                 return False
         return True
 
-    assert kept('privacy_negative_lookup_total')
+    for name in ('privacy_negative_lookup_total', 'omi_batch_projection_native_audio_prefetch_total'):
+        assert kept(name), name
+    for name in (
+        'omi_record_wal_handoff_sample_attempts_total',
+        'omi_record_wal_handoff_sample_io_total',
+        'omi_pipeline_record_wait_answers_total',
+        'omi_pipeline_record_wait_memo_hits_total',
+    ):
+        assert kept(name), name
+    assert not kept('omi_pipeline_record_wait_unreviewed_total')
+    assert not kept('omi_batch_projection_native_audio_prefetch_unreviewed_total')
+    for name in ('sync', 'backend_sync'):
+        collector = yaml.safe_load((root / f'backend/deploy/cloud_run_gmp_{name}.yaml').read_text())
+        rules = collector['spec']['endpoints'][0]['metricRelabeling']
+        for counter in ('tool_calls', 'tool_truncated_results', 'memory_window_end', 'transcript_pages'):
+            assert kept(f'omi_mcp_{counter}_total'), (name, counter)
+        for histogram in ('tool_duration_seconds', 'tool_response_chars', 'request_duration_seconds'):
+            for sample in ('bucket', 'count', 'sum'):
+                assert kept(f'omi_mcp_{histogram}_{sample}'), (name, histogram, sample)
+        assert not kept('omi_mcp_tool_calls_created')
+        assert not kept('omi_mcp_unreviewed_total')
+    rules = endpoint['metricRelabeling']
+    # Pre-unit holds and strict election must survive every later drop rule.
+    for name in (
+        'omi_batch_upload_coalescing_total',
+        'omi_batch_upload_coalescing_scan_total',
+        'omi_batch_upload_coalescing_scan_seconds_bucket',
+        'omi_batch_upload_coalescing_scan_seconds_sum',
+        'omi_batch_upload_coalescing_scan_seconds_count',
+        'omi_batch_upload_coalescing_scan_last_success_seconds',
+        'omi_batch_leader_lease_total',
+    ):
+        assert kept(name), name
+        labels = {'__name__': name}
+        for rule in rules:
+            if rule['action'] == 'drop':
+                value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
+                assert not re.fullmatch(rule['regex'], value), f'Cloud Run drops {name}'
+    assert not kept('omi_batch_upload_coalescing_unreviewed_total')
     # The existing dev/prod sync exporter is the authoritative bridge consumer.
     for env in ('dev', 'prod'):
         exporter = yaml.safe_load(
@@ -1444,9 +1521,11 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_summary_debt_expired_seen',
         'omi_summary_debt_near_expiry_admitted',
         'omi_summary_debt_repair_total',
+        'omi_summary_debt_repair_discovery_total',
         'omi_summary_debt_oldest_age_seconds',
         'omi_summary_debt_sample_timestamp_seconds',
         'omi_live_session_transcript_outcome_total',
+        'omi_sync_future_capture_recovery_total',
         'omi_firestore_documents_per_operation_bucket',
         # Cost lever G1: Parakeet pool request time by caller.
         'omi_parakeet_request_seconds_bucket',
@@ -1460,6 +1539,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         # Firestore writes: billed writes by collection, caller and origin (write probe).
         'omi_firestore_billed_writes_total',
         'omi_firestore_billed_writes_by_caller_total',
+        'omi_firestore_billed_writes_by_origin_total',
         'omi_firestore_write_caller_label_overflow_total',
         'omi_firestore_ambiguous_commit_writes_total',
         'omi_firestore_noop_writes_by_caller_total',
@@ -1489,8 +1569,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'conversation_llm_input_dedupe_misses_total',
         'conversation_llm_input_dedupe_checkpoint_errors_total',
         # Enrichment LLM cost/usage (SCA-2067, 2026-11-13): the SCA-1960 guardrail
-        # regression readout — attributable calls, shaped input tokens, notes-agent
-        # cost and episode-moment cost. Estimates, not billed dollars.
+        # regression readout — attributable calls, shaped input tokens and notes-agent
+        # cost. Estimates, not billed dollars.
         'omi_conversation_llm_calls_total',
         'omi_shaped_agent_input_tokens_total',
         'omi_notes_agent_runs_total',
@@ -1499,9 +1579,6 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_notes_agent_estimated_cost_usd_sum',
         'omi_notes_agent_tokens_total',
         'omi_notes_agent_transport_skips_total',
-        'omi_episode_moment_cost_usd_total',
-        'omi_episode_moment_tokens_total',
-        'omi_episode_moment_updates_total',
     ):
         assert kept(name), name
     for component in ('sync', 'summary_delivery', 'storage'):
@@ -1518,19 +1595,27 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     shared = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sidecar.yaml').read_text())
     # RunMonitoring name becomes native GMP job; direct shadow mappings pin it.
     assert config['metadata']['name'] == shared['metadata']['name']
-    assert shared['spec']['endpoints'][0]['interval'] == '60s'
+    assert shared['spec']['endpoints'][0]['interval'] == '120s'
     assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
         'omi_.*|omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
-        '|privacy_(checks|check_calls|check_reads|decision_mismatch|shadow_checks|memo_requests|memo_ineligible|ttl_cache|negative_lookup)_total'
+        '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
+        '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
+        '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
     )
     # The privacy shadow kill switch reads these from Cloud Run (cl2-infracost 2026-11-04).
     for name in (
         'privacy_decision_mismatch_total',
+        'privacy_decision_comparison_total',
+        'privacy_owner_comparison_total',
+        'privacy_owner_shadow_error_total',
+        'privacy_ttl_cache_disabled',
+        'privacy_ttl_cache_switch_reads_total',
         'privacy_shadow_checks_total',
         'privacy_ttl_cache_total',
         'privacy_negative_lookup_total',
     ):
         assert re.fullmatch(shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'], name)
+        assert kept(name), name
     assert re.fullmatch(
         shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'], 'omi_listen_preview_batch_custody_total'
     )
@@ -1563,3 +1648,77 @@ def test_prepared_config_rejects_aliases_before_cloud_calls(monkeypatch, version
     )
     with pytest.raises(SystemExit, match='positive numeric version'):
         module.main()
+
+
+@pytest.mark.parametrize('profile', ('sidecar', 'sync'))
+def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    endpoint = config['spec']['endpoints'][0]
+    histograms = [
+        'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds',
+        'omi_batch_pipeline_fresh_ambient_ready_to_commit_seconds',
+        'omi_batch_pipeline_fresh_ambient_end_to_summary_seconds',
+        'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
+        'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
+        'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
+    ]
+    counters = [
+        'omi_batch_pipeline_sync_tail_sibling_order_total',
+        'omi_batch_pipeline_sync_priority_assigned_total',
+        'omi_batch_pipeline_sync_tail_priority_candidates_total',
+    ]
+    histograms += [
+        'omi_conversations_v3_end_or_landing_to_summary_seconds',
+        'omi_conversations_v3_end_to_summary_by_arm_seconds',
+        'omi_conversations_v3_finish_to_visible_by_arm_seconds',
+        'omi_conversations_v3_end_to_done_shown_seconds',
+        'omi_conversations_v3_end_request_to_summary_seconds',
+        'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
+        'omi_conversations_v3_end_request_to_title_seconds',
+        'omi_conversations_v3_end_request_to_title_by_arm_seconds',
+        'omi_conversations_v3_end_tap_to_request_seconds',
+        'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
+        'omi_conversations_v3_end_tap_to_summary_seconds',
+        'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
+        'omi_conversations_v3_end_tap_to_title_seconds',
+        'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
+        'omi_conversations_v3_speech_gap_seconds',
+        'omi_conversations_v3_group_max_speech_gap_seconds',
+    ]
+    counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
+    counters += ['omi_conversations_v3_end_request_matches_total', 'omi_conversations_v3_end_request_taps_total']
+
+    if profile == 'sync':
+        histograms += [
+            'omi_conversations_v3_finish_landing_to_builder_seconds',
+            'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
+        ]
+        counters += [
+            'omi_conversations_v3_finish_landing_wakes_total',
+            'omi_conversations_v3_finish_landing_held_cuts_total',
+            'omi_conversations_v3_finish_landing_extra_tasks_total',
+        ]
+
+    samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
+    for sample in samples:
+        for rule in endpoint['metricRelabeling']:
+            value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
+            matched = re.fullmatch(rule['regex'], value) is not None
+            assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])
+
+
+@pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
+def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
+    for name in (
+        'omi_recovery_attempted_total',
+        'omi_recovery_succeeded_total',
+        'omi_recovery_failed_total',
+        'omi_recovery_last_success_timestamp_seconds',
+        'omi_summary_auto_retry_total',
+        'omi_conversations_v3_quarantined_pending_total',
+        'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
+    ):
+        assert any(re.fullmatch(pattern, name) for pattern in keep), name

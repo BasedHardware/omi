@@ -65,7 +65,7 @@ async def get_budget_choice(
         period = budget_period()
         allowance = await run_blocking(db_executor, resolve_transcription_allowance, uid, x_app_platform)
         choice = await run_blocking(db_executor, choices_db.get_choice, uid, period)
-        exhausted = allowance.reason in {'plan_allowance_exhausted', 'usage_budget_exhausted'}
+        exhausted = allowance.reason == 'plan_allowance_exhausted'
         state = capture_state(managed=allowance.managed, exhausted=exhausted, choice=choice)
         outcome = 'intent_only' if choice and choice.get('choice') == 'upgrade' and state == 'managed' else 'ok'
         return {'period': period, 'state': state, 'choice': choice, 'ask': exhausted and choice is None}
@@ -97,7 +97,7 @@ async def put_budget_choice(
         if body.period != period:
             raise HTTPException(status_code=409, detail='budget_period_changed')
         allowance = await run_blocking(db_executor, resolve_transcription_allowance, uid, x_app_platform)
-        if allowance.reason not in {'plan_allowance_exhausted', 'usage_budget_exhausted'}:
+        if allowance.reason != 'plan_allowance_exhausted':
             raise HTTPException(status_code=409, detail='budget_not_exhausted')
         try:
             choice = await run_blocking(

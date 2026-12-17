@@ -14,6 +14,7 @@ import wave
 import pytest
 from google.api_core.exceptions import PreconditionFailed
 
+
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache
 from database.audio_chunk_metadata import audio_chunk_entry
@@ -25,6 +26,13 @@ from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.record_barrier import validate_record_tail
 from utils.batch_pipeline.source_audio import MAGIC, decode_source, materialize
 from utils.other import storage
+
+
+@pytest.fixture(autouse=True)
+def strict_coverage_rollback(monkeypatch):
+    """These regressions exercise the strict path retained by the kill switch."""
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+
 
 UID, CID = 'synthetic-owner', 'synthetic-conversation'
 REAL_SOURCE_UNITS = record_gap_fill.source_units
@@ -581,7 +589,6 @@ def test_late_pusher_write_cannot_replace_or_corrupt_the_phone_chunk(world, monk
     fill_object = dict(world.bucket.objects[fill_path])
 
     monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: world.bucket))
-    monkeypatch.setattr(storage.audio_archive, 'admitted', lambda *a, **kw: False)
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: pcm)
     late = tone(3, 5)
     path = storage.upload_audio_chunk(late, UID, CID, late_start, data_protection_level='standard')
@@ -707,7 +714,6 @@ async def test_serving_entry_runs_both_phases(world, monkeypatch):
         record_gap_fill, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: world.bucket)
     )
     monkeypatch.setattr(record_gap_fill, 'users_db', SimpleNamespace(get_data_protection_level=lambda uid: 'standard'))
-    monkeypatch.setattr(record_gap_fill.audio_archive, 'admitted', lambda *a, **kw: False)
     monkeypatch.setattr(record_gap_fill, '_fresh_row', lambda store, uid, cid: closed_row())
     outcome = await record_gap_fill.run_gap_fill(
         uid=UID,

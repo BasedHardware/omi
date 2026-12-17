@@ -128,6 +128,8 @@ def test_real_action_item_user_path(monkeypatch):
         and state.PartitionKey(index_name, 'ns4', candidate).partition_namespace == owner_key.partition_namespace
     )
     owners = (owner, other)
+    # A brand-new owner whose first write must land in its partition with no migration (SCA-8262).
+    fresh = f'partition-api-{run_id}-fresh'
     allowed_hosts = {'127.0.0.1', 'localhost', '::1', 'api.openai.com', 'api.pinecone.io', description.host}
     real_resolver = socket.getaddrinfo
 
@@ -142,7 +144,7 @@ def test_real_action_item_user_path(monkeypatch):
 
     def synthetic_owner(request: Request):
         uid = request.headers.get('X-Partition-Test-Owner')
-        if uid not in owners:
+        if uid not in (*owners, fresh):
             raise HTTPException(403, 'synthetic owner only')
         return uid
 
@@ -248,6 +250,9 @@ def test_real_action_item_user_path(monkeypatch):
 
             seeded = {}
             for uid in owners:
+                # Migration fixtures: register legacy first, or the new-owner default starts them partitioned.
+                state.get_route(state.PartitionKey(index_name, 'ns4', uid), firestore_client=db)
+            for uid in owners:
                 title = f'Synthetic {run_id}: prepare the cobalt observatory invoice'
                 row = request('POST', '/v1/action-items', uid, json={'description': title}).json()
                 seeded[uid] = row['id']
@@ -261,6 +266,20 @@ def test_real_action_item_user_path(monkeypatch):
                     {'kind': 'cutover', 'uid': uid, 'records': proof['records'], 'namespace': route.primary_namespace}
                 )
                 search(uid, 'cobalt observatory invoice', required_id=seeded[uid])
+
+            fresh_title = f'Synthetic {run_id}: file the first cobalt observatory invoice'
+            fresh_id = request('POST', '/v1/action-items', fresh, json={'description': fresh_title}).json()['id']
+            fresh_route = state.get_route(state.PartitionKey(index_name, 'ns4', fresh), firestore_client=db)
+            assert fresh_route.mode == 'partitioned', fresh_route
+            search(fresh, fresh_title, required_id=fresh_id, expected_text=fresh_title)
+            search(owner, fresh_title, absent_id=fresh_id, required_id=seeded[owner])
+            evidence['checks'].append(
+                {
+                    'kind': 'new-owner-first-write-partitioned',
+                    'namespace': fresh_route.primary_namespace,
+                    'passed': True,
+                }
+            )
 
             for repeat in range(3):
                 title = f'Synthetic {run_id} run {repeat}: deliver the cobalt observatory invoice'
@@ -297,7 +316,7 @@ def test_real_action_item_user_path(monkeypatch):
             evidence['passed'] = True
     finally:
         cleanup = []
-        for uid in owners:
+        for uid in (*owners, fresh):
             key = state.PartitionKey(index_name, 'ns4', uid)
             for namespace in (key.family, key.partition_namespace):
                 try:

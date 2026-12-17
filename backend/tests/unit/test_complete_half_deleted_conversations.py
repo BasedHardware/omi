@@ -38,12 +38,37 @@ def test_dry_run_reports_counts_and_the_runtime_digest(runtime, capsys):
     assert runtime.deleted == []
 
 
+def test_pending_count_excludes_readiness_control_metadata(runtime, capsys):
+
+    runtime.client.collection.return_value.select.return_value.stream.return_value = [
+        SimpleNamespace(id='a' * 64),
+        SimpleNamespace(id='_owner_scan_v1_readiness'),
+        SimpleNamespace(id='b' * 64),
+    ]
+    assert cleanup.main([]) == 0
+    assert 'batch_purge_obligations_pending=2' in capsys.readouterr().out
+    assert runtime.deleted == []
+
+
 def test_execute_refuses_a_standalone_project_scan(runtime, monkeypatch):
     standalone = MagicMock()
     monkeypatch.setattr(cleanup.firestore, 'Client', standalone)
     assert cleanup.main(['--project', 'plane-a', '--execute', '--confirm-runtime', runtime.digest]) == 2
     standalone.assert_not_called()
     assert runtime.deleted == []
+
+
+def test_standalone_production_scan_reports_the_named_database(runtime, monkeypatch, capsys):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    standalone = MagicMock(return_value=runtime.client)
+    monkeypatch.setattr(cleanup.firestore, 'Client', standalone)
+
+    assert cleanup.main(['--project', 'based-hardware']) == 0
+    standalone.assert_called_once_with(project='based-hardware', database='omi-uc1')
+    assert (
+        'bindings={"firestore_database": "omi-uc1", "firestore_project": "based-hardware"}' in capsys.readouterr().out
+    )
 
 
 @pytest.mark.parametrize('confirm', [None, 'deadbeefdeadbeef'])

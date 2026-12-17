@@ -140,6 +140,25 @@ class WatchRecordingPresentationTest < Minitest::Test
     )
   end
 
+  def test_each_watch_configuration_declares_a_microphone_purpose
+    project, stderr, status = Open3.capture3('plutil', '-convert', 'json', '-o', '-', PROJECT_FILE)
+    assert status.success?, "could not read Watch target configurations: #{stderr}"
+    objects = JSON.parse(project).fetch('objects')
+    target = objects.values.find { |object| object['isa'] == 'PBXNativeTarget' && object['name'] == 'omiWatchApp' }
+    refute_nil target, 'the Watch app target must be present'
+    configurations = objects.fetch(target.fetch('buildConfigurationList')).fetch('buildConfigurations')
+    refute_empty configurations
+
+    configurations.each do |id|
+      configuration = objects.fetch(id)
+      plist = File.join(IOS_ROOT, configuration.fetch('buildSettings').fetch('INFOPLIST_FILE'))
+      purpose, error, result = Open3.capture3(
+        'plutil', '-extract', 'NSMicrophoneUsageDescription', 'raw', '-expect', 'string', '-o', '-', plist
+      )
+      assert result.success? && !purpose.strip.empty?, "#{configuration.fetch('name')} Watch bundle requires a microphone purpose: #{error}"
+    end
+  end
+
   def test_accessibility_catalog_covers_every_native_project_locale
     catalog = JSON.parse(File.binread(LOCALIZATION_CATALOG))
     strings = catalog.fetch('strings')

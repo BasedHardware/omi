@@ -2,19 +2,19 @@
 
 Status: implementation contract, 2026-11-15. Owner: ANX `card:mobile-home-card-feed`.
 
-Home displays server-authored compact cards. Episodes and standalone conversations remain the owning records. Display fields are maintained alongside lifecycle writes; there is no new feed collection. Historical list reads do not compose summaries, decode transcripts or hydrate every member. Existing released-client APIs remain compatible.
+Home displays server-authored compact cards. Conversations are the owning records. The Episodes engine is retired (SCA-5535), so the server no longer emits episode cards; text below that describes episode cards, episode preparation or episode composition is historical. Display fields are maintained alongside lifecycle writes; there is no new feed collection. Historical list reads do not compose summaries, decode transcripts or hydrate every member. Existing released-client APIs remain compatible.
 
 ## HTTP boundary
 
-`GET /v1/home/feed?limit=50&cursor=<opaque>` is the unfiltered authenticated Home timeline. Limit is bounded (1..100). The server merges episodes and eligible standalone conversations in descending recorded-time order with a stable kind/ID tie-breaker. The cursor binds account, query and policy version and uses values, not a surviving anchor document. It preserves every unconsumed source frontier. Invalid cursors return an explicit client error. An empty partial page never claims exhaustion.
+`GET /v1/home/feed?limit=50&cursor=<opaque>` is the unfiltered authenticated Home timeline. Limit is bounded (1..100). The server lists eligible standalone conversations in descending recorded-time order with a stable kind/ID tie-breaker. The cursor still carries the retired episode stream, always marked done, so issued cursors keep their bytes. The cursor binds account, query and policy version and uses values, not a surviving anchor document. It preserves every unconsumed source frontier. Invalid cursors return an explicit client error. An empty partial page never claims exhaustion.
 
 Response shape:
 
 ```json
 {
   "items": [{
-    "id": "episode:example",
-    "kind": "episode",
+    "id": "conversation:example",
+    "kind": "conversation",
     "detail_id": "example",
     "sort_at": "2026-11-15T00:00:00Z",
     "started_at": "2026-11-15T00:00:00Z",
@@ -27,7 +27,7 @@ Response shape:
     "starred": false,
     "is_locked": false,
     "has_tasks": false,
-    "member_count": 2,
+    "member_count": 1,
     "sources": [],
     "summary_available": true,
     "revision": "opaque-version"
@@ -39,7 +39,7 @@ Response shape:
 }
 ```
 
-`kind` is `episode` or `conversation`; `id` includes that namespace and `detail_id` is the owning object's ID. Dates/revision/status are server-authored. `sort_at` is a deterministic pagination key, using arrival only when recording evidence is absent. Nullable `started_at` remains unknown in that case; the client groups these cards under Unknown and does not display an invented time or duration. Finished time and home_step may be null. Title/preview have bounded lengths. `generation` is an opaque equality token for authoritative loaded-window reconciliation; it is not ordered and does not invalidate otherwise well-scoped continuation cursors. A generation change clears unvalidated cached text and reconciles the loaded window. No transcripts, full notes, member list, audio or full conversation objects appear here. Current lock/privacy policy applies; locked rows expose only the existing allowed preview. Search/folder/date/star/discarded views retain their exact existing query semantics during the Home migration.
+`kind` is `conversation` (the retired `episode` kind is no longer emitted); `id` includes that namespace and `detail_id` is the owning object's ID. Dates/revision/status are server-authored. `sort_at` is a deterministic pagination key, using arrival only when recording evidence is absent. Nullable `started_at` remains unknown in that case; the client groups these cards under Unknown and does not display an invented time or duration. Finished time and home_step may be null. Title/preview have bounded lengths. `generation` is an opaque equality token for authoritative loaded-window reconciliation; it is not ordered and does not invalidate otherwise well-scoped continuation cursors. A generation change clears unvalidated cached text and reconciles the loaded window. No transcripts, full notes, member list, audio or full conversation objects appear here. Current lock/privacy policy applies; locked rows expose only the existing allowed preview. Search/folder/date/star/discarded views retain their exact existing query semantics during the Home migration.
 
 Before an account's source coverage is established, GET returns HTTP 409 with `detail: "home_feed_preparation_required"`. This explicit state is distinct from an outage, denied access or empty history. `POST /v1/home/feed/prepare` accepts no body and returns `{ready, processed, has_more}` after one bounded, resumable preparation chunk. The mobile client may drive bounded low-priority preparation while displaying its existing compatible history. It switches to the compact feed only after readiness. No GET schedules migration or generation, and no agent directly backfills production account data.
 

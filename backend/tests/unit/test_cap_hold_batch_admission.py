@@ -121,6 +121,7 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     call = held.calls[0]
     assert call['content_id'] == content_id and call['job_id'] == content_id[:32]
     assert call['should_lock'] is False and 'byok_enabled' not in call
+    assert call['vendor_table'] is False
     assert (call['conversation_id'], call['source'], call['lane']) == ('conv-1', 'omi', 'backfill')
     assert held.calls[1]['content_id'] == content_id  # a retried sweep re-presents the same content
     assert held.directory.cleaned
@@ -352,6 +353,7 @@ async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hoo
     monkeypatch.setattr(cap_hold, 'claim', lambda *a: pytest.fail('terminal hand-off claimed again'))
     monkeypatch.setattr(adapter, 'admit_held', lambda *a: pytest.fail('terminal hand-off re-admitted'))
     monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: projected)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_projected', lambda *a: None)
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is True
     assert hook.events == erased  # never settles (no double bill); never erases unprojected audio
 

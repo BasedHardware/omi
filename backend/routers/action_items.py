@@ -1,3 +1,4 @@
+from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import logging
 import uuid
@@ -10,10 +11,10 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database.firestore_transaction_retry import FirestoreContentionExhausted
-from utils.list_version_check import ListVersionCheck
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 from utils.retrieval.tool_services.action_items import (
     create_action_item as create_task,
@@ -615,25 +616,17 @@ def get_action_items(
     enforce_stale_client_list_refusal(request)
     enforce_hot_client_list_ceiling(uid, request)
 
-    version_check = ListVersionCheck.start(request, uid, 'action_items')
-    if version_check.not_modified is not None:
-        return version_check.not_modified
-
-    cached_response = (
-        _serve_action_items_list_from_cache(
-            uid,
-            request=request,
-            limit=limit,
-            offset=offset,
-            completed=completed,
-            conversation_id=conversation_id,
-            start_date=start_date,
-            end_date=end_date,
-            due_start_date=due_start_date,
-            due_end_date=due_end_date,
-        )
-        if not (version_check.active and 'lp1-' in request.headers.get('if-none-match', ''))
-        else None
+    cached_response = _serve_action_items_list_from_cache(
+        uid,
+        request=request,
+        limit=limit,
+        offset=offset,
+        completed=completed,
+        conversation_id=conversation_id,
+        start_date=start_date,
+        end_date=end_date,
+        due_start_date=due_start_date,
+        due_end_date=due_end_date,
     )
     if cached_response is not None:
         return cached_response
@@ -701,7 +694,6 @@ def get_action_items(
             due_end_date=due_end_date,
         )
 
-    version_check.finish(response, truncated=truncated)
     return result
 
 
@@ -970,7 +962,7 @@ def batch_delete_action_items(
 )
 def get_conversation_action_items(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Get all action items for a specific conversation."""
-    conversation = conversations_db.get_conversation(uid, conversation_id)
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if not conversation or conversation.get('deleted', False):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -997,41 +989,12 @@ def get_conversation_action_items_count(conversation_id: str, uid: str = Depends
 
     A task-progress badge (e.g. 2 of 3 done) for a conversation without paging its items.
     """
-    conversation = conversations_db.get_conversation(uid, conversation_id)
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if not conversation or conversation.get('deleted', False):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
     return action_items_db.get_action_items_count_by_conversation(uid, conversation_id)
-
-
-class ConversationActionItemsDeleteResponse(BaseModel):
-    status: str
-    deleted_count: int
-
-
-@router.delete(
-    "/v1/conversations/{conversation_id}/action-items",
-    response_model=ConversationActionItemsDeleteResponse,
-    tags=['action-items'],
-)
-def delete_conversation_action_items(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Delete all action items for a specific conversation."""
-    conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-
-    existing = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    existing_ids = [item['id'] for item in existing]
-
-    deleted_count = action_items_db.delete_action_items_for_conversation(uid, conversation_id)
-
-    if existing_ids:
-        delete_action_item_vectors_batch(uid, existing_ids)
-
-    return {"status": "Ok", "deleted_count": deleted_count}
 
 
 @router.post("/v1/action-items/batch", response_model=BatchCreateActionItemsResponse, tags=['action-items'])
@@ -1128,6 +1091,16 @@ def share_action_items(request: ShareTasksRequest, uid: str = Depends(auth.get_c
     return {"url": build_share_url(f"/tasks/{token}"), "token": token}
 
 
+def _enforce_task_share_owner_active(sender_uid: str) -> None:
+    try:
+        if account_deletion_blocks_user_work(sender_uid):
+            raise HTTPException(status_code=404, detail="Share link expired or not found")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Shared tasks unavailable") from exc
+
+
 @router.get("/v1/action-items/shared/{token}", response_model=SharedActionItemsResponse, tags=['action-items'])
 def get_shared_action_items(token: str):
     """Public endpoint — get shared task preview (no auth required)."""
@@ -1136,6 +1109,7 @@ def get_shared_action_items(token: str):
         raise HTTPException(status_code=404, detail="Share link expired or not found")
 
     sender_uid = share_data['uid']
+    _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
     # Fetch tasks — only expose description + due_at, skip locked items
@@ -1169,6 +1143,7 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
         raise HTTPException(status_code=400, detail="Cannot accept your own shared tasks")
 
     sender_uid = share_data['uid']
+    _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
     # Pre-validate: check which items exist and which are locked

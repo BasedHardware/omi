@@ -82,7 +82,7 @@ def test_credit_refusal_recovers_on_soniox_and_reports_serving_provider(vendors)
 
     assert result == (WORDS, 'en')
     assert provider.served_provider == 'soniox'
-    assert provider.served_model == 'stt-async-v5'
+    assert provider.served_model == 'stt-async-v6'
     assert vendors.modulate.call_count == 1
     assert vendors.soniox.call_count == 1
     assert vendors.soniox.call_args.args == (audio, 2.0)
@@ -227,7 +227,7 @@ def test_prerecorded_dispatch_returns_soniox_metadata_without_changing_words_sha
     )
 
     assert result == WORDS
-    assert (provider, model) == ('soniox', 'stt-async-v5')
+    assert (provider, model) == ('soniox', 'stt-async-v6')
     assert vendors.soniox.call_args.args[1] == 1.0
 
 
@@ -235,12 +235,12 @@ def test_voice_helper_propagates_serving_provider_and_model(monkeypatch):
     monkeypatch.setattr(chat, 'get_prerecorded_service', lambda _language: ('modulate', 'en', 'velma-2'))
     monkeypatch.setattr(chat, 'linear16_pcm_is_silent', lambda *args, **kwargs: False)
     monkeypatch.setattr(chat, 'postprocess_words', lambda words, offset: [SimpleNamespace(text='recovered')])
-    dispatch = Mock(return_value=(WORDS, 'soniox', 'stt-async-v5'))
+    dispatch = Mock(return_value=(WORDS, 'soniox', 'stt-async-v6'))
     monkeypatch.setattr(chat, 'prerecorded_from_bytes', dispatch)
 
     result = chat.transcribe_pcm_bytes(b'\x01\x00' * 16000, 'uid', language='en', return_provider=True)
 
-    assert result == ('recovered', 'en', 'soniox', 'stt-async-v5')
+    assert result == ('recovered', 'en', 'soniox', 'stt-async-v6')
     assert dispatch.call_args.kwargs['return_provider'] is True
 
 
@@ -375,4 +375,27 @@ def test_url_dispatch_reports_served_provider_to_sync_without_changing_tuple_sha
         return_language=True,
         on_provider_served=served,
     ) == (WORDS, 'en')
-    served.assert_called_once_with('soniox', 'stt-async-v5')
+    served.assert_called_once_with('soniox', 'stt-async-v6')
+
+
+@pytest.mark.parametrize('attempt', ['initial', 'retry'])
+@pytest.mark.parametrize('failure', [budget_failure(), ModulateQuotaError('open breaker', breaker_open=True)])
+def test_integration_attributes_modulate_to_soniox_usage_to_fallback(vendors, monkeypatch, failure, attempt):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    vendors.modulate.side_effect = failure
+
+    def soniox(audio, duration, **kwargs):
+        long_finish_metrics.observe('soniox', duration, 'billable')
+        return WORDS, 'en'
+
+    vendors.soniox.side_effect = soniox
+    fallback = long_finish_metrics.AUDIO.labels('soniox', 'fallback', 'billable')
+    original = long_finish_metrics.AUDIO.labels('soniox', attempt, 'billable')
+    before_fallback, before_original = fallback._value.get(), original._value.get()
+    with long_finish_metrics.attempt_scope(attempt):
+        assert stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(), language='en') == WORDS
+        long_finish_metrics.observe('soniox', 1, 'billable')
+    assert fallback._value.get() == before_fallback + 2
+    assert original._value.get() == before_original + 1

@@ -90,7 +90,10 @@ List<ImportJobCountChip> importJobCountChips({int? created, int? skipped}) {
 }
 
 class ImportHistoryPage extends StatefulWidget {
-  const ImportHistoryPage({super.key});
+  const ImportHistoryPage({super.key, this.loadJobs = getImportJobs, this.cancelJob = cancelImportJob});
+
+  final Future<List<ImportJobResponse>> Function({int limit}) loadJobs;
+  final Future<ImportJobResponse?> Function(String jobId) cancelJob;
 
   @override
   State<ImportHistoryPage> createState() => _ImportHistoryPageState();
@@ -100,8 +103,19 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   List<ImportJobResponse> _jobs = [];
   bool _isLoading = true;
   bool _loadFailed = false;
-  bool _isUploading = false;
+
+  /// The source whose file is being picked or uploaded; only its card spins.
+  String? _uploadingSource;
+  bool get _isUploading => _uploadingSource != null;
   Timer? _pollTimer;
+  final Set<String> _cancellingJobs = {};
+  int _jobReadGeneration = 0;
+  bool _refreshing = false;
+  final Map<String, int> _settlementReads = {};
+  static const _maxSettlementReads = 20; // One minute, then explicit Refresh.
+
+  bool get _needsPolling => _jobs
+      .any((job) => job.isProcessing || (job.isCancelling && (_settlementReads[job.jobId] ?? 0) < _maxSettlementReads));
 
   @override
   void initState() {
@@ -117,13 +131,15 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   }
 
   Future<void> _loadJobs() async {
+    if (_jobs.isNotEmpty) return _retrySettlement();
+    final generation = ++_jobReadGeneration;
     setState(() {
       _isLoading = true;
       _loadFailed = false;
     });
     try {
-      final jobs = await getImportJobs();
-      if (mounted) {
+      final jobs = await widget.loadJobs();
+      if (mounted && generation == _jobReadGeneration) {
         setState(() {
           _jobs = jobs;
           _isLoading = false;
@@ -132,7 +148,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       }
     } catch (e) {
       Logger.debug('Error loading import jobs: $e');
-      if (mounted) {
+      if (mounted && generation == _jobReadGeneration) {
         setState(() {
           _isLoading = false;
           _loadFailed = true;
@@ -143,31 +159,82 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
 
   void _startPollingIfNeeded() {
     _pollTimer?.cancel();
-
-    // Check if any jobs are still processing
-    final hasProcessingJobs = _jobs.any((job) => job.isProcessing);
-
-    if (hasProcessingJobs) {
+    if (_needsPolling) {
       _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+        if (_refreshing) return;
+        for (final job in _jobs.where((job) => job.isCancelling)) {
+          _settlementReads.update(job.jobId, (count) => count + 1, ifAbsent: () => 1);
+        }
         _refreshJobs();
       });
     }
   }
 
-  Future<void> _refreshJobs() async {
+  Future<bool> _refreshJobs({bool showError = false}) async {
+    if (_refreshing) return false;
+    _refreshing = true;
+    final generation = ++_jobReadGeneration;
     try {
-      final jobs = await getImportJobs();
-      if (mounted) {
-        setState(() => _jobs = jobs);
-
-        // Stop polling if no more processing jobs
-        final hasProcessingJobs = jobs.any((job) => job.isProcessing);
-        if (!hasProcessingJobs) {
-          _pollTimer?.cancel();
-        }
-      }
+      final jobs = await widget.loadJobs();
+      if (!mounted || generation != _jobReadGeneration) return false;
+      setState(() => _jobs = jobs);
+      return true;
     } catch (e) {
       Logger.debug('Error refreshing jobs: $e');
+      if (mounted && showError) {
+        OmiFeedback.error(context, context.l10n.couldNotRefreshConversations,
+            actionLabel: context.l10n.retry, onAction: () => _retrySettlement());
+      }
+      return false;
+    } finally {
+      _refreshing = false;
+      if (mounted) _startPollingIfNeeded();
+    }
+  }
+
+  Future<void> _retrySettlement() async {
+    _settlementReads.clear();
+    await _refreshJobs(showError: true);
+  }
+
+  Future<void> _cancelJob(ImportJobResponse job) async {
+    if (!_cancellingJobs.add(job.jobId)) return;
+    setState(() {});
+    try {
+      final cancelled = await widget.cancelJob(job.jobId);
+      if (!mounted) return;
+      // A stale polling response must not undo the cancellation receipt. Keep its counts
+      // even if the follow-up read fails, so completed conversations remain visible.
+      ++_jobReadGeneration;
+      if (cancelled != null) {
+        setState(() => _jobs = [for (final current in _jobs) current.jobId == job.jobId ? cancelled : current]);
+      } else {
+        // A 409 can mean the worker finished first. Refresh before deciding it failed.
+        final refreshed = await _refreshJobs();
+        if (mounted && (!refreshed || _jobs.any((current) => current.jobId == job.jobId && current.isProcessing))) {
+          OmiFeedback.error(
+            context,
+            context.l10n.somethingWentWrong,
+            actionLabel: context.l10n.retry,
+            onAction: () => _cancelJob(job),
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        OmiFeedback.error(
+          context,
+          context.l10n.somethingWentWrong,
+          actionLabel: context.l10n.retry,
+          onAction: () => _cancelJob(job),
+        );
+      }
+    } finally {
+      _cancellingJobs.remove(job.jobId);
+      if (mounted) {
+        setState(() {});
+        _startPollingIfNeeded();
+      }
     }
   }
 
@@ -201,7 +268,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     try {
       if (!mounted) return;
       PlatformManager.instance.analytics.importStarted(source: analyticsSource);
-      setState(() => _isUploading = true);
+      setState(() => _uploadingSource = analyticsSource);
 
       Logger.debug('Opening file picker for $analyticsSource import…');
       final picker = importPickerOptions(allowedExtensions, isIOS: Platform.isIOS);
@@ -213,7 +280,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       if (result == null || result.files.isEmpty) {
         Logger.debug('User cancelled file picker');
         if (mounted) {
-          setState(() => _isUploading = false);
+          setState(() => _uploadingSource = null);
         }
         return;
       }
@@ -222,7 +289,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       if (!isImportableFile(picked.name, allowedExtensions)) {
         Logger.debug('Picked file is not an importable type');
         if (mounted) {
-          setState(() => _isUploading = false);
+          setState(() => _uploadingSource = null);
           OmiFeedback.error(context, context.l10n.importUnsupportedFileType);
         }
         return;
@@ -234,7 +301,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       if (filePath == null) {
         if (mounted) {
           OmiFeedback.error(context, context.l10n.couldNotAccessFile);
-          setState(() => _isUploading = false);
+          setState(() => _uploadingSource = null);
         }
         return;
       }
@@ -246,7 +313,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       Logger.debug('Import response: ${started.job?.jobId}');
 
       if (mounted) {
-        setState(() => _isUploading = false);
+        setState(() => _uploadingSource = null);
       }
 
       if (started.job != null) {
@@ -266,14 +333,14 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     } on PlatformException catch (e) {
       Logger.debug('FilePicker PlatformException: ${e.code} - ${e.message}');
       if (mounted) {
-        setState(() => _isUploading = false);
+        setState(() => _uploadingSource = null);
         OmiFeedback.error(context, context.l10n.importErrorOpeningFilePicker(e.message ?? ''));
       }
     } catch (e, stackTrace) {
       Logger.debug('Import error: $e');
       Logger.debug('Stack trace: $stackTrace');
       if (mounted) {
-        setState(() => _isUploading = false);
+        setState(() => _uploadingSource = null);
         OmiFeedback.error(context, context.l10n.importErrorGeneric(readableError(e)));
       }
     }
@@ -309,6 +376,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     required String description,
     required bool isAvailable,
     required VoidCallback? onTap,
+    bool uploading = false,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 6),
@@ -397,7 +465,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                     ),
                     // Arrow or upload indicator
                     if (isAvailable)
-                      _isUploading
+                      uploading
                           ? const OmiSpinner(size: OmiSpinnerSize.small)
                           : Container(
                               width: 30,
@@ -427,6 +495,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
           description: context.l10n.selectZipFileToImport,
           isAvailable: true,
           onTap: _isUploading ? null : _startLimitlessImport,
+          uploading: _uploadingSource == 'limitless',
         ),
         _buildImportSourceCard(
           name: context.l10n.importTranscriptFiles,
@@ -434,6 +503,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
           description: context.l10n.importTranscriptFilesDescription,
           isAvailable: true,
           onTap: _isUploading ? null : _startTranscriptImport,
+          uploading: _uploadingSource == 'transcript_files',
         ),
         // Coming soon placeholder
         Container(
@@ -470,7 +540,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     switch (job.status) {
       case ImportJobStatus.pending:
         statusIcon = FontAwesomeIcons.hourglass;
-        statusColor = OmiColors.warning;
+        statusColor = OmiColors.textSecondary;
         statusText = context.l10n.statusPending;
         break;
       case ImportJobStatus.processing:
@@ -487,6 +557,11 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
         statusIcon = FontAwesomeIcons.circleExclamation;
         statusColor = OmiColors.danger;
         statusText = context.l10n.statusFailed;
+        break;
+      case ImportJobStatus.cancelled:
+        statusIcon = FontAwesomeIcons.ban;
+        statusColor = OmiColors.textTertiary;
+        statusText = job.isCancelling ? context.l10n.cancelling : context.l10n.cancelled;
         break;
     }
 
@@ -521,7 +596,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
               ),
               const SizedBox(width: OmiSpacing.xs),
               // Status icon (don't show for completed)
-              if (job.isProcessing)
+              if (job.isProcessing || job.isCancelling)
                 _RotatingSyncIcon(color: statusColor, size: 18)
               else if (job.status != ImportJobStatus.completed)
                 FaIcon(statusIcon, color: statusColor, size: 18),
@@ -540,6 +615,24 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                   ],
                 ),
               ),
+              if (job.isCancelling)
+                TextButton(
+                  key: ValueKey('refresh_import_${job.jobId}'),
+                  onPressed: _retrySettlement,
+                  child: Text(context.l10n.refresh),
+                ),
+              if (job.isProcessing)
+                TextButton(
+                  key: ValueKey('cancel_import_${job.jobId}'),
+                  onPressed: _cancellingJobs.contains(job.jobId) ? null : () => _cancelJob(job),
+                  child: Text(context.l10n.cancel),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
               for (final chip in importJobCountChips(
                 created: job.conversationsCreated,
                 skipped: job.conversationsSkipped,

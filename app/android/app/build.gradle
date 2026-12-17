@@ -62,6 +62,29 @@ def posthogPlugin = flutterPlugins.plugins.android.find { it.name == 'posthog_fl
 def posthogFlutterVersion = new File(posthogPlugin.path, 'pubspec.yaml').readLines()
         .find { it.startsWith('version:') }.split(':', 2)[1].trim()
 
+// Use firebase_core's own BoM so crashlytics-ndk matches the firebase-crashlytics
+// version that the firebase_crashlytics plugin resolves.
+def firebaseCorePlugin = flutterPlugins.plugins.android.find { it.name == 'firebase_core' }
+def firebaseSdkVersion = new Properties().tap { props ->
+    new File(firebaseCorePlugin.path, 'android/gradle.properties').withInputStream { props.load(it) }
+}.getProperty('FirebaseSDKVersion')
+
+// Keep both SDKs used by @Config in src/test aligned with Robolectric 4.16.1's
+// DefaultSdkProvider. Resolve each version separately so Gradle keeps both jars.
+def robolectricSdkJars = [
+        '15-robolectric-13954326-i7',
+        '16-robolectric-13921718-i7',
+].collect { version ->
+    configurations.detachedConfiguration(
+            dependencies.create("org.robolectric:android-all-instrumented:${version}")
+    ).tap { transitive = false }
+}
+def robolectricSdkDir = layout.buildDirectory.dir('robolectric-sdks')
+def stageRobolectricSdks = tasks.register('stageRobolectricSdks', Sync) {
+    from(robolectricSdkJars)
+    into(robolectricSdkDir)
+}
+
 android {
 
     buildFeatures {
@@ -91,6 +114,14 @@ android {
 
     compileSdkVersion 36
 
+    testOptions {
+        unitTests.all { test ->
+            test.dependsOn(stageRobolectricSdks)
+            test.inputs.dir(robolectricSdkDir)
+            test.systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
@@ -112,6 +143,18 @@ android {
     lintOptions {
         disable 'InvalidPackage'
         checkReleaseBuilds false
+    }
+
+    packaging {
+        jniLibs {
+            // sherpa_onnx_android 1.12.36 and onnxruntime-android 1.23.2 (onnxruntime_v2, batch VAD)
+            // both ship libonnxruntime.so; the copies are byte-identical for every ABI (ORT 1.23.2).
+            // See app/packages/sherpa_onnx_stubs/README.md before bumping either.
+            pickFirsts += ['lib/*/libonnxruntime.so']
+            // On-device speech runs on arm64 only (asr_model_catalog.dart); drop sherpa-onnx elsewhere.
+            excludes += ['lib/armeabi-v7a/libsherpa-onnx-*.so', 'lib/x86/libsherpa-onnx-*.so',
+                         'lib/x86_64/libsherpa-onnx-*.so']
+        }
     }
 
     defaultConfig {
@@ -161,6 +204,10 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             minifyEnabled true
             shrinkResources true
+            // Native crashes (ONNX, Whisper) need symbols to read in Crashlytics.
+            firebaseCrashlytics {
+                nativeSymbolUploadEnabled true
+            }
         }
         debug{
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -184,14 +231,29 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.2.0'
     implementation 'androidx.multidex:multidex:2.0.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.posthog:posthog-android:[3.51.0,4.0.0]'
+    // Pinned to the last 3.x release; see the force in android/build.gradle.
+    // posthog_flutter 5.28.0 does not compile against posthog-android 4.0.0.
+    implementation 'com.posthog:posthog-android:3.77.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.0-alpha3'
-    implementation 'io.intercom.android:intercom-sdk:latest.release'
+    // Pinned to intercom_flutter 9.6.22's own pin: latest.release can resolve a
+    // newer SDK between a Shorebird base and its patch build, changing the DEX.
+    implementation 'io.intercom.android:intercom-sdk:18.9.0'
     implementation 'com.twilio:voice-android:6.10.2'
+    implementation 'com.google.firebase:firebase-messaging:24.1.0'
+    implementation platform("com.google.firebase:firebase-bom:${firebaseSdkVersion}")
+    implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-crashlytics-ndk'
 }
 
 // Local dev uses the non-production Firebase emulator project. Do not try to
 // upload its mapping files to Crashlytics; production variants retain uploads.
 tasks.matching { task -> task.name.startsWith('uploadCrashlyticsMappingFileDev') }.configureEach {
     enabled = false
+}
+
+// Upload native symbols in the same Gradle run that builds the store bundle,
+// so they match the shipped .so build IDs. Every prod release path (Codemagic
+// and GitHub Actions) runs `flutter build appbundle --flavor prod --release`.
+tasks.matching { task -> task.name == 'bundleProdRelease' }.configureEach {
+    finalizedBy 'uploadCrashlyticsSymbolFileProdRelease'
 }

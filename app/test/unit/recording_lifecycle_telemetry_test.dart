@@ -30,6 +30,48 @@ class _TestEnvFields implements EnvFields {
 }
 
 void main() {
+  test('reconnect outcomes observe identity continuity without another start or gap recovery claim', () {
+    final events = <({String name, Map<String, dynamic> properties})>[];
+    final telemetry = RecordingLifecycleTelemetry(
+        emitter: (name, properties) => events.add((name: name, properties: properties)), idFactory: () => 'retained');
+    telemetry.prepare(source: 'pendant_live');
+    telemetry.markStarted();
+    telemetry.reconnectOutcome('reconnect_resumed');
+    expect(telemetry.recordingId, 'retained');
+    telemetry.markStarted();
+    telemetry.reconnectOutcome('reconnect_grace_expired_fresh');
+    telemetry.complete(reason: 'device_disconnected');
+    expect(events.where((e) => e.name == RecordingLifecycleTelemetry.startedEvent), hasLength(1));
+    expect(events.where((e) => e.name == 'Recording Observation').map((e) => e.properties['stage']),
+        ['reconnect_resumed', 'reconnect_grace_expired_fresh']);
+    expect(
+        events.where((e) => e.name == 'Recording Observation').every((e) => e.properties['recording_id'] == 'retained'),
+        isTrue);
+  });
+  test('Custom Live detection counts eligibility once per recording across reconnects', () {
+    final stages = <String>[];
+    final telemetry = RecordingLifecycleTelemetry(emitter: (name, properties) {
+      if (name == 'Recording Observation') stages.add(properties['stage'] as String);
+    });
+    telemetry.prepare(source: 'pendant_live');
+    telemetry.observeCustomLiveAudioEligibility();
+    telemetry.observeCustomLiveAudioDetection(enabled: true);
+    telemetry.reconnectOutcome('reconnect_resumed');
+    telemetry.observeCustomLiveAudioEligibility();
+    telemetry.observeCustomLiveAudioDetection(enabled: true);
+    telemetry.complete(reason: 'user_stopped');
+    telemetry.prepare(source: 'pendant_live');
+    telemetry.observeCustomLiveAudioEligibility();
+    telemetry.observeCustomLiveAudioDetection(enabled: false);
+    expect(stages, [
+      'custom_live_audio_detection_eligible',
+      'custom_live_audio_detection_enabled',
+      'reconnect_resumed',
+      'custom_live_audio_detection_eligible',
+      'custom_live_audio_detection_disabled',
+    ]);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
@@ -140,6 +182,92 @@ void main() {
     expect(events.where((event) => event['stage'] == 'audio'), isEmpty);
   });
 
+  group('failure_step', () {
+    List<Map<String, dynamic>> failures(void Function(RecordingLifecycleTelemetry telemetry) run) {
+      final failed = <Map<String, dynamic>>[];
+      run(RecordingLifecycleTelemetry(emitter: (name, properties) {
+        if (name == RecordingLifecycleTelemetry.startFailedEvent) failed.add(properties);
+      }));
+      return failed;
+    }
+
+    test('names the step the pendant start last stopped at', () {
+      final failed = failures((telemetry) {
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.syncFenced, recordingId: telemetry.recordingId);
+        telemetry.noteStartStep(RecordingStartStep.noConnection, recordingId: telemetry.recordingId);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+      });
+      expect(failed.single['failure_class'], 'capture_unavailable');
+      expect(failed.single['failure_step'], 'no_connection');
+    });
+
+    test('a session that closes before audio is confirmed keeps its step', () {
+      final failed = failures((telemetry) {
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.captureMuted, recordingId: telemetry.recordingId);
+        telemetry.complete(reason: 'device_disconnected');
+        telemetry.prepare(source: 'pendant_batch');
+        telemetry.noteStartStep(RecordingStartStep.awaitingAudio, recordingId: telemetry.recordingId);
+        telemetry.complete(reason: 'device_disconnected');
+      });
+      expect(failed.map((event) => (event['failure_class'], event['failure_step'])), [
+        ('pipeline_closed', 'capture_muted'),
+        ('pipeline_closed', 'awaiting_audio'),
+      ]);
+    });
+
+    test('does not leak into the next recording, a phone recording or an unprepared session', () {
+      final failed = failures((telemetry) {
+        telemetry.noteStartStep(RecordingStartStep.noDevice, recordingId: telemetry.recordingId);
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.callActive, recordingId: telemetry.recordingId);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        telemetry.prepare(source: 'phone_mic_live');
+        telemetry.noteStartStep(RecordingStartStep.captureMuted, recordingId: telemetry.recordingId);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+      });
+      expect(failed.map((event) => event['failure_step']), [null, 'call_active', null, null]);
+      expect(failed.where((event) => event.containsKey('failure_step')), hasLength(1));
+    });
+
+    test('an attempt that began under another recording, or under none, writes nothing', () {
+      final failed = failures((telemetry) {
+        final first = telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.syncFenced, recordingId: first);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        final second = telemetry.prepare(source: 'pendant_live');
+        expect(second, isNot(first));
+        telemetry.noteStartStep(RecordingStartStep.awaitingAudio, recordingId: second);
+        // The first recording's attempt ends late, and a check-only entry carries no recording.
+        telemetry.noteStartStep(RecordingStartStep.deviceChanged, recordingId: first);
+        telemetry.noteStartStep(RecordingStartStep.pendantSuspended, recordingId: null);
+        telemetry.complete(reason: 'device_disconnected');
+      });
+      expect(failed.map((event) => event['failure_step']), ['sync_fenced', 'awaiting_audio']);
+    });
+
+    test('is a closed set of wire names', () {
+      expect(RecordingStartStep.values.map((step) => step.wireName), [
+        'sync_fenced',
+        'no_device',
+        'pendant_suspended',
+        'pendant_not_owner',
+        'call_active',
+        'no_connection',
+        'device_changed',
+        'capture_muted',
+        'capture_policy_changed',
+        'audio_subscribe_failed',
+        'awaiting_audio',
+      ]);
+    });
+  });
+
   test('failStart without a prepared session emits nothing', () {
     final events = <({String name, Map<String, dynamic> properties})>[];
     final telemetry = RecordingLifecycleTelemetry(
@@ -216,6 +344,25 @@ void main() {
       RecordingLifecycleTelemetry.startFailedEvent,
     ]);
     expect(events.last.properties['failure_class'], 'pipeline_closed');
+  });
+
+  test('Undo reports a discard whether or not the mic had started', () {
+    final events = <({String name, Map<String, dynamic> properties})>[];
+    final telemetry = RecordingLifecycleTelemetry(
+      emitter: (name, properties) => events.add((name: name, properties: properties)),
+      idFactory: () => 'recording-discarded',
+    );
+
+    telemetry.prepare(source: 'phone_mic');
+    telemetry.complete(reason: 'user_discarded');
+    expect(events.last.name, RecordingLifecycleTelemetry.startFailedEvent);
+    expect(events.last.properties['failure_class'], 'user_discarded', reason: 'not a broken pipeline');
+
+    telemetry.prepare(source: 'phone_mic');
+    telemetry.markStarted();
+    telemetry.complete(reason: 'user_discarded');
+    expect(events.last.name, RecordingLifecycleTelemetry.completedEvent);
+    expect(events.last.properties['reason'], 'user_discarded');
   });
 
   test('silent capture remains an attempted recording and repeated prepare is idempotent', () {

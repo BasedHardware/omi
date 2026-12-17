@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/pages/settings/google_tasks_settings_page.dart';
 import 'package:omi/pages/settings/import_history_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/integration_settings_page.dart';
@@ -54,6 +55,13 @@ void main() {
       expect(taps, 1);
       handle.dispose();
     });
+  });
+
+  testWidgets('Google Tasks settings say due times do not carry over', (tester) async {
+    await pumpUi(tester, const GoogleTasksSettingsPage());
+    expect(find.text('Connected to Google Tasks'), findsOneWidget);
+    expect(find.textContaining('keeps the due date but not the time'), findsOneWidget);
+    expect(find.text('Your tasks will be synced to your Google Tasks account'), findsNothing);
   });
 
   group('IntegrationSettingsPage disconnect', () {

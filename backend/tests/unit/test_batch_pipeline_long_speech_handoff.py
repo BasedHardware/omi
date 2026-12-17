@@ -15,6 +15,7 @@ import pytest
 
 from diarizer.batch_pipeline import PipelineWorker
 from diarizer.batch_pipeline_models import ParakeetWords, StagedAudio, stt_language
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake  # module level: its import cost stays outside the fast-unit call budget
 from utils.batch_pipeline.audio import audio_unit, with_context
 from utils.batch_pipeline.contracts import Priority, RecoveryWork, ValidationFailureWork, WorkItem
@@ -27,6 +28,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 @pytest.fixture(autouse=True)
 def _recovery_route(monkeypatch):
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     # Rollback must still retain unsafe admitted audio before a model call.
     monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'false')
     # This suite pins the legacy GPU route; batch language eligibility is covered in its own suite.
@@ -71,7 +73,8 @@ async def test_unsupported_or_unknown_language_is_held_before_either_attempt_eve
     built, model, failures, saved = worker(language)
     store = MemoryStore()
     queue = Scheduler(store)
-    queue.enqueue(item('a'), time.time())
+    now = time.time()
+    queue.enqueue(replace(item('a'), capture_at=now - 10), now)
     with caplog.at_level(logging.INFO):
         await Pump(queue, built).run_once()
     assert model.transcribe.call_count == 0
@@ -173,7 +176,7 @@ async def test_intake_freezes_the_resolved_stt_language(monkeypatch, inherit, us
         snapshots['user']['transcription_preferences'] = {'single_language_mode': True}
         return ProtectionContext('standard', 0)
 
-    def stage_audio(work, body):
+    def stage_audio(work, body, *, record_origin):
         frozen.append(read_context(body))
         frozen_work.append(work)
         raise Captured
@@ -192,8 +195,8 @@ async def test_intake_freezes_the_resolved_stt_language(monkeypatch, inherit, us
         else:
             yield replace(unit, stored_capture_at=1800000000) if clock == 'early' else unit
 
-    monkeypatch.setattr(intake, 'decode_units', decode_units)
-    monkeypatch.setattr(intake, 'decode_future_units', decode_units)
+    monkeypatch.setattr(intake_support, 'decode_units', decode_units)
+    monkeypatch.setattr(intake_support, 'decode_future_units', decode_units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda store_: SimpleNamespace(stage_audio=stage_audio))
     from config.policy import BatchUnitPolicy
 

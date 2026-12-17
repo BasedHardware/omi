@@ -69,6 +69,8 @@ class ImageContract:
     target: str | None = None
     # Built and smoked as a check only; no deployment workflow ships it yet.
     build_only: bool = False
+    # Optional ceiling for the dependency probe's reachable import targets.
+    dependency_probe_expected_modules: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,17 @@ def load_contracts(
             raise ContractError(f"{entry['name']}: dependency_probe_smoke must be boolean")
         if not isinstance(entry.get("pull_request_smoke"), bool):
             raise ContractError(f"{entry['name']}: pull_request_smoke must be boolean")
+        expected_modules = entry.get("dependency_probe_expected_modules")
+        if "dependency_probe_expected_modules" in entry and (
+            not entry["dependency_probe_smoke"]
+            or not isinstance(expected_modules, list)
+            or any(not isinstance(module, str) or not module for module in expected_modules)
+            or expected_modules != sorted(set(expected_modules))
+        ):
+            raise ContractError(
+                f"{entry['name']}: dependency_probe_expected_modules requires the dependency probe "
+                "and must be a sorted list of unique module names"
+            )
         dependency_probe_exclusions_raw = entry.get("dependency_probe_exclusions", {})
         if not isinstance(dependency_probe_exclusions_raw, dict) or any(
             not isinstance(module, str) or not module or not isinstance(reason, str) or not reason
@@ -229,6 +242,7 @@ def load_contracts(
                 pull_request_smoke=entry["pull_request_smoke"],
                 target=target,
                 build_only=build_only,
+                dependency_probe_expected_modules=frozenset(expected_modules) if expected_modules is not None else None,
             )
         )
     return contracts
@@ -728,6 +742,21 @@ def third_party_dependency_modules(
     )
 
 
+def dependency_probe_growth_errors(contracts: Iterable[ImageContract]) -> list[str]:
+    errors = []
+    for contract in contracts:
+        expected = contract.dependency_probe_expected_modules
+        if expected is None:
+            continue
+        added = set(third_party_dependency_modules(contract)) - expected
+        if added:
+            errors.append(
+                f"{contract.name}: newly reachable third-party modules: {', '.join(sorted(added))}. "
+                "Review the new import path and smoke the built image before updating the registry expectation."
+            )
+    return errors
+
+
 def _dependency_probe_code(modules: tuple[str, ...]) -> str:
     """Return an offline probe for module paths and ``from`` import attributes.
 
@@ -1153,6 +1182,8 @@ def main() -> int:
                 errors.extend(import_smoke_environment_errors(contracts, _import_trees=import_trees))
             if args.command in {"check", "check-workflows"}:
                 errors.extend(workflow_contract_errors(contracts))
+            if args.command == "check":
+                errors.extend(dependency_probe_growth_errors(contracts))
             if args.command in {"check", "check-roles"}:
                 errors.extend(role_map_errors(contracts, args.registry))
             if args.command == "check-third-party":

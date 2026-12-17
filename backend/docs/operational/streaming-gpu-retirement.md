@@ -7,7 +7,8 @@ file VAD. Dedicated batch workers load their own models and keep running.
 Preserve hosted VAD, both diarizers, LID, reservations, all audio/PVCs, the
 shared Gateway and every dev load balancer. Lead ruling 17ce24 (2026-11-04):
 LID stays this pass; VAD and its pools stay untouched while its actual endpoint
-dependency remains unproven. Do not pass `--lid-dependency-cleared`.
+dependency remains unproven. Do not pass `--lid-dependency-cleared`. Hosted VAD was later retired once that dependency was proven absent; see
+[Hosted VAD retirement](#hosted-vad-retirement-2026-11-28).
 
 ## Lead order and gates
 
@@ -55,15 +56,26 @@ it before callers drain is unsafe.
 5. Merge this PR with `parakeetSuspended=true`, then deploy the guard chart at
    that exact reviewed SHA once, with its production values. Do not deploy the
    intervening cap-assert fix alone: that would let a blind trip restore 12.
-   Verify suspension, no HPA patch permission, no floors.json, and no active
-   guard Job (deadline 240 seconds). Never raise a cap to satisfy the guard.
-   Independent batch monitoring/state remain intact. Keep the guard state.
+   Verify the CronJob is **not suspended**, its guard container has
+   `PARAKEET_SUSPENDED=true`, no HPA patch permission, and no floors.json.
+   Apply the script ConfigMap together with the CronJob: the teardown fence
+   compares the mounted `guard.py` content and `omi.me/guard-script-sha256`
+   annotations on the ConfigMap and pod template with the reviewed local
+   chart script. An env-only/spec-only apply or a stale script fails closed.
+   Run teardown from that same reviewed checkout. Check every Job referenced
+   by `status.active`: each must also have the skip setting, reviewed script
+   hash and script mount in its pod template. Wait for any pre-retirement Job
+   without that contract to finish (deadline 240 seconds).
+   Never raise a cap to satisfy the guard. Batch-only active Jobs do not block
+   retirement. Independent batch monitoring/state remain intact. Keep the guard
+   state.
 
 6. Apply the reviewed Parakeet chart and its off overlay, preserving the
    serving image tag. Both prod and bare chart defaults set `fleetRetired=true`:
-   deployments stay at zero, HPAs and dedicated ingresses are omitted even with
-   stale positive replica/HPA/ingress overrides, and optional Japanese streaming
-   stays at zero. Dev and the CPU LID release explicitly opt out. Do not apply
+   deployments stay at zero, and HPAs and dedicated ingresses are omitted even
+   with stale positive replica/HPA/ingress overrides. The chart's Japanese
+   window deployment was deleted on 2026-11-30. Dev and the CPU LID release
+   explicitly opt out. Do not apply
    the VAD chart or its off overlay in this pass.
 
 7. Review the offline plan, then execute under the approved `prod-operator` tier:
@@ -74,8 +86,9 @@ it before callers drain is unsafe.
    ```
 
    The default executes no commands. Apply requires explicit lead gates,
-   positive saved rollback replicas, fully rolled callers, guard suspension and
-   removed HPA write permission. Each operation prints before/after state and a
+   positive saved rollback replicas, fully rolled callers, the Parakeet-specific
+   guard skip in the unsuspended CronJob and every active Job, a matching
+   reviewed mounted script ConfigMap, and removed HPA write permission. Each operation prints before/after state and a
    rollback instruction. A batch/diarizer/unknown pod, persistent/host audio
    volume, or repurposed pool label stops the operation. Every non-DaemonSet pod
    must leave target pools before capacity is changed.
@@ -125,3 +138,26 @@ Modulate. Dedicated LID is a separate dependency, as described above.
 
 Keep `VAD_GATE_MODE=active`: the streaming gate is local Silero ONNX. Turning it
 off can increase vendor audio and does not save hosted VAD GPU capacity.
+
+## Hosted VAD retirement (2026-11-28)
+
+David approved scaling `prod-omi-vad` to zero on 2026-11-28. The endpoint-dependency condition of lead
+ruling 17ce24 was then proven on ro-prod:
+
+- Every Cloud Run revision with traffic that sets `HOSTED_VAD_API_URL` serves `STT_GPU_FLEET_OFF=true`:
+  `backend`, `backend-integration`, `backend-sync` and `backend-sync-backfill`. So do all 29 running
+  `prod-omi-backend-listen` pods. `utils/stt/vad.py` skips hosted VAD under fleet-off.
+- Over 2026-11-21..28 the `prod-omi-vad` container's GPU duty cycle peaked at 0.0 every day, and its CPU
+  averaged about 0.002 cores. The internal load balancer recorded no VAD requests, and the pod logged
+  nothing in 72 h. Whatever the secret-backed `HOSTED_LID_API_URL` names, this pod served no work.
+
+`prod_omi_vad_values.yaml` sets `maintenanceMode: true`. The prod models deploy
+(`.github/workflows/gcp_models.yml`) renders the Deployment at zero replicas and does not render the HPA, so
+Helm deletes it. The Service, HTTPRoute and ingress stay, and `vad-pool-v2` autoscales to zero nodes.
+
+The first apply (2026-11-28 20:12Z, run 46180244244) kept the HPA. About 10 s later the HPA rescaled the
+explicit zero to its minimum of 2, so the chart no longer renders the HPA in maintenance.
+
+Rollback: set `maintenanceMode: false` (or apply with `--set maintenanceMode=false`) and run the models
+workflow for prod. That re-creates the HPA. A T4 node and the pod are ready in about 5-10 minutes. Flip any caller to
+`STT_GPU_FLEET_OFF=false` only after the pod is ready.

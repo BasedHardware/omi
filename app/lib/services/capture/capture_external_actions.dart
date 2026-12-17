@@ -44,6 +44,26 @@ abstract interface class CaptureExternalActions {
   /// episode closes and a fresh one starts counting from now (David 2026-10-23).
   void onLiveFinalized();
 
+  bool get v3FinishFeedbackEnabled;
+
+  void onManualFinishStarted(
+    ServerConversation placeholder,
+    String? recordingId, {
+    String? liveConversationId,
+    String? captureId,
+  });
+
+  void onManualFinishSettled(
+    ServerConversation placeholder,
+    InProgressProcessOutcome? outcome, {
+    required bool showFailure,
+  });
+
+  /// The server accepted an End for [saved] (any way of ending: End Conversation, Finish, Wrap Up,
+  /// the record button's stop, a pendant double-tap). Reliability experiment `fast_end_feedback`
+  /// starts its waiting requests here; the baseline does nothing.
+  void onEndAccepted(ServerConversation saved, {String? liveConversationId});
+
   Future<Person?> createPerson(String name);
 
   int get lastSpeakerAppliedCount;
@@ -51,7 +71,7 @@ abstract interface class CaptureExternalActions {
   bool get lastSpeakerCoverageComplete;
 
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-      {int? speakerId, (String, String)? voice});
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId});
 
   Future<void> refreshPeople();
 
@@ -106,6 +126,27 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
   void onLiveFinalized() {}
 
   @override
+  bool get v3FinishFeedbackEnabled => false;
+
+  @override
+  void onManualFinishStarted(
+    ServerConversation placeholder,
+    String? recordingId, {
+    String? liveConversationId,
+    String? captureId,
+  }) {}
+
+  @override
+  void onManualFinishSettled(
+    ServerConversation placeholder,
+    InProgressProcessOutcome? outcome, {
+    required bool showFailure,
+  }) {}
+
+  @override
+  void onEndAccepted(ServerConversation saved, {String? liveConversationId}) {}
+
+  @override
   Future<Person?> createPerson(String name) async => null;
 
   @override
@@ -116,7 +157,7 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
 
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-          {int? speakerId, (String, String)? voice}) async =>
+          {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async =>
       false;
 
   @override

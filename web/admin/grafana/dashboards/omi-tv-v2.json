@@ -19,7 +19,246 @@
     "hidden": true
   },
   "templating": {
-    "list": []
+    "list": [
+      {
+        "type": "query",
+        "name": "costTitle",
+        "label": "costTitle",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "frames.variableMarginSource",
+            "columns": [
+              {
+                "selector": "costTitle",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "Cost vs revenue title from the ledger status",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "Cost vs revenue",
+          "value": "Cost vs revenue"
+        }
+      },
+      {
+        "type": "query",
+        "name": "costLabel",
+        "label": "costLabel",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Sw profit/mo\" : \"All-in/day\"}",
+            "columns": [
+              {
+                "selector": "text",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "Health cost stat label for the serving cost model",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {}
+      },
+      {
+        "type": "query",
+        "name": "healthHelp",
+        "label": "healthHelp",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, Replicate) and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Sw profit/mo: the newest usable ledger day's 7-day settled trial-adjusted monthly software profit (trial-adjusted revenue minus Real Prod COGS, including Product SaaS and PostHog, excluding prepaid Vertex PT and one-time GCP, \u00d7 30.44). Green when positive or improving, red when negative or worsening; change vs the prior usable day, relative %. No absolute cap is printed on the wall. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. \" : \"All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D\u22122, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. \"}",
+            "columns": [
+              {
+                "selector": "text",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "healthHelp: help text for the serving cost model",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {}
+      },
+      {
+        "type": "query",
+        "name": "costHelp",
+        "label": "costHelp",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, Replicate) and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Bars: Real Prod COGS of each settled ledger day, stacked as GCP (usage and the rest of prod GCP together, so half of GCP is not hidden as fixed), LLM, STT, Fees & Pinecone, Non-GCP infra, and Product SaaS & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = margin_daily cash revenue (MRR \u00f7 30.44) plus trial credit. The gap between that line and the stack is the daily software profit behind Sw profit/mo. Cash revenue, vendor detail, the memo lines (PT, dev GCP, coding plans, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is the same usable-day rule as the Software profit tile, so the chart and the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty and the tile says Ledger unavailable. \" : \"All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D\u22122. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume \u00d7 committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2\u00d7 and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR \u00f7 30.4.\"}",
+            "columns": [
+              {
+                "selector": "text",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "costHelp: help text for the serving cost model",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {}
+      },
+      {
+        "type": "query",
+        "name": "marginHelp",
+        "label": "marginHelp",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Software profit (David Zhang, 2026-12-16; basis 2026-11-28.1): trial-adjusted monthly software profit and gross margin, 7-day settled, from omi_finops.margin_daily, which reads the one ledger omi_finops.spend_daily. Trial-adjusted revenue = cash revenue (revenue_day_usd, the Stripe plan book MRR \u00f7 30.44) plus that day's trial credit (trial_credit_usd_day). Real Prod COGS = 100% net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and one-time SaaS. Profit / mo = (trial-adjusted revenue \u2212 Real Prod COGS) \u00d7 30.44 over the trailing 7 settled days. Gross margin = 100 \u00d7 (1 \u2212 Real Prod COGS / trial-adjusted revenue) over the same 7 days. The 7-day median of each, and the paid-user cash-MRR variable margin, ride in the API (variableMargin profitMedianPerMonth, grossMarginMedianPct, marginPct; variableMarginStatus). Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. A day is usable when it is on the current basis, complete, its cost stack reconciles with margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. The line below says 7d settled and that date; a newer day that is not usable is named there as a gap (7d settled \u00b7 Nov 25 \u00b7 Nov 26 gap). With no usable day the tile shows \u2014 and the line says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it says Ledger unavailable. The hourly margin meter is not used. Each sparkline is that number's daily 7-day series over 60 days. Green when the 7-day figure is positive, red when it is negative.\" : \"Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR \u2212 real monthly cost) \u00f7 MRR. Real monthly cost = the trailing-7-day run rate (\u00d7 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D\u22122 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped.\"}",
+            "columns": [
+              {
+                "selector": "text",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "marginHelp: help text for the serving cost model",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {}
+      }
+    ]
   },
   "annotations": {
     "list": []
@@ -2972,7 +3211,7 @@
     {
       "type": "barchart",
       "title": "Power users \u00b7 days active",
-      "description": "Share of weekly users by number of active days in the latest 7 days (white), against the same period 4 weeks earlier (grey). A rise on the right means habitual use.",
+      "description": "Share of weekly users by number of active days in the latest 7 days (white), against the same period 4 weeks earlier (grey). A day counts when the person used the app in the foreground or used MCP; capture-only days are left out because saved captures are sampled since 2026-11-23. A rise on the right means habitual use.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -3845,8 +4084,8 @@
     },
     {
       "type": "stat",
-      "title": "Variable margin",
-      "description": "Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR \u2212 real monthly cost) \u00f7 MRR. Real monthly cost = the trailing-7-day run rate (\u00d7 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D\u22122 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped.",
+      "title": "Software profit",
+      "description": "${marginHelp}",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -3866,11 +4105,44 @@
           "url_options": {
             "method": "GET"
           },
-          "root_selector": "frames.variableMargin",
+          "root_selector": "$filter(frames.variableMargin, function($r){$not($exists($$.frames.costSource))})",
           "columns": [
             {
               "selector": "marginPct",
-              "text": "Variable margin",
+              "text": "Cash MRR",
+              "type": "number"
+            },
+            {
+              "selector": "trialAdjustedMarginPct",
+              "text": "Trial-adj.",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "omi-admin-api"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "$filter(frames.variableMargin, function($r){$exists($$.frames.costSource)})",
+          "columns": [
+            {
+              "selector": "profitPerMonth",
+              "text": "Profit / mo",
+              "type": "number"
+            },
+            {
+              "selector": "grossMarginPct",
+              "text": "Gross margin",
               "type": "number"
             }
           ]
@@ -3898,7 +4170,132 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cash MRR"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Cash MRR"
+              },
+              {
+                "id": "noValue",
+                "value": "no margin"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trial-adj."
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trial-adj."
+              },
+              {
+                "id": "noValue",
+                "value": "\u2014"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Profit / mo"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Profit / mo"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "\u2014"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#d03b3b",
+                      "value": null
+                    },
+                    {
+                      "color": "#0ca30c",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gross margin"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Gross margin"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "\u2014"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#d03b3b",
+                      "value": null
+                    },
+                    {
+                      "color": "#0ca30c",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -3908,7 +4305,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "center",
@@ -3933,7 +4330,7 @@
     {
       "type": "stat",
       "title": "",
-      "description": "Source and date of the Variable margin number above; settled is never labelled live.",
+      "description": "Basis and date of the Software profit numbers above (ledger: 7d settled); settled is never labelled live.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -4006,7 +4403,7 @@
     {
       "type": "timeseries",
       "title": "Margin by plan",
-      "description": "Allocated estimate, not gross margin. Revenue = that day's FinOps MRR \u00f7 30.4. Cost = FinOps fully-loaded plan cost + the shared pool (TV all-in \u2212 FinOps: BigQuery, STT, SaaS) split by each plan's cost-active user-days. Lines: margin % (left); Free: \u2212$/day bars (right); $/day and the unattributed row in the tooltip. FinOps plan cost settles ~3 days back, so this chart ends earlier than the wall (its data-through day is the marginStatus frame of /api/omi/stats/wall/series/health); a day without both cost and revenue is a gap. Caveats: STT is not invoiced per plan (vendor cost is pooled; GCP audio is allocated by speech seconds), and plan membership comes from a point-in-time snapshot.",
+      "description": "Real Prod COGS margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR \u00f7 30.44, adds Product SaaS and PostHog on top of all-in in proportion to each plan's share of all-in, assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals reconcile to the ledger. Paid plans (Neo, Unlimited, Pro, Plus, Architect) stay margin percentages; free and trial stay the Free $/day bars. The legacy view uses the previous FinOps allocation and shared pool. Paid plans show margins as percentages. Free shows cost per day. The tooltip gives system costs and the unattributed amount. The billed cost belongs to the whole product. Each plan's share is an estimate.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -4156,6 +4553,11 @@
             {
               "selector": "allInTotal",
               "text": "All-in total/day",
+              "type": "number"
+            },
+            {
+              "selector": "systemCost",
+              "text": "System cost/day",
               "type": "number"
             }
           ]
@@ -5325,6 +5727,58 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "System cost/day"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "System cost/day"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "min",
+                "value": -1000000.0
+              },
+              {
+                "id": "max",
+                "value": 1000000.0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 1
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -5369,7 +5823,8 @@
               "Free cost/day": 22,
               "Unattributed cost/day": 23,
               "Shared pool/day": 24,
-              "All-in total/day": 25
+              "All-in total/day": 25,
+              "System cost/day": 26
             },
             "excludeByName": {},
             "renameByName": {}
@@ -5389,7 +5844,7 @@
     {
       "type": "stat",
       "title": "Health",
-      "description": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D\u22122, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days. ",
+      "description": "${healthHelp}",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -5409,11 +5864,11 @@
           "url_options": {
             "method": "GET"
           },
-          "root_selector": "frames.netCost",
+          "root_selector": "frames.softwareProfit",
           "columns": [
             {
               "selector": "value",
-              "text": "All-in/day",
+              "text": "Sw profit/mo",
               "type": "number"
             }
           ]
@@ -5454,12 +5909,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "All-in/day"
+              "options": "Sw profit/mo"
             },
             "properties": [
               {
                 "id": "displayName",
-                "value": "All-in/day"
+                "value": "${costLabel}"
               },
               {
                 "id": "unit",
@@ -5467,7 +5922,29 @@
               },
               {
                 "id": "decimals",
-                "value": 2
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#d03b3b",
+                      "value": null
+                    },
+                    {
+                      "color": "#0ca30c",
+                      "value": 0
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -5548,8 +6025,8 @@
           "root_selector": "frames.strip_health",
           "columns": [
             {
-              "selector": "netCost",
-              "text": "netCost",
+              "selector": "softwareProfit",
+              "text": "softwareProfit",
               "type": "string"
             }
           ]
@@ -5583,7 +6060,7 @@
           "id": "organize",
           "options": {
             "indexByName": {
-              "netCost": 0,
+              "softwareProfit": 0,
               "uptime": 1
             },
             "excludeByName": {},
@@ -5650,8 +6127,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Cost vs revenue",
-      "description": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D\u22122. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume \u00d7 committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2\u00d7 and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR \u00f7 30.4.",
+      "title": "${costTitle}",
+      "description": "${costHelp}",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -5671,7 +6148,7 @@
           "url_options": {
             "method": "GET"
           },
-          "root_selector": "frames.cost.($merge([$, {\"llmUsd\": $sum([vertexLlm ? vertexLlm : 0, openai ? openai : 0, anthropic ? anthropic : 0]), \"sttActualUsd\": $sum([sttMeasuredUsd ? sttMeasuredUsd : 0, sttCashUsd ? sttCashUsd : 0]), \"sttEstimatedUsd\": $sum([sttEstimateUsd ? sttEstimateUsd : 0, sttModulateModelledUsd ? sttModulateModelledUsd : 0])}]))",
+          "root_selector": "($rows := $filter(frames.cost, function($r){$not($r.costSource = \"ledger\")}); $count($rows) = 0 ? [] : $rows.($merge([$, {\"llmUsd\": $sum([vertexLlm ? vertexLlm : 0, openai ? openai : 0, anthropic ? anthropic : 0]), \"sttActualUsd\": $sum([sttMeasuredUsd ? sttMeasuredUsd : 0, sttCashUsd ? sttCashUsd : 0]), \"sttEstimatedUsd\": $sum([sttEstimateUsd ? sttEstimateUsd : 0, sttModulateModelledUsd ? sttModulateModelledUsd : 0])}])))",
           "columns": [
             {
               "selector": "date",
@@ -5759,6 +6236,164 @@
               "type": "number"
             }
           ]
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "omi-admin-api"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "($rows := $filter(frames.cost, function($r){$r.costSource = \"ledger\"}); $count($rows) = 0 ? [] : $rows.{\"date\": date, \"gcp\": $exists(gcpUsage) or $exists(gcpFixed) ? (gcpUsage ? gcpUsage : 0) + (gcpFixed ? gcpFixed : 0) : null, \"llm\": llm, \"stt\": stt, \"feesPinecone\": feesPinecone, \"otherVariable\": otherVariable, \"saasInfra\": saasInfra, \"prodSaas\": prodSaas, \"otherFixed\": otherFixed, \"variableTotal\": variableTotal, \"trialAdjustedRevenuePerDay\": trialAdjustedRevenuePerDay, \"revenuePerDay\": revenuePerDay, \"vertexPaygo\": vertexPaygo, \"openai\": openai, \"anthropic\": anthropic, \"soniox\": soniox, \"modulate\": modulate, \"stripeSubscription\": stripeSubscription, \"pinecone\": pinecone, \"memoTotal\": memoTotal, \"ptMemo\": ptMemo, \"devMemo\": devMemo, \"modulateModelled\": modulateModelled, \"codingPlansMemo\": codingPlansMemo, \"engineeringTooling\": engineeringTooling, \"gcpOneTimeMemo\": gcpOneTimeMemo, \"realProdCogs\": realProdCogs, \"total\": total})",
+          "columns": [
+            {
+              "selector": "date",
+              "text": "date",
+              "type": "timestamp"
+            },
+            {
+              "selector": "gcp",
+              "text": "GCP",
+              "type": "number"
+            },
+            {
+              "selector": "llm",
+              "text": "LLM",
+              "type": "number"
+            },
+            {
+              "selector": "stt",
+              "text": "STT",
+              "type": "number"
+            },
+            {
+              "selector": "feesPinecone",
+              "text": "Fees & Pinecone",
+              "type": "number"
+            },
+            {
+              "selector": "otherVariable",
+              "text": "Other variable",
+              "type": "number"
+            },
+            {
+              "selector": "saasInfra",
+              "text": "Non-GCP infra",
+              "type": "number"
+            },
+            {
+              "selector": "prodSaas",
+              "text": "Product SaaS & PostHog",
+              "type": "number"
+            },
+            {
+              "selector": "otherFixed",
+              "text": "Other fixed",
+              "type": "number"
+            },
+            {
+              "selector": "variableTotal",
+              "text": "Variable cost",
+              "type": "number"
+            },
+            {
+              "selector": "trialAdjustedRevenuePerDay",
+              "text": "Trial-adj. revenue",
+              "type": "number"
+            },
+            {
+              "selector": "revenuePerDay",
+              "text": "Cash revenue",
+              "type": "number"
+            },
+            {
+              "selector": "vertexPaygo",
+              "text": "Vertex/Gemini pay-go",
+              "type": "number"
+            },
+            {
+              "selector": "openai",
+              "text": "OpenAI",
+              "type": "number"
+            },
+            {
+              "selector": "anthropic",
+              "text": "Anthropic",
+              "type": "number"
+            },
+            {
+              "selector": "soniox",
+              "text": "Soniox",
+              "type": "number"
+            },
+            {
+              "selector": "modulate",
+              "text": "Modulate",
+              "type": "number"
+            },
+            {
+              "selector": "stripeSubscription",
+              "text": "Stripe fees (subs)",
+              "type": "number"
+            },
+            {
+              "selector": "pinecone",
+              "text": "Pinecone",
+              "type": "number"
+            },
+            {
+              "selector": "memoTotal",
+              "text": "Memo (not in totals)",
+              "type": "number"
+            },
+            {
+              "selector": "ptMemo",
+              "text": "Vertex PT (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "devMemo",
+              "text": "Dev GCP (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "modulateModelled",
+              "text": "Modulate model (cross-check)",
+              "type": "number"
+            },
+            {
+              "selector": "codingPlansMemo",
+              "text": "Coding plans (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "engineeringTooling",
+              "text": "Engineering tooling (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "gcpOneTimeMemo",
+              "text": "One-time GCP (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "realProdCogs",
+              "text": "Real prod COGS",
+              "type": "number"
+            },
+            {
+              "selector": "total",
+              "text": "All-in total",
+              "type": "number"
+            }
+          ]
         }
       ],
       "fieldConfig": {
@@ -5791,7 +6426,7 @@
               "mode": "off"
             }
           },
-          "noValue": "Loading\u2026"
+          "noValue": "\u2014"
         },
         "overrides": [
           {
@@ -6266,6 +6901,720 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "STT"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "STT"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#aab6c6"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fees & Pinecone"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fees & Pinecone"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#cdd5df"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other variable"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Other variable"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e1e6ec"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Non-GCP infra"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Non-GCP infra"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a8a69e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Product SaaS & PostHog"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Product SaaS & PostHog"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6e7c8f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other fixed"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Other fixed"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9c7c0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Variable cost"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trial-adj. revenue"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trial-adj. revenue"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9085e9"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cash revenue"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Real prod COGS"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Vertex/Gemini pay-go"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Soniox"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Modulate"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stripe fees (subs)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pinecone"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Memo (not in totals)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Vertex PT (memo)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dev GCP (memo)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Modulate model (cross-check)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Coding plans (memo)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Engineering tooling (memo)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "One-time GCP (memo)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -6282,26 +7631,52 @@
       },
       "transformations": [
         {
+          "id": "merge",
+          "options": {}
+        },
+        {
           "id": "organize",
           "options": {
             "indexByName": {
               "date": 0,
               "GCP": 1,
               "LLM": 2,
-              "STT actual": 3,
-              "STT est/model": 4,
-              "Vertex LLM": 5,
-              "OpenAI": 6,
-              "Anthropic": 7,
-              "STT measured": 8,
-              "STT cash (Mercury)": 9,
-              "Modulate modelled": 10,
-              "STT est.": 11,
-              "SaaS measured (Mercury)": 12,
-              "SaaS est.": 13,
-              "Revenue": 14,
-              "One-time excluded": 15,
-              "All-in total": 16
+              "STT": 3,
+              "STT actual": 4,
+              "STT est/model": 5,
+              "Fees & Pinecone": 6,
+              "Other variable": 7,
+              "Non-GCP infra": 8,
+              "Product SaaS & PostHog": 9,
+              "Other fixed": 10,
+              "Variable cost": 11,
+              "Vertex LLM": 12,
+              "Vertex/Gemini pay-go": 13,
+              "OpenAI": 14,
+              "Anthropic": 15,
+              "Soniox": 16,
+              "Modulate": 17,
+              "Stripe fees (subs)": 18,
+              "Pinecone": 19,
+              "STT measured": 20,
+              "STT cash (Mercury)": 21,
+              "Modulate modelled": 22,
+              "STT est.": 23,
+              "SaaS measured (Mercury)": 24,
+              "SaaS est.": 25,
+              "Trial-adj. revenue": 26,
+              "Cash revenue": 27,
+              "Revenue": 28,
+              "Memo (not in totals)": 29,
+              "Vertex PT (memo)": 30,
+              "Dev GCP (memo)": 31,
+              "Coding plans (memo)": 32,
+              "Engineering tooling (memo)": 33,
+              "One-time GCP (memo)": 34,
+              "Modulate model (cross-check)": 35,
+              "One-time excluded": 36,
+              "Real prod COGS": 37,
+              "All-in total": 38
             },
             "excludeByName": {},
             "renameByName": {}
@@ -6321,7 +7696,7 @@
     {
       "type": "timeseries",
       "title": "Uptime by journey",
-      "description": "Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days. One point per UTC day (that day's settled attempts); the white line is all journeys together. A journey with no settled attempts that day draws nothing, not 0%. Attempts and failures for the last 7 days are in the Health stat's source frame `journeys`.",
+      "description": "Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. One point per UTC day. The white line weights journeys reporting that day by settled attempts, and live capture and conversation saved begin in mid-November 2026. A journey with no settled attempts that day draws a gap. Attempts and failures for the last 7 days are in the Health stat's source frame `journeys`.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -6533,7 +7908,7 @@
           }
         }
       ],
-      "timeFrom": "35d",
+      "timeFrom": "120d",
       "hideTimeOverride": true,
       "gridPos": {
         "x": 20,

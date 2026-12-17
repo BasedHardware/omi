@@ -259,11 +259,11 @@ struct SettingsContentView: View {
   @AppStorage("settingsShowProfileAndStats") var showProfileAndStats = false
 
   // AI User Profile
-  @State var aiProfileId: Int64?
   @State var aiProfileText: String?
   @State var aiProfileGeneratedAt: Date?
   @State var aiProfileDataSourcesUsed: Int = 0
   @State var isGeneratingAIProfile = false
+  @State var aiProfileError: String?
   @State var isEditingAIProfile = false
   @State var isConfirmingAIProfileDelete = false
   @State var isConfirmingNudgeReset = false
@@ -301,9 +301,8 @@ struct SettingsContentView: View {
   @State var recordingPermissionEnabled: Bool = false
   @State var savedRecordingPermissionEnabled: Bool?
   @State var recordingPermissionError: String?
-  @State var privateCloudSyncEnabled: Bool = true
-  @State var savedPrivateCloudSyncEnabled: Bool?
-  @State var privateCloudSyncError: String?
+  @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
+  @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false
 
   // Transcription settings (from backend)
@@ -440,7 +439,6 @@ struct SettingsContentView: View {
     case floatingBar = "Floating Bar"
     case shortcuts = "Shortcuts"
     case advanced = "Advanced"
-    case referral = "Refer a Friend"
     case about = "About"
     /// The established page that had no door. It was only ever written by the sidebar the glass
     /// shell stopped rendering, so `PermissionsPage` kept working with nothing on screen that
@@ -679,8 +677,6 @@ struct SettingsContentView: View {
           shortcutsSection
         case .advanced:
           advancedSection
-        case .referral:
-          referralSection
         case .about:
           aboutSection
         case .permissions:

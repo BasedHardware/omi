@@ -7,6 +7,7 @@ from contextlib import redirect_stderr
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -856,6 +857,20 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("scripts/failure-class explain FC-<slug> --format json", output)
         self.assertIn("FC-malformed-doc-read", output)
 
+    def test_failure_class_suggestion_tags_candidates_with_their_family(self) -> None:
+        output = format_failure_class_suggest(
+            {
+                "requires_declaration": True,
+                "pr_body_patch": {"text": "Failure-Class: none\n"},
+                "advisory_candidates": [
+                    {"id": "FC-a", "family": "write-fence", "violated_contract": "Late writers lose."},
+                    {"id": "FC-b", "violated_contract": "No family field yet."},
+                ],
+            }
+        )
+        self.assertIn("- FC-a [write-fence]: Late writers lose.", output)
+        self.assertIn("- FC-b: No family field yet.", output)
+
     def test_pr_body_file_env_is_honored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             temp = Path(tmp)
@@ -886,17 +901,16 @@ class SelectionTests(unittest.TestCase):
             self.assertIn(str(body.resolve()), result.stdout)
             self.assertNotIn("No PR metadata file is available", result.stdout)
 
-    def test_repo_checks_routes_metadata_events_to_the_narrow_preflight(self) -> None:
-        """Metadata-only PR updates must not restart the full hygiene suite."""
+    def test_pr_metadata_routes_metadata_events_to_the_narrow_preflight(self) -> None:
+        """Body and label edits run metadata checks without restarting Repo Checks."""
         workflow = (REPO_ROOT / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
-        metadata_job = workflow.split("  metadata-preflight:\n", 1)[1].split("\n  changes:\n", 1)[0]
-        changes_job = workflow.split("  changes:\n", 1)[1].split("\n  hygiene:\n", 1)[0]
+        metadata_workflow = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
+        metadata_job = metadata_workflow.split("  metadata-preflight:\n", 1)[1]
         hygiene_job = workflow.split("  hygiene:\n", 1)[1].split("\n  formatting:\n", 1)[0]
 
         for event in ("edited", "labeled", "unlabeled"):
-            self.assertIn(event, metadata_job)
-            self.assertIn(event, changes_job)
-            self.assertIn(event, hygiene_job)
+            self.assertIn(event, metadata_workflow.split("jobs:", 1)[0])
+            self.assertNotIn(event, workflow.split("jobs:", 1)[0])
         self.assertIn("scripts/pr-preflight", metadata_job)
         # Static tripwire only: confirms the workflow text wires --base to the
         # live ref rather than the stale event-payload SHA. It does not exercise
@@ -907,8 +921,9 @@ class SelectionTests(unittest.TestCase):
         self.assertIn('--base "origin/${{ github.base_ref }}"', metadata_job)
         self.assertIn("scripts/pr-preflight --metadata-only", metadata_job)
         self.assertNotIn("--metadata-only", hygiene_job)
-        self.assertIn("github.event_name != 'pull_request'", changes_job)
-        self.assertIn("github.event_name != 'pull_request'", hygiene_job)
+        # Repo Checks itself excludes metadata actions at the workflow trigger,
+        # so its legacy job-level action guard is inert and cannot rerun here.
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow.split("jobs:", 1)[0])
         # #12935: metadata checks took 0.70s; code checks consumed the remaining
         # 140s. Only Hygiene needs the code suites' dependency toolchains.
         for tool in ("astral-sh/setup-uv@", "actions/setup-java@", "oven-sh/setup-bun@"):
@@ -964,6 +979,49 @@ class SelectionTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             for reference in deprecated_references:
                 self.assertNotIn(reference, text, f"{path}: update {reference} to a non-Node-20 action")
+
+
+    def test_setup_uv_pin_keeps_version_resolution_offline(self) -> None:
+        """Every install must resolve the exact version without a network call.
+
+        setup-uv 7.5 replaced its bundled version manifest with the online
+        astral-sh/versions manifest ("Use astral-sh/versions as primary version
+        provider"), and it fetches that manifest for exact-version pins too,
+        with one 5-second attempt and no retry. A single failed fetch hard-failed
+        Backend Checks (Static Contracts, run 46847538971) and the OpenAPI
+        contract job (run 45882901728). 7.4 is the last release that resolves an
+        exact version from the manifest bundled in the action itself, so every
+        use stays on that commit, and every step pins the version the backend
+        image runs — a step without `version` resolves "latest" over the wire.
+        """
+        pinned = "astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a"
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text(encoding="utf-8")
+        uv_version = re.search(r"^ARG UV_VERSION=(\S+)$", dockerfile, re.MULTILINE).group(1)
+        manifests = (*REPO_ROOT.glob(".github/workflows/*.yml"), *REPO_ROOT.glob(".github/actions/*/action.y*ml"))
+        for path in manifests:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for index, line in enumerate(lines):
+                if "astral-sh/setup-uv@" not in line:
+                    continue
+                reference = "astral-sh/setup-uv@" + line.split("astral-sh/setup-uv@", 1)[1].split()[0].strip("\"'")
+                self.assertEqual(
+                    reference,
+                    pinned,
+                    f"{path}: setup-uv must stay on the v7.4 pin that resolves exact versions offline",
+                )
+                uses_indent = len(line) - len(line.lstrip())
+                step: list[str] = []
+                for following in lines[index + 1 :]:
+                    stripped = following.lstrip()
+                    indent = len(following) - len(stripped)
+                    if stripped and (indent < uses_indent or (indent == uses_indent and stripped.startswith("- "))):
+                        break
+                    step.append(following)
+                self.assertIn(
+                    f'version: "{uv_version}"',
+                    "\n".join(step),
+                    f"{path}: the uv step must pin backend/Dockerfile's UV_VERSION ({uv_version})",
+                )
 
 
 class SingleFlightTests(unittest.TestCase):

@@ -28,11 +28,13 @@ import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_upstream.dart';
 
 export 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/utils/logger.dart';
@@ -50,6 +52,25 @@ typedef ConversationDetailFetchCall = Future<ServerConversation?> Function(Strin
 /// a tab with nothing to show yet uses this to say "loading" or "couldn't load" instead of blank.
 enum ConversationDetailLoad { idle, loading, failed }
 
+/// Whether the owner changed the title field's text from the title it last took from the server (or a
+/// save). Unknown (null) counts as edited, so a field never initialised from a read still saves.
+bool titleEditedByOwner({required String text, required String? shownServerTitle}) =>
+    shownServerTitle == null || text.trim() != shownServerTitle.trim();
+
+/// The text the detail title field should take after a server re-read, or null to leave it. The field
+/// follows a changed server title only while it still shows the previous server title and the owner is
+/// not editing it: a typed, just-saved or in-progress title differs and is kept.
+String? followedServerTitle({
+  required String? previousServerTitle,
+  required String nextServerTitle,
+  required String fieldText,
+  required bool editing,
+}) {
+  if (previousServerTitle == null || nextServerTitle == previousServerTitle) return null;
+  if (editing || fieldText != previousServerTitle) return null;
+  return nextServerTitle;
+}
+
 class ConversationDetailProvider extends ChangeNotifier
     with MessageNotifierMixin, ConversationSummaryGeneration, ConversationRecordingSpeakers {
   static final RegExp _syncConversationId = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-');
@@ -60,7 +81,10 @@ class ConversationDetailProvider extends ChangeNotifier
     Future<RecordingTranscript?> Function(String)? fetchRecording,
     ConversationReprocessCall? reprocess,
     ConversationDetailFetchCall? fetchConversation,
+    Future<ConversationByIdResult> Function(String)? fetchConversationResult,
+    Future<ConversationByIdResult> Function(String)? backgroundFetchConversationResult,
     SpeakerRejectionCall? rejectSpeaker,
+    SpeakerLineRejectionCall? rejectLine,
     EnabledSummaryAppsFetch? fetchEnabledSummaryApps,
     SuggestedSummaryAppsFetch? fetchSuggestedSummaryApps,
     PreferredSummaryAppWrite? writePreferredSummaryApp,
@@ -68,7 +92,7 @@ class ConversationDetailProvider extends ChangeNotifier
     Future<CalendarEventLink?> Function(String, String)? linkCalendar,
     Future<CalendarEventLink?> Function(String)? autoLinkCalendar,
   })  : _assignSpeaker = assignSpeaker ?? assignBulkConversationTranscriptSegments,
-        _assignRecording = assignRecording ?? (assignSpeaker == null ? assignRecordingSpeakers : null),
+        _assignRecording = assignRecording ?? (assignSpeaker == null ? correctRecordingLabels : null),
         _fetchRecording = fetchRecording ??
             (assignSpeaker == null
                 ? (id) async {
@@ -83,8 +107,24 @@ class ConversationDetailProvider extends ChangeNotifier
                   }
                 : (_) async => null),
         _rejectSpeaker = rejectSpeaker ?? rejectConversationSpeaker,
+        _rejectLine = rejectLine ?? rejectConversationLine,
         _reprocess = reprocess ?? reProcessConversationServer,
-        _fetchConversation = fetchConversation ?? ((id) => getConversationById(id, userInitiated: true)),
+        _fetchConversationResult = fetchConversationResult ??
+            (fetchConversation == null
+                ? ((id) => getConversationDetailReadResult(id, userInitiated: true))
+                : ((id) async {
+                    final value = await fetchConversation(id);
+                    return (item: value, ok: value != null, inaccessible: false);
+                  })),
+        // A read after the reader left carries no open mark (conversation_detail_intent.dart).
+        _backgroundReadResult = backgroundFetchConversationResult ??
+            fetchConversationResult ??
+            (fetchConversation == null
+                ? getConversationDetailReadResult
+                : ((id) async {
+                    final value = await fetchConversation(id);
+                    return (item: value, ok: value != null, inaccessible: false);
+                  })),
         enabledSummaryAppsFetch = fetchEnabledSummaryApps ?? fetchInstalledSummaryApps,
         suggestedSummaryAppsFetch = fetchSuggestedSummaryApps ?? fetchConversationSuggestedSummaryApps,
         preferredSummaryAppWrite = writePreferredSummaryApp ?? writeServerPreferredSummaryApp,
@@ -112,8 +152,10 @@ class ConversationDetailProvider extends ChangeNotifier
   final SuggestedSummaryAppsFetch suggestedSummaryAppsFetch;
   @override
   final PreferredSummaryAppWrite preferredSummaryAppWrite;
-  final ConversationDetailFetchCall _fetchConversation;
+  final Future<ConversationByIdResult> Function(String) _fetchConversationResult;
+  final Future<ConversationByIdResult> Function(String) _backgroundReadResult;
   final SpeakerRejectionCall _rejectSpeaker;
+  final SpeakerLineRejectionCall _rejectLine;
   String? _speakerSummaryConversationId;
   int _speakerEditGeneration = 0;
   final Expando<int> _segmentLabelGeneration = Expando<int>();
@@ -286,6 +328,7 @@ class ConversationDetailProvider extends ChangeNotifier
     String personId, {
     int? speakerId,
     String? expectedConversationId,
+    String? tappedSegmentId,
     Future<String?> Function()? createPerson,
     void Function(String)? onReconciled,
     VoidCallback? onFailed,
@@ -301,12 +344,14 @@ class ConversationDetailProvider extends ChangeNotifier
     final anchor = recordingSegments.where((line) => selectedIds.contains(line.id)).firstOrNull;
     final voice = recordingVoiceFor(anchor?.id);
     final anchorOwner = recordingLine(anchor?.id)?.conversationId ?? target.id;
+    final tapped = speakerId == null ? null : recordingSegments.where((line) => line.id == tappedSegmentId).firstOrNull;
     final selected = recordingSegments
         .where((line) => speakerId == null
             ? selectedIds.contains(line.id)
             : voice != null
                 ? (recordingLine(line.id)?.voice ?? line.recordingVoice) == voice
                 : line.speakerId == speakerId && (recordingLine(line.id)?.conversationId ?? target.id) == anchorOwner)
+        .where((line) => tapped == null || line.wholeVoiceRelabels(tapped, personId))
         .toList();
     if (selected.isEmpty) return null;
     // A new edit extends the labeling session even if its save is still in
@@ -357,6 +402,7 @@ class ConversationDetailProvider extends ChangeNotifier
       onReconciled,
       onFailed,
       previousSave,
+      tappedSegmentId: tappedSegmentId,
     );
     _speakerSaveTail = pending.then((_) {});
     _speakerSaveTail.ignore();
@@ -375,8 +421,9 @@ class ConversationDetailProvider extends ChangeNotifier
     Future<String?> Function()? createPerson,
     void Function(String)? onReconciled,
     VoidCallback? onFailed,
-    Future<void> previousSave,
-  ) async {
+    Future<void> previousSave, {
+    String? tappedSegmentId,
+  }) async {
     try {
       await previousSave;
       // Coalesce a queued edit only when every one of its lines has a newer edit.
@@ -410,7 +457,8 @@ class ConversationDetailProvider extends ChangeNotifier
       try {
         final bool saved;
         if (_assignRecording != null) {
-          final result = await persistRecordingLabel(_assignRecording!, target.id, segmentIds, resolvedId, speakerId);
+          final result = await persistRecordingLabel(_assignRecording!, target.id, segmentIds, resolvedId, speakerId,
+              tappedSegmentId: tappedSegmentId);
           if (result is ApiFailure<int> && result.problem.statusCode == 413) {
             throw const RecordingSpeakerLimitException();
           }
@@ -560,7 +608,7 @@ class ConversationDetailProvider extends ChangeNotifier
       }
       // This also follows a safety-WAL donor's bridge redirect. Reprocess
       // itself does not follow that redirect or accept a deleted conversation.
-      final current = await _fetchConversation(conversationId);
+      final current = (await _backgroundReadResult(conversationId)).item;
       if (current == null ||
           current.deleted ||
           _speakerConversationDeleted(conversationId) ||
@@ -577,7 +625,8 @@ class ConversationDetailProvider extends ChangeNotifier
   }
 
   /// Tells Omi the label on [segment]'s voice is wrong: every line of that voice carrying the same
-  /// label is cleared at once, and restored if the server did not accept the rejection.
+  /// label is cleared at once, and restored if the server did not accept the rejection. Speech placed
+  /// with no voice is only its own line, even when a real voice carries the same speaker id.
   Future<bool> rejectSpeakerLabel(TranscriptSegment segment, SpeakerRejection kind) async {
     final target = conversationOrNull;
     if (target == null) return false;
@@ -587,7 +636,9 @@ class ConversationDetailProvider extends ChangeNotifier
     final rejectedPerson = segment.personId;
     final wasUser = segment.isUser;
     final selected = target.transcriptSegments
-        .where((s) => s.speakerId == segment.speakerId && s.isUser == wasUser && s.personId == rejectedPerson)
+        .where((s) => source.isUnplacedSpeech
+            ? s.id == source.id
+            : s.speakerId == source.speakerId && s.isUser == wasUser && s.personId == rejectedPerson)
         .toList();
     if (selected.isEmpty) return false;
     final before = {for (final s in selected) s: (s.isUser, s.personId, s.speakerLabelSource)};
@@ -609,7 +660,7 @@ class ConversationDetailProvider extends ChangeNotifier
       selected,
       before,
       generation,
-      segment.speakerId,
+      source,
       kind,
       rejectedPerson,
       _speakerSaveTail,
@@ -624,20 +675,22 @@ class ConversationDetailProvider extends ChangeNotifier
     List<TranscriptSegment> selected,
     Map<TranscriptSegment, (bool, String?, String?)> before,
     int generation,
-    int speakerId,
+    TranscriptSegment source,
     SpeakerRejection kind,
     String? rejectedPerson,
     Future<void> previousSave,
   ) async {
     try {
       await previousSave;
-      final result = await _rejectSpeaker(
-        target.id,
-        speakerId,
-        kind,
-        personId: kind == SpeakerRejection.notPerson ? rejectedPerson : null,
-        segmentIds: [for (final s in selected) s.id],
-      );
+      final result = source.isUnplacedSpeech
+          ? await _rejectLine(target.id, source, kind)
+          : await _rejectSpeaker(
+              target.id,
+              source.speakerId,
+              kind,
+              personId: kind == SpeakerRejection.notPerson ? rejectedPerson : null,
+              segmentIds: [for (final s in selected) s.id],
+            );
       if (result case ApiSuccess<ServerConversation>(:final data)) {
         if (!_isDisposed &&
             _speakerEditGenerationByConversation[target.id] == generation &&
@@ -707,6 +760,36 @@ class ConversationDetailProvider extends ChangeNotifier
 
   /// The last [refreshConversation] that the page asked to track ([trackLoad]).
   ConversationDetailLoad detailLoad = ConversationDetailLoad.idle;
+  bool _detailAccessUnavailable = false;
+  bool get detailAccessUnavailable => _detailAccessUnavailable;
+  ({String owner, ServerConversation row})? _hydratedDetail;
+
+  String? _processingReadsPausedId;
+
+  /// The activity strip's re-reads ran out while the open conversation is still processing. Its
+  /// "Still working on it" with Try Again is then the page's one surface, so no tab spins beside it
+  /// ([processingSurface]).
+  bool get processingReadsPaused =>
+      _processingReadsPausedId != null &&
+      _processingReadsPausedId == conversationOrNull?.id &&
+      conversationOrNull?.status == ConversationStatus.processing;
+
+  /// Set by the activity strip, which owns those re-reads.
+  void setProcessingReadsPaused(bool paused) {
+    final id = paused ? conversationOrNull?.id : null;
+    if (_isDisposed || id == _processingReadsPausedId) return;
+    _processingReadsPausedId = id;
+    notifyListeners();
+  }
+
+  bool hasHydratedDetail(String id) {
+    final detail = _hydratedDetail;
+    return !_detailAccessUnavailable &&
+        detail != null &&
+        detail.owner == SharedPreferencesUtil().uid &&
+        detail.row.id == id &&
+        identical(detail.row, conversationOrNull);
+  }
 
   /// Whether the open conversation is being reprocessed right now.
   bool get isReprocessingOpenConversation =>
@@ -928,14 +1011,24 @@ class ConversationDetailProvider extends ChangeNotifier
   }
 
   // The open detail page derives its conversation from ConversationProvider
-  // (conversationOrNull); this notify is how it sees server updates. Only the
-  // detail page listens, so the cost is bounded to that page.
+  // (conversationOrNull); this notify is how it sees server updates. A tick that
+  // changes nothing the page reads (detailUpstreamFingerprint) notifies no one.
   // omi-perf-allow: proxy-hook-notify -- the open detail page derives its conversation from upstream
   void setProviders(AppProvider provider, ConversationProvider conversationProvider) {
+    final sameProviders =
+        identical(this.conversationProvider, conversationProvider) && identical(appProvider, provider);
     this.conversationProvider = conversationProvider;
     appProvider = provider;
+    final fingerprint = detailUpstreamFingerprint(conversationOrNull,
+        speakerRevision: conversationProvider.speakerIdentityRevision,
+        apps: provider.apps,
+        pendingDeletes: conversationProvider.memoriesToDelete.length);
+    if (sameProviders && fingerprint == _upstreamFingerprint && !detailVmCacheOff()) return;
+    _upstreamFingerprint = fingerprint;
     notifyListeners();
   }
+
+  Object? _upstreamFingerprint;
 
   updateLoadingState(bool loading) {
     isLoading = loading;
@@ -986,13 +1079,19 @@ class ConversationDetailProvider extends ChangeNotifier
     final title = text.trim();
     final previous = target.structured.title;
     final ownerUid = SharedPreferencesUtil().uid;
-    if (title.isEmpty || title == previous.trim()) {
+    // Leaving the field untouched never saves: if the server renamed the conversation while the field
+    // was focused, the field still holds the title it showed, which is stale; adopt the server's.
+    if (title.isEmpty ||
+        title == previous.trim() ||
+        !titleEditedByOwner(text: text, shownServerTitle: _fieldServerTitle)) {
+      _fieldServerTitle = previous;
       if (titleController != null && titleController!.text != previous) titleController!.text = previous;
       return null;
     }
     target.structured.title = title;
     notifyListeners();
     final saved = await persistTitleEdit(target.id, title);
+    if (saved) _fieldServerTitle = title;
     if (saved && ownerUid.isNotEmpty && ownerUid == SharedPreferencesUtil().uid) {
       SiriIntegration.current.queueUpsertConversations([target], expectedUid: ownerUid);
     }
@@ -1055,6 +1154,8 @@ class ConversationDetailProvider extends ChangeNotifier
     showUnassignedFloatingButton = true;
 
     titleController!.text = conversation.structured.title;
+    _lastServerTitle = conversation.structured.title;
+    _fieldServerTitle = conversation.structured.title;
     // The title saves when editing ends (Done or leaving the field); the title field calls
     // [saveTitle] and reports the outcome.
 
@@ -1122,20 +1223,36 @@ class ConversationDetailProvider extends ChangeNotifier
       }
       PlatformManager.instance.analytics.reProcessConversation(target);
       final updatedConversation = result.conversation;
-      if (updatedConversation == null || !conversationHasRequestedSummary(updatedConversation, appId)) {
+      if (result is ReprocessTranscriptionPending) {
+        // A 409 has no copy, so remember it; a 200 copy is the server's own waiting state, shown as is.
+        final waiting = result.conversation;
+        if (waiting == null) TranscriptionPendingConversations.mark(target.id);
+        if (waiting != null) conversationProvider?.updateConversation(waiting, preserveHomeStep: false);
+        if (waiting != null && conversationOrNull?.id == target.id) {
+          _cachedConversation = waiting;
+          _refreshGeneration++;
+        }
+      }
+      if (updatedConversation == null ||
+          result is ReprocessTranscriptionPending ||
+          !conversationHasRequestedSummary(updatedConversation, appId)) {
         _failReprocess(
           target,
           appId,
           switch (result) {
             ReprocessBusy() => SummaryFailureKind.busy,
             ReprocessRateLimited() => SummaryFailureKind.rateLimited,
+            ReprocessProviderAccountFailure() => SummaryFailureKind.providerAccount,
+            ReprocessTranscriptionPending() => SummaryFailureKind.transcriptionPending,
             _ when appId != null => SummaryFailureKind.template,
             _ => SummaryFailureKind.generic,
           },
+          providerAccountFailure: result is ReprocessProviderAccountFailure ? result : null,
         );
         return false;
       }
 
+      TranscriptionPendingConversations.unmark(target.id);
       conversationProvider?.updateConversation(updatedConversation, preserveHomeStep: false);
       SharedPreferencesUtil().modifiedConversationDetails = updatedConversation;
 
@@ -1209,12 +1326,24 @@ class ConversationDetailProvider extends ChangeNotifier
     reprocessConversationId = '';
   }
 
-  void _failReprocess(ServerConversation target, String? appId, SummaryFailureKind kind) {
+  void _failReprocess(ServerConversation target, String? appId, SummaryFailureKind kind,
+      {ReprocessProviderAccountFailure? providerAccountFailure}) {
     _finishReprocessLoading();
     lastFailedReprocessConversationId = target.id;
     lastFailedReprocessAppId = appId;
-    recordSummaryFailure(SummaryFailure(conversationId: target.id, kind: kind, appId: appId));
-    notifyError('REPROCESS_FAILED');
+    recordSummaryFailure(
+      SummaryFailure(
+        conversationId: target.id,
+        kind: kind,
+        appId: appId,
+        providerAccountCode: providerAccountFailure?.code,
+        providerAccountGatewayMessage: providerAccountFailure?.gatewayMessage,
+      ),
+    );
+    // Not transcribed is not an error: a summary retry cannot change it.
+    kind == SummaryFailureKind.transcriptionPending
+        ? notifyInfo('REPROCESS_TRANSCRIPTION_PENDING')
+        : notifyError('REPROCESS_FAILED');
     notifyListeners();
   }
 
@@ -1251,11 +1380,13 @@ class ConversationDetailProvider extends ChangeNotifier
     }
     if (_cachedConversationId != conversation.id) {
       detailLoad = ConversationDetailLoad.idle;
+      _detailAccessUnavailable = false;
       _refreshGeneration++;
       resetSuggestedSummaryApps();
     }
     _cachedConversation = conversation;
     _cachedConversationId = conversation.id;
+    _hydratedDetail = null;
     _endedSpeakerLabelingSessionIds.remove(conversation.id);
     notifyListeners();
   }
@@ -1263,8 +1394,13 @@ class ConversationDetailProvider extends ChangeNotifier
   /// Re-reads the open conversation. With [trackLoad] the outcome is kept in [detailLoad] so a tab
   /// with nothing to show can say it is loading or offer Try Again; untracked refreshes stay
   /// silent and never overwrite a tracked failure with "loading".
-  Future<bool> refreshConversation({bool trackLoad = false}) async {
+  /// [read] replaces the detail read for this one refresh. Reliability experiment `fast_end_feedback`
+  /// passes the conversation its waiting request already returned, so it lands through the same
+  /// checks as any other read. Omitted (the baseline), this is the ordinary detail read.
+  Future<bool> refreshConversation(
+      {bool trackLoad = false, Future<ConversationByIdResult> Function(String)? read}) async {
     final openedId = conversationOrNull?.id;
+    final ownerUid = SharedPreferencesUtil().uid;
     if (openedId == null) return false;
     if (openedId.startsWith('ondevice-')) {
       detailLoad = ConversationDetailLoad.idle;
@@ -1278,8 +1414,11 @@ class ConversationDetailProvider extends ChangeNotifier
       notifyListeners();
     }
     ServerConversation? updatedConversation;
+    var inaccessible = false;
     try {
-      updatedConversation = await _fetchConversation(openedId);
+      final result = await (read ?? _fetchConversationResult)(openedId);
+      updatedConversation = result.item;
+      inaccessible = result.inaccessible;
       if (updatedConversation != null) {
         updatedConversation = OnDeviceTranscriptionController.instance.displayConversation(updatedConversation);
       }
@@ -1289,24 +1428,33 @@ class ConversationDetailProvider extends ChangeNotifier
     // A newer read, another conversation or a reprocess result superseded this one: it owns the
     // page now, including [detailLoad].
     if (_isDisposed ||
+        SharedPreferencesUtil().uid != ownerUid ||
         generation != _refreshGeneration ||
         speakerGeneration != _speakerEditGeneration ||
         conversationOrNull?.id != openedId) {
       return false;
     }
+    if (updatedConversation != null || inaccessible) _detailAccessUnavailable = inaccessible;
     if (updatedConversation != null) {
       if (updatedConversation.id != openedId) {
         if (!_syncConversationId.hasMatch(openedId)) return false;
         _adoptBridgedConversation(openedId, updatedConversation);
       } else {
-        if (updatedConversation.homeStep == null &&
+        if (updatedConversation.isAdmittedForTranscription && updatedConversation.homeStep != 'transcribing') {
+          updatedConversation = updatedConversation.withHomeStep('transcribing');
+        } else if (updatedConversation.homeStep == null &&
             conversation.homeStep == 'failed' &&
             (updatedConversation.status == ConversationStatus.processing ||
                 updatedConversation.status == ConversationStatus.merging)) {
           updatedConversation = updatedConversation.withHomeStep('failed');
         }
+        // A transcript in the detail copy proves transcription finished; a missing Home step proves nothing.
+        TranscriptionPendingConversations.observe(updatedConversation);
         conversationProvider?.updateConversation(updatedConversation);
+        _followServerTitle(updatedConversation);
         _cachedConversation = updatedConversation;
+        _hydratedDetail = (owner: ownerUid, row: conversationOrNull ?? updatedConversation);
+        clearSettledSummaryFailure(updatedConversation);
         resetRecordingTranscript();
       }
     }
@@ -1340,7 +1488,38 @@ class ConversationDetailProvider extends ChangeNotifier
       if (ids.remove(donorId)) ids.add(survivorId);
     }
     conversationProvider?.replaceBridgedConversation(donorId, survivor);
+    _followServerTitle(survivor);
     _cachedConversation = survivor;
+  }
+
+  /// The title the last server read carried (not the cached conversation, which a save mutates).
+  String? _lastServerTitle;
+
+  /// The server (or saved) title the title field last took; text equal to it was not edited by the owner.
+  String? _fieldServerTitle;
+
+  /// A re-read (a live conversation's 15 s refresh, or its bridge survivor) whose server title changed
+  /// updates the title field, which [initConversation] filled once. The field follows only while it
+  /// still shows the previous server title: an edit in progress, a typed title or a just-saved one
+  /// differs from it and is never overwritten, including by a re-read that predates the save.
+  @visibleForTesting
+  void followServerTitle(ServerConversation next) => _followServerTitle(next);
+
+  void _followServerTitle(ServerConversation next) {
+    final previous = _lastServerTitle;
+    _lastServerTitle = next.structured.title;
+    final controller = titleController;
+    if (controller == null) return;
+    final followed = followedServerTitle(
+      previousServerTitle: previous,
+      nextServerTitle: next.structured.title,
+      fieldText: controller.text,
+      editing: titleFocusNode?.hasFocus == true,
+    );
+    if (followed != null) {
+      controller.text = followed;
+      _fieldServerTitle = followed;
+    }
   }
 
   void updateFolderIdLocally(String? newFolderId) {

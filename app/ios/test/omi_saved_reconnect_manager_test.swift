@@ -10,6 +10,7 @@ final class TestPeripheral {
     weak var delegate: ManagerHarness?
 }
 final class TestCentral {
+    weak var delegate: ManagerHarness?
     var state: CBManagerState = .poweredOn
     var connects = 0
     var disconnects = 0
@@ -63,8 +64,14 @@ enum OmiBleDiscoveryNaming {
 }
 struct TestDeliveryError: Error { let code = "test" }
 final class TestFlutterApi {
+    var disconnectReasons: [String?] = []
+    var deliveries: [String] = []
+    func onBluetoothStateChanged(state: String, completion: (Bool) -> Void) { completion(true) }
+    func onStateRestored(peripheralUuids: [String], completion: (Bool) -> Void) { completion(true) }
     func onPeripheralDiscovered(peripheral: BlePeripheral, completion: (Bool) -> Void) { completion(true) }
     func onPeripheralDisconnected(peripheralUuid: String, error: String?, completion: (Result<Void, TestDeliveryError>) -> Void) {
+        disconnectReasons.append(error)
+        deliveries.append("disconnect")
         completion(.success(()))
     }
 }
@@ -93,21 +100,66 @@ enum OmiBatchAudioWriter {
     static let shared = TestWriter()
     final class TestWriter { func stop(_ reason: String) {} }
 }
-enum LimitlessFlashDrainEngine {
-    static let shared = TestEngine()
-    final class TestEngine { func onDeviceDisconnected(_ uuid: String) {} }
+final class LimitlessFlashDrainEngine {
+    static let shared = LimitlessFlashDrainEngine()
+    func onDeviceDisconnected(_ uuid: String) {}
+    // Production flash admission is inserted here by the Ruby runner.
 }
-enum OmiBlePairingPolicy { static func isPairingLost(_ error: Error?) -> Bool { false } }
-
+enum OmiBluetoothLaunchDiagnostics { static func record(_ event: String) {} }
+struct TestApplication {
+    enum State { case active, background }
+    enum Task { case invalid, held }
+    static let shared = TestApplication()
+    static var began = 0
+    static var ended = 0
+    static var expirationHandler: (() -> Void)?
+    let applicationState = State.background
+    func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Task {
+        Self.began += 1
+        Self.expirationHandler = expirationHandler
+        return .held
+    }
+    func endBackgroundTask(_ task: Task) { Self.ended += 1 }
+}
 final class ManagerHarness {
     let queue = TestQueue()
-    let centralManager = TestCentral()
+    let testCentral = TestCentral()
+    // Production holds an optional central (created after the accessory session activates, released
+    // and recreated around Apple's accessory picker).
+    lazy var centralManager: TestCentral? = testCentral
+    var bluetoothAuthorization = CBManagerAuthorization.notDetermined
+    var centralReleasedForPicker = false
+    var pickerRestoreWaiters: [() -> Void] = []
+    func createCentralManager() {
+        guard centralManager == nil else { return }
+        let central = TestCentral()
+        central.state = .unknown
+        centralManager = central
+    }
     var flutterApi: TestFlutterApi? = TestFlutterApi()
+    lazy var audioBatches = OmiBleAudioBatches<TestPeripheral>(
+        schedule: { [queue] delay, flush in
+            let task = TestWorkItem(block: flush)
+            queue.asyncAfter(deadline: queue.now + delay, execute: task)
+            return { task.cancel() }
+        }, send: { [weak self] _, _, _ in self?.flutterApi?.deliveries.append("audio") }
+    )
+    var dartConnectionTargets: Set<String> = []
+    var deferredConnects: [String] = []
+    var deferredConnectCalls: [String] = []
+    // Stand-in for the manager's connect: the policy under test only queues and replays deferred connects.
+    func connectPeripheral(uuid: String) { deferredConnectCalls.append(uuid) }
+    var headlessRetiringLinks: Set<String> = []
+    var adoptionHold = OmiHeadlessAdoptionHold()
+    var adoptionHoldTask = TestApplication.Task.invalid
+    var reconnectDefaults: UserDefaults { UserDefaults(suiteName: defaultsSuite)! }
+    var pendingScan: (timeout: Int, serviceUuids: [String])?
     var reconnectIntent: OmiSavedReconnectIntent
     var savedReconnect: Set<String> { reconnectIntent.saved }
     var peripherals: [String: TestPeripheral] = [:]
     var manuallyDisconnected: Set<String> = []
     var everConnected: Set<String> = []
+    lazy var healthStore = OmiDeviceHealthStore(defaults: UserDefaults(suiteName: defaultsSuite)!)
     var pairingRecoveryInFlight: Set<String> = []
     var pairingLostBlocked: Set<String> = []
     var captureReconnects: [String: OmiCaptureReconnect] = [:]
@@ -133,6 +185,8 @@ final class ManagerHarness {
     var discoveryRetries: [String: Int] = [:]
     var discoveryStartedAt: [String: TimeInterval] = [:]
     var isScanning = false
+    // A Connect-page presence probe (OmiBleManager.probePresence) holds the scan; none runs here.
+    var presenceProbe: (ids: Set<String>, seen: [String: Int])?
     let defaultsSuite = "manager-reconnect-" + UUID().uuidString
     init() {
         reconnectIntent = OmiSavedReconnectIntent(defaults: UserDefaults(suiteName: defaultsSuite)!)
@@ -145,12 +199,25 @@ final class ManagerHarness {
     func finishReadyRequest(uuid: String) { readyRequests.remove(uuid) }
     func peripheralUuidString(_ peripheral: TestPeripheral) -> String { peripheral.identifier.uuidString }
     func fullUuidString(_ uuid: CBUUID) -> String { uuid.uuidString }
-    func cleanupPeripheral(_ uuid: String) { failedReadyRequests.remove(uuid) }
+    func cleanupPeripheral(_ uuid: String) {
+        audioBatches.end(uuid)
+        headlessRetiringLinks.remove(uuid)
+        failedReadyRequests.remove(uuid)
+    }
     func markPairingLost(uuid: String) { manuallyDisconnected.insert(uuid) }
     func persistDisconnectEvent(uuid: String, reason: String, reasonCode: Int, isManual: Bool, eventType: String) {}
     func incrementFailToConnectCount(uuid: String) {}
     static func bleReasonString(from: Error?) -> String { "test" }
     func getBluetoothState() -> String { "on" }
+    func appendLifecycleEvent(_ event: String) {}
+    func markBackgroundTelemetryStart() {}
+    func beginPowerPolicies(for peripheral: TestPeripheral, uuid: String) {
+        audioBatches.begin(uuid, link: peripheral)
+    }
+    func startScan(timeout: Int, serviceUuids: [String]) {}
+    func completedBleServices(for peripheral: TestPeripheral) -> [Int]? { nil }
+    func completeDeviceReady(_ peripheral: TestPeripheral, uuid: String, bleServices: [Int], source: String) {}
+    func discoverServices(for peripheral: TestPeripheral, uuid: String) {}
     func captureSession(_ uuid: String) -> TestCaptureSession { TestCaptureSession() }
     // Production methods are inserted here by the Ruby runner.
 }
@@ -161,18 +228,243 @@ final class ManagerHarness {
         let peripheral = TestPeripheral()
         let uuid = peripheral.identifier.uuidString
         manager.peripherals[uuid] = peripheral
+        manager.dartConnectionTargets.insert(uuid)
         manager.reconnectIntent.configure(uuid, enabled: true)
         return (manager, peripheral, uuid)
     }
+    /// Apple's accessory picker refuses to open over a live central while the app-wide Bluetooth
+    /// permission from before the picker is answered (omi#27486). The central steps aside for the
+    /// sheet only when nothing uses it, and is back before the pick result is delivered.
+    static func testAccessoryPickerCentral() {
+        // A saved pendant waiting to reconnect (away, or a pre-picker pendant) no longer keeps the
+        // central (SCA-6563): its scan and pending connect pause for the sheet, and the new central's
+        // first powered-on state reconnects it, so a cancelled sheet resumes the reconnect.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            manager.bluetoothAuthorization = .allowedAlways
+            let central = manager.testCentral
+            central.delegate = manager
+            manager.centralManagerDidUpdateState(central)
+            precondition(central.connects > 0, "the saved pendant was not asked to reconnect")
+            peripheral.state = .connecting
+            peripheral.delegate = manager
+            manager.savedScanTargets.insert(uuid)
+            central.scanning = true
+            precondition(manager.releaseCentralForPicker() == .released)
+            precondition(manager.centralManager == nil && central.delegate == nil && manager.centralReleasedForPicker)
+            precondition(!central.scanning && manager.savedScanTargets.isEmpty, "the saved scan did not pause")
+            precondition(manager.peripherals.isEmpty && peripheral.delegate == nil, "old peripherals kept")
+            precondition(manager.savedReconnect.contains(uuid), "the saved intent must survive the pick")
+            var delivered = 0
+            manager.restoreCentralAfterPicker { delivered += 1 }
+            guard let restored = manager.centralManager else { preconditionFailure("the central was not recreated") }
+            precondition(restored !== central && delivered == 0)
+            restored.state = .poweredOn
+            manager.centralManagerDidUpdateState(restored)
+            precondition(delivered == 1)
+            // The test radio retrieves nothing, so the saved pendant goes back to its cache-miss scan.
+            precondition(manager.savedScanTargets.contains(uuid) && restored.scanning,
+                         "the saved reconnect did not resume on the new central")
+        }
+        // A connected pendant keeps it too, saved or not.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            manager.bluetoothAuthorization = .allowedAlways
+            manager.reconnectIntent.configure(uuid, enabled: false)
+            peripheral.state = .connected
+            precondition(manager.releaseCentralForPicker() == .busy)
+            precondition(manager.centralManager === manager.testCentral && manager.testCentral.disconnects == 0)
+        }
+        // So does a scan, a queued scan, a Connect-page presence probe or a connect waiting for the central.
+        for use in 0..<4 {
+            let manager = ManagerHarness()
+            manager.bluetoothAuthorization = .allowedAlways
+            switch use {
+            case 0: manager.isScanning = true
+            case 1: manager.pendingScan = (timeout: 5, serviceUuids: [])
+            case 2: manager.presenceProbe = (ids: ["A"], seen: [:])
+            default: manager.deferredConnects = [UUID().uuidString]
+            }
+            precondition(manager.releaseCentralForPicker() == .busy, "use \(use) did not keep the central")
+            precondition(manager.centralManager === manager.testCentral)
+        }
+        // The permission was never answered (every install since the picker): nothing changes.
+        do {
+            let manager = ManagerHarness()
+            precondition(manager.releaseCentralForPicker() == .kept)
+            precondition(manager.centralManager === manager.testCentral && !manager.centralReleasedForPicker)
+        }
+        // Answered, and nothing uses the central: it is released for the sheet, a second ask in the
+        // same pick finds it released, and the result waits for the new central's first state.
+        for authorization in [CBManagerAuthorization.allowedAlways, .denied] {
+            let manager = ManagerHarness()
+            manager.bluetoothAuthorization = authorization
+            let old = manager.testCentral
+            old.delegate = manager
+            precondition(manager.releaseCentralForPicker() == .released)
+            precondition(manager.centralManager == nil && old.delegate == nil && manager.centralReleasedForPicker)
+            precondition(manager.releaseCentralForPicker() == .released)
+            // A connect Dart asks for meanwhile waits for the central, as before a migration.
+            let picked = UUID().uuidString
+            manager.dartConnectionTargets.insert(picked)
+            manager.deferredConnects.append(picked)
+            var delivered = 0
+            manager.restoreCentralAfterPicker { delivered += 1 }
+            guard let restored = manager.centralManager else { preconditionFailure("the central was not recreated") }
+            precondition(restored !== old && !manager.centralReleasedForPicker)
+            precondition(delivered == 0, "the pick result must wait for the new central")
+            restored.state = .poweredOn
+            manager.centralManagerDidUpdateState(restored)
+            precondition(delivered == 1)
+            precondition(manager.deferredConnectCalls == [picked], "the deferred connect was not replayed")
+            manager.queue.advance(3)
+            manager.centralManagerDidUpdateState(restored)
+            precondition(delivered == 1, "the pick result was delivered twice")
+        }
+        // A central that never reports still lets the result through, after two seconds.
+        do {
+            let manager = ManagerHarness()
+            manager.bluetoothAuthorization = .allowedAlways
+            precondition(manager.releaseCentralForPicker() == .released)
+            var delivered = 0
+            manager.restoreCentralAfterPicker { delivered += 1 }
+            manager.queue.advance(1.9)
+            precondition(delivered == 0)
+            manager.queue.advance(0.2)
+            precondition(delivered == 1)
+        }
+        // No central yet (the accessory session is still migrating): nothing to release or restore.
+        do {
+            let manager = ManagerHarness()
+            manager.bluetoothAuthorization = .allowedAlways
+            manager.centralManager = nil
+            precondition(manager.releaseCentralForPicker() == .none)
+            var delivered = 0
+            manager.restoreCentralAfterPicker { delivered += 1 }
+            precondition(delivered == 1 && manager.centralManager == nil)
+        }
+    }
+    static func testColdRelaunchCustody() {
+        let (manager, peripheral, uuid) = fixture()
+        let defaults = manager.reconnectDefaults
+        let batchKey = "flutter.batchModeEnabled"
+        let configKey = "flutter.nativeBleStreamConfig"
+        manager.dartConnectionTargets.removeAll()
+        manager.flutterApi = nil
+        let central = manager.testCentral
+        manager.centralManagerDidUpdateState(central)
+        precondition(central.connects == 0 && !central.scanning, "legacy target connected on headless adapter-on")
+
+        let restoration = [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]]
+        for state: CBPeripheralState in [.connecting, .connected] {
+            peripheral.state = state
+            central.state = .unknown
+            let cancelled = central.disconnects
+            manager.centralManager(central, willRestoreState: restoration)
+            precondition(central.disconnects == cancelled, "cancellation must wait for the adapter")
+            central.state = .poweredOn
+            manager.centralManagerDidUpdateState(central)
+            precondition(central.disconnects == cancelled + 1, "legacy connection survived headless restoration")
+            peripheral.state = .disconnected
+            manager.centralManager(central, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(central.connects == 0, "headless restoration reissued a legacy connection")
+        }
+
+        defaults.set(true, forKey: batchKey)
+        func configureFlash(target: String, characteristic: String) {
+            let route = [
+                "deviceType": "limitless", "deviceId": target,
+                "serviceUuid": "632de001-604c-446b-a80f-7963e950f3fb",
+                "characteristicUuid": characteristic,
+            ]
+            defaults.set(String(decoding: try! JSONSerialization.data(withJSONObject: route), as: UTF8.self), forKey: configKey)
+        }
+        let rx = "632de003-604c-446b-a80f-7963e950f3fb"
+        configureFlash(target: UUID().uuidString, characteristic: rx)
+        manager.centralManagerDidUpdateState(central)
+        configureFlash(target: uuid, characteristic: "wrong")
+        manager.centralManagerDidUpdateState(central)
+        precondition(central.connects == 0, "unverified batch route authorized a headless connect")
+
+        peripheral.name = "Limitless"
+        configureFlash(target: uuid.lowercased(), characteristic: rx)
+        peripheral.state = .connected
+        manager.centralManager(central, willRestoreState: restoration)
+        precondition(central.disconnects == 3 && central.connects == 0, "an inherited link could still be in live mode")
+        peripheral.state = .disconnected
+        manager.centralManager(central, didDisconnectPeripheral: peripheral, error: nil)
+        precondition(central.connects == 1, "native flash drain could not reconnect headlessly")
+
+        defaults.removeObject(forKey: batchKey)
+        manager.dartConnectionTargets.insert(uuid)
+        manager.centralManagerDidUpdateState(central)
+        precondition(central.connects == 2, "Dart ownership did not release the cold launch fence")
+    }
+
+    /// iOS suspends a background relaunch within seconds. The pendant's link is
+    /// already retired for SD custody, so only Dart can resume recording: the
+    /// process must stay awake until Dart manages the pendant, or the limit.
+    static func testHeadlessRelaunchHoldsRuntimeUntilDartAdopts() {
+        func relaunch(managedByDart: Bool) -> (ManagerHarness, String) {
+            let (manager, peripheral, uuid) = fixture()
+            if !managedByDart { manager.dartConnectionTargets.removeAll() }
+            peripheral.state = .connected
+            TestApplication.began = 0
+            TestApplication.ended = 0
+            manager.centralManager(manager.testCentral, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]])
+            return (manager, uuid)
+        }
+
+        let (manager, uuid) = relaunch(managedByDart: false)
+        precondition(manager.testCentral.disconnects == 1, "a headless relaunch kept a link nobody records from")
+        precondition(TestApplication.began == 1 && TestApplication.ended == 0,
+                     "a headless relaunch can be suspended before Dart takes the pendant")
+        manager.endAdoptionHold(adopted: UUID().uuidString)
+        precondition(TestApplication.ended == 0, "another device released the pendant's hold")
+        manager.endAdoptionHold(adopted: uuid)
+        precondition(TestApplication.ended == 1, "the hold outlived Dart managing the pendant")
+        manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+        precondition(TestApplication.ended == 1, "the limit released a finished hold again")
+
+        let (idle, _) = relaunch(managedByDart: false)
+        idle.queue.advance(OmiHeadlessAdoptionHold.limit - 1)
+        precondition(TestApplication.ended == 0, "the hold ended before its limit")
+        idle.queue.advance(1)
+        precondition(TestApplication.began == 1 && TestApplication.ended == 1, "the hold has no limit when Dart never starts")
+
+        // iOS can call time first; its handler must release the task, once.
+        let (expiring, _) = relaunch(managedByDart: false)
+        TestApplication.expirationHandler?()
+        precondition(TestApplication.ended == 1, "the iOS expiration handler left the task held")
+        expiring.queue.advance(OmiHeadlessAdoptionHold.limit)
+        precondition(TestApplication.ended == 1, "the limit released an expired hold again")
+
+        let (managed, _) = relaunch(managedByDart: true)
+        precondition(managed.testCentral.disconnects == 0 && TestApplication.began == 0,
+                     "a pendant Dart already manages needs no hold")
+    }
+
     static func main() {
+        testColdRelaunchCustody()
+        testHeadlessRelaunchHoldsRuntimeUntilDartAdopts()
+        let restored = ManagerHarness()
+        restored.healthStore.setPolicy(enabled: true, epoch: 1, retire: true)
+        restored.healthStore.recordConnected("restored")
+        precondition(restored.everConnected.isEmpty)
+        precondition(restored.hasEverConnected("restored"))
+
         // A terminal service-discovery failure must retire an OS-connected but
         // unusable saved link, then leave the reconnect delay with CoreBluetooth.
         do {
             let (manager, peripheral, uuid) = fixture()
             peripheral.state = .connected
             manager.readyRequests.insert(uuid)
+            manager.beginPowerPolicies(for: peripheral, uuid: uuid)
+            manager.audioBatches.append(uuid, link: peripheral,
+                                        stream: .init(service: "service", characteristic: "audio"), value: Data([1]))
             manager.reportDiscoveryFailure(peripheral: peripheral, uuid: uuid, reason: "timeout")
-            precondition(manager.centralManager.disconnects == 1, "unusable connected link was left in place")
+            precondition(manager.flutterApi?.deliveries == ["audio", "disconnect"], "discovery failure overtook trailing audio")
+            precondition(manager.testCentral.disconnects == 1, "unusable connected link was left in place")
             precondition(peripheral.state == .connected, "CoreBluetooth state should change on its callback")
             let retryAt = manager.savedSetupRetryAfter[uuid]!
             precondition(retryAt - manager.queue.now == OmiBleConnectionPolicy.savedRetryDelay(attempt: 1), "setup retry cooldown missing")
@@ -180,20 +472,30 @@ final class ManagerHarness {
             // The platform disconnect callback owns the delayed reconnect. This
             // works after suspension because issueConnect sets the OS delay.
             peripheral.state = .disconnected
-            manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral, error: nil)
-            precondition(manager.centralManager.connects == 1, "saved link was not reissued")
-            precondition(manager.centralManager.startDelays[0] == OmiBleConnectionPolicy.savedRetryDelay(attempt: 1), "OS retry delay missing")
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.connects == 1, "saved link was not reissued")
+            precondition(manager.testCentral.startDelays[0] == OmiBleConnectionPolicy.savedRetryDelay(attempt: 1), "OS retry delay missing")
+        }
+        // Real manager callback forwards stable capture policy, with manual
+        // intent taking precedence over a concurrent platform error.
+        for manual in [false, true] {
+            let (manager, peripheral, uuid) = fixture()
+            if manual { manager.manuallyDisconnected.insert(uuid) }
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral,
+                error: NSError(domain: "synthetic", code: 8,
+                               userInfo: [NSLocalizedDescriptionKey: "localized timeout prose"]))
+            precondition(manager.flutterApi!.disconnectReasons.last! == (manual ? "manual" : "test"))
         }
         // Each capture down path must submit an OS request before ANY timer runs.
         for failToConnect in [false, true] {
             let (manager, peripheral, uuid) = fixture()
             manager.captureReconnects[uuid] = OmiCaptureReconnect()
             if failToConnect {
-                manager.centralManager(manager.centralManager, didFailToConnect: peripheral, error: nil)
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
             } else {
-                manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral, error: nil)
+                manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
             }
-            precondition(manager.centralManager.connects == 1, "capture down callback stranded on timer")
+            precondition(manager.testCentral.connects == 1, "capture down callback stranded on timer")
             precondition(manager.savedRetryAttempts[uuid, default: 0] == (failToConnect ? 1 : 0), "capture retry attempt counter changed")
         }
         // Repeated real failures before the watchdog fires still leave a request.
@@ -201,13 +503,13 @@ final class ManagerHarness {
             let (manager, peripheral, uuid) = fixture()
             for failure in 1...3 {
                 manager.captureReconnects[uuid] = OmiCaptureReconnect()
-                manager.centralManager(manager.centralManager, didFailToConnect: peripheral, error: nil)
-                precondition(manager.centralManager.connects == failure, "connect request count mismatch at failure \(failure)")
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+                precondition(manager.testCentral.connects == failure, "connect request count mismatch at failure \(failure)")
                 precondition(manager.savedRetryAttempts[uuid] == failure, "retry attempt mismatch at failure \(failure)")
-                precondition(manager.centralManager.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure), "retry delay mismatch at failure \(failure)")
+                precondition(manager.testCentral.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure), "retry delay mismatch at failure \(failure)")
             }
-            manager.centralManager(manager.centralManager, didDiscover: peripheral, advertisementData: [:], rssi: -50)
-            precondition(manager.centralManager.startDelays.last == 0, "discovery must skip radio backoff")
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+            precondition(manager.testCentral.startDelays.last == 0, "discovery must skip radio backoff")
         }
         // Capture timeout after the down callback hands ownership back immediately.
         do {
@@ -218,7 +520,7 @@ final class ManagerHarness {
             recovery.disconnected = true
             peripheral.state = .disconnected
             manager.queue.advance(OmiCaptureHealth.Policy.reconnectTimeout)
-            precondition(manager.centralManager.connects == 1, "capture timeout owes pending OS request")
+            precondition(manager.testCentral.connects == 1, "capture timeout owes pending OS request")
             precondition(manager.savedRetryAttempts[uuid, default: 0] == 0)
         }
         // Discovery while backoff exists is the one notification with duplicates off.
@@ -226,12 +528,12 @@ final class ManagerHarness {
             let (manager, peripheral, uuid) = fixture()
             manager.scheduleSavedRetry(peripheral, uuid: uuid)
             let retry = manager.savedRetryTasks[uuid]!
-            manager.centralManager(manager.centralManager, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
             precondition(retry.cancelled)
             precondition(manager.savedRetryTasks[uuid] == nil)
-            precondition(manager.centralManager.connects == 2)
+            precondition(manager.testCentral.connects == 2)
             manager.queue.advance(120)
-            precondition(manager.centralManager.connects == 2, "cancelled retry fired")
+            precondition(manager.testCentral.connects == 2, "cancelled retry fired")
             precondition(manager.savedRetryAttempts[uuid, default: 0] == 0, "connects are not failures")
         }
         // Actual GATT failures escalate 1, 2, 4 ... 60 seconds. The OS owns
@@ -242,28 +544,28 @@ final class ManagerHarness {
                 peripheral.state = .connected
                 manager.reportDiscoveryFailure(peripheral: peripheral, uuid: uuid, reason: "timeout")
                 let delay = OmiBleConnectionPolicy.savedRetryDelay(attempt: failure)
-                let count = manager.centralManager.connects
+                let count = manager.testCentral.connects
                 manager.disconnectPeripheral(uuid: uuid) // Non-user Dart release after terminal GATT failure.
                 precondition(manager.savedReconnect.contains(uuid))
-                precondition(manager.centralManager.connects == count)
+                precondition(manager.testCentral.connects == count)
                 peripheral.state = .disconnected
-                manager.centralManager(manager.centralManager, didDisconnectPeripheral: peripheral, error: nil)
-                precondition(manager.centralManager.connects == count + 1, "OS must own delayed setup retry")
-                precondition(manager.centralManager.startDelays.last == delay, "OS did not own setup cooldown")
+                manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+                precondition(manager.testCentral.connects == count + 1, "OS must own delayed setup retry")
+                precondition(manager.testCentral.startDelays.last == delay, "OS did not own setup cooldown")
                 manager.queue.now += delay / 2 // Timers deliberately remain suspended.
                 manager.issueConnect(peripheral, uuid: uuid, source: "transport_release")
-                precondition(manager.centralManager.startDelays.last == delay / 2)
+                precondition(manager.testCentral.startDelays.last == delay / 2)
                 manager.scheduleSavedRetry(peripheral, uuid: uuid)
                 let retry = manager.savedRetryTasks[uuid]!
-                manager.centralManager(manager.centralManager, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+                manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
                 precondition(retry.cancelled)
                 precondition(manager.savedRetryTasks[uuid] == nil)
-                precondition(manager.centralManager.startDelays.last == delay / 2)
+                precondition(manager.testCentral.startDelays.last == delay / 2)
                 precondition(manager.savedRetryAttempts[uuid] == failure)
                 precondition(delay <= 60)
                 manager.queue.now += delay / 2
                 manager.issueConnect(peripheral, uuid: uuid, source: "foreground")
-                precondition(manager.centralManager.startDelays.last == 0)
+                precondition(manager.testCentral.startDelays.last == 0)
                 manager.failedReadyRequests.remove(uuid)
             }
         }
@@ -272,19 +574,20 @@ final class ManagerHarness {
             let (manager, _, uuid) = fixture()
             manager.peripherals.removeAll()
             manager.reconcileSavedReconnect(uuid, source: "cold_start")
-            precondition(manager.centralManager.scanning)
+            precondition(manager.testCentral.scanning)
             manager.queue.advance(5)
-            precondition(!manager.centralManager.scanning)
+            precondition(!manager.testCentral.scanning)
             manager.reconcileSavedReconnect(uuid, source: "foreground")
-            precondition(!manager.centralManager.scanning, "reconciliation bypassed rest")
+            precondition(!manager.testCentral.scanning, "reconciliation bypassed rest")
             manager.queue.advance(54)
-            precondition(!manager.centralManager.scanning)
+            precondition(!manager.testCentral.scanning)
             manager.queue.advance(1)
-            precondition(manager.centralManager.scanning)
+            precondition(manager.testCentral.scanning)
             manager.endSavedScan(uuid, reason: "disabled")
             manager.queue.advance(120)
-            precondition(!manager.centralManager.scanning, "retired scan resurrected")
+            precondition(!manager.testCentral.scanning, "retired scan resurrected")
         }
+        testAccessoryPickerCentral()
         print("saved reconnect manager paths passed")
     }
 }

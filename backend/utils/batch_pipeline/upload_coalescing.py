@@ -21,11 +21,14 @@ from prometheus_client import Counter, Gauge, Histogram
 from config import batch_pipeline_coalescing as config
 from config.policy import BatchUnitPolicy
 from database import batch_pipeline_coalescing as rows
+from database.batch_pipeline_coalescing_identity import compatibility_key, digest
 from database.batch_pipeline_leader import LeaseLost
 from utils.batch_pipeline.contracts import WorkItem
+from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import run_blocking, db_executor, storage_executor, sync_executor
+from utils.sync import capture_receipt_telemetry, designed_refusal
 
 EVENTS = Counter('omi_batch_upload_coalescing_total', 'Pre-unit custody outcomes; no identities', ['outcome'])
 SCAN_EVENTS = Counter('omi_batch_upload_coalescing_scan_total', 'Strict scan outcomes; no identities', ['outcome'])
@@ -65,6 +68,7 @@ def member_status(store, uid, intake, read_status):
             **queued(intake),
             'status': 'completed',
             'result': content['result'],
+            'completed_at': content.get('completed_at'),
             'total_segments': intake['original_units'],
             'processed_segments': intake['original_units'],
             'successful_segments': intake['original_units'],
@@ -81,7 +85,7 @@ def member_status(store, uid, intake, read_status):
     result = status.get('result') if complete else None
     if result is not None:
         result = {**result, 'total_segments': intake['original_units']}
-        rows.checkpoint_completion(store, intake, result, time.time())
+        rows.checkpoint_completion(store, intake, result, time.time(), completed_at=status.get('completed_at'))
     return {
         **status,
         'job_id': intake['job_id'],
@@ -150,17 +154,19 @@ def _pack(paths, arguments):
         end,
         sum(d for _, d in spans),
         len(spans),
-        [rows.digest(f['name']) for f in files],
+        [digest(f['name']) for f in files],
         source_frames,
     )
 
 
 async def offer(store, artifacts, seed, *, arguments, context, language, policy, now=None):
-    """Called only after ordinary route/privacy selection, before unit staging."""
+    """Hold a non-recording sync upload after route and privacy selection."""
     if not config.enabled():
         return None
     now = time.time() if now is None else now
     upload_context = arguments.get('intake_context') or {}
+    if upload_context.get('end_id'):
+        return None
     session = upload_context.get('recording_session_id')
     if not (
         arguments['conversation_id']
@@ -180,18 +186,21 @@ async def offer(store, artifacts, seed, *, arguments, context, language, policy,
         EVENTS.labels(outcome='bounded_bypass').inc()
         return None
     body, size, start, end, seconds, unit_count, filenames, source_frames = packed
-    hold = config.hold_seconds(now=now, batch_pre_unit=True)
+    hold = config.window_seconds(
+        upload_context.get('upload_entitlement', 'unknown'),
+        backlog=arguments['lane'] == 'backfill' or int(seed.priority) != 0,
+    )
     if hold <= 0:
         return None
     # This source item is a deletion-outbox identity, never a scheduler job.
     item = replace(
         seed,
-        segment_id=await run_blocking(sync_executor, rows.digest, ['held-source', arguments['content_id']]),
+        segment_id=await run_blocking(sync_executor, digest, ['held-source', arguments['content_id']]),
         capture_at=start,
         duration_seconds=seconds,
         privacy_generation=context.generation,
     )
-    uri = await run_blocking(storage_executor, artifacts.stage_audio, item, body)
+    uri = await run_blocking(storage_executor, artifacts.stage_audio, item, body, record_origin=False)
     member = {
         'owner_id': arguments['uid'],
         'owner_key': owner_key(arguments['uid']),
@@ -213,40 +222,35 @@ async def offer(store, artifacts, seed, *, arguments, context, language, policy,
         'lane': arguments['lane'],
         'hold_seconds': hold,
         'accepted_at': now,
+        **context_fields(upload_context),
         'policy': policy.to_dict(),
         'language': language,
     }
     # Metadata is hashed for identity; private context remains encrypted in body.
     key = await run_blocking(
         sync_executor,
-        rows.digest,
-        [
-            arguments['uid'],
-            session,
-            arguments['conversation_id'],
-            arguments['source'],
-            arguments['client_device_id'],
-            arguments['client_platform'],
-            arguments['should_lock'],
-            context.level,
-            context.generation,
-            language,
-            policy.policy_id,
-            arguments['lane'],
-            int(seed.priority),
-            sorted({tuple(Path(p).name.split('_')[1:4]) for p in arguments['paths']}),
-            upload_context.get('geolocation'),
-        ],
+        compatibility_key,
+        arguments,
+        privacy_level=context.level,
+        generation=context.generation,
+        language=language,
+        policy_id=policy.policy_id,
+        priority=seed.priority,
     )
     admitted = await run_blocking(db_executor, rows.enqueue, store, member, key, now)
     if admitted == 'wait':
         from fastapi.responses import JSONResponse
 
-        return JSONResponse(
+        # Intentional coalescing wait: bounded reason for the rollout guard. It shares
+        # the sync_batch_unavailable code with admission failures, which stay unmarked.
+        designed_refusal.mark_designed_refusal('coalescing_wait')
+        response = JSONResponse(
             status_code=503,
             headers={'Retry-After': '1'},
             content={'code': 'sync_batch_unavailable', 'detail': 'Retain local audio'},
         )
+        capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch='coalescing_wait')
+        return response
     if admitted is None:
         EVENTS.labels(outcome='quota_bypass').inc()
         return None
@@ -306,7 +310,7 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
     try:
         uploads = []
         for index, member in enumerate(group['members']):
-            item = WorkItem(**member['item'])
+            item = WorkItem.from_dict(member['item'])
             body = await run_blocking(storage_executor, artifacts.fetch_audio, item)
             destination = Path(directory.name) / str(index)
             await run_blocking(storage_executor, destination.mkdir)
@@ -318,10 +322,12 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             args = dict(batch[0][0])
             args['paths'] = [path for _, paths in batch for path in paths]
             if group['mode'] == 'merged':
-                content = await run_blocking(sync_executor, rows.digest, [group['id'], 'merged'])
+                content = await run_blocking(sync_executor, digest, [group['id'], 'merged'])
                 args.update(job_id=content, content_id=content)
+                arms = {(original.get('intake_context') or {}).get('silence_arm') for original, _ in batch}
                 args['intake_context'] = {
                     **(args.get('intake_context') or {}),
+                    **({'silence_arm': 'unknown'} if len(arms) > 1 else {}),
                     'filenames': [Path(p).name for p in args['paths']],
                     'raw_capture_paths': list(
                         dict.fromkeys(

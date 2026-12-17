@@ -17,6 +17,10 @@ MAX_AUDIO_SECONDS = 60.0
 # diagnosis; no full positive VAD frame can be reclassified by this rule.
 SILENCE_THRESHOLD_SECONDS = 0.032
 ESTIMATED_USD_PER_AUDIO_HOUR = 0.10
+# Less strict-VAD speech than this has no language to detect and nothing a multilingual recognizer can
+# transcribe; near-silence reads as ja/nb/sv to vendor LID and Velma multi invents text on it (SCA-6889).
+# The native-record language proof and quarantine recovery read this one floor (speech_first_lid).
+SPEECH_FLOOR_SECONDS = 1.0
 
 
 def inherited_language(conversation_language, user_language):
@@ -65,6 +69,10 @@ def language_guarded(job):
 def below_silence_threshold(seconds):
     # A late timestamp's subtraction must not round a full VAD frame down.
     return math.isfinite(seconds) and 0 <= round(seconds * 16000) < round(SILENCE_THRESHOLD_SECONDS * 16000)
+
+
+def below_speech_floor(seconds):
+    return seconds is not None and math.isfinite(seconds) and 0 <= seconds < SPEECH_FLOOR_SECONDS
 
 
 def independent_attempted(job):

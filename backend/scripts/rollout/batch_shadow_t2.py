@@ -18,10 +18,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from database.firestore_target import PROD_PROJECT, resolve_database_id  # noqa: E402
 from scripts.rollout.batch_quality_gate import observer_record, observed_clock, epoch  # noqa: E402
 
 MASK = (
@@ -281,6 +281,7 @@ def query_pages(call, collection, field, since, until, *, read_time=None, max_ro
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-observer', type=Path, required=True)
+    parser.add_argument('--database')
     parser.add_argument('--since', required=True, help='actual shadow25 activation time')
     parser.add_argument(
         '--out', type=Path, required=True, help='new output directory, never the serving observer output'
@@ -295,12 +296,9 @@ def main():
         since = epoch(args.since)
         if not 0 <= since <= epoch(now):
             raise ValueError('actual_shadow_start_required')
+        database = resolve_database_id(PROD_PROJECT, args.database)
         token = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True, timeout=30).strip()
-        url = (
-            'https://firestore.googleapis.com/v1/projects/based-hardware/databases/'
-            + quote('(default)', safe='')
-            + '/documents:runQuery'
-        )
+        url = f'https://firestore.googleapis.com/v1/projects/{PROD_PROJECT}/databases/{database}/documents:runQuery'
 
         def call(body):
             request = Request(

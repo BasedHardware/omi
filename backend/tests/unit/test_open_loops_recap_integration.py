@@ -22,6 +22,14 @@ import utils.open_loops.daily as open_loops_daily
 from utils.executors import ExecutorSaturatedError
 from utils.other import notifications as notif
 
+
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
+    # test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
+
 UID = 'u1'
 
 # The recap's reference instant, pinned. _display_date_for_now applies a noon
@@ -145,7 +153,7 @@ def test_a_slow_pass_past_its_deadline_is_abandoned_cleanly(recap_env, monkeypat
     started = []
     release = threading.Event()
 
-    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         started.append(uid)
         release.wait(10)
 
@@ -169,7 +177,7 @@ def test_webhook_delivery_is_never_delayed_by_a_slow_pass(recap_env, monkeypatch
 
     monkeypatch.setattr(notif, 'day_summary_webhook', fake_webhook)
 
-    def slow_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def slow_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         events.append('pass_started')
         time.sleep(0.1)
 
@@ -217,9 +225,8 @@ def test_bulk_run_dispatches_passes_without_touching_recap_counters(recap_env):
     assert len(recap_env.pass_calls) == 1  # dispatched after the recap completed
 
 
-def test_bulk_run_drops_passes_once_the_job_budget_is_spent(recap_env, monkeypatch, caplog):
-    """Passes never push the job past its deadline: they are dropped loudly
-    (not retried), and recap accounting is unaffected."""
+def test_bulk_run_queues_passes_when_the_batch_finishes_past_the_job_budget(recap_env, monkeypatch, caplog):
+    """The drain still runs the completed batch's passes without degrading the recap."""
     import logging
 
     clock = {'now': 1000.0}
@@ -229,15 +236,18 @@ def test_bulk_run_drops_passes_once_the_job_budget_is_spent(recap_env, monkeypat
         clock['now'] = 1002.0  # the deadline passes while the recap work runs
 
     monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', spend_the_budget)
-    monkeypatch.setattr(notif, '_run_open_loops_daily_pass', Mock())
+    monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', Mock())
+    fallback = Mock()
+    monkeypatch.setattr(notif, '_record_daily_summary_fallback', fallback)
 
     stats = notif.DailySummaryJobStats()
     with caplog.at_level(logging.INFO, logger='utils.other.notifications'):
         served = asyncio.run(_bulk_then_drain([_user_data()], deadline=1001.0, stats=stats, target_hour=12))
     assert served is True
     assert stats.timed_out == 0 and stats.succeeded == 1  # the recap itself was fine
-    assert recap_env.pass_calls == []  # the pass was dropped, not run
-    assert any('open_loops_daily_passes_dropped' in record.message for record in caplog.records)
+    assert [uid for uid, _ in recap_env.pass_calls] == [UID]
+    fallback.assert_not_called()
+    assert 'open_loops_daily_passes_late_enqueued count=1 hour=12' in caplog.messages
 
 
 def test_pass_skipped_logs_the_reason(recap_env, monkeypatch, caplog):
@@ -255,7 +265,7 @@ def test_a_slow_pass_never_delays_the_next_batch(recap_env, monkeypatch):
     drains the passes once at the end."""
     events = []
 
-    def slow_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def slow_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         events.append(f'pass_started:{uid}')
         time.sleep(0.3)
         events.append(f'pass_done:{uid}')
@@ -297,7 +307,7 @@ def test_a_large_group_queues_for_slots_instead_of_saturating(recap_env, monkeyp
     peak = {'now': 0, 'max': 0}
     lock = threading.Lock()
 
-    def pass_fn(uid, date_str, start_utc, end_utc, tz_name):
+    def pass_fn(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         with lock:
             peak['now'] += 1
             peak['max'] = max(peak['max'], peak['now'])
@@ -315,10 +325,43 @@ def test_a_large_group_queues_for_slots_instead_of_saturating(recap_env, monkeyp
     assert peak['max'] <= notif.OPEN_LOOPS_PASS_CONCURRENCY
 
 
+def test_the_dispatch_hands_the_worker_its_absolute_deadline(recap_env, monkeypatch):
+    """The budget clock starts at slot acquisition and travels to the worker: a
+    thread that opens late must not restart a 45 s budget of its own."""
+    from time import monotonic
+
+    seen = []
+
+    def pass_fn(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
+        seen.append(model_deadline)
+
+    monkeypatch.setattr(notif, '_run_open_loops_daily_pass', pass_fn)
+    started = monotonic()
+    asyncio.run(_dispatch([('u1', recap_env.today, None, None, 'UTC')]))
+
+    assert len(seen) == 1
+    assert started + notif.OPEN_LOOPS_PASS_BUDGET_SECONDS <= seen[0]
+    assert seen[0] <= monotonic() + notif.OPEN_LOOPS_PASS_BUDGET_SECONDS
+
+
+def test_the_single_luna_attempt_fits_the_pass_and_drain_budget():
+    """Ruling 2026-12-12 replaces the 20 s primary + Haiku fallback with one
+    Luna attempt capped at 40 s, shortened by pre-model work and keeping a
+    post-call reserve (see daily._model_timeout). Cap plus reserve must fit
+    the 45 s pass budget, and the drain's 20-pass floor (240 s / 45 s x 4
+    slots) must not shrink."""
+    assert (
+        open_loops_daily._PRIMARY_TIMEOUT_SECONDS + open_loops_daily._POST_CALL_RESERVE_SECONDS
+        <= notif.OPEN_LOOPS_PASS_BUDGET_SECONDS
+    )
+    waves = int(notif.OPEN_LOOPS_DRAIN_BUDGET_SECONDS // notif.OPEN_LOOPS_PASS_BUDGET_SECONDS)
+    assert waves * notif.OPEN_LOOPS_PASS_CONCURRENCY >= 20
+
+
 def test_the_job_drain_cancels_and_counts_what_misses_its_budget(recap_env, monkeypatch):
     release = threading.Event()
 
-    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         release.wait(10)
 
     monkeypatch.setattr(notif, '_run_open_loops_daily_pass', wedged_pass)
@@ -342,7 +385,8 @@ def test_the_job_drain_cancels_and_counts_what_misses_its_budget(recap_env, monk
 def test_send_daily_summary_notification_drains_once_after_all_cohorts(monkeypatch):
     order = []
 
-    async def cohorts():
+    async def cohorts(*, run_locked):
+        assert run_locked
         order.append('cohorts')
         return notif.DailySummaryCronOutcome(ok=True, error_text=None, complete=True)
 

@@ -513,6 +513,9 @@ class AppState: ObservableObject {
   let preferredMicrophoneReconnectMonitor = PreferredMicrophoneReconnectMonitor()
   /// Session-owned recovery budget survives microphone driver replacement.
   var silentMicRecoveryAttempts = 0
+  /// Restarts of a microphone driver that died / a system tap that stalled (SCA-8953).
+  var microphoneCaptureDeathBudget = CaptureRestartBudget()
+  var systemAudioTapStallBudget = CaptureRestartBudget()
   /// No microphone signal after bounded recovery; system audio can still be live.
   @Published var isMicrophoneSignalMissing = false
   var armedMicrophoneTransitionInFlight = false
@@ -531,7 +534,7 @@ class AppState: ObservableObject {
         && (isLiveCapturing || meetingDetector?.resumeOffAt != nil))
   }
   var meetingDetectorMode: AssistantSettings.AudioRecordingMode?
-  var (meetingBoundaryInProgress, meetingBoundaryEvidence) = (false, MeetingBoundaryEvidence())
+  var meetingBoundaryInProgress = false
   var pendingMeetingState: Bool?
   var pendingMeetingEndedAt: Date?
   var meetingRelaunchChecked = false
@@ -720,7 +723,7 @@ class AppState: ObservableObject {
   /// switch posts only .runtimeOwnerDidChange, so without this the previous
   /// account's folders, filters, counts, and people kept rendering.
   func resetOwnerScopedContent() {
-    (ownerScopeGeneration, meetingBoundaryEvidence) = (ownerScopeGeneration &+ 1, MeetingBoundaryEvidence())
+    ownerScopeGeneration &+= 1
     folders = []
     selectedFolderId = nil
     selectedDateFilter = nil
@@ -749,6 +752,12 @@ class AppState: ObservableObject {
       MainActor.assumeIsolated {
         self?.resetOwnerScopedContent()
       }
+    }
+    conversationRepository.activeLocalCaptureIds = { [weak self] in
+      guard let self, self.isLiveCapturing, self.currentSessionId != nil,
+        let id = self.currentBackendConversationId, !id.isEmpty
+      else { return [] }
+      return [id]
     }
     conversationRepository.onSnapshot = { [weak self] snapshot in
       guard let self else { return }
@@ -945,8 +954,6 @@ class AppState: ObservableObject {
             finishSession: false
           )
         }
-        // Flush final sync changes before sleep
-        await AgentSyncService.shared.stop()
         self.armDarkWakeCaptureRearm()
       }
     }
@@ -1131,8 +1138,6 @@ extension Notification.Name {
   static let goalCompleted = Notification.Name("goalCompleted")
   /// Posted to navigate to AI Chat page
   static let navigateToChat = Notification.Name("navigateToChat")
-  /// Posted to open the refer-a-friend sheet (top bar owns its presentation)
-  static let openReferralSheet = Notification.Name("openReferralSheet")
   static let navigateToTasks = Notification.Name("navigateToTasks")
   /// Posted by keyboard shortcuts to navigate sidebar. userInfo: ["rawValue": Int]
   static let navigateToSidebarItem = Notification.Name("navigateToSidebarItem")

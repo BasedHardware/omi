@@ -28,6 +28,12 @@ from routers import sync as router
 FUTURE = datetime(2038, 1, 19, tzinfo=timezone.utc).timestamp()
 
 
+@pytest.fixture(autouse=True)
+def ordinary_intake_for_synthetic_audio(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.fixture
 def admission(client, anchors, monkeypatch):
     import time as system_time
@@ -75,7 +81,7 @@ def admission(client, anchors, monkeypatch):
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
     staged = []
 
-    def stage(item, wav):
+    def stage(item, wav, *, record_origin):
         staged.append((item, wav))
         uri = 'gs://synthetic/audio#1'
         store.rows['artifacts', artifact_id(item.segment_id, uri)] = {

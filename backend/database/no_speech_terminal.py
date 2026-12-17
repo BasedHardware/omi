@@ -20,7 +20,9 @@ from typing import Any
 from google.cloud import firestore
 
 from database._client import get_firestore_client
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from utils.conversations.recovery import TERMINAL_NO_DERIVED_EFFECTS_FIELD
+from utils.conversations import terminal_settled
 
 MARKER = 'no_speech_terminal'
 POLICY = 'batch_live_no_speech_v1'
@@ -99,12 +101,14 @@ def _close_txn(
         )
         if int(privacy.get('generation', 0)) != expected_privacy_generation:
             raise NoSpeechConflict('privacy_changed')
+    settled = terminal_settled.settle(row, now=now, enabled=terminal_settled.serving(uid))
     transaction.update(
         ref,
         {
             'status': 'completed',
             'discarded': True,
             TERMINAL_NO_DERIVED_EFFECTS_FIELD: True,
+            **settled,
             MARKER: {
                 'version': 1,
                 'policy': POLICY,
@@ -114,6 +118,8 @@ def _close_txn(
                 'speech_seconds': speech_seconds,
                 'audio_seconds': audio_seconds,
                 'prior': _prior(row),
+                # Restore removes the settle time it added, so a later close stamps its own.
+                'settled_stamped': bool(settled),
             },
         },
     )
@@ -141,18 +147,19 @@ def close_no_speech(
         raise NoSpeechConflict('unbound_plan')
     client = firestore_client or get_firestore_client()
     transaction = client.transaction()
-    firestore.transactional(_close_txn)(
-        transaction,
-        client,
-        uid,
-        cid,
-        expected_revision,
-        run_id,
-        speech_seconds,
-        audio_seconds,
-        datetime.now(timezone.utc),
-        expected_privacy_generation,
-    )
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.TERMINAL_REPAIR):
+        firestore.transactional(_close_txn)(
+            transaction,
+            client,
+            uid,
+            cid,
+            expected_revision,
+            run_id,
+            speech_seconds,
+            audio_seconds,
+            datetime.now(timezone.utc),
+            expected_privacy_generation,
+        )
     # No post-commit IO: the existing quiet evaluator retires terminal owners
     # idempotently. Keeping its state intact also preserves a live undo.
     results = getattr(transaction, 'write_results', None) or ()
@@ -193,6 +200,7 @@ def _restore_txn(
         ref,
         {
             **{key: saved['value'] if saved['present'] else firestore.DELETE_FIELD for key, saved in prior.items()},
+            **({terminal_settled.FIELD: firestore.DELETE_FIELD} if marker.get('settled_stamped') else {}),
             MARKER: firestore.DELETE_FIELD,
         },
     )

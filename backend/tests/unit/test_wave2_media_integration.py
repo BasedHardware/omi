@@ -142,7 +142,6 @@ async def test_completed_media_replay_does_not_run_derived_effects(monkeypatch, 
     monkeypatch.setattr(finalizer, 'record_finalized_meeting_receipt', MagicMock())
     monkeypatch.setattr(finalizer, 'link_duplicate_captures', MagicMock())
     monkeypatch.setattr(finalizer, '_save_summary_vector_fail_soft', MagicMock())
-    monkeypatch.setattr(finalizer, '_episode_after_finalization', AsyncMock())
     monkeypatch.setattr(
         finalizer,
         'resolve_frame_request_authority',

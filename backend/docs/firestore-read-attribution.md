@@ -12,9 +12,13 @@ emitted when `FIRESTORE_READ_LEDGER=1`. The service label is
 use `DD_SERVICE` (`backend-listen` and `pusher`). The ledger reuses the probe's billed
 `amount` and `kind`, scoped to clients in `based-hardware`; unknown client
 projects are counted and mark the day incomplete. It is sampled at p=1, so
-sampling error is zero. `backend` and `backend-listen` must show a snapshot
-in the last 15 minutes of the UTC day; other required services must appear
-at least once. `pusher` stays in the shipped set and its rows still count,
+sampling error is zero. `backend` and `backend-listen` must show a
+snapshot in the last 15 minutes of the UTC day; other required services must appear
+at least once. The Cloud Run service `backend-projection-pump` was deleted on
+2026-12-11 (SCA-8585) and is absent from `SHIPPED_SERVICES`,
+`COMPLETENESS_EXCLUDED`, and `REQUIRED_FROM`. Its historical ledger rows still
+count toward the total because `reduce_ledger` does not filter by membership in
+`SHIPPED_SERVICES`. `pusher` stays in the shipped set and its rows still count,
 but prod pusher is still the pre-ledger image, so a missing pusher snapshot
 is a recorded exclusion and does not make the day incomplete. Clear
 `COMPLETENESS_EXCLUDED` in `backend/scripts/firestore_read_reconcile.py`
@@ -172,11 +176,35 @@ topk(20, sum by (caller, collection) (rate(omi_firestore_billed_reads_by_caller_
 
 ## Batch unit-budget and billed-step tickets (SCA-2189)
 
+The batch cost recording group is [source-controlled separately](../charts/monitoring/batch-cost/recording-rules.yaml).
+It evaluates the same settled rolling hour for reads and completed audio, with
+a five-minute offset for Cloud Run sample arrival. Readers can query
+`omi_batch_firestore_reads_per_completed_audio_hour` by `caller_group`.
+`total` combines `batch`, `lifecycle`, and batch `erasure`. The separate
+`packing_probe` group uses the probe's origin and represents measurement overhead.
+Optional groups only publish when their series are observed.
+
+The denominator sums unique fenced completion seconds, including silence,
+across outcome and instance labels before converting to hours. The ratio is
+absent below 50 completed hours or when the core read or completion stream is
+missing. `omi_batch_firestore_cost_status` exposes `denominator_low` and
+`telemetry_missing` explicitly. A ratio of zero requires an observed zero read
+increase. `omi_firestore_attributed_read_coverage_ratio_1h` compares the entire
+instrumented fleet with native billed reads, since native data has no caller
+dimension. It requires all three native read types and at least 58 samples per
+reported series in the aligned window.
+
+The recording group is a GMP `GlobalRules` source artifact. Release owns its
+installation and can withdraw the group independently of the existing alert
+rules. Qualify the settled series against the raw GMP inputs across GKE and
+Cloud Run. Mixed binaries keep the same denominator. Older versions omit the
+new packing series until they are replaced.
+
 `FirestoreBatchReadsPerAudioHourHigh` (`omi-firestore-batch-reads-audio-hour`)
 means batch reads no longer follow completed work: the rolling hourly ratio exceeds
 60,000 reads/audio-hour for 2h, versus a 45,000 budget, with at least 50 audio-hours
 completed in that hour. First query: compare
-`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*"}[1h]))`
+`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
 `sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
@@ -198,9 +226,15 @@ against `[1h] offset 1d`, then break native reads down by `type`. Owner: Firesto
 cost owner, SCA-2173. Remove the batch caller filter for this fleet-wide step.
 The native metric is a per-minute DELTA exposed as a gauge,
 not a counter: the rule sums raw per-60s samples with `sum(sum_over_time(...[1h]))`,
-never `increase()` or an extrapolated mean times 60. A 1ms raw-selector offset
-excludes the next hour's boundary sample, giving the completed interval
-`[hour_start, hour_end)` even on older Prometheus range-selector semantics.
+never `increase()` or an extrapolated mean times 60. The 1ms offset belongs on the hourly
+subquery (`[1h:1h] offset 1ms`), never on raw selectors inside it: GMP returns
+NoData for that inner-offset form. Historical subqueries combine the daily and
+millisecond offsets (`offset 1d1ms` through `offset 7d1ms`). Raw sums and coverage
+use the same unshifted `[1h]` window. The pinned Prometheus 2.55.1 test engine
+includes both range endpoints (61 minute-aligned samples before gaps), so its
+numeric fixtures retain that engine's raw totals without extrapolation. The
+outer offset selects the preceding aligned hour at the exact UTC boundary;
+the new completed hour is selected on the next evaluation.
 Each selected hour requires
 all three read types and at least 58 raw samples for every series. Up to two
 missing minutes are tolerated without inventing reads; 57 or fewer samples
@@ -226,6 +260,59 @@ live GMP expression values, not just offline fixtures.
 
 The existing checksum-pinned `check_record_token_lease_promql.py` local/CI hook
 also runs `tests/promql/firestore_cost_budget.py`; no workflow change is needed.
+
+### Scoped production provisioning and rollback (SCA-2189)
+
+Release uses **Provision selected Firestore cost alerts**
+(`firestore_cost_alert_provisioning.yml`), never the all-bundle dashboard workflow
+for this outcome. It is manual, main-only, requires the `prod` Environment gate,
+and shares the job-level alert lock with the existing live-alert importer; it
+does not acquire the dashboard-bundle lock before Environment approval. Set
+`source_sha` to the reviewed merged main SHA; a dispatch whose actual checkout
+differs fails before contacting Grafana. Dry-run can select a subset; apply and
+restore require all three UIDs above. Empty, wildcard, duplicate and every other
+UID are refused. Start with
+`operation=dry-run`; Release alone authorizes `operation=apply` after reviewing
+the selected diff and effective ticket/mute route. No dashboard step or Business
+credential is present in this workflow.
+
+The scoped executor sends rule writes only to the selected UID endpoints. Existing
+datasource canaries must already match committed definitions and pass read-only
+query probes before a `KeepLast` rule can be applied; it never repairs canaries
+or changes contacts, policies or mute timings. It snapshots hashes of all other
+alerts and all readable Ops dashboards before/after and fails if that inventory
+or any definition changes, including concurrent changes. This is an inventory
+of the token's visible organization, not a claim of access to private Business
+boards; those are protected by absent credentials and the mutation boundary.
+
+Preserve artifact `firestore-alert-evidence-<run-id>` for 15 days: the exclusive,
+0600 pre-write backup contains prior selected definitions and `created_uids`;
+the receipt binds its SHA-256, originating run ID and apply operation, source SHA,
+selected readback and non-target inventory hashes. Before restore, the workflow
+fetches the run metadata through the Actions API and validates the workflow path,
+main branch, dispatch event, source SHA, run ID, operation, target set and backup
+checksum. A failed/partial write retains the backup and an incomplete
+receipt; it must never be treated as acceptance. Before rollback Release reviews
+that backup, then dispatches the same gated main workflow with `operation=restore`,
+the identical selected UID set, and `restore_run_id` of the original scoped apply.
+Restore also re-reads each newly created rule immediately before deletion and
+refuses to delete it if its live definition changed since the apply. The receipt
+records each deleted definition and hash. Restore refuses backup UIDs outside
+the selected set, restores prior definitions/provenance, deletes only selected
+UIDs that the original apply created, and saves a fresh pre-restore backup and
+receipt. Code revert alone does not restore installed rules. Never run the
+executor directly as a substitute for Release's production approval.
+
+The existing `gcp_cloud_run_metrics_egress.yml` `provision-live-alerts` import
+also writes alert rules and can include these UIDs. Both paths share the job-level
+alert lock. The operation owner that performed a write owns its rollback; the
+scoped restore artifact only rolls back a matching scoped apply run.
+
+Independent Verify still needs the applied run/source and backup receipt, exact
+installed expression comparison, unchanged non-target inventory, fresh ro-prod
+expression evaluations and effective agent Telegram ticket/mute-route evidence.
+`omi-tier-silent` is not proof of delivery. No local dry-run or merge completes
+that production Done check.
 
 ## Unattributed-reads alert
 
@@ -264,6 +351,21 @@ default and is listed in `PRODUCTION_ONLY_IMPORT_UIDS` because the
 `gmp-cloud-run` datasource exists only in production. Neither switch changes
 runtime read behaviour.
 
+### Absolute read gap
+
+`omi-firestore-unattributed-absolute` uses the same 30-minute inputs and
+fires when billed minus instrumented reads stays above 579 reads/s for two
+hours, about 50 million reads/day at that rate. A gap below 3% can still
+cross this threshold. The absolute rule requires fresh LOOKUP, QUERY and
+NOT_FOUND billed series. When billed coverage is incomplete, check
+`omi-firestore-unattributed-reads-blind`.
+
+Margin owns the cost and unattributed-read rules through SCA-3891. Their
+agent-tier Telegram delivery is muted by `omi-tier-silent`. The hourly
+Margin reconciler evaluates the read gap independently and reports to
+SCA-3891. For a sustained gap, compare scheduled operator reads with the
+native and attributed rates. Revert the source PR to roll back the rule.
+
 ## Acceptance
 
 For dashboard investigation only, after deploy each of the three type ratios
@@ -294,6 +396,7 @@ entrypoints do that before they read:
 |---|---|---|
 | backend, backend-listen, backend-sync, backend-sync-backfill | `backend/main.py` | imports `routers`, which import `database` |
 | backend-integration | `backend/main.py` | imports the same database-backed router process and is included in the required ledger service set |
+| backend-projection-pump (Cloud Run service deleted 2026-12-11, SCA-8585) | `backend/main.py` (historical) | Absent from `SHIPPED_SERVICES`, `COMPLETENESS_EXCLUDED`, and `REQUIRED_FROM`. Historical ledger rows still count toward the total because `reduce_ledger` does not filter by membership in `SHIPPED_SERVICES`. |
 | llm_gateway | `backend/llm_gateway/main.py` | Gateway still records provider accounting through its retained accounting boundary |
 | desktop-backend | `backend/desktop_backend.py` | imports `routers` |
 | pusher | `backend/pusher/main.py` | imports `routers.pusher`, which imports `database.users` |
@@ -480,8 +583,6 @@ and an overlapping context for the same entrypoint.
 | `routers/dream_sweep.py:canary_dream_agent` (`/v2/dream-agent/canary`) | `@read_origin('job:dream_agent_canary')` |
 | `routers/dream_sweep.py:sweep_dream_agent` (`/v2/dream-agent/sweep`) | `@read_origin('job:dream_agent_sweep')` |
 | `routers/candidate_integration_sweep.py:sweep_candidate_integrations` (`/v2/candidate-integrations/sweep`) | `@read_origin('job:candidate_integration_sweep')` |
-| `routers/feedback_admin.py:generate_yesterdays_feedback_report` (nightly target) | `@read_origin('job:feedback_report_yesterday')` |
-| `routers/feedback_admin.py:generate_feedback_report` (scheduled/manual dated backfill) | `@read_origin('job:feedback_report_generate')` |
 
 Cron HTTP routes already receive their route-template origins without these
 optional job decorators. `main.py` also launches live-STT refresh,

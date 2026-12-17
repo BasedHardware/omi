@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from contextvars import ContextVar
+from contextlib import contextmanager
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any, Callable, ParamSpec, TypeVar
@@ -44,16 +45,10 @@ LLM_FEATURES = frozenset(
         'conv_structure',
         'conversation_processing',
         'daily_summary',
-        'episode_boundary',
-        'episode_composer',
-        'episode_incremental',
-        'episode_moment',
         'followup',
         'goals',
         'jev_conversation_relevance',
         'jev_conversation_smart_merge',
-        'jev_episode_boundary',
-        'jev_episode_boundary_f',
         'knowledge_graph',
         'memories',
         'notifications',
@@ -104,6 +99,8 @@ DEMAND_PLAYBACK_OUTCOMES = frozenset(
         'retry',
         'locked',
         'destructive_deferred',
+        'piece_readiness_deferred',
+        'piece_readiness_expired',
         'skipped',
         'account_pending_deletion',
         'chunks_missing',
@@ -133,6 +130,10 @@ def record_demand_playback_outcome(payload: Any, response_body: bytes | None) ->
         status = str(fields.get('status') or '')
         if status == 'dropped':
             outcome = str(fields.get('reason') or '')
+        elif status == 'deferred' and fields.get('reason') == 'v3_piece_not_ready':
+            outcome = 'piece_readiness_deferred'
+        elif status == 'unavailable' and fields.get('reason') == 'piece_readiness_expired':
+            outcome = 'piece_readiness_expired'
         else:
             outcome = _DEMAND_STATUS_OUTCOMES.get(status, status)
     PLAYBACK_BUILDS.labels(representation, outcome if outcome in DEMAND_PLAYBACK_OUTCOMES else 'other').inc()
@@ -185,6 +186,15 @@ def record_survivor_refresh(uid: str, conversation_id: str, episode_id: str | No
     )
 
 
+@contextmanager
+def scoped_conversation(uid: str, conversation: Any):
+    token = _scope.set((uid, conversation))
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
 def conversation_scope(function: Callable[P, R]) -> Callable[P, R]:
     signature = inspect.signature(function)
 
@@ -196,11 +206,8 @@ def conversation_scope(function: Callable[P, R]) -> Callable[P, R]:
             conversation = bound.arguments.get('moment')
         if conversation is None:
             conversation = SimpleNamespace(id=bound.arguments.get('conversation_id'))
-        token = _scope.set((bound.arguments['uid'], conversation))
-        try:
+        with scoped_conversation(bound.arguments['uid'], conversation):
             return function(*args, **kwargs)
-        finally:
-            _scope.reset(token)
 
     return wrapped
 

@@ -6,8 +6,8 @@ import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
-import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/transcription_demo_step.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/single_press_step.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/voice_reply_step.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/power_cycle_step.dart';
@@ -25,7 +25,9 @@ class InteractiveDeviceOnboardingWrapper extends StatefulWidget {
   // and the tutorial stays reachable from device settings.
   final bool allowExit;
 
-  const InteractiveDeviceOnboardingWrapper({super.key, this.allowExit = false});
+  final String? source;
+
+  const InteractiveDeviceOnboardingWrapper({super.key, this.allowExit = false, this.source});
 
   @override
   State<InteractiveDeviceOnboardingWrapper> createState() => _InteractiveDeviceOnboardingWrapperState();
@@ -51,7 +53,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
       await _captureProvider!.suspendBatchModeForOnboarding();
       if (!mounted) return;
       _started = true;
-      AnalyticsManager().deviceOnboardingStarted(source: widget.allowExit ? 'settings' : 'auto');
+      AnalyticsManager().deviceOnboardingStarted(source: widget.source ?? (widget.allowExit ? 'settings' : 'auto'));
     });
   }
 
@@ -94,11 +96,6 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
 
   Widget _buildStep(int step) {
     switch (step) {
-      case DeviceOnboardingProvider.transcriptionStep:
-        return TranscriptionDemoStep(
-          key: const ValueKey(DeviceOnboardingProvider.transcriptionStep),
-          onComplete: () => _onStepComplete('transcription_demo'),
-        );
       case DeviceOnboardingProvider.askQuestionStep:
         return SinglePressStep(
           key: const ValueKey(DeviceOnboardingProvider.askQuestionStep),
@@ -200,12 +197,19 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
                           // close X, never a back chevron (docs/ux-contract.md §1).
                           SizedBox(
                             height: 48,
-                            child: Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: OmiCloseButton(
-                                key: const Key('device_onboarding_close_button'),
-                                onPressed: _skipOnboarding,
-                              ),
+                            child: Row(
+                              children: [
+                                const SizedBox(width: OmiSpacing.md),
+                                // Live device state: the reader sees the pendant respond while learning it.
+                                Consumer<DeviceProvider>(
+                                  builder: (context, devices, _) => _DeviceStatePill(connected: devices.isConnected),
+                                ),
+                                const Spacer(),
+                                OmiCloseButton(
+                                  key: const Key('device_onboarding_close_button'),
+                                  onPressed: _skipOnboarding,
+                                ),
+                              ],
                             ),
                           ),
                           // Persistent progress indicator — stays fixed and animates the
@@ -241,6 +245,38 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
                       ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Connected" with a live dot, or "Disconnected", at the top of the walkthrough.
+class _DeviceStatePill extends StatelessWidget {
+  const _DeviceStatePill({required this.connected});
+
+  final bool connected;
+
+  @override
+  Widget build(BuildContext context) {
+    final label =
+        connected ? context.l10n.deviceOnboardingStatusConnected : context.l10n.deviceOnboardingStatusDisconnected;
+    return Semantics(
+      liveRegion: true,
+      label: label,
+      child: ExcludeSemantics(
+        child: Container(
+          key: const Key('device_onboarding_state_pill'),
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
+          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OmiLiveDot(live: connected, size: 8),
+              const SizedBox(width: OmiSpacing.xs),
+              Text(label, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600)),
+            ],
           ),
         ),
       ),

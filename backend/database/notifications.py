@@ -13,20 +13,24 @@ once a time_zone or preference write has run (and after the one-time backfill).
 Those two fields are the write-time form of the Python defaults True / 22.
 """
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.time_zone_admission import is_schedulable_time_zone
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
 from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_daily_summary_depth
+from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
+from datetime import datetime, timedelta
+from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +139,7 @@ def get_user_time_zone(uid: str) -> Optional[str]:
     return None
 
 
-def get_cached_user_time_zone(uid: str) -> Optional[str]:
+def get_cached_user_time_zone(uid: str, *, read_budget: Optional[ListReadBudget] = None) -> Optional[str]:
     """The stored IANA zone for read-time labels, reused for 10 minutes per process.
 
     Projected field read only. A missing zone is cached as absent too, so Home
@@ -143,13 +147,23 @@ def get_cached_user_time_zone(uid: str) -> Optional[str]:
     """
 
     def fetch() -> str:
-        doc = db.collection('users').document(uid).get(field_paths=['time_zone'])
+        ref = db.collection('users').document(uid)
+        doc = budgeted_document_get(ref, read_budget, field_paths=['time_zone'])
         if getattr(doc, "exists", False):
             tz = _typed_doc(doc).get('time_zone')
             return str(tz) if tz else ''
         return ''
 
-    return get_memory_cache().get_or_fetch(f"home_time_zone:{uid}", fetch, ttl=600) or None
+    cache = get_memory_cache()
+    key = f"home_time_zone:{uid}"
+    if read_budget is None:
+        return cache.get_or_fetch(key, fetch, ttl=600) or None
+    value = cache.get(key)
+    if value is None:
+        # An unbudgeted reader can hold the singleflight lock during its RPC.
+        value = fetch()
+        cache.set(key, value, ttl=600)
+    return value or None
 
 
 def set_user_time_zone(uid: str, time_zone: str, *, firestore_client: Any = None) -> None:
@@ -174,7 +188,7 @@ def resolve_user_timezone(uid: str) -> str:
     return "UTC"
 
 
-def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
+def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str], *, strict: bool = False) -> str:
     """Persist a client-reported IANA timezone when it changes and return the resolved zone."""
     if not request_tz:
         return resolve_user_timezone(uid)
@@ -190,6 +204,9 @@ def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
                 "sync_user_time_zone_from_client - failed to persist time_zone uid=%s",
                 uid,
             )
+            # The time-zone route reports the failure so the phone retries; chat keeps going.
+            if strict:
+                raise
     return request_tz
 
 
@@ -506,6 +523,335 @@ def get_users_for_daily_summary_indexed(
             query_count,
             complete,
         )
+
+
+def _daily_summary_recipient(user_doc: Any) -> Optional[Tuple[str, DeferredTokens, Any]]:
+    uid = str(user_doc.id)
+    if account_deletion_blocks_user_work(uid):
+        return None
+    user_data = _typed_doc(user_doc)
+    legacy_value = user_data.get('fcm_token')
+    return uid, DeferredTokens(str(legacy_value) if legacy_value else None), user_data.get('time_zone')
+
+
+def get_daily_summary_recipients_page(
+    timezones: list[str], target_local_hour: int, start_uid: Optional[str], limit: int, *, firestore_client: Any = None
+) -> Tuple[List[Tuple[str, DeferredTokens, Any]], Optional[str]]:
+    """One uid-ordered page of a partition (at most 30 zones), from ``start_uid`` inclusive.
+
+    Returns ``(rows, next_uid)``: ``next_uid`` is the first uid of the next page, read as one
+    extra document, or None once the partition is walked. Same index as the full read.
+    """
+    if not timezones or len(timezones) > 30:
+        raise ValueError('daily summary page needs 1-30 time zones')
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = DAILY_SUMMARY_RECIPIENTS_QUERY.build(
+        client.collection('users'),
+        {'enabled': True, 'hour_local': target_local_hour, 'time_zones': timezones},
+        field_filter_factory=FieldFilter,
+    ).order_by('__name__')
+    if start_uid:
+        query = query.start_at({'__name__': start_uid})
+    docs = list(query.limit(limit + 1).stream())
+    next_uid = str(docs[limit].id) if len(docs) > limit else None
+    rows = [row for row in map(_daily_summary_recipient, docs[:limit]) if row is not None]
+    logger.info('daily_summary_recipient_reads user_docs_read=%d token_docs_read=0 queries=1 paged=true', len(docs))
+    return rows, next_uid
+
+
+def get_daily_summary_recipients_by_uid(
+    uids: list[str], timezones: list[str], target_local_hour: int, *, firestore_client: Any = None
+) -> List[Tuple[str, DeferredTokens, Any]]:
+    """Owed retries by id; a recipient who opted out or left the partition is no longer due."""
+    if not uids:
+        return []
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    users = client.collection('users')
+    rows = []
+    for doc in client.get_all([users.document(uid) for uid in uids]):
+        data = _typed_doc(doc) if doc.exists else {}
+        if (
+            data.get('daily_summary_enabled') is True
+            and data.get('daily_summary_hour_local') == target_local_hour
+            and data.get('time_zone') in timezones
+        ):
+            row = _daily_summary_recipient(doc)
+            if row is not None:
+                rows.append(row)
+    return sorted(rows, key=lambda row: row[0])
+
+
+# The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
+# single-field indexes, and none of them writes.
+_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
+
+# Conversation sources an Omi pendant writes ('friend' is its earlier name).
+OMI_DEVICE_SOURCES = ('omi', 'friend')
+# The phone app names its platform on every capture it relays. A client that names no source is
+# tagged ``omi`` by default, so the source alone proves no pendant; the phone app saying so does.
+PHONE_APP_PLATFORMS = ('ios', 'android')
+# A card cut from more recordings than this is not proven at all: one read per recording, per account.
+MAX_PROVEN_RECORDINGS = 8
+
+
+class NewestConversation(NamedTuple):
+    """What the silent-device push reads off an account's newest conversation."""
+
+    last_activity_at: datetime  # its end when stored, else its start
+    source: Optional[str]
+    client_platform: Optional[str]
+    recording_ids: Tuple[str, ...]  # the recordings a server-cut conversation came from; empty when too many
+
+
+class DatedConversation(NamedTuple):
+    """One conversation as the first-week silence push reads it: its start and what ``NewestConversation`` holds."""
+
+    created_at: datetime
+    last_activity_at: datetime
+    source: Optional[str]
+    client_platform: Optional[str]
+    recording_ids: Tuple[str, ...]
+
+
+def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
+    """Up to ``limit`` accounts whose stored plan is a paid one, as ``(uid, fields)``.
+
+    A past_due or fully cancelled subscription is stored as Basic (utils/subscription_state_machine.py),
+    so those accounts are not read at all.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .where(filter=FieldFilter('subscription.plan', 'in', sorted(PAID_PLAN_IDS)))
+        .limit(limit)
+        .select(_SILENT_DEVICE_USER_FIELDS)
+    )
+    return [(str(doc.id), _typed_doc(doc)) for doc in query.stream()]
+
+
+def get_silent_device_user(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """One account's fields as ``get_paid_plan_users`` reads them, fresh; None when it is gone."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = client.collection('users').document(uid).get(field_paths=_SILENT_DEVICE_USER_FIELDS)
+    return _typed_doc(doc) if doc.exists else None
+
+
+_CONVERSATION_MARK_FIELDS = [
+    'created_at',
+    'finished_at',
+    'recorded_end',
+    'source',
+    'client_platform',
+    'recording_pieces',
+    'v3_recording_ids',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+]
+
+
+def _newest_conversation(fields: Dict[str, Any]) -> Optional[NewestConversation]:
+    """One conversation row as the silence pushes read it; None when it has no creation time."""
+    if is_pre_pairing_quarantined(fields):
+        return None
+    created_at = fields.get('created_at')
+    if not isinstance(created_at, datetime):
+        return None
+    ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
+    source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
+    # Every recording the card was cut from: the ones that gave it words (``v3_recording_ids``;
+    # a capture can give words and no audio piece) and the ones that gave it audio. Not the last
+    # in a list: neither list is in time order.
+    worded = fields.get('v3_recording_ids')
+    named = list(worded) if isinstance(worded, list) else []
+    named += [
+        piece.get('recording_id') for piece in (pieces if isinstance(pieces, list) else ()) if isinstance(piece, dict)
+    ]
+    recording_ids = tuple(dict.fromkeys(rid for rid in named if isinstance(rid, str) and rid))
+    return NewestConversation(
+        last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
+        source=source if isinstance(source, str) else None,
+        client_platform=platform if isinstance(platform, str) else None,
+        recording_ids=recording_ids if len(recording_ids) <= MAX_PROVEN_RECORDINGS else (),
+    )
+
+
+def get_conversations_from(
+    uid: str, since: Optional[datetime], limit: int, *, firestore_client: Any = None
+) -> List[DatedConversation]:
+    """Up to ``limit`` of the account's conversations of any source created at or after ``since``
+    (from its first when None), oldest first. Read by the first-week silence push
+    (utils/other/first_week_silence_push.py); served by the automatic single-field index."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = client.collection('users').document(uid).collection('conversations')
+    if since is not None:
+        query = query.where(filter=FieldFilter('created_at', '>=', since))
+    query = query.order_by('created_at').limit(limit).select(_CONVERSATION_MARK_FIELDS)
+    rows: List[DatedConversation] = []
+    for doc in query.stream():
+        fields = _typed_doc(doc)
+        seen = _newest_conversation(fields)
+        if seen is not None:
+            rows.append(DatedConversation(fields['created_at'], *seen))
+    return rows
+
+
+class SeenConversation(NamedTuple):
+    """One conversation row as the silence pushes' outcomes read it."""
+
+    created_at: datetime
+    source: Optional[str]
+    # Shown in the app's list (``is_visible_conversation``): not a v3 recording row, discarded,
+    # deleted, failed or a settling fragment.
+    visible: bool
+
+
+def iter_conversations_seen(
+    uid: str, since: datetime, until: datetime, limit: int, *, firestore_client: Any = None
+) -> Iterator[SeenConversation]:
+    """Up to ``limit`` of the account's conversations of any source created in ``[since, until)``,
+    oldest first, read lazily: a caller that stops early reads no further page. Rows are read whole
+    (a read is billed per document, not per field) so ``is_visible_conversation`` sees every field
+    it decides on. Served by the automatic single-field index."""
+    from .conversations import is_visible_conversation
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .where(filter=FieldFilter('created_at', '>=', since))
+        .where(filter=FieldFilter('created_at', '<', until))
+        .order_by('created_at')
+        .limit(limit)
+    )
+    for doc in query.stream():
+        fields = _typed_doc(doc)
+        created_at, source = fields.get('created_at'), fields.get('source')
+        if isinstance(created_at, datetime):
+            yield SeenConversation(
+                created_at, source if isinstance(source, str) else None, is_visible_conversation(fields)
+            )
+
+
+def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Optional[NewestConversation]:
+    """The account's newest conversation of any source; None when it has none with a creation time."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(1)
+        .select(_CONVERSATION_MARK_FIELDS)
+    )
+    for doc in query.stream():
+        return _newest_conversation(_typed_doc(doc))
+    return None
+
+
+def recording_relayed_by_phone_app(uid: str, recording_id: Optional[str], *, firestore_client: Any = None) -> bool:
+    """Whether the phone app relayed this recording and named it an Omi pendant's.
+
+    The proof behind a conversation the server cut from uploaded audio, which carries no platform
+    itself. The server keeps no pairing record, so this is as close as it gets to a paired Omi.
+    """
+    if not recording_id:
+        return False
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .document(recording_id)
+        .get(field_paths=['source', 'client_platform'])
+    )
+    fields = _typed_doc(doc) if doc.exists else {}
+    return fields.get('source') in OMI_DEVICE_SOURCES and fields.get('client_platform') in PHONE_APP_PLATFORMS
+
+
+# Rows each capture read looks at, newest first. A read that comes back full with no sign of
+# capture shows nothing: it says nothing about the rows it did not read.
+CAPTURE_LEDGER_ROWS = 20
+CAPTURE_SESSION_ROWS = 5
+# Upload ledger states whose audio is still on its way to a conversation (database/sync_ledger.py).
+# A retryable, cancelled or completed upload is not waiting on anything.
+UNFINISHED_UPLOAD_STATUSES = ('processing', 'held', 'partial')
+# A capture socket's lease runs this long past its last audio (database/recording_sessions.py
+# RECORDING_SESSION_LEASE_DURATION; a test pins the two).
+CAPTURE_SESSION_LEASE = timedelta(minutes=5)
+_CAPTURE_LEDGER_FIELDS = ['created_at', 'status', 'result.new_memories', 'result.updated_memories']
+
+
+def _upload_made_conversation(row: Mapping[str, Any]) -> bool:
+    """A completed upload that created or extended a conversation."""
+    result = row.get('result')
+    return (
+        row.get('status') == 'completed'
+        and isinstance(result, Mapping)
+        and bool(result.get('new_memories') or result.get('updated_memories'))
+    )
+
+
+def capture_since(
+    uid: str, silent_since: datetime, day_ago: datetime, now: datetime, *, firestore_client: Any = None
+) -> Optional[str]:
+    """Which server record shows the account captured audio though no conversation came of it; None when none does.
+
+    ``upload_arrived``: an offline upload reached the server in ``[day_ago, now)`` and no
+    conversation came of it (anything but a completed upload that created or extended one).
+    ``upload_unfinished``: an upload that reached the server in ``[silent_since, day_ago)`` is still
+    processing, held or partial. ``listen_session``: a capture socket had audio in ``[day_ago, now)``
+    and its conversation row was not kept. Neither record names the device, so a phone-microphone
+    capture counts too. Each read looks at a few rows, newest first.
+    """
+    from utils.sync.stage import collection_name
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    ledger = user.collection(collection_name('sync_content_ledger'))
+    arrivals = (
+        ledger.where(filter=FieldFilter('created_at', '>=', day_ago))
+        .where(filter=FieldFilter('created_at', '<', now))
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(CAPTURE_LEDGER_ROWS)
+        .select(_CAPTURE_LEDGER_FIELDS)
+    )
+    if any(not _upload_made_conversation(_typed_doc(doc)) for doc in arrivals.stream()):
+        return 'upload_arrived'
+    if silent_since < day_ago:
+        earlier = (
+            ledger.where(filter=FieldFilter('created_at', '>=', silent_since))
+            .where(filter=FieldFilter('created_at', '<', day_ago))
+            .order_by('created_at', direction=firestore.Query.DESCENDING)
+            .limit(CAPTURE_LEDGER_ROWS)
+            .select(['status'])
+        )
+        if any(_typed_doc(doc).get('status') in UNFINISHED_UPLOAD_STATUSES for doc in earlier.stream()):
+            return 'upload_unfinished'
+    # The lease is renewed on audio (at most once a minute), so a socket resumed under an older
+    # session is read too, not only one opened in the window.
+    sessions = (
+        user.collection('recording_sessions')
+        .where(filter=FieldFilter('lease_expires_at', '>=', day_ago + CAPTURE_SESSION_LEASE))
+        .where(filter=FieldFilter('lease_expires_at', '<', now + CAPTURE_SESSION_LEASE))
+        .order_by('lease_expires_at', direction=firestore.Query.DESCENDING)
+        .limit(CAPTURE_SESSION_ROWS)
+        .select(['conversation_id'])
+    )
+    conversation_ids = [
+        str(conversation_id)
+        for conversation_id in (_typed_doc(doc).get('conversation_id') for doc in sessions.stream())
+        if conversation_id
+    ]
+    if conversation_ids:
+        conversations = user.collection('conversations')
+        refs = [conversations.document(conversation_id) for conversation_id in conversation_ids]
+        # A kept row is one the silence check reads itself: a pendant's ended in the window makes
+        # the account not silent, and another source's is no pendant capture.
+        kept = {str(doc.id) for doc in client.get_all(refs, field_paths=['created_at']) if doc.exists}
+        if any(conversation_id not in kept for conversation_id in conversation_ids):
+            return 'listen_session'
+    return None
 
 
 def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:

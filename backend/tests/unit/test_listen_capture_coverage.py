@@ -8,6 +8,8 @@ import pytest
 
 from routers.listen import coverage, transcripts
 from routers.listen.runtime import ListenSessionRuntime
+from models.conversation_enums import ConversationSource
+from models.conversation_photo import ConversationPhoto
 from models.transcript_segment import TranscriptSegment
 from utils.committed_capture import PROOF_KIND
 from utils.manual_speaker_assignments import merge_live_segments
@@ -44,10 +46,14 @@ async def test_ack_only_after_successful_durable_segment_write(
 
     async def persist(fn, *args, **kwargs):
         if fn is transcripts.conversations_db.update_conversation_segments:
+            assert kwargs['finished_at'] == now
             order.append('durable')
             return merge_live_segments([], [segment.model_dump()], {}) if durable else False
         if fn is transcripts.conversations_db.update_conversation_finished_at:
-            order.append('legacy_timestamp')
+            pytest.fail('live segment transaction already persisted finished_at')
+        if fn is transcripts.conversations_db.sync_conversation_search_index_public:
+            assert args == ('test-account', 'conversation-test')
+            order.append('legacy_index')
         if fn is coverage.record_committed:
             order.append('ledger')
             return [
@@ -82,13 +88,14 @@ async def test_ack_only_after_successful_durable_segment_write(
     processor.host = host
     processor.cache = transcripts.ConversationCache(None)
     current = SimpleNamespace(id='conversation-test', transcript_segments=[])
-    result = await processor._update_live_conversation(current, [segment], [], datetime.now(timezone.utc), None)
+    now = datetime.now(timezone.utc)
+    result = await processor._update_live_conversation(current, [segment], [], now, None)
     assert bool(result) is durable
     expected = ['durable', 'ledger'] if durable and archive_state != 'pending' else ['durable']
     if durable and archive_state != 'pending' and capture_mode == 'serve':
         expected.append('event')
     if durable and lifecycle_mode == 'shadow':
-        expected.append('legacy_timestamp')
+        expected.append('legacy_index')
     assert order == expected
     if durable and archive_state == 'pending':
         assert len(pending) == 1
@@ -152,3 +159,30 @@ async def test_optional_publication_failure_does_not_fail_an_already_durable_flu
         persistence=SimpleNamespace(call=AsyncMock(side_effect=RuntimeError('unavailable'))),
     )
     await coverage.publish_committed(host, 'synthetic', snapshot())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lifecycle_mode', ['shadow', 'serve'])
+@pytest.mark.parametrize('advance_clock', [False, True])
+async def test_photo_only_flush_keeps_standalone_finished_at_write(monkeypatch, lifecycle_mode, advance_clock):
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', lifecycle_mode)
+    db = transcripts.conversations_db
+    calls = []
+    now = datetime.now(timezone.utc)
+    photo = ConversationPhoto(base64='')
+    current = SimpleNamespace(id='conversation-test', source=ConversationSource.omi)
+
+    async def persist(fn, *args):
+        calls.append((fn, args))
+        return True
+
+    processor = object.__new__(transcripts.TranscriptProcessor)
+    processor.host = SimpleNamespace(
+        request=SimpleNamespace(uid='test-account'), persistence=SimpleNamespace(call=persist), state=SimpleNamespace()
+    )
+    assert await processor._update_live_conversation(current, [], [photo], now, None, update_finished_at=advance_clock)
+
+    assert calls[0] == (db.store_conversation_photos, ('test-account', current.id, [photo]))
+    clock_calls = [args for fn, args in calls if fn is db.update_conversation_finished_at]
+    assert clock_calls == ([('test-account', current.id, now)] if advance_clock else [])
+    assert all(fn is not db.sync_conversation_search_index_public for fn, _ in calls)

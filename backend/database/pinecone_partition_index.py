@@ -25,6 +25,25 @@ logger = logging.getLogger(__name__)
 # ids (~69 KB) get HTTP 413 while 800 pass (measured 2026-11-14).
 _FETCH_QUERY_BUDGET_BYTES = 16_000
 
+# Families whose first-seen owners start in their partition when the shared
+# namespace holds nothing of theirs (1 RU/q instead of ~76 RU/q on omi-uc1).
+# Kill switch: set to "off" (or empty) to register every new owner as legacy
+# again. Owners already registered keep their committed route either way.
+NEW_OWNER_PARTITION_FAMILIES_ENV = 'PINECONE_NEW_OWNER_PARTITION_FAMILIES'
+DEFAULT_NEW_OWNER_PARTITION_FAMILIES = frozenset({'ns2', 'ns4'})
+# One filtered top-1 query, run once per first-seen owner and family.
+_NEW_OWNER_PROBE_TIMEOUT_SECONDS = 2.0
+
+
+def new_owner_partition_families() -> frozenset[str]:
+    raw = os.getenv(NEW_OWNER_PARTITION_FAMILIES_ENV)
+    if raw is None:
+        return DEFAULT_NEW_OWNER_PARTITION_FAMILIES
+    names = {part.strip() for part in raw.split(',')} - {''}
+    if names & {'off', 'none', 'false', '0'}:
+        return frozenset()
+    return frozenset(names & state.FAMILIES)
+
 
 def _fetch_batches(ids: list[str]) -> Iterator[list[str]]:
     batch: list[str] = []
@@ -90,7 +109,46 @@ class OwnerIndex:
         return state.PartitionKey(self.index_name, family, self.uid)
 
     def _route(self, family: str) -> str:
-        return state.get_route(self._key(family), firestore_client=self.firestore_client).primary_namespace
+        return state.get_route(
+            self._key(family),
+            firestore_client=self.firestore_client,
+            new_owner_probe=self._new_owner_probe(family),
+        ).primary_namespace
+
+    def _new_owner_probe(self, family: str) -> state.NewOwnerProbe | None:
+        if family not in new_owner_partition_families():
+            return None
+
+        def shared_namespace_is_empty() -> bool:
+            dimension = _field(self.index.describe_index_stats(), 'dimension')
+            response: Any = None
+            error: BaseException | None = None
+            succeeded = False
+            try:
+                response = self.index.query(
+                    namespace=family,
+                    vector=[1.0] + [0.0] * (dimension - 1),
+                    filter={'uid': {'$eq': self.uid}},
+                    top_k=1,
+                    include_values=False,
+                    include_metadata=False,
+                    _request_timeout=_NEW_OWNER_PROBE_TIMEOUT_SECONDS,
+                )
+                succeeded = True
+            except BaseException as exc:
+                error = exc
+                raise
+            finally:
+                try:
+                    self._meter_query(
+                        family, family, 'new_owner_route_probe', response, succeeded=succeeded, error=error
+                    )
+                finally:
+                    error = None
+            # Any match, or a response without a matches list, keeps the owner legacy.
+            return list(_field(response, 'matches')) == []
+
+        return shared_namespace_is_empty
 
     def _check_filter(self, value: Any) -> None:
         if not _owner_filter(value, self.uid):
@@ -107,18 +165,35 @@ class OwnerIndex:
                 raise TimeoutError('owner routing exceeded query deadline')
             kwargs['_request_timeout'] = remaining
         response: Any = None
+        error: BaseException | None = None
         succeeded = False
         try:
             response = self.index.query(namespace=routed_namespace, **kwargs)
             succeeded = True
             return response
+        except BaseException as exc:
+            error = exc
+            raise
         finally:
-            self._meter_query(namespace, routed_namespace, caller, response, succeeded=succeeded)
+            try:
+                self._meter_query(namespace, routed_namespace, caller, response, succeeded=succeeded, error=error)
+            finally:
+                error = None
 
     @staticmethod
-    def _meter_query(family: str, routed_namespace: str, caller: str, response: Any, *, succeeded: bool) -> None:
+    def _meter_query(
+        family: str,
+        routed_namespace: str,
+        caller: str,
+        response: Any,
+        *,
+        succeeded: bool,
+        error: BaseException | None = None,
+    ) -> None:
         try:
-            pinecone_query_metrics.record_query(family, routed_namespace, caller, response, succeeded=succeeded)
+            pinecone_query_metrics.record_query(
+                family, routed_namespace, caller, response, succeeded=succeeded, error=error
+            )
         except Exception:
             pinecone_query_metrics.record_metering_error()
 
@@ -155,6 +230,7 @@ class OwnerIndex:
             attempted_namespaces=[key.family, key.partition_namespace] if method == 'delete' else None,
             filter_digest=filter_digest,
             firestore_client=self.firestore_client,
+            new_owner_probe=self._new_owner_probe(family),
         )
         other = key.partition_namespace if ticket.primary_namespace == key.family else key.family
         try:
@@ -260,14 +336,16 @@ class OwnerIndex:
         self._check_filter(filter)
         key = self._key(namespace)
         route = state.get_route(key, firestore_client=self.firestore_client)
-        # A late uncertain delete cannot resurrect data, so only other
-        # unresolved provider work blocks completion. Migration stays blocked.
+        # A late uncertain delete cannot resurrect data, and a write admitted
+        # before the deletion request cannot still be in flight a day later, so
+        # only other unresolved provider work blocks completion. The emptiness
+        # proof below still runs. Migration stays blocked.
         if (
             route.pending_count
             or route.mode == 'copying'
             or (
                 route.uncertain_count
-                and not state.uncertain_mutations_are_deletes(
+                and not state.uncertain_mutations_allow_account_purge(
                     key, route.revision, firestore_client=self.firestore_client
                 )
             )
@@ -280,6 +358,7 @@ class OwnerIndex:
         for target in (key.family, key.partition_namespace):
             for attempt in range(6):
                 response: Any = None
+                error: BaseException | None = None
                 succeeded = False
                 try:
                     response = self.index._query(
@@ -290,14 +369,21 @@ class OwnerIndex:
                         _return_http_data_only=False,
                     )
                     succeeded = True
+                except BaseException as exc:
+                    error = exc
+                    raise
                 finally:
-                    self._meter_query(
-                        namespace,
-                        target,
-                        'account_purge_verify',
-                        response[0] if succeeded else None,
-                        succeeded=succeeded,
-                    )
+                    try:
+                        self._meter_query(
+                            namespace,
+                            target,
+                            'account_purge_verify',
+                            response[0] if succeeded else None,
+                            succeeded=succeeded,
+                            error=error,
+                        )
+                    finally:
+                        error = None
                 result, _, headers = response
                 indexed = int(headers.get('x-pinecone-max-indexed-lsn', 0 if lsns[target] == 0 else -1))
                 if indexed >= lsns[target] and not _field(result, 'matches'):

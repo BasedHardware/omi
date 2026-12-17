@@ -253,11 +253,13 @@ def test_generated_gateway_lanes_apply_only_declared_gateway_route_overrides():
         assert route.provider_options == expected_options
 
 
-def test_persona_auth_tiers_resolve_to_fixed_gateway_models():
+def test_persona_auth_tiers_keep_distinct_reasoning_efforts():
     overrides = load_generated_route_overrides()
 
-    assert overrides['persona_chat'].primary.model == 'gpt-5-nano'
+    assert overrides['persona_chat'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat'].provider_options['reasoning_effort'] == 'low'
     assert overrides['persona_chat_premium'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat_premium'].provider_options['reasoning_effort'] == 'medium'
 
 
 def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():

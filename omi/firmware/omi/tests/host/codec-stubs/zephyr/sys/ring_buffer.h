@@ -15,6 +15,11 @@ static inline int ring_buf_get(struct ring_buf *b, uint8_t *d, size_t n)
     (void) d;
     return n;
 }
+static inline size_t ring_buf_space_get(struct ring_buf *b)
+{
+    (void) b;
+    return 65536;
+}
 static inline int ring_buf_size_get(struct ring_buf *b)
 {
     (void) b;

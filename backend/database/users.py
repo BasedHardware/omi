@@ -2,6 +2,13 @@ from database.people_generation import bump_people_generation, write_person
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
 from config.refactor_modes import serving_for
+from config.plan_catalog import PAID_PLAN_IDS
+from config.subscription_promo import (
+    PROMO_FIELD,
+    effective_promo_subscription_payload,
+    normalize_subscription_promo,
+)
+from config.summary_guarantee import first_week_enabled
 from utils.speakers.person_pool import (
     pool_profile,
     retract_profile,
@@ -13,21 +20,41 @@ from config.firestore_read_levers import lever_enabled
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Optional, TypedDict
+from itertools import islice, zip_longest
+from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter, transactional
 from ._client import db, delete_collection_recursive, document_id_from_seed, get_firestore_client
-from ._client import get_data_plane_firestore_client
+from ._client import get_data_plane_firestore_client, run_transactional
+from database.go_queue_erase import ARMED_AT, PROTECTED_ATTEMPT, mark_wipe_running, running_stale_window
 from database.account_deletion_marker import (
     account_deletion_collection,
     account_deletion_document,
     account_deletion_firestore_client,
-    get_user_deletion_wipe_status,
+    get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
+from database import guarded_scan
+from utils.observability.fallback import record_fallback
+from database.batch_account_authority import (
+    account_authority_writer_enabled,
+    merge_account_authority,
+    mutate_account_authority,
+    write_account_authority,
+)
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    ConversationEffectSource,
+    ProfileConversationInput,
+    require_active_account,
+)
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_GRACE_STATUS,
+    ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+    ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+    ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
+    blocked_deletion_wipe_can_retry,
     deletion_billing_error_is_already_gone,
     deletion_wipe_retry_delay,
 )
@@ -38,6 +65,13 @@ from database.account_deletion_transitions import (
 )
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from database.batch_privacy_masked_writes import masked_writes_enabled
+from database.batch_go_privacy import (
+    legacy_projection_enabled,
+    push_owner_privacy,
+    write_user_with_projection,
+)
+from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
 from database.person_aliases import (
     dismiss_person_soft,
@@ -54,6 +88,8 @@ from database.redis_db import (
     try_acquire_client_device_write_lock,
     try_acquire_user_platform_write_lock,
 )
+from utils.other.request_deadline import request_deadline_remaining_seconds
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -67,6 +103,18 @@ from models.other import Person
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _request_deadline_firestore_kwargs() -> dict[str, float]:
+    """Pass the active route budget to Firestore, or skip work after expiry."""
+    remaining = request_deadline_remaining_seconds()
+    if remaining is None:
+        return {}
+    if remaining <= 0.0:
+        raise TimeoutError('request deadline expired before Firestore call')
+    return {'timeout': remaining}
+
+
 # Run-lock TTL (30 minutes) plus grace for a dead worker's last heartbeat.
 DELETION_WIPE_RUNNING_STALE_AFTER = timedelta(minutes=45)
 _DELETION_WIPE_TERMINAL_STATUSES = frozenset({'completed', 'cancelled'})
@@ -78,6 +126,7 @@ ONBOARDING_ADMISSION_TTL = timedelta(minutes=20)
 class DeletionWipeTaskResolution(TypedDict):
     outcome: Literal['resolved', 'missing', 'ambiguous', 'completed', 'not_actionable']
     uid: str | None
+    erase_armed: NotRequired[bool]
 
 
 class DeletionWipeIntent(TypedDict):
@@ -166,11 +215,11 @@ def record_client_device(
         if label:
             updates['label'] = label
 
-        snapshot = doc_ref.get()
+        snapshot = doc_ref.get(**_request_deadline_firestore_kwargs())
         if not snapshot.exists:
             updates['first_seen_at'] = now
 
-        doc_ref.set(updates, merge=True)
+        doc_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
     except Exception as e:  # noqa: BLE001
         logger.warning("record_client_device failed for uid=%s: %s", uid, e)
 
@@ -211,7 +260,7 @@ def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
         # `signup_platform` is set_once. Read the doc (single read) and only
         # include the field in the write if it's not already present. Cheaper
         # than a transaction for a field that almost never changes.
-        snapshot = user_ref.get()
+        snapshot = user_ref.get(**_request_deadline_firestore_kwargs())
         if snapshot.exists:
             data = snapshot.to_dict() or {}
             if not data.get('signup_platform'):
@@ -224,7 +273,15 @@ def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
             updates['signup_os'] = os_value
             updates['signup_platform_at'] = now
 
-        user_ref.set(updates, merge=True)
+        if snapshot.exists and masked_writes_enabled():
+            # An existence-preconditioned, field-masked update of telemetry
+            # fields does not rotate the batch privacy token (SCA-3508).
+            try:
+                user_ref.update(updates, **_request_deadline_firestore_kwargs())
+                return
+            except NotFound:
+                pass  # Deleted since the read: fall through to the upsert.
+        user_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
     except Exception as e:  # noqa: BLE001
         logger.warning("record_user_platform failed for uid=%s: %s", uid, e)
 
@@ -251,6 +308,9 @@ def get_user_store_recording_permission(uid: str):
 
 
 def set_user_store_recording_permission(uid: str, value: bool):
+    if legacy_projection_enabled():
+        write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
+        return
     user_ref = db.collection('users').document(uid)
     user_ref.update({'store_recording_permission': value})
 
@@ -278,9 +338,43 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     return user_data.get('private_cloud_sync_enabled', True)
 
 
-def set_user_private_cloud_sync_enabled(uid: str, value: bool):
+def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
     """Enable or disable private cloud sync for a user."""
-    auto_enroll_db.update_privacy(uid, {'private_cloud_sync_enabled': value}, firestore_client=db)
+    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    auto_enroll_db.update_privacy(
+        uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+    )
+
+
+def set_user_pendant_stop_feedback(
+    uid: str, reason: str, details: str, days_without_connection: int, *, firestore_client=None
+) -> None:
+    # Replace the single feedback record. Update cannot recreate a deleted profile.
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client.collection('users').document(uid).update(
+        {
+            'pendant_stop_feedback': {
+                'reason': reason,
+                'details': details,
+                'days_without_connection': days_without_connection,
+                'timestamp': datetime.now(timezone.utc),
+            }
+        }
+    )
+
+
+def get_onboarding_paywall_test_arms(uid: str, *, firestore_client=None) -> dict:
+    """``users/{uid}.paywall_tests`` (the onboarding paywall tests' stored arms); {} when absent."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshot = client.collection('users').document(uid).get(field_paths=['paywall_tests'])
+    value = (snapshot.to_dict() or {}).get('paywall_tests') if snapshot.exists else None
+    return value if isinstance(value, dict) else {}
+
+
+def set_paywall_test_arm(uid: str, test: str, record: dict, *, firestore_client=None) -> None:
+    """Store one test's arm. Update cannot recreate a deleted profile."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client.collection('users').document(uid).update({f'paywall_tests.{test}': record})
 
 
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
@@ -325,9 +419,9 @@ def get_byok_state(uid: str, *, firestore_client: Any | None = None) -> dict:
     )
 
 
-def is_byok_active(uid: str, *, firestore_client: Any | None = None) -> bool:
-    """True if user has a live BYOK activation (heartbeat within TTL)."""
-    state = get_byok_state(uid, firestore_client=firestore_client)
+def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: dict | None = None) -> bool:
+    """Check the heartbeat's TTL, reusing a supplied live user row when available."""
+    state = get_byok_state(uid, firestore_client=firestore_client) if user_data is None else user_data.get('byok', {})
     if not state.get('active'):
         return False
     last_seen = state.get('last_seen_at')
@@ -408,43 +502,55 @@ def set_user_deletion_feedback(uid: str, reason: Optional[str], reason_details: 
 
 
 @cache_writer('deletion_marker_cache')
-def mark_user_deletion_wipe_running(uid: str):
-    """Transition a queued wipe marker to ``running`` once the worker starts.
-
-    Called by ``background_wipe_user_data`` at the top of the wipe worker.
-    This lets the reconciler distinguish a genuinely orphaned ``pending`` wipe
-    (queued but never picked up — safe to re-enqueue)
-    from a ``running`` wipe (actively executing — only recovered if the claim
-    is stale, i.e. the worker probably crashed).
-
-    Without this, a slow but live wipe could be reclaimed as orphaned after
-    ``stale_after`` (default 10 min) and re-enqueued concurrently, leading to
-    duplicate work where a later failure overwrites a successful completion.
-    """
-    account_deletion_document(uid).set(
-        {'wipe_status': 'running', 'wipe_running_at': datetime.now(timezone.utc)},
-        merge=True,
-    )
+def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: str | None = None) -> bool | None:
+    """Mark a legacy wipe running or bind a protected wipe to its current claim."""
+    client = account_deletion_firestore_client()
+    ref = account_deletion_document(uid, firestore_client=client)
+    if job_id is None:
+        merge_account_authority(client, ref, {'wipe_status': 'running', 'wipe_running_at': datetime.now(timezone.utc)})
+        return None
+    if claim is None:
+        raise RuntimeError('Go queue erase requires a durable task claim')
+    started = mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @transactional
-def _heartbeat_user_deletion_wipe_txn(transaction, doc_ref) -> None:
+def _heartbeat_user_deletion_wipe_txn(transaction, doc_ref, protected: bool = False) -> bool | None:
     snapshot = doc_ref.get(transaction=transaction)
-    if snapshot.exists and (snapshot.to_dict() or {}).get('wipe_status') == 'running':
-        transaction.update(doc_ref, {'wipe_running_at': datetime.now(timezone.utc)})
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if not protected and data.get(ARMED_AT) is not None:
+        return False
+    if data.get('wipe_status') == 'running':
+        now = datetime.now(timezone.utc)
+        fields = {'wipe_running_at': now}
+        previous = data.get('wipe_running_at')
+        if protected and previous and data.get(PROTECTED_ATTEMPT) == previous:
+            fields[PROTECTED_ATTEMPT] = now
+        transaction.update(doc_ref, fields)
+    return None
 
 
 @cache_writer('deletion_marker_cache')
-def heartbeat_user_deletion_wipe(uid: str) -> None:
+def heartbeat_user_deletion_wipe(uid: str, protected: bool = False) -> bool | None:
     """Refresh a live wipe without resurrecting a failed/completed marker."""
     client = account_deletion_firestore_client()
-    _heartbeat_user_deletion_wipe_txn(client.transaction(), account_deletion_document(uid, firestore_client=client))
+    return _heartbeat_user_deletion_wipe_txn(
+        client.transaction(), account_deletion_document(uid, firestore_client=client), protected
+    )
 
 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_auth_deleted(uid: str) -> None:
     """Keep retries fenced once Firebase Auth deletion has succeeded."""
-    account_deletion_document(uid).set({'wipe_auth_deleted_at': datetime.now(timezone.utc)}, merge=True)
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
+        {'wipe_auth_deleted_at': datetime.now(timezone.utc)},
+    )
 
 
 @transactional
@@ -462,14 +568,25 @@ def _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id: str) 
             # older durable intent because the worker owns Firebase Auth
             # deletion.
             if status == 'deleting_auth':
-                transaction.update(
+                write_account_authority(
+                    transaction,
                     doc_ref,
                     {'wipe_status': 'pending', 'wipe_queued_at': datetime.now(timezone.utc)},
+                    preimage=snapshot,
+                    operation_id=f'wipe-intent-promote:{wipe_job_id}',
                 )
                 return {'wipe_job_id': existing_job_id, 'dispatch_claimed': True}
-            if status in {'pending', 'retrying', 'running', 'failed', 'completed'}:
+            if status in {
+                'pending',
+                'retrying',
+                'running',
+                'failed',
+                'completed',
+                ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+            }:
                 return {'wipe_job_id': existing_job_id, 'dispatch_claimed': False}
-    transaction.set(
+    write_account_authority(
+        transaction,
         doc_ref,
         {
             'wipe_status': 'pending',
@@ -478,6 +595,8 @@ def _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id: str) 
             'wipe_job_id': wipe_job_id,
         },
         merge=True,
+        preimage=snapshot,
+        operation_id=f'wipe-intent:{wipe_job_id}',
     )
     return {'wipe_job_id': wipe_job_id, 'dispatch_claimed': True}
 
@@ -496,7 +615,9 @@ def mark_user_deletion_wipe_intent(uid: str) -> DeletionWipeIntent:
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id)
+    result = _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id)
+    push_owner_privacy(client, uid)
+    return result
 
 
 @transactional
@@ -513,9 +634,12 @@ def _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id: str)
     data = snapshot.to_dict() or {}
     if data.get('wipe_status') != 'deleting_auth' or data.get('wipe_job_id') != wipe_job_id:
         return False
-    transaction.update(
+    write_account_authority(
+        transaction,
         doc_ref,
         {'wipe_status': 'pending', 'wipe_queued_at': datetime.now(timezone.utc)},
+        preimage=snapshot,
+        operation_id=f'wipe-started:{wipe_job_id}',
     )
     return True
 
@@ -526,28 +650,69 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id)
+    started = _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_completed(uid: str) -> bool:
     """Complete the wipe only if no provider cleanup remains outstanding."""
+    operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     return _mark_user_deletion_wipe_completed_txn(
-        client.transaction(), account_deletion_document(uid, firestore_client=client)
+        client.transaction(), account_deletion_document(uid, firestore_client=client), operation_id=operation_id
     )
 
 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_failed(uid: str):
     """Mark the background data wipe as failed so a reconciliation worker can retry."""
-    account_deletion_document(uid).set(
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
         {
             'wipe_status': 'failed',
             'wipe_failed_at': datetime.now(timezone.utc),
             'wipe_attempts': firestore.Increment(1),
         },
-        merge=True,
+    )
+
+
+@transactional
+def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str) -> bool:
+    snapshot = doc_ref.get(transaction=transaction)
+    marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if marker.get('wipe_status') != 'running':
+        return False
+    # Reviewed registration can write only to failed or blocked jobs, never
+    # running jobs. Record whether this attempt already had an approval.
+    write_account_authority(
+        transaction,
+        doc_ref,
+        {
+            'wipe_status': ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+            'wipe_blocked_at': datetime.now(timezone.utc),
+            'wipe_blocked_operation': ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
+            'wipe_blocked_class': ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+            'wipe_hold_had_approval': marker.get('operational_hold_release_approval') is not None,
+            'wipe_hold_retry_requested': False,
+        },
+        preimage=snapshot,
+        operation_id=operation_id,
+    )
+    return True
+
+
+@cache_writer('deletion_marker_cache')
+def mark_user_deletion_wipe_hold_blocked(uid: str) -> bool:
+    client = account_deletion_firestore_client()
+    return _mark_user_deletion_wipe_hold_blocked_txn(
+        client.transaction(),
+        account_deletion_document(uid, firestore_client=client),
+        operation_id=uuid.uuid4().hex,
     )
 
 
@@ -559,6 +724,7 @@ def record_late_agent_vm_cleanup(
     expected_instance_id: str | None = None,
 ) -> bool:
     """Persist a late VM only when an admitted deletion owns its cleanup."""
+    operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     return _record_late_agent_vm_cleanup_txn(
@@ -567,6 +733,7 @@ def record_late_agent_vm_cleanup(
         vm_name,
         zone,
         expected_instance_id,
+        operation_id=operation_id,
     )
 
 
@@ -647,23 +814,35 @@ def resolve_deletion_wipe_job_id(wipe_job_id: str) -> DeletionWipeTaskResolution
         return {'outcome': 'ambiguous', 'uid': None}
 
     doc = docs[0]
-    status = (doc.to_dict() or {}).get('wipe_status')
+    marker = doc.to_dict() or {}
+    status = marker.get('wipe_status')
     if status == 'completed':
         return {'outcome': 'completed', 'uid': None}
     if status in _DELETION_WIPE_TERMINAL_STATUSES:
         return {'outcome': 'not_actionable', 'uid': None}
+    if status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and not blocked_deletion_wipe_can_retry(marker):
+        return {'outcome': 'not_actionable', 'uid': None}
+    if marker.get(ARMED_AT) is not None:
+        return {'outcome': 'resolved', 'uid': doc.id, 'erase_armed': True}
     return {'outcome': 'resolved', 'uid': doc.id}
 
 
 @transactional
-def _mark_user_deletion_billing_failed_txn(transaction, doc_ref, uid: str, subscription_id: str | None, error: str):
+def _mark_user_deletion_billing_failed_txn(
+    transaction, doc_ref, uid: str, subscription_id: str | None, error: str, *, operation_id: str
+):
     snapshot = doc_ref.get(transaction=transaction)
     if snapshot.exists:
         data = snapshot.to_dict() or {}
-        if data.get('wipe_status') in ('cancelled', 'completed') or data.get('wipe_auth_deleted_at'):
+        if (
+            data.get('wipe_status') in ('cancelled', 'completed')
+            or data.get('wipe_auth_deleted_at')
+            or data.get(ARMED_AT) is not None
+        ):
             return False
 
-    transaction.set(
+    write_account_authority(
+        transaction,
         doc_ref,
         {
             'wipe_status': 'billing_failed',
@@ -672,6 +851,8 @@ def _mark_user_deletion_billing_failed_txn(transaction, doc_ref, uid: str, subsc
             'billing_error': error,
         },
         merge=True,
+        preimage=snapshot,
+        operation_id=operation_id,
     )
     return True
 
@@ -683,10 +864,16 @@ def mark_user_deletion_billing_failed(uid: str, subscription_id: str | None, err
     The worker must first verify Firebase Auth still exists. Started wipes may
     park here before Auth deletion; a post-Auth or terminal marker stays fenced.
     """
+    operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_billing_failed_txn(transaction, doc_ref, uid, subscription_id, error)
+    changed = _mark_user_deletion_billing_failed_txn(
+        transaction, doc_ref, uid, subscription_id, error, operation_id=operation_id
+    )
+    if changed:
+        push_owner_privacy(client, uid)
+    return changed
 
 
 @cache_writer('deletion_marker_cache')
@@ -697,10 +884,63 @@ def cancel_user_deletion_wipe(uid: str):
     persisted. Without this, the reconciliation worker would later wipe the
     user's data even though their Firebase account still exists.
     """
-    account_deletion_document(uid).set(
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
         {'wipe_status': 'cancelled', 'wipe_cancelled_at': datetime.now(timezone.utc)},
-        merge=True,
     )
+
+
+# The account-deletion reconciler's scan (SCA-7909). ``OMI_GUARDED_SCAN_LEGACY`` naming it restores the
+# previous selection: one ``limit`` filled in status order.
+DELETION_RECONCILE_LOOP = 'account_deletion_reconcile'
+# Marker documents one status reads per pass (SCA-7909, panel F3): one ``order_by(__name__)`` page after
+# the status's cursor. 8 statuses x 200 = at most 1,600 reads a pass at the default ``limit`` of 100.
+RECONCILE_MARKER_READS_PER_STATUS = 200
+# Per status: the id of the last marker the scan is past. The next pass reads the page after it; a short
+# page (the end of the status) sends the next pass back to the head. Process-local and advisory: a
+# restart starts every status at the head, and each pass still moves a page forward.
+_RECONCILE_LANE_CURSORS: dict[str, str] = {}
+guarded_scan.on_reset_all(_RECONCILE_LANE_CURSORS.clear)
+
+
+class _StatusPage:
+    """One bounded page of one status's markers, in document-id order, after the status's cursor."""
+
+    def __init__(self, status: str, reads: int):
+        self.status, self.reads = status, reads
+        self.after = _RECONCILE_LANE_CURSORS.get(status)
+        self.read: list[str] = []  # Marker ids in read order.
+        self.ended = False  # The page reached the end of the status.
+
+    def stream(self) -> Any:
+        collection = account_deletion_collection()
+        query = collection.where('wipe_status', '==', self.status).order_by('__name__')
+        if self.after is not None:
+            query = query.start_after({'__name__': collection.document(self.after)})
+        self.ended = True
+        for doc in query.limit(self.reads).stream():
+            self.read.append(doc.id)
+            yield doc
+        self.ended = len(self.read) < self.reads
+
+    def stop(self) -> None:
+        """The caller stopped reading early: the status has more rows past the last one read."""
+        self.ended = False
+
+    def remember(self, taken: list[dict], selected_uids: set[str]) -> None:
+        """Move past every row read, except the first candidate the fair selection did not hand out."""
+        skipped = next((row['uid'] for row in taken if row['uid'] not in selected_uids), None)
+        if skipped is not None:
+            index = self.read.index(skipped)
+            cursor = self.read[index - 1] if index else self.after
+        else:
+            cursor = None if self.ended else (self.read[-1] if self.read else self.after)
+        if cursor is None:
+            _RECONCILE_LANE_CURSORS.pop(self.status, None)
+        else:
+            _RECONCILE_LANE_CURSORS[self.status] = cursor
 
 
 def get_pending_deletion_wipes(
@@ -710,9 +950,9 @@ def get_pending_deletion_wipes(
 ) -> list[dict]:
     """Return account_deletions documents whose wipe needs retry.
 
-    Returns incomplete grace records whose immediate actions need retry and
-    due grace records whose window has elapsed, plus ``failed`` records whose
-    per-attempt backoff has elapsed,
+    Returns incomplete grace records whose immediate actions need retry (once
+    their per-failure backoff has elapsed) and due grace records whose window
+    has elapsed, plus ``failed`` records whose per-attempt backoff has elapsed,
     ``billing_failed`` records with historical already-gone billing errors,
     stale ``pending`` records
     (queued more than ``stale_after`` ago), stale ``deleting_auth`` records
@@ -724,112 +964,141 @@ def get_pending_deletion_wipes(
     deletions are excluded so the reconciler doesn't double-enqueue a wipe that
     is still running.
 
+    ``limit`` is shared fairly (SCA-7909): each lane (one per status; grace
+    splits into due wipes and immediate-action retries) contributes its
+    candidates round-robin, so a lane full of records that keep failing takes
+    at most its share and the share a lane leaves unused flows to the others.
+    Previously the budget was filled in status order, so ``limit`` records that
+    stay due in an early status starved every later status on every pass.
+    Under the ``OMI_GUARDED_SCAN_LEGACY`` kill switch the previous order and
+    selection (no grace backoff) return unchanged.
+
     The caller is responsible for verifying the Firebase auth user is actually
     gone before recovering a ``deleting_auth`` record — this function returns
     candidates, and ``claim_deletion_wipe`` also age-guards inside a transaction.
 
     All queries are single-field equality filters on ``wipe_status`` to avoid
     requiring Firestore composite indexes. Age filtering is done in Python.
+    A tight ``.limit()`` from the head could return a page made entirely of
+    records that are not due yet (fresh, or inside their backoff window) and
+    starve one that is ready. Each status therefore reads one page of at most
+    ``max(limit, RECONCILE_MARKER_READS_PER_STATUS)`` markers in document-id
+    order (the equality index serves it) after that status's cursor, and stops
+    early once ``limit`` are eligible. The next pass continues after the last
+    marker it moved past and wraps to the head at the end of the status, so a
+    stale record behind any number of fresh ones is reached within
+    ``ceil(markers / page)`` passes. The legacy path still streams each status.
     """
     stale_cutoff = datetime.now(timezone.utc) - stale_after
-    running_cutoff = datetime.now(timezone.utc) - running_stale_after
-    budget = limit
-
-    # Over-fetch *all* failed docs and back-off-filter in Python, for the same reason the
-    # ``pending`` branch below does: a tight ``.limit(budget)`` could return a page made
-    # entirely of records still inside their backoff window and starve one that is ready.
     now = datetime.now(timezone.utc)
-    result: list[dict] = []
-    failed_docs = account_deletion_collection().where('wipe_status', '==', 'failed').stream()
-    for doc in failed_docs:
-        if len(result) >= limit:
-            break
-        data = doc.to_dict()
+
+    def failed_ready(data: dict) -> bool:
         failed_at = data.get('wipe_failed_at')
         # A record with no ``wipe_failed_at`` predates the backoff and stays immediately
         # actionable: a missing timestamp must never be a reason to stop retrying a wipe.
-        if failed_at and failed_at + deletion_wipe_retry_delay(data.get('wipe_attempts') or 1) > now:
-            continue
-        result.append(data | {'uid': doc.id})
+        return not (failed_at and failed_at + deletion_wipe_retry_delay(data.get('wipe_attempts') or 1) > now)
 
-    if len(result) < limit:
-        billing_docs = account_deletion_collection().where('wipe_status', '==', 'billing_failed').stream()
-        for doc in billing_docs:
-            if len(result) >= limit:
-                break
-            data = doc.to_dict()
-            if deletion_billing_error_is_already_gone(data.get('billing_error')):
-                result.append(data | {'uid': doc.id})
+    def billing_ready(data: dict) -> bool:
+        return deletion_billing_error_is_already_gone(data.get('billing_error'))
 
-    if len(result) < limit:
-        grace_docs = account_deletion_collection().where('wipe_status', '==', ACCOUNT_DELETION_GRACE_STATUS).stream()
-        result.extend(account_deletion_grace_db.pending_grace_wipes(grace_docs, limit - len(result), now))
+    def pending_stale(data: dict) -> bool:
+        queued_at = data.get('wipe_queued_at')
+        return bool(queued_at and queued_at < stale_cutoff)
 
-    if len(result) < limit:
-        # Over-fetch *all* pending docs and age-filter in Python. A tight
-        # ``.limit(budget)`` would cap the query before stale records beyond the
-        # first page of fresh pending docs, leaving them permanently unqueued.
-        # The ``account_deletions`` collection only holds deletion events so
-        # the full scan is bounded.
-        pending_docs = account_deletion_collection().where('wipe_status', '==', 'pending').stream()
-        for doc in pending_docs:
-            if len(result) >= limit:
-                break
-            data = doc.to_dict()
-            queued_at = data.get('wipe_queued_at')
-            if queued_at and queued_at < stale_cutoff:
-                result.append(data | {'uid': doc.id})
-
-    if len(result) < limit:
+    def running_stale(data: dict) -> bool:
         # Recover stale ``running`` markers — the worker started but hasn't
         # finished within ``running_stale_after``. This is much longer than the
         # ``pending`` stale window because a legitimately slow wipe (queued
         # behind other cleanup jobs) can take several minutes; we only want to
         # reclaim a ``running`` marker when the worker has almost certainly
         # crashed or the pod was killed mid-execution.
-        running_docs = account_deletion_collection().where('wipe_status', '==', 'running').stream()
-        for doc in running_docs:
-            if len(result) >= limit:
-                break
-            data = doc.to_dict()
-            running_at = data.get('wipe_running_at')
-            if running_at and running_at < running_cutoff:
-                result.append(data | {'uid': doc.id})
+        running_at = data.get('wipe_running_at')
+        return bool(running_at and running_at < now - running_stale_window(data, running_stale_after))
 
-    if len(result) < limit:
-        # Over-fetch all 'deleting_auth' docs and age-filter in Python. A stale
-        # 'deleting_auth' record (intent written but never transitioned to
+    def deleting_auth_stale(data: dict) -> bool:
+        # A stale 'deleting_auth' record (intent written but never transitioned to
         # 'pending') usually means a crash/deploy after auth.delete_account()
         # succeeded. The reconciler verifies the Firebase user is gone before
         # recovering these — see reconcile_pending_deletion_wipes.
-        deleting_auth_docs = account_deletion_collection().where('wipe_status', '==', 'deleting_auth').stream()
-        for doc in deleting_auth_docs:
+        intent_at = data.get('wipe_intent_at')
+        return bool(intent_at and intent_at < stale_cutoff)
+
+    def retrying_stale(data: dict) -> bool:
+        # Use the longer ``running_stale_after`` window so a queued-but-
+        # not-yet-running retrying claim is not returned as a candidate
+        # before the worker has had a chance to start.
+        claimed_at = data.get('wipe_claimed_at')
+        return bool(claimed_at and claimed_at < now - running_stale_window(data, running_stale_after))
+
+    statuses = (
+        ('failed', failed_ready),
+        ('billing_failed', billing_ready),
+        (ACCOUNT_DELETION_GRACE_STATUS, None),
+        ('pending', pending_stale),
+        ('running', running_stale),
+        ('deleting_auth', deleting_auth_stale),
+        ('retrying', retrying_stale),
+        (ACCOUNT_DELETION_HOLD_BLOCKED_STATUS, blocked_deletion_wipe_can_retry),
+    )
+
+    def eligible(status: str, keep) -> Any:
+        for doc in account_deletion_collection().where('wipe_status', '==', status).stream():
+            data = doc.to_dict()
+            if keep(data):
+                yield data | {'uid': doc.id}
+
+    if guarded_scan.legacy(DELETION_RECONCILE_LOOP):
+        result: list[dict] = []
+        for status, keep in statuses:
             if len(result) >= limit:
                 break
-            data = doc.to_dict()
-            intent_at = data.get('wipe_intent_at')
-            if intent_at and intent_at < stale_cutoff:
-                result.append(data | {'uid': doc.id})
+            if keep is None:
+                grace_docs = account_deletion_collection().where('wipe_status', '==', status).stream()
+                result.extend(account_deletion_grace_db.pending_grace_wipes(grace_docs, limit - len(result), now))
+            else:
+                result.extend(islice(eligible(status, keep), limit - len(result)))
+        return result
 
-    if len(result) < limit:
-        retrying_docs = account_deletion_collection().where('wipe_status', '==', 'retrying').stream()
-        for doc in retrying_docs:
-            if len(result) >= limit:
+    cap = max(limit, 0)
+    reads = max(cap, RECONCILE_MARKER_READS_PER_STATUS)
+    pages: list[tuple[_StatusPage, list[list[dict]]]] = []
+    for status, keep in statuses:
+        page = _StatusPage(status, reads)
+        if keep is not None:
+            rows: list[dict] = []
+            for doc in page.stream():
+                data = doc.to_dict()
+                if keep(data):
+                    rows.append(data | {'uid': doc.id})
+                    if len(rows) >= cap:
+                        page.stop()
+                        break
+            pages.append((page, [rows]))
+            continue
+        # One grace stream feeds two lanes, so admissions whose immediate actions keep failing never
+        # crowd out wipes whose grace window has ended.
+        grace_lanes: dict[str, list[dict]] = {'due': [], 'actions': []}
+        for doc in page.stream():
+            data = doc.to_dict() or {}
+            lane = grace_lanes.get(account_deletion_grace_db.grace_reconcile_lane(data, now) or '')
+            if lane is not None and len(lane) < cap:
+                lane.append(data | {'uid': doc.id})
+            if all(len(rows) >= cap for rows in grace_lanes.values()):
+                page.stop()
                 break
-            data = doc.to_dict()
-            claimed_at = data.get('wipe_claimed_at')
-            # Use the longer ``running_stale_after`` window so a queued-but-
-            # not-yet-running retrying claim is not returned as a candidate
-            # before the worker has had a chance to start.
-            if claimed_at and claimed_at < running_cutoff:
-                result.append(data | {'uid': doc.id})
-
-    return result
+        pages.append((page, list(grace_lanes.values())))
+    lanes = [rows for _, status_lanes in pages for rows in status_lanes]
+    fair = [row for rank in zip_longest(*lanes) for row in rank if row is not None][:cap]
+    selected = {row['uid'] for row in fair}
+    for page, status_lanes in pages:
+        taken = sorted((row for rows in status_lanes for row in rows), key=lambda row: page.read.index(row['uid']))
+        page.remember(taken, selected)
+    return fair
 
 
 @transactional
 def _claim_deletion_wipe_txn(
-    transaction, doc_ref, stale_after: timedelta, running_stale_after: timedelta
+    transaction, doc_ref, stale_after: timedelta, running_stale_after: timedelta, *, operation_id: str
 ) -> str | None:
     """Atomically claim a wipe for re-enqueueing inside a Firestore transaction.
 
@@ -852,10 +1121,18 @@ def _claim_deletion_wipe_txn(
     if status == 'billing_failed':
         if not deletion_billing_error_is_already_gone(data.get('billing_error')):
             return None
-        transaction.update(doc_ref, {'wipe_status': 'retrying', 'wipe_claimed_at': now})
+        write_account_authority(
+            transaction,
+            doc_ref,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': now},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
         return snapshot.id
     if status == ACCOUNT_DELETION_GRACE_STATUS:
-        return account_deletion_grace_db.claim_due_grace_txn(transaction, doc_ref, snapshot.id, data, now)
+        return account_deletion_grace_db.claim_due_grace_txn(
+            transaction, doc_ref, snapshot.id, data, now, preimage=snapshot, operation_id=operation_id
+        )
     if status == 'deleting_auth':
         # Recoverable only after the caller verified the Firebase auth user is
         # gone. Re-validate the age inside the transaction so a fresh intent
@@ -863,7 +1140,13 @@ def _claim_deletion_wipe_txn(
         intent_at = data.get('wipe_intent_at')
         if intent_at and intent_at >= now - stale_after:
             return None
-        transaction.update(doc_ref, {'wipe_status': 'retrying', 'wipe_claimed_at': now})
+        write_account_authority(
+            transaction,
+            doc_ref,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': now},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
         return snapshot.id
     if status == 'pending':
         # Re-validate the pending marker age *inside* the transaction. The
@@ -873,7 +1156,13 @@ def _claim_deletion_wipe_txn(
         queued_at = data.get('wipe_queued_at')
         if queued_at and queued_at >= now - stale_after:
             return None
-        transaction.update(doc_ref, {'wipe_status': 'retrying', 'wipe_claimed_at': now})
+        write_account_authority(
+            transaction,
+            doc_ref,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': now},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
         return snapshot.id
     if status == 'running':
         # A ``running`` marker means the worker started executing. Only reclaim
@@ -881,12 +1170,24 @@ def _claim_deletion_wipe_txn(
         # certainly crashed or the pod was killed mid-execution. A fresh or
         # moderately recent ``running`` marker belongs to a live worker.
         running_at = data.get('wipe_running_at')
-        if running_at and running_at >= now - running_stale_after:
+        if running_at and running_at >= now - running_stale_window(data, running_stale_after):
             return None
-        transaction.update(doc_ref, {'wipe_status': 'retrying', 'wipe_claimed_at': now})
+        write_account_authority(
+            transaction,
+            doc_ref,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': now},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
         return snapshot.id
-    if status == 'failed':
-        transaction.update(doc_ref, {'wipe_status': 'retrying', 'wipe_claimed_at': now})
+    if status == 'failed' or (status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and blocked_deletion_wipe_can_retry(data)):
+        write_account_authority(
+            transaction,
+            doc_ref,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': now},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
         return snapshot.id
     if status == 'retrying':
         claimed_at = data.get('wipe_claimed_at')
@@ -896,7 +1197,7 @@ def _claim_deletion_wipe_txn(
         # beyond ``stale_after`` (10 min) without transitioning to ``running``.
         # Using the short window would let the periodic reconciler enqueue
         # another copy every pass, causing duplicate wipes to race.
-        if claimed_at and claimed_at < now - running_stale_after:
+        if claimed_at and claimed_at < now - running_stale_window(data, running_stale_after):
             # Stale claim (worker probably crashed). Re-claim it.
             transaction.update(doc_ref, {'wipe_claimed_at': now})
             return snapshot.id
@@ -915,14 +1216,22 @@ def claim_deletion_wipe(
     another worker already owns a non-stale claim. This prevents the same wipe
     from being re-enqueued concurrently by multiple workers or scheduler runs.
     """
+    operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _claim_deletion_wipe_txn(transaction, doc_ref, stale_after, running_stale_after)
+    claimed = _claim_deletion_wipe_txn(
+        transaction, doc_ref, stale_after, running_stale_after, operation_id=operation_id
+    )
+    if claimed:
+        push_owner_privacy(client, uid)
+    return claimed
 
 
 @transactional
-def _claim_deletion_wipe_task_txn(transaction, doc_ref, running_stale_after: timedelta) -> str:
+def _claim_deletion_wipe_task_txn(
+    transaction, doc_ref, running_stale_after: timedelta, *, operation_id: str, expected_job_id: str | None = None
+) -> str:
     """Claim a Cloud Tasks delivery before running an account-deletion wipe.
 
     The claim intentionally stays in ``retrying`` until the cleanup worker
@@ -935,6 +1244,8 @@ def _claim_deletion_wipe_task_txn(transaction, doc_ref, running_stale_after: tim
         return 'missing'
 
     data = snapshot.to_dict()
+    if expected_job_id is not None and data.get('wipe_job_id') != expected_job_id:
+        return 'not_actionable'
     status = data.get('wipe_status')
     now = datetime.now(timezone.utc)
 
@@ -942,34 +1253,48 @@ def _claim_deletion_wipe_task_txn(transaction, doc_ref, running_stale_after: tim
         return 'completed'
     if status in ('cancelled', 'deleting_auth'):
         return 'not_actionable'
+    if expected_job_id is None and data.get(ARMED_AT) is not None:
+        return 'erase_required'
     if status == ACCOUNT_DELETION_GRACE_STATUS:
         if not account_deletion_grace_db.grace_wipe_is_due(data, now):
             return 'not_actionable'
     if status == 'running':
         running_at = data.get('wipe_running_at')
-        if running_at and running_at >= now - running_stale_after:
+        if running_at and running_at >= now - running_stale_window(data, running_stale_after):
             return 'running'
 
     # A queued task retries transient pre-Auth billing failures. The reconciler
     # only recovers historical already-gone billing errors, never an outage.
-    if status in ('pending', 'retrying', 'failed', 'running', 'billing_failed', ACCOUNT_DELETION_GRACE_STATUS):
-        transaction.update(doc_ref, {'wipe_status': 'retrying', 'wipe_claimed_at': now})
+    if status in ('pending', 'retrying', 'failed', 'running', 'billing_failed', ACCOUNT_DELETION_GRACE_STATUS) or (
+        status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and blocked_deletion_wipe_can_retry(data)
+    ):
+        write_account_authority(
+            transaction,
+            doc_ref,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': now},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
         return 'claimed'
 
     return 'not_actionable'
 
 
 @cache_writer('deletion_marker_cache')
-def claim_deletion_wipe_for_task(uid: str, running_stale_after: timedelta = DELETION_WIPE_RUNNING_STALE_AFTER) -> str:
-    """Claim an account-deletion wipe for a Cloud Tasks worker.
-
-    Returns one of: ``claimed``, ``running``, ``completed``, ``missing``, or
-    ``not_actionable``. Only ``claimed`` callers may run the destructive wipe.
-    """
+def claim_deletion_wipe_for_task(
+    uid: str, running_stale_after: timedelta = DELETION_WIPE_RUNNING_STALE_AFTER, *, expected_job_id: str | None = None
+) -> str:
+    """Claim a Cloud Tasks wipe; only a claimed delivery may run the wipe."""
+    operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _claim_deletion_wipe_task_txn(transaction, doc_ref, running_stale_after)
+    result = _claim_deletion_wipe_task_txn(
+        transaction, doc_ref, running_stale_after, operation_id=operation_id, expected_job_id=expected_job_id
+    )
+    if result == 'claimed':
+        push_owner_privacy(client, uid)
+    return result
 
 
 def create_person(uid: str, data: dict):
@@ -978,22 +1303,24 @@ def create_person(uid: str, data: dict):
     return data
 
 
-def get_person(uid: str, person_id: str, *, include_dismissed: bool = False):
+def get_person(uid: str, person_id: str, *, include_dismissed: bool = False, budget=None):
     """Return one owner-scoped person, hiding soft-dismissed records by default.
 
     ``include_dismissed`` is reserved for complete-account export paths. Normal
     product reads must not make dismissed people or their voice data visible.
+    Budgeted identity reads use the stored person without reconciling the
+    separate voice-learning ledger.
     """
 
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
+    person_doc = budgeted_document_get(person_ref, budget)
     if not person_doc.exists:
         return None
     person_data = person_doc.to_dict()
     if not include_dismissed and person_data.get('is_dismissed') is True:
         return None
     person_data.setdefault('id', person_doc.id)
-    return project_person_learning(uid, person_data, firestore_client=db)
+    return person_data if budget is not None else project_person_learning(uid, person_data, firestore_client=db)
 
 
 def get_people(uid: str, *, include_dismissed: bool = False, memoize: bool = False):
@@ -1016,13 +1343,14 @@ def get_person_by_name(uid: str, name: str):
     return project_person_learning(uid, person, firestore_client=db)
 
 
-def get_people_by_ids(uid: str, person_ids: list[str]):
+def get_people_by_ids(uid: str, person_ids: list[str], *, budget: Optional[ListReadBudget] = None):
     """Fetch people docs by ID using db.get_all().
 
     Note: db.get_all() returns results in arbitrary order (Firestore behavior).
     Callers must not assume the result order matches person_ids order.
     Dismissed people are returned on purpose: callers resolve IDs already stored on past
     segments, and dismissal hides a profile from lists without rewriting that history.
+    Budgeted callers use the stored names without reconciling the voice-learning ledger.
     """
     if not person_ids:
         return []
@@ -1031,12 +1359,16 @@ def get_people_by_ids(uid: str, person_ids: list[str]):
     # legacy docs that may not have a stored 'id' field.
     doc_refs = [people_ref.document(pid) for pid in person_ids]
     all_people, cache = [], {}
-    for doc in db.get_all(doc_refs):
+    for doc in budgeted_get_all(db, doc_refs, budget):
         if doc.exists:
             data = doc.to_dict()
             data.setdefault('id', doc.id)
             if parse_snapshot_or_none(Person, doc, document_id_field='id') is not None:
-                all_people.append(project_person_learning(uid, data, firestore_client=db, projection_cache=cache))
+                all_people.append(
+                    data
+                    if budget is not None
+                    else project_person_learning(uid, data, firestore_client=db, projection_cache=cache)
+                )
     return all_people
 
 
@@ -1448,7 +1780,8 @@ def update_person_speech_samples_version(uid: str, person_id: str, version: int)
 def delete_user_data(uid: str):
     from database.user_data_deletion import purge_user_subtree
 
-    return purge_user_subtree(uid, db, delete_collection_recursive)
+    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    return purge_user_subtree(uid, client, delete_collection_recursive)
 
 
 # **************************************
@@ -1599,24 +1932,370 @@ def get_user_by_stripe_customer_id(customer_id: str):
     return None
 
 
+PAID_START_STATUSES = frozenset({'active'})
+PENDING_PAID_START_STATUSES = frozenset({'incomplete', 'past_due', 'unpaid'})
+FIRST_WEEK_PAID_PLAN_IDS = PAID_PLAN_IDS - {'operator'}
+FIRST_WEEK_TRIALING_FIELD = 'first_week_trialing'
+FIRST_WEEK_PENDING_PAID_START_FIELD = 'first_week_pending_paid_start'
+
+
+def _plan_value(subscription: Any) -> str:
+    if not isinstance(subscription, dict):
+        return ''
+    plan = subscription.get('plan')
+    value = getattr(plan, 'value', plan)
+    return value.strip().lower() if isinstance(value, str) else ''
+
+
+def _status_value(subscription: Any) -> str:
+    if not isinstance(subscription, dict):
+        return ''
+    status = subscription.get('status')
+    value = getattr(status, 'value', status)
+    return value.strip().lower() if isinstance(value, str) else ''
+
+
+def _is_paid_plan(subscription: Any) -> bool:
+    plan = _plan_value(subscription)
+    return bool(
+        plan in FIRST_WEEK_PAID_PLAN_IDS and isinstance(subscription, dict) and subscription.get('prepaid') is not True
+    )
+
+
+def _pending_paid_start_matches(marker: Any, incoming: dict) -> bool:
+    if not isinstance(marker, dict):
+        return False
+    period_start = incoming.get('current_period_start')
+    if not isinstance(period_start, (int, float)) or isinstance(period_start, bool) or period_start <= 0:
+        return False
+    provider = incoming.get('provider')
+    provider = getattr(provider, 'value', provider)
+    return (
+        marker.get('period_start') == int(period_start)
+        and marker.get('plan') == _plan_value(incoming)
+        and marker.get('provider') == provider
+    )
+
+
+def pending_paid_start_patch(
+    stored: Any,
+    incoming: dict,
+    *,
+    stored_user_paid_since: Any = None,
+    stored_user_pending_paid_start: Any = None,
+) -> dict[str, Any]:
+    """Remember a new paid plan that is not active yet, then clear it on transition.
+
+    This distinguishes a first subscription that first appears ``past_due`` from
+    a legacy paid account that later recovers from a failed renewal. Only the
+    former may receive a first-paid epoch when an active payment assertion lands.
+    """
+    marker = stored_user_pending_paid_start
+    status = incoming.get('_first_week_payment_status')
+    if not _is_paid_plan(incoming):
+        return {FIRST_WEEK_PENDING_PAID_START_FIELD: None} if marker else {}
+    if isinstance(stored_user_paid_since, int) and not isinstance(stored_user_paid_since, bool):
+        if stored_user_paid_since > 0:
+            return {FIRST_WEEK_PENDING_PAID_START_FIELD: None} if marker else {}
+    if not isinstance(status, str):
+        return {}
+    if status == 'trialing' or status in PAID_START_STATUSES:
+        return {FIRST_WEEK_PENDING_PAID_START_FIELD: None} if marker else {}
+    if status not in PENDING_PAID_START_STATUSES:
+        return {FIRST_WEEK_PENDING_PAID_START_FIELD: None} if marker else {}
+
+    period_start = incoming.get('current_period_start')
+    if not isinstance(period_start, (int, float)) or isinstance(period_start, bool) or period_start <= 0:
+        return (
+            {FIRST_WEEK_PENDING_PAID_START_FIELD: None}
+            if marker and not _pending_paid_start_matches(marker, incoming)
+            else {}
+        )
+    if _pending_paid_start_matches(marker, incoming):
+        return {}
+    if _is_paid_plan(stored):
+        return {FIRST_WEEK_PENDING_PAID_START_FIELD: None} if marker else {}
+    provider = incoming.get('provider')
+    provider = getattr(provider, 'value', provider)
+    return {
+        FIRST_WEEK_PENDING_PAID_START_FIELD: {
+            'period_start': int(period_start),
+            'plan': _plan_value(incoming),
+            'provider': provider,
+        }
+    }
+
+
+def first_week_trialing_patch(stored_user_first_week_trialing: Any, payment_status: Any) -> dict[str, bool]:
+    """Keep a trial-origin marker through payment retries, clearing it on payment or termination."""
+    if not isinstance(payment_status, str):
+        return {}
+    if payment_status == 'trialing':
+        return {FIRST_WEEK_TRIALING_FIELD: True}
+    if payment_status in PENDING_PAID_START_STATUSES and stored_user_first_week_trialing is True:
+        return {}
+    return {FIRST_WEEK_TRIALING_FIELD: False}
+
+
+def paid_since_patch(
+    stored: Any,
+    incoming: dict,
+    *,
+    stored_user_paid_since: Any = None,
+    stored_user_first_week_trialing: Any = None,
+    stored_user_pending_paid_start: Any = None,
+    now: float | None = None,
+) -> dict[str, int]:
+    """The commercial first-paid epoch, set once on the free->paid transition.
+
+    Stored as a user-document field beside ``subscription`` so replacing the
+    subscription payload can never wipe it. ``current_period_start`` moves on
+    every renewal, so it cannot identify a first week. A row that predates this
+    field has no epoch and is never covered. A trial that was never charged, and
+    a renewal of an already-paid plan, do not start a window (SCA-4790).
+    """
+    if isinstance(stored_user_paid_since, int) and not isinstance(stored_user_paid_since, bool):
+        if stored_user_paid_since > 0:
+            return {'paid_since': stored_user_paid_since}
+    # Only a provider-specific payment assertion can start this clock. In
+    # particular, an active entitlement projection (for example a Play trial)
+    # is not proof that a paid period has begun.
+    status = incoming.get('_first_week_payment_status')
+    if not isinstance(status, str):
+        return {}
+    prior_trial = stored_user_first_week_trialing is True or (
+        isinstance(stored, dict) and stored.get('_first_week_trialing') is True
+    )
+    trial_conversion = incoming.get('_first_week_trial_conversion') is True
+    if status == 'trialing' or not _is_paid_plan(incoming):
+        return {}
+    carried = incoming.get('paid_since')
+    if isinstance(carried, int) and not isinstance(carried, bool) and carried > 0:
+        return {'paid_since': carried}
+    if status and status not in PAID_START_STATUSES:
+        return {}
+    pending_start = _pending_paid_start_matches(stored_user_pending_paid_start, incoming)
+    if _is_paid_plan(stored) and not (prior_trial or trial_conversion) and not pending_start:
+        return {}
+    paid_at = None
+    provider = incoming.get('provider')
+    provider = getattr(provider, 'value', provider)
+    if prior_trial and provider == 'play':
+        # Play reports the original grant time on a trial subscription. The prior
+        # period end is the confirmed trial-to-paid boundary when the first paid
+        # period replaces that trial.
+        trial_end = stored.get('current_period_end') if isinstance(stored, dict) else None
+        if not isinstance(trial_end, (int, float)) or isinstance(trial_end, bool) or trial_end <= 0:
+            return {}
+        paid_at = trial_end
+    else:
+        paid_at = incoming.get('_first_week_paid_since')
+    if not isinstance(paid_at, (int, float)) or isinstance(paid_at, bool) or paid_at <= 0:
+        paid_at = incoming.get('current_period_start')
+    if not isinstance(paid_at, (int, float)) or isinstance(paid_at, bool) or paid_at <= 0:
+        return {}
+    return {'paid_since': int(paid_at)}
+
+
+STRIPE_RENEWAL_FIELD = 'stripe_renewal_state'
+_NO_EXPECTED_STRIPE_RENEWAL_REVISION = object()
+
+
+def _apply_stripe_renewal_projection(subscription: dict, user: dict) -> None:
+    # The fence describes a live paid subscription only. A terminal or Basic row
+    # that still carries the same Stripe id must not inherit a stale cancellation.
+    if subscription.get('plan') in (PlanType.basic.value, 'free', None):
+        return
+    if subscription.get('status') in ('canceled', 'incomplete_expired'):
+        return
+    renewal = user.get(STRIPE_RENEWAL_FIELD) or {}
+    if (
+        subscription.get('provider') != 'play'
+        and renewal.get('subscription_id')
+        and renewal['subscription_id'] == subscription.get('stripe_subscription_id')
+    ):
+        subscription['cancel_at_period_end'] = renewal['cancel_at_period_end']
+
+
+def stripe_renewal_state(uid: str) -> dict:
+    user = db.collection('users').document(uid).get(field_paths=[STRIPE_RENEWAL_FIELD])
+    return (user.to_dict() or {}).get(STRIPE_RENEWAL_FIELD) or {}
+
+
 @cache_writer('subscription_cache')
-def update_user_subscription(uid: str, subscription_data: dict):
-    """Updates the user's subscription information, removing dynamic fields before storing."""
+def set_stripe_renewal_state(
+    uid: str,
+    subscription_id: str,
+    *,
+    cancel_at_period_end: bool,
+    expected_revision: object = _NO_EXPECTED_STRIPE_RENEWAL_REVISION,
+) -> bool:
+    """Apply the confirmed renewal state only to the current Stripe subscription."""
+    document = db.collection('users').document(uid)
+    next_revision = uuid.uuid4().hex
+
+    @transactional
+    def apply(transaction):
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        current = data.get('subscription') or {}
+        if current.get('stripe_subscription_id') != subscription_id or current.get('provider') == 'play':
+            return False
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        if (
+            expected_revision is not _NO_EXPECTED_STRIPE_RENEWAL_REVISION
+            and renewal.get('revision') != expected_revision
+        ):
+            return False
+        transaction.update(
+            document,
+            {
+                'subscription.cancel_at_period_end': cancel_at_period_end,
+                STRIPE_RENEWAL_FIELD: {
+                    'subscription_id': subscription_id,
+                    'cancel_at_period_end': cancel_at_period_end,
+                    'revision': next_revision,
+                },
+            },
+        )
+        return True
+
+    invalidate_subscription(uid)
+    try:
+        return run_transactional(db, apply, transient=True)
+    finally:
+        invalidate_subscription(uid)
+
+
+@cache_writer('subscription_cache')
+def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
+    """Persist terminal cancellation and remove its renewal fence atomically."""
+    document = db.collection('users').document(uid)
+
+    @transactional
+    def clear(transaction):
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        subscription = data.get('subscription') or {}
+        current_matches = (
+            subscription.get('stripe_subscription_id') == subscription_id and subscription.get('provider') != 'play'
+        )
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        renewal_matches = renewal.get('subscription_id') == subscription_id
+        if not current_matches and not renewal_matches:
+            return False
+        updates: dict[str, Any] = {}
+        if current_matches:
+            updates['subscription.cancel_at_period_end'] = True
+        if renewal_matches:
+            updates[STRIPE_RENEWAL_FIELD] = firestore.DELETE_FIELD
+        transaction.update(document, updates)
+        return True
+
+    invalidate_subscription(uid)
+    try:
+        return run_transactional(db, clear, transient=True)
+    finally:
+        invalidate_subscription(uid)
+
+
+StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
+
+
+@cache_writer('subscription_cache')
+def update_user_subscription(
+    uid: str, subscription_data: dict, *, expected_stripe_grace: Subscription | None = None
+) -> StripeGraceWriteOutcome | None:
+    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
     subscription_data_to_store.pop('features', None)
     subscription_data_to_store.pop('limits', None)
+    payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
+    trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
+    paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
+    subscription_data_to_store.pop('_first_week_trialing', None)
+    feature_enabled = first_week_enabled()
+    paid_since_input = {
+        **subscription_data_to_store,
+        **({'_first_week_payment_status': payment_status} if isinstance(payment_status, str) else {}),
+        **({'_first_week_trial_conversion': True} if trial_conversion is True else {}),
+        **({'_first_week_paid_since': paid_since_at} if paid_since_at is not None else {}),
+    }
 
-    user_ref = db.collection('users').document(uid)
+    client = db
+    if expected_stripe_grace is not None:
+        authority = get_data_plane_firestore_client()
+        if (client.project, client._database) != (authority.project, authority._database):
+            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+    user_ref = client.collection('users').document(uid)
+
+    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
+        if expected_stripe_grace is None:
+            return None
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced:
+            return 'deleting'
+        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+            return 'obsolete'
+        current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
+        if (
+            current.stripe_subscription_id != expected_stripe_grace.stripe_subscription_id
+            or current.provider is not None
+            or current.status != SubscriptionStatus.active
+            or current.plan.value not in PAID_PLAN_IDS
+        ):
+            return 'obsolete'
+        # A new term needs a fresh Stripe decision. Display fields can change without changing entitlement.
+        term_fields = ('plan', 'current_period_start', 'current_period_end', 'prepaid')
+        if any(getattr(current, field) != getattr(expected_stripe_grace, field) for field in term_fields):
+            return 'changed'
+        return None
+
+    guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        from config.referral_campaign import campaign_enabled
-
-        if campaign_enabled():
-            from database.referral_campaign import write_commercial_subscription
-
-            write_commercial_subscription(uid, subscription_data_to_store, client=db)
-        else:
+        if not feature_enabled and guard is None:
             user_ref.update({'subscription': subscription_data_to_store})
+            return None
+
+        @transactional
+        def apply_paid_subscription(transaction):
+            fields = ['subscription']
+            if feature_enabled:
+                fields.extend(['paid_since', FIRST_WEEK_TRIALING_FIELD, FIRST_WEEK_PENDING_PAID_START_FIELD])
+            data = user_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+            stored = data.get('subscription')
+            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+                return refusal
+            paid_patch = {}
+            pending_patch = {}
+            trialing_patch = {}
+            if feature_enabled:
+                stored_paid_since = data.get('paid_since')
+                stored_trialing = data.get(FIRST_WEEK_TRIALING_FIELD)
+                stored_pending = data.get(FIRST_WEEK_PENDING_PAID_START_FIELD)
+                paid_patch = paid_since_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_first_week_trialing=stored_trialing,
+                    stored_user_pending_paid_start=stored_pending,
+                )
+                pending_patch = pending_paid_start_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_pending_paid_start=stored_pending,
+                )
+                trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            transaction.update(
+                user_ref,
+                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+            )
+            return 'applied' if guard is not None else None
+
+        return run_transactional(client, apply_paid_subscription, transient=True)
     finally:
         invalidate_subscription(uid)
 
@@ -1646,37 +2325,88 @@ def get_data_protection_level(uid: str) -> str:
     return 'enhanced'
 
 
-def set_data_protection_level(uid: str, level: str) -> None:
-    """
-    Set the user's data protection level.
+def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -> None:
+    from database.batch_pipeline_purge import purge_batch_owner
 
-    Args:
-        uid: User ID
-        level: 'enhanced', or 'e2ee'
-    """
-    if level not in ['enhanced', 'e2ee']:
+    if not account_authority_writer_enabled():
+        if legacy_projection_enabled():
+            write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
+        else:
+            db.collection('users').document(uid).set(patch, merge=True)
+        purge_batch_owner(uid, reason='data_protection')
+        return
+
+    from database._client import run_transactional
+
+    client = get_data_plane_firestore_client()
+    user = client.collection('users').document(uid)
+    stable_id = operation_id or uuid.uuid4().hex
+
+    @transactional
+    def begin(transaction):
+        return mutate_account_authority(
+            transaction, user, stable_id, patch, client=client, merge=True, begin_purge=True
+        )
+
+    intent = run_transactional(client, begin, transient=True)
+    push_owner_privacy(client, uid)
+    purge_batch_owner(
+        uid, firestore_client=client, reason='data_protection', protection_generation=intent.purge_generation
+    )
+
+
+def set_data_protection_level(uid: str, level: str, *, operation_id: str | None = None) -> None:
+    """Set the supported user protection level and erase stale batch state."""
+    if level not in {'enhanced', 'e2ee'}:
         raise ValueError("Invalid data protection level. Only 'enhanced' or 'e2ee' are supported.")
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'data_protection_level': level}, merge=True)
-    from database.batch_pipeline_purge import purge_batch_owner
-
-    purge_batch_owner(uid, reason='data_protection')
+    _set_protection_and_purge(uid, {'data_protection_level': level}, operation_id)
 
 
-def set_migration_status(uid: str, target_level: str):
-    """Sets the migration status on the user's profile."""
-    user_ref = db.collection('users').document(uid)
-    migration_status = {'target_level': target_level, 'status': 'in_progress', 'started_at': datetime.now(timezone.utc)}
-    user_ref.set({'migration_status': migration_status}, merge=True)
-    from database.batch_pipeline_purge import purge_batch_owner
-
-    purge_batch_owner(uid, reason='data_protection')
+def set_migration_status(uid: str, target_level: str, *, operation_id: str | None = None) -> None:
+    """Set migration status and begin erasing batch state before acknowledging."""
+    migration = {'target_level': target_level, 'status': 'in_progress', 'started_at': datetime.now(timezone.utc)}
+    _set_protection_and_purge(uid, {'migration_status': migration}, operation_id)
 
 
-def finalize_migration(uid: str, target_level: str):
-    """Atomically sets the new protection level and removes the migration status field."""
-    user_ref = db.collection('users').document(uid)
-    user_ref.update({'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD})
+class MigrationSuperseded(RuntimeError):
+    """The requested finalizer no longer matches the active privacy choice."""
+
+
+def finalize_migration(uid: str, target_level: str, *, operation_id: str | None = None) -> None:
+    """Set the protection level and remove the migration marker in one commit."""
+    patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
+    if not account_authority_writer_enabled():
+        if legacy_projection_enabled():
+            write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
+        else:
+            db.collection('users').document(uid).update(patch)
+        return
+
+    from database._client import run_transactional
+
+    client = get_data_plane_firestore_client()
+    user = client.collection('users').document(uid)
+    stable_id = operation_id or uuid.uuid4().hex
+
+    def validate(snapshot, privacy):
+        data = snapshot.to_dict() or {}
+        migration = data.get('migration_status')
+        if migration is not None:
+            if not isinstance(migration, dict) or migration.get('target_level') != target_level:
+                raise MigrationSuperseded('migration target changed')
+            binding = migration.get('batch_purge_binding')
+            if isinstance(binding, dict) and binding.get('started_at') == migration.get('started_at'):
+                if privacy.get('generation') != binding.get('generation'):
+                    raise MigrationSuperseded('migration was superseded by a protection change')
+        elif data.get('data_protection_level') == 'e2ee' and target_level != 'e2ee':
+            raise MigrationSuperseded('removing end-to-end encryption requires an active migration')
+
+    @transactional
+    def finalize(transaction):
+        mutate_account_authority(transaction, user, stable_id, patch, client=client, validate=validate)
+
+    run_transactional(client, finalize, transient=True)
+    push_owner_privacy(client, uid)
 
 
 # **************************************
@@ -1740,6 +2470,15 @@ def get_user_onboarding_state(uid: str) -> dict:
         user_data = user_doc.to_dict()
         return user_data.get('onboarding', {})
     return {}
+
+
+def get_user_onboarding_field(uid: str, *, firestore_client: Any = None) -> Any:
+    """Only ``users/{uid}.onboarding`` (projected read); ``{}`` when the user or field is missing."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshot = client.collection('users').document(uid).get(field_paths=['onboarding'])
+    if not getattr(snapshot, 'exists', False):
+        return {}
+    return (snapshot.to_dict() or {}).get('onboarding', {})
 
 
 def ensure_backend_onboarding_admission(uid: str, *, firestore_client: Any = None) -> bool:
@@ -1867,24 +2606,18 @@ def _s4_subscription_read(uid: str, variant: str, fetch) -> Subscription:
 
 
 def get_user_subscription(uid: str, *, firestore_client: Any | None = None, read_only: bool = False) -> Subscription:
-    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
-        return _s4_get_user_subscription_uncached(uid, firestore_client=firestore_client, read_only=read_only)
-    variant = f'subscription:{bool(read_only)}:{plane_id(firestore_client or db)}'
-    return _s4_subscription_read(
-        uid,
-        variant,
-        lambda: _s4_get_user_subscription_uncached(uid, firestore_client=firestore_client, read_only=read_only),
-    )
+    return _get_user_subscription_and_promo(uid, firestore_client=firestore_client, read_only=read_only)[0]
 
 
-def _s4_get_user_subscription_uncached(
+def _read_user_subscription_and_promo_uncached(
     uid: str, *, firestore_client: Any | None = None, read_only: bool = False
-) -> Subscription:
-    """Get a subscription; read_only suppresses default creation and legacy migration."""
+) -> tuple[Subscription, Optional[dict]]:
+    """Read subscription and normalized promotional fallback in one user snapshot."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_snapshot(uid, firestore_client or db, ['subscription'])
+    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
+        promo = normalize_subscription_promo(user_data.get(PROMO_FIELD))
         if 'subscription' in user_data:
             sub_data = user_data['subscription']
             legacy_free_plan = isinstance(sub_data, dict) and sub_data.get('plan') == 'free'
@@ -1893,6 +2626,7 @@ def _s4_get_user_subscription_uncached(
                 if not isinstance(sub_data, dict):
                     raise TypeError('Firestore subscription payload must be a mapping')
                 payload = dict(sub_data)
+                _apply_stripe_renewal_projection(payload, user_data)
                 if legacy_free_plan:
                     payload['plan'] = PlanType.basic.value
                 return payload
@@ -1903,7 +2637,9 @@ def _s4_get_user_subscription_uncached(
                 sub_data['plan'] = PlanType.basic.value
                 update_user_subscription(uid, sub_data)
             observe_subscription(uid, subscription)
-            return subscription
+            return subscription, promo
+    else:
+        promo = None
 
     # If subscription doesn't exist for the user, create and return a default free plan.
     # Imported here, not at module scope: utils.subscription imports this module, so a
@@ -1913,29 +2649,118 @@ def _s4_get_user_subscription_uncached(
 
     default_subscription = get_default_basic_subscription()
     if read_only:
-        return default_subscription
+        return default_subscription, promo
     # Strip dynamic fields before storing
     sub_to_store = default_subscription.model_dump()
     sub_to_store.pop('features', None)
     sub_to_store.pop('limits', None)
+    client = firestore_client or db
+
+    @transactional
+    def _provision_default(transaction) -> bool:
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced:
+            return False
+        existing = user_ref.get(field_paths=['subscription'], transaction=transaction)
+        if existing.exists and 'subscription' in (existing.to_dict() or {}):
+            return False
+        transaction.set(user_ref, {'subscription': sub_to_store}, merge=True)
+        return True
+
     with writing('subscription_cache', uid):
-        user_ref.set({'subscription': sub_to_store}, merge=True)
-    observe_subscription(uid, default_subscription)
-    return default_subscription
+        written = run_transactional(client, _provision_default, transient=True)
+    if written:
+        observe_subscription(uid, default_subscription)
+    return default_subscription, promo
+
+
+def _s4_get_user_subscription_uncached(
+    uid: str, *, firestore_client: Any | None = None, read_only: bool = False
+) -> Subscription:
+    """Get a subscription; read_only suppresses default creation and legacy migration."""
+    return _read_user_subscription_and_promo_uncached(uid, firestore_client=firestore_client, read_only=read_only)[0]
+
+
+def _get_user_subscription_and_promo(
+    uid: str, *, firestore_client: Any | None = None, read_only: bool = False
+) -> tuple[Subscription, Optional[dict]]:
+    """Read subscription and normalized ``subscription_promo`` through S4 cache when enabled."""
+    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
+        return _read_user_subscription_and_promo_uncached(uid, firestore_client=firestore_client, read_only=read_only)
+    client = firestore_client or db
+    variant = f'subscription_v2:{bool(read_only)}:{plane_id(client)}'
+
+    def valid(value: Any) -> bool:
+        return (
+            isinstance(value, dict)
+            and isinstance(value.get('subscription'), dict)
+            and (value.get('promo') is None or isinstance(value.get('promo'), dict))
+        )
+
+    def fetch() -> dict[str, Any]:
+        subscription, promo = _read_user_subscription_and_promo_uncached(
+            uid, firestore_client=client, read_only=read_only
+        )
+        return {'subscription': subscription.model_dump(), 'promo': promo}
+
+    payload = memo(
+        uid,
+        ('subscription', variant),
+        lambda: cached_read(
+            'subscription_cache',
+            uid,
+            variant,
+            fetch,
+            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
+            cacheable=valid,
+            validate=lambda value: bool(
+                valid(value) and parse_payload_strict(Subscription, value['subscription'], document_path=f'users/{uid}')
+            ),
+        ),
+    )
+    subscription = parse_payload_strict(Subscription, payload['subscription'], document_path=f'users/{uid}')
+    observe_subscription(uid, subscription)
+    return subscription, payload['promo']
+
+
+def get_user_subscription_promo(uid: str, *, firestore_client: Any | None = None) -> Optional[dict]:
+    """Read raw ``users/{uid}.subscription_promo`` without provisioning."""
+    user_doc = user_snapshot(uid, firestore_client or db, [PROMO_FIELD])
+    if not getattr(user_doc, 'exists', True):
+        return None
+    data = user_doc.to_dict() or {}
+    promo = data.get(PROMO_FIELD)
+    return dict(promo) if isinstance(promo, Mapping) else None
 
 
 def get_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
     """Gets the user's stored subscription without creating a default record."""
+    return get_existing_user_subscription_and_fields(uid, (), firestore_client=firestore_client)[0]
+
+
+_DEFAULT_GET_USER_SUBSCRIPTION = get_user_subscription
+_DEFAULT_GET_EXISTING_USER_SUBSCRIPTION = get_existing_user_subscription
+
+
+def get_existing_user_subscription_and_fields(
+    uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
+) -> tuple[Optional[Subscription], dict]:
+    """The stored subscription plus top-level ``fields`` of the user document, in the same single read."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_ref.get(['subscription'])
+    user_doc = user_ref.get(
+        ['subscription', STRIPE_RENEWAL_FIELD, *fields],
+        **({'transaction': transaction} if transaction is not None else {}),
+    )
     if not user_doc.exists:
         observe_subscription(uid, None)
-        return None
+        return None, {}
 
     user_data = user_doc.to_dict()
+    extra = {name: user_data.get(name) for name in fields}
     if 'subscription' not in user_data:
         observe_subscription(uid, None)
-        return None
+        return None, extra
 
     sub_data = user_data['subscription']
 
@@ -1943,13 +2768,58 @@ def get_existing_user_subscription(uid: str, *, firestore_client: Any | None = N
         if not isinstance(sub_data, dict):
             raise TypeError('Firestore subscription payload must be a mapping')
         payload = dict(sub_data)
+        _apply_stripe_renewal_projection(payload, user_data)
         if payload.get('plan') == 'free':
             payload['plan'] = PlanType.basic.value
         return payload
 
     subscription = parse_snapshot_strict(Subscription, user_doc, payload_from_snapshot=subscription_payload)
     observe_subscription(uid, subscription)
-    return subscription
+    return subscription, extra
+
+
+def get_existing_user_subscription_and_fields_cached(
+    uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None
+) -> tuple[Optional[Subscription], dict]:
+    """Read the commercial subscription and user fields through the 60 s S4 cache."""
+    client = firestore_client or db
+    variant = f"existing:{plane_id(client)}:{','.join(fields)}"
+
+    def valid(value: Any) -> bool:
+        return (
+            isinstance(value, dict)
+            and isinstance(value.get('fields'), dict)
+            and (value.get('subscription') is None or isinstance(value.get('subscription'), dict))
+        )
+
+    def fetch() -> dict[str, Any]:
+        subscription, extra = get_existing_user_subscription_and_fields(uid, fields, firestore_client=client)
+        return {
+            'subscription': subscription.model_dump() if subscription is not None else None,
+            'fields': extra,
+        }
+
+    payload = memo(
+        uid,
+        ('existing_subscription_fields', variant),
+        lambda: cached_read(
+            'subscription_cache',
+            uid,
+            variant,
+            fetch,
+            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
+            cacheable=valid,
+            validate=valid,
+        ),
+    )
+    extra = payload['fields']
+    raw_subscription = payload['subscription']
+    if raw_subscription is None:
+        observe_subscription(uid, None)
+        return None, extra
+    subscription = parse_payload_strict(Subscription, raw_subscription, document_path=f'users/{uid}')
+    observe_subscription(uid, subscription)
+    return subscription, extra
 
 
 def get_user_training_data_opt_in(uid: str) -> Optional[dict]:
@@ -2043,6 +2913,8 @@ def get_user_valid_subscription(
     - It's a paid plan with a 'current_period_end' that has not passed yet.
       This allows users to use the service until the end of the billing period
       they paid for, even after cancelling.
+    - Or, when commercial access is absent/expired and ``include_promotions=True``,
+      an unexpired ``subscription_promo`` grant on the user document.
 
     Returns the Subscription object if valid, otherwise None.
 
@@ -2055,23 +2927,27 @@ def get_user_valid_subscription(
     # ImportError whenever it is the first of the pair to be imported.
     from utils.subscription import get_default_basic_subscription
 
+    promo = None
     if provision:
-        subscription = get_user_subscription(uid, firestore_client=firestore_client)
+        # Preserve monkeypatch hooks in unit tests that stub `get_user_subscription` without Firestore.
+        if include_promotions and get_user_subscription is _DEFAULT_GET_USER_SUBSCRIPTION:
+            subscription, promo = _get_user_subscription_and_promo(uid, firestore_client=firestore_client)
+        else:
+            subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
-        subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
+        if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+            subscription, extra = get_existing_user_subscription_and_fields(
+                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            )
+            promo = extra.get(PROMO_FIELD)
+        else:
+            subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
         if subscription is None:
             subscription = get_default_basic_subscription()
 
-    # Promotional access is separate authority; billing readers above keep the
-    # commercial subscription/price/version untouched. Expiry is checked on
-    # every admission, outside the commercial subscription cache.
-    from utils.referral_campaign import GRANT_FIELD, campaign_enabled, effective_subscription_payload
-
-    if include_promotions and campaign_enabled():
-        grant_doc = user_snapshot(uid, firestore_client or db, [GRANT_FIELD])
-        grant = (grant_doc.to_dict() or {}).get(GRANT_FIELD)
+    if include_promotions and promo is not None:
         original = subscription.model_dump()
-        projected = effective_subscription_payload(original, grant)
+        projected = effective_promo_subscription_payload(original, promo)
         if projected != original:
             subscription = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
 
@@ -2087,6 +2963,38 @@ def get_user_valid_subscription(
 
     # Fallback to default basic subscription
     return get_default_basic_subscription()
+
+
+def first_week_stamp_for(uid: str, created_at: Any, *, interval_from: tuple[Any, Any] | None = None) -> dict | None:
+    """The first-week window for a conversation this owner created inside a paid start.
+
+    Reads the commercial subscription through the existing 60 s cache, never
+    inside a conversation write codec. A missing epoch or unavailable
+    eligibility read returns None and preserves today's behavior (SCA-4790).
+    """
+    from config.summary_guarantee import first_week_enabled, first_week_interval, first_week_stamp
+
+    if not first_week_enabled():
+        return None
+    try:
+        subscription, fields = get_existing_user_subscription_and_fields_cached(uid, ('paid_since',))
+    except Exception:
+        record_fallback(
+            component='other',
+            from_mode='first_week_subscription_read',
+            to_mode='today_policy',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+    if subscription is None:
+        return None
+    subscription_data = subscription.model_dump() if hasattr(subscription, 'model_dump') else subscription
+    if not _is_paid_plan(subscription_data) or _status_value(subscription_data) != 'active':
+        return None
+    period = interval_from or (subscription.current_period_start, subscription.current_period_end)
+    return first_week_stamp(fields.get('paid_since'), created_at, interval=first_week_interval(*period))
 
 
 # **************************************
@@ -2501,21 +3409,86 @@ def get_ai_user_profile(uid: str) -> Optional[dict]:
     return get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
 
 
+def get_ai_user_profile_fresh(uid: str) -> Optional[dict]:
+    """Uncached read for read-modify-write and refresh cadence decisions."""
+    return _get_ai_user_profile_from_firestore(uid)
+
+
 def update_ai_user_profile(
-    uid: str, profile_text: str = None, generated_at=None, data_sources_used: int = None
+    uid: str,
+    profile_text: str = None,
+    generated_at=None,
+    data_sources_used: int = None,
+    source: Optional[str] = None,
 ) -> dict:
-    """Update AI user profile.  Only writes non-None fields (partial update)."""
+    """Update AI user profile.  Only writes non-None fields (partial update).
+
+    ``source`` records who wrote the text (``user_edit``/``exploration`` from clients);
+    a legacy PATCH without one is recorded as ``client``.
+    """
     # Read existing profile directly from Firestore — never from cache — because
     # this is a read-modify-write path. Using a stale cached projection here
     # could overwrite newer profile fields.
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
         existing['profile_text'] = profile_text
+        existing['source'] = source or 'client'
     if generated_at is not None:
         existing['generated_at'] = generated_at
+    elif profile_text is not None and source:
+        existing['generated_at'] = datetime.now(timezone.utc).isoformat()
     if data_sources_used is not None:
         existing['data_sources_used'] = data_sources_used
     user_ref = db.collection('users').document(uid)
     user_ref.update({'ai_user_profile': existing})
     invalidate(_USER_AI_PROFILE_CACHE, uid)
     return existing
+
+
+@transactional
+def _write_ai_user_profile_if_unchanged_txn(
+    transaction,
+    client,
+    uid: str,
+    expected_text: str,
+    profile: dict,
+    effect_source: ConversationEffectSource | None,
+    conversation_inputs: tuple[ProfileConversationInput, ...],
+) -> bool:
+    require_active_account(transaction, client, uid)
+    if effect_source is not None:
+        effect_source.validate(transaction, client, uid)
+    for source in conversation_inputs:
+        source.validate(transaction, client, uid)
+    user_ref = client.collection('users').document(uid)
+    snapshot = user_ref.get(transaction=transaction)
+    if not snapshot.exists:
+        return False
+    current = (snapshot.to_dict() or {}).get('ai_user_profile') or {}
+    if str(current.get('profile_text') or '').strip() != expected_text:
+        return False
+    transaction.update(user_ref, {'ai_user_profile': profile})
+    return True
+
+
+def write_ai_user_profile_if_unchanged(
+    uid: str,
+    expected_text: str,
+    profile: dict,
+    *,
+    effect_source: ConversationEffectSource | None = None,
+    conversation_inputs: tuple[ProfileConversationInput, ...] = (),
+    firestore_client: Any = None,
+) -> bool:
+    """Replace the generated profile if the account, source inputs and stored text are current."""
+    client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
+    written = _write_ai_user_profile_if_unchanged_txn(
+        client.transaction(), client, uid, expected_text, profile, effect_source, conversation_inputs
+    )
+    invalidate(_USER_AI_PROFILE_CACHE, uid)
+    return written
+
+
+def delete_ai_user_profile(uid: str) -> None:
+    db.collection('users').document(uid).update({'ai_user_profile': firestore.DELETE_FIELD})
+    invalidate(_USER_AI_PROFILE_CACHE, uid)

@@ -27,22 +27,11 @@ class Priority(IntEnum):
     FRESH = 0
     RECENT = 1
     DEEP = 2
+    BACKLOG = 3
 
 
 # David's fresh bar (2026-10-20): capture lag at most 10 min at upload.
 FRESH_CAPTURE_LAG_SECONDS = 600.0
-
-# Terminal exclusion keeps future nonterminal strings visible; the census gates missing/null state.
-MERGE_POLL_TERMINAL_STATES = tuple(
-    'committed dead quarantined privacy_blocked partial_retired provider_superseded'.split()
-)
-
-
-def held_poll_skip_enabled() -> bool:
-    from config.refactor_modes import default_off
-
-    return default_off('BATCH_HELD_POLL_SKIP_ENABLED')
-
 
 # A full grace window is also given to pre-field rows on first observation.
 HELD_DEAD_LETTER_SECONDS = 7 * 86400
@@ -54,6 +43,10 @@ def batch_held_dead_letter_enabled() -> bool:
     from config.policy.kill_switches import kill_switch
 
     return kill_switch('BATCH_HELD_DEAD_LETTER_ENABLED')
+
+
+def parked_job_sweeper_enabled() -> bool:
+    return kill_switch('BATCH_PARKED_JOB_SWEEPER_ENABLED', log=False)
 
 
 def projection_source_deleted_enabled() -> bool:
@@ -89,6 +82,35 @@ def projection_hold_recovery_enabled() -> bool:
     )
 
 
+MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
+MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+
+
+def missing_target_placement_admits(owner_id: object) -> bool:
+    """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
+
+    Needs the switch and the owner's tag (sha256(uid)[:12]) in the comma-separated owner list. There is no
+    wildcard and an empty list admits nobody. Read per call.
+    """
+    if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return False
+    owners = {value.strip().lower() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    if not isinstance(owner_id, str) or not owner_id:
+        return False
+    return hashlib.sha256(owner_id.encode()).hexdigest()[:12] in owners
+
+
+MISSING_TARGET_PLACEMENT_RUN_ID_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID'
+# Stamped on every conversation a placement creates; placement appends only to rows of its own run.
+PLACEMENT_RUN_FIELD = 'recovery_run_id'
+
+
+def missing_target_placement_run_id() -> str | None:
+    """The pilot's run id, or None (no placement runs): 1-64 of [A-Za-z0-9._-], starting alphanumeric."""
+    value = os.getenv(MISSING_TARGET_PLACEMENT_RUN_ID_ENV, '').strip()
+    return value if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', value) else None
+
+
 T = TypeVar('T')
 
 
@@ -110,6 +132,13 @@ def in_percent_cohort(owner_id: str, percent: float) -> bool:
 
     bucket = cohort_bucket(owner_id, '')
     return bucket < percent
+
+
+LIVE_WINDOW_SECONDS = 6 * 60 * 60  # Same default as SYNC_FRESH_MAX_AGE_SECONDS.
+
+
+def live_window_seconds() -> int:
+    return max(1, int(os.getenv('LIVE_WINDOW_SECONDS', str(LIVE_WINDOW_SECONDS))))
 
 
 def fresh_gpu_priority_enabled() -> bool:
@@ -222,12 +251,6 @@ def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> boo
     )
 
 
-def shared_live_enabled() -> bool:
-    from config.policy import resolve_stage_policy
-
-    return resolve_stage_policy('', 'scheduler').shared_live
-
-
 def control_candidate_fanout(fanout: int | None = None) -> int:
     """Bound hint reads; 64 restores the previous candidate query width."""
     try:
@@ -239,6 +262,26 @@ def control_candidate_fanout(fanout: int | None = None) -> int:
 
 def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
+
+
+def batched_recheck_enabled() -> bool:
+    """SCA-5987 PR A kill switch: one read-only recheck snapshot per admission batch; false restores per-lease."""
+    return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
+
+
+DISPATCH_GRANT_MAX_AGE_ENV = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+DISPATCH_GRANT_MAX_AGE_CHOICES = {'15': 15, '60': 60}
+
+
+def dispatch_grant_max_age_seconds() -> int:
+    """SCA-5987 PR C: how old a unit's lease-time admission may be for its GPU submit to skip the
+    synchronous recheck. Only the exact strings '15' and '60' enable it; anything else is 0, which
+    rechecks every submit as before."""
+    return DISPATCH_GRANT_MAX_AGE_CHOICES.get(os.getenv(DISPATCH_GRANT_MAX_AGE_ENV, ''), 0)
+
+
+def dispatch_overlap_enabled() -> bool:
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 
 
 def idle_poll_max_seconds() -> float:
@@ -389,6 +432,14 @@ def worker_silence_disposition_enabled() -> bool:
     )
 
 
+def silence_read_skip_enabled() -> bool:
+    """R9: false restores the full silent-unit projection/accounting path."""
+    return rollout_default_on(
+        'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED',
+        os.getenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', 'true').strip().lower() not in {'false', 'off', '0'},
+    )
+
+
 LONG_SPEECH_HANDOFF_SECONDS = 5.0
 
 
@@ -426,13 +477,13 @@ def worker_validation_disposition_enabled() -> bool:
     )
 
 
-STRICT_VAD_SHADOW_PERCENT_DEFAULT = 10.0
+STRICT_VAD_SHADOW_PERCENT_DEFAULT = 0.0
 
 
 def strict_vad_shadow_percent() -> float:
     """Sampled share of the CPU strict-VAD shadow; 0 disables, 100 restores full."""
     try:
-        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '10').strip())
+        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '0').strip())
     except ValueError:
         return STRICT_VAD_SHADOW_PERCENT_DEFAULT
     if not math.isfinite(value):
@@ -502,6 +553,54 @@ def recovery_dispatch_interval_seconds() -> float:
     return value if 1 <= value <= RECOVERY_DISPATCH_INTERVAL_MAX else RECOVERY_DISPATCH_INTERVAL_DEFAULT
 
 
+RECOVERY_FRESH_WINDOW_MIN = 60
+RECOVERY_FRESH_WINDOW_MAX = 21600
+
+
+def recovery_fresh_window_seconds() -> int:
+    """Default off (0): the dispatch sweep only walks quarantined units in document order.
+
+    A value of 60..21600 turns on the sweep's first pass: units admitted within that many
+    seconds that a worker refused and that still await a recovery intent are
+    read oldest first by quarantined_at and
+    handed to recovery by a pass of their own, beside the document-order sweep, which is
+    not changed. The pass only acts on
+    owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
+    malformed or out-of-range values keep the pass off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if RECOVERY_FRESH_WINDOW_MIN <= value <= RECOVERY_FRESH_WINDOW_MAX else 0
+
+
+def recovery_catchup_window_seconds(fresh_window: int) -> int:
+    """Default off (0). Only read while the fresh window is on.
+
+    A horizon longer than the fresh window, up to two days, adds a paced catch-up page.
+    It takes held units admitted within the backfill horizon, oldest first, across all
+    owners. Each unit still has to pass its recorded recovery policy and funding fences.
+    Malformed or out-of-range values keep it off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if 0 < fresh_window < value <= 2 * 24 * 60 * 60 else 0
+
+
+# Window candidates handed to recovery side by side in one pass. Each hand-off is the same fenced
+# prepare / wake claim / task create as the sweep's; only the waiting on those calls overlaps.
+RECOVERY_WINDOW_DISPATCH_WORKERS = 4
+
+
 SERVING_METRICS_MIN_REFRESH_DEFAULT = 30.0
 SERVING_METRICS_MIN_REFRESH_MAX = 60.0
 
@@ -534,7 +633,7 @@ ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS = 1800
 ALLOWANCE_HOLD_RETRY_MAX_SECONDS = 86400
 
 
-def allowance_hold_retry_seconds() -> int:
+def allowance_hold_retry_seconds(*, gpu: bool = False) -> int:
     """Ship-on re-lease hold for an exhausted plan allowance or usage budget.
 
     An exhausted allowance is durable until the plan changes, so a held unit's
@@ -542,8 +641,11 @@ def allowance_hold_retry_seconds() -> int:
     waits; the scheduler escalation ladder keeps today's behaviour below this
     value. ``60`` restores the former short cycle (steady 300 s after
     escalation). Malformed or out-of-range values keep the default.
+    ``gpu`` (GPU spend admission) reads ``BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS``
+    first, so a host serving both lanes keeps a separate provider-STT hold.
     """
-    raw = os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
+    raw = os.getenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '').strip() if gpu else ''
+    raw = raw or os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
     if not raw:
         return ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS
     try:
@@ -565,29 +667,6 @@ def projection_striping_enabled() -> bool:
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED')
-
-
-PROJECTION_FINISH_BACKOFF_SECONDS = (60.0, 300.0, 900.0)
-
-
-def projection_finish_backoff_enabled() -> bool:
-    """Default off; only ``true`` defers an unchanged persisted/ready finish walk.
-
-    Off keeps the legacy query and disables no-change deferral transactions.
-    Clock writes on state transitions are unconditional on every writer host.
-    On uses the due-clock filter only after the shared backfill marker exists;
-    until then it keeps the legacy page without per-row stamping. Rollback and
-    re-enable are safe because flag-off writers keep maintaining the clock.
-    """
-    from config.policy import kill_switch
-
-    return kill_switch('BATCH_PROJECTION_FINISH_BACKOFF_ENABLED')
-
-
-def projection_finish_backoff_delay(step: int) -> float:
-    """60 s, then 300 s, then 900 s for a repeatedly unchanged row; capped."""
-    index = max(0, min(int(step), len(PROJECTION_FINISH_BACKOFF_SECONDS) - 1))
-    return PROJECTION_FINISH_BACKOFF_SECONDS[index]
 
 
 PROJECTION_DISCOVERY_STRIPES = 4096
@@ -651,6 +730,17 @@ def provider_backlog_release_enabled() -> bool:
     from config.refactor_modes import default_off
 
     return default_off('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED')
+
+
+def provider_backlog_held() -> bool:
+    """A provider-route row not stamped fresh waits for the metered lane or the legacy hold.
+
+    One rule for the ordered merge, which holds such a row, and the GPU overflow pump, which
+    must not move a unit into that hold.
+    """
+    return (
+        kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False) or not provider_backlog_release_enabled()
+    )
 
 
 def provider_fresh_capture_lag_seconds() -> int:
@@ -718,6 +808,20 @@ def projection_followup_page_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_PROJECTION_FOLLOWUP_PAGE_ENABLED')
 
 
+def projection_followup_early_coalesce_enabled() -> bool:
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED', log=False)
+
+
+def projection_followup_sibling_precheck_enabled() -> bool:
+    """Kill switch: a ready discovered follow-up skips work that cannot progress or write (#27410)."""
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED', log=False)
+
+
+def projection_followup_claimed_sibling_skip_enabled() -> bool:
+    """Kill switch: a ready sibling skips its read-only check once a same-page sibling claims completion."""
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', log=False)
+
+
 def owner_drain_enabled() -> bool:
     """Kill switch: a per-process owner drain replaces the sweep-shared walk budget."""
     from config.policy import kill_switch
@@ -735,11 +839,25 @@ def owner_drain_admission_diagnostics_enabled() -> bool:
     }
 
 
+def projection_overlap_diagnostics_enabled() -> bool:
+    """Default-on diagnostics; disable before startup without changing discovery."""
+    return os.getenv('BATCH_PIPELINE_PROJECTION_OVERLAP_DIAGNOSTICS', '1').strip().lower() not in {
+        '0',
+        'off',
+        'false',
+        'no',
+    }
+
+
 def serving_projection_sweep_enabled() -> bool:
     """Only ``off`` disables serving-instance discovery; owner wakes still run."""
     from config.policy import kill_switch
 
     return kill_switch('BATCH_PIPELINE_SERVING_PROJECTION_SWEEP')
+
+
+def projection_outbox_enabled() -> bool:
+    return kill_switch('BATCH_PROJECTION_OUTBOX', log=False)
 
 
 def _pump_bound(raw: str, default: int, maximum: int, minimum: int = 1) -> int:
@@ -795,21 +913,6 @@ def serving_tick_seconds() -> float:
     return _serving_effective_tick(serving_sweep_page_rows(), requested_tick)
 
 
-def projection_pump_enabled() -> bool:
-    """Process-role opt-in: only ``true`` starts the otherwise inert pump."""
-    from config.policy import kill_switch
-
-    return kill_switch('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED')
-
-
-def projection_pump_tick_seconds() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_TICK_SECONDS', '20'), 20, 60, 2)
-
-
-def projection_pump_sweep_pages() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_SWEEP_PAGES', '1'), 1, 4)
-
-
 def max_owner_drains() -> int:
     return _pump_bound(os.getenv('BATCH_PIPELINE_MAX_OWNER_DRAINS', '8'), 8, 16)
 
@@ -861,6 +964,11 @@ def projection_drain_live_target_backoff_enabled() -> bool:
 def projection_privacy_refusal_resume_enabled() -> bool:
     """Default on; only off disables recovery from a stale privacy refusal."""
     return kill_switch('PROJECTION_PRIVACY_REFUSAL_RESUME')
+
+
+def projection_gone_target_head_enabled() -> bool:
+    """Default on; false keeps a chain head whose output target is gone waiting, as before #28140."""
+    return kill_switch('BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED', log=False)
 
 
 def projection_drain_privacy_backoff_seconds() -> int:
@@ -926,6 +1034,35 @@ def projection_followup_slots(default: int = PROJECTION_FOLLOWUP_SLOTS_DEFAULT) 
     return value if 1 <= value <= PROJECTION_FOLLOWUP_SLOTS_MAX else default
 
 
+PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
+
+
+def projection_followup_discovery_interval_is_set() -> bool:
+    """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
+
+    A set value, ``0`` included, is an operator's decision for this process and wins over rule
+    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
+
+
+def projection_followup_discovery_interval_seconds() -> float:
+    """Minimum seconds between one serving process's periodic follow-up discovery reads.
+
+    ``0`` (the default) keeps today's behavior: discover on every serving pass whose
+    queue has drained. A positive value paces only the periodic sweep, so fleet sweep
+    volume stops scaling with serving-pass speed. Targeted owner-chain wakes and
+    queued rows are never delayed. Malformed or out-of-range values keep ``0``.
+    """
+    raw = os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip()
+    try:
+        value = float(raw) if raw else 0.0
+    except ValueError:
+        return 0.0
+    if not math.isfinite(value) or not 0 <= value <= PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX:
+        return 0.0
+    return value
+
+
 PROJECTION_FOLLOWUP_BACKOFF_DEFAULT = 900.0
 PROJECTION_FOLLOWUP_BACKOFF_MAX = 3600.0
 
@@ -946,6 +1083,18 @@ def projection_followup_backoff_seconds() -> float:
     if not math.isfinite(value) or not 0 <= value <= PROJECTION_FOLLOWUP_BACKOFF_MAX:
         return PROJECTION_FOLLOWUP_BACKOFF_DEFAULT
     return value
+
+
+def scan_parking_enabled() -> bool:
+    """Ship-on fixed-scan cut (SCA-7495 PR-3); only ``off`` restores today's scans.
+
+    On: unchanged blocked/incomplete finish and follow-up rows park on their discovery clocks
+    (``database.batch_pipeline_scan_parking``), the serving projection sweep runs on the
+    maintenance leader only, and the upload-coalescing drain polls every 60 s while it finds nothing
+    due. ``off`` (after trimming and lowercasing) restores every page and cadence; rows already
+    parked return within one parking bound (3600 s). Any other value keeps it on.
+    """
+    return os.getenv('BATCH_SCAN_PARKING', 'on').strip().lower() != 'off'
 
 
 WORKER_PIPELINE_DEPTH_DEFAULT = 2
@@ -1061,6 +1210,21 @@ def merge_head_wait_seconds() -> float:
     if value <= 0:
         return 0.0
     return value if value <= MERGE_HEAD_WAIT_MAX else MERGE_HEAD_WAIT_DEFAULT
+
+
+# A head still unready this long after admission is starved stock, not a unit about to finish.
+MERGE_STALE_HEAD_SECONDS = 1800.0
+
+
+# A head still without text this long after admission is not coming within any head wait.
+# Production, 2026-11-30: none of the sampled heads this old got its text within the wait.
+MERGE_GONE_HEAD_SECONDS = 86400.0
+
+
+def merge_stale_head_skip(owner_id: str) -> bool:
+    """Canary: listed owners skip the head wait behind a stale head. Unset or empty: nobody."""
+    raw = os.getenv('BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST', '')
+    return bool(owner_id) and owner_id in {uid.strip() for uid in raw.split(',') if uid.strip()}
 
 
 MERGE_CATCH_UP_DEPTH_DEFAULT = 16

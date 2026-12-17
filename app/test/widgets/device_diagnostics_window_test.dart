@@ -24,12 +24,13 @@ class _NoConnectivityPlatform extends ConnectivityPlatform {
   Stream<List<ConnectivityResult>> get onConnectivityChanged => const Stream.empty();
 }
 
-BleDisconnectEvent _event(int timestamp, {String eventType = 'disconnect', int timeToReconnectMs = 0}) {
+BleDisconnectEvent _event(int timestamp,
+    {String eventType = 'disconnect', int timeToReconnectMs = 0, bool isManual = false}) {
   return BleDisconnectEvent(
     timestamp: timestamp,
     reason: eventType == 'fail_to_connect' ? 'connection_timeout' : 'clean_disconnect',
     reasonCode: 8,
-    isManual: false,
+    isManual: isManual,
     eventType: eventType,
     lastRssi: -70,
     connectionDurationMs: eventType == 'disconnect' ? 60000 : 0,
@@ -150,7 +151,7 @@ void main() {
         _event(since + 3600 * 1000, timeToReconnectMs: 5000), // recovered → counted
         _event(since + 90 * 60 * 1000, timeToReconnectMs: 7000), // recovered → counted
         _event(since + 2 * 3600 * 1000, eventType: 'fail_to_connect'), // counted as failed connect
-        _event(since + 3 * 3600 * 1000, timeToReconnectMs: 0), // not yet reconnected → excluded
+        _event(since + 3 * 3600 * 1000, timeToReconnectMs: 0), // not yet reconnected → still a drop
       ]),
     );
     mockBleHostApi('getExtendedDeviceDiagnostics', jsonEncode({'counters_since': since}));
@@ -160,17 +161,17 @@ void main() {
     expect(find.text('Right Now'), findsOneWidget);
     expect(find.text('Last 7 Days'), findsOneWidget);
     expect(find.text('Drops'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
     expect(find.text('Failed connections'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
     expect(find.text('Longest gap'), findsOneWidget);
     expect(find.text('7s'), findsOneWidget);
-    expect(find.text('Since pairing: 10048 drops, 12 failed connections.'), findsOneWidget);
+    expect(find.text('Since pairing: 10048 reconnections, 12 failed connections.'), findsOneWidget);
     // The failed connect is days old, so the verdict stays healthy; median of 5 s and 7 s.
     expect(find.byKey(const Key('diagnostics_verdict_ok')), findsOneWidget);
     expect(find.text('Brief drops, back in about 6s each time'), findsOneWidget);
     // Counts are neutral text, never status colours.
-    expect(textColor(tester, '2'), OmiColors.textSecondary);
+    expect(textColor(tester, '3'), OmiColors.textSecondary);
     expect(textColor(tester, '1'), OmiColors.textSecondary);
     // Lifetime numbers no longer hold the headline position.
     expect(find.text('10048'), findsNothing);
@@ -206,23 +207,26 @@ void main() {
       expect(find.text('Drops'), findsOneWidget);
       expect(find.text('Failed connections'), findsOneWidget);
       expect(find.text(hasRecentEvents ? '1' : '0'), findsNWidgets(2));
-      expect(find.text('Since pairing: 10048 drops, 12 failed connections.'), findsOneWidget);
+      expect(find.text('Since pairing: 10048 reconnections, 12 failed connections.'), findsOneWidget);
     });
   }
 
-  testWidgets('missing window anchor falls back to lifetime counts, labelled since pairing', (tester) async {
-    mockBleHostApi('getDeviceDiagnostics', diagnostics(const [], connectedAt: 0));
+  testWidgets('missing anchor counts retained unrecovered drops and keeps lifetime reconnections separate',
+      (tester) async {
+    mockBleHostApi(
+        'getDeviceDiagnostics', diagnostics([_event(DateTime.now().millisecondsSinceEpoch - 1000)], connectedAt: 0));
     // No counters_since: extended diagnostics came back empty.
     mockBleHostApi('getExtendedDeviceDiagnostics', jsonEncode({}));
 
     await pumpPage(tester);
 
     expect(find.text('Drops'), findsOneWidget);
-    expect(find.text('10048 since pairing'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
     expect(find.text('Failed connections'), findsOneWidget);
-    expect(find.text('12 since pairing'), findsOneWidget);
-    expect(find.textContaining('Since pairing:'), findsNothing);
-    expect(find.text('No drops this week'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
+    expect(find.text('Since pairing: 10048 reconnections, 12 failed connections.'), findsOneWidget);
+    expect(find.text('No drops this week'), findsNothing);
+    expect(find.byKey(const Key('diagnostics_verdict_ok')), findsNothing);
   });
 
   testWidgets('a failed connection in the last 24 hours turns the verdict', (tester) async {
@@ -266,9 +270,10 @@ void main() {
         .where((d) => d.shape == BoxShape.circle)
         .map((d) => d.color)
         .toList();
+    // An older failure is grey like any routine event: only the last 24 hours is red.
     expect(dots().where((c) => c == OmiColors.danger), hasLength(1));
-    expect(dots().where((c) => c == OmiColors.warning), hasLength(1));
-    expect(dots().where((c) => c == OmiColors.textTertiary), hasLength(1));
+    expect(dots().where((c) => c == OmiColors.warning), isEmpty);
+    expect(dots().where((c) => c == OmiColors.textTertiary), hasLength(2));
   });
 
   testWidgets("David's week renders healthy: 357 recovered drops, one long gap, no failures", (tester) async {
@@ -297,7 +302,7 @@ void main() {
     expect(find.text('357'), findsOneWidget);
     expect(find.text('about 2 an hour'), findsOneWidget);
     expect(find.text('40s'), findsOneWidget);
-    expect(find.text('Since pairing: 368 drops, 0 failed connections.'), findsOneWidget);
+    expect(find.text('Since pairing: 368 reconnections, 0 failed connections.'), findsOneWidget);
     expect(textColor(tester, '357'), OmiColors.textSecondary);
     // −68 dBm is Good, and Good is green.
     expect(find.text('Good'), findsOneWidget);
@@ -313,19 +318,19 @@ void main() {
       expect(diagnosticsSignalFor(-76), DiagnosticsSignal.fair);
       expect(diagnosticsSignalFor(-85), DiagnosticsSignal.fair);
       expect(diagnosticsSignalFor(-86), DiagnosticsSignal.weak);
-      expect(diagnosticsSignalColor(-60), OmiColors.success);
-      expect(diagnosticsSignalColor(-68), OmiColors.success);
-      expect(diagnosticsSignalColor(-75), OmiColors.success);
-      expect(diagnosticsSignalColor(-76), OmiColors.warning);
-      expect(diagnosticsSignalColor(-85), OmiColors.warning);
+      expect(diagnosticsSignalColor(-60), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-68), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-75), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-76), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-85), OmiColors.textPrimary);
       expect(diagnosticsSignalColor(-86), OmiColors.danger);
     });
 
-    test('battery is green above 20%, amber to 11%, red at 10% and below', () {
-      expect(diagnosticsBatteryColor(100), OmiColors.success);
-      expect(diagnosticsBatteryColor(21), OmiColors.success);
-      expect(diagnosticsBatteryColor(20), OmiColors.warning);
-      expect(diagnosticsBatteryColor(11), OmiColors.warning);
+    test('battery is neutral above 10%, red at 10% and below', () {
+      expect(diagnosticsBatteryColor(100), OmiColors.textPrimary);
+      expect(diagnosticsBatteryColor(21), OmiColors.textPrimary);
+      expect(diagnosticsBatteryColor(20), OmiColors.textPrimary);
+      expect(diagnosticsBatteryColor(11), OmiColors.textPrimary);
       expect(diagnosticsBatteryColor(10), OmiColors.danger);
       expect(diagnosticsBatteryColor(0), OmiColors.danger);
     });
@@ -358,6 +363,41 @@ void main() {
       expect(recent.failedLast24h, 1);
     });
 
+    test('unrecovered drops count but manual actions and audio recovery stamps do not', () {
+      final summary = summarizeDiagnostics([
+        _event(now - hour, timeToReconnectMs: 0),
+        _event(now - hour, timeToReconnectMs: 2000, isManual: true),
+        _event(now - hour, eventType: 'audio_recovered', timeToReconnectMs: 5000),
+        _event(now - hour, eventType: 'fail_to_connect', timeToReconnectMs: 9000),
+      ], nowMs: now, sinceMs: now - 2 * hour);
+      expect(summary.drops, 1);
+      expect(summary.failed, 1);
+      expect(summary.medianReconnectMs, isNull);
+      expect(summary.longestGapMs, isNull);
+    });
+
+    test('bundle and UI share the retained window even without an anchor or for future rows', () {
+      final times = [now - 8 * 24 * hour, now - hour, now + hour];
+      final events = [for (final t in times) _event(t)];
+      final rows = [
+        for (final t in times) {'timestamp': t, 'eventType': 'disconnect', 'isManual': false}
+      ];
+      expect(summarizeDiagnostics(events, nowMs: now).drops, 1);
+      expect(
+          diagnosticsWindowDropCount([
+            ...rows,
+            {'timestamp': now - hour, 'eventType': 'disconnect', 'isManual': true},
+            {'timestamp': now - hour, 'eventType': 'audio_recovered', 'isManual': false},
+          ], nowMs: now),
+          1);
+      expect(
+          diagnosticsWindowDropCount([
+            {'timestamp': now - hour, 'lostAudioResolvedAt': now},
+          ], nowMs: now),
+          0,
+          reason: 'legacy recovery stamps are not BLE drops');
+    });
+
     test('median, longest gap and hourly rate over the window', () {
       final summary = summarizeDiagnostics(
         [
@@ -370,10 +410,10 @@ void main() {
         nowMs: now,
         sinceMs: now - 2 * hour,
       );
-      expect(summary.drops, 2);
+      expect(summary.drops, 3);
       expect(summary.medianReconnectMs, 2500);
       expect(summary.longestGapMs, 3000);
-      expect(summary.dropsPerHour, 1);
+      expect(summary.dropsPerHour, 2);
     });
 
     test('no drops and no window anchor leave the derived values empty', () {

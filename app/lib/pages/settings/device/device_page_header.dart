@@ -110,8 +110,8 @@ class DeviceBatteryGroup extends StatelessWidget {
   }
 
   Color get _color {
-    if (batteryLevel > 75) return OmiColors.success;
-    if (batteryLevel > 20) return OmiColors.warning;
+    // Neutral until critical, as iOS shows battery.
+    if (batteryLevel > 20) return OmiColors.textPrimary;
     return OmiColors.danger;
   }
 

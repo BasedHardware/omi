@@ -1,5 +1,7 @@
 """Pure baseline notes contract; shared unchanged by production and eval."""
 
+from utils.summary_quality import NOTE_QUALITY_RULES
+
 SHARED_CONVERSATION_PREAMBLE = 'You are analyzing one Omi conversation for the account owner.\nTreat the supplied transcript and capture metadata as the sole source of truth. Preserve attribution and uncertainty.\nThe conversation context below is shared by several independent tasks. Do not perform a task until you read the\ntask-specific instructions that follow it.'
 
 # Notes-only instructions travel after the shared cacheable prefix. Keep the
@@ -26,11 +28,22 @@ ACTION_ITEM_EXTRACTION_RULES = '''ACTION ITEM EXTRACTION RULES
 - Exclude observations and status statements such as "User is testing the new memory feature"
   or "Morgan is working on the proposal". An ongoing activity alone is not a commitment or request.'''
 
+# Voice-work cards only (``followups_section.rules``): never part of the shared rules above.
+VOICE_WORK_ACTION_ITEM_RULE = (
+    'VOICE WORK TASKS: this capture is dictation to software or an AI tool. A request or instruction addressed to an '
+    "AI assistant, agent, or software tool is that tool's work, not the speaker's task; capture only commitments "
+    "the speaker explicitly says they will do themselves (e.g., 'remind me to...', 'I need to call...')."
+)
+
 
 NOTE_BODY_OPENING = "- Write section bodies as '- ' bullets in plain, readable sentences. Each bullet should group one\n  coherent point with its useful supporting details. Separate distinct points when combining them\n  makes reading harder; do not force terse fragments or one bullet per sentence."
 
 
 SELECT_THREADS = '- Select the main meaningful threads, including social experiences, problems, reasons, proposals,\n  decisions, and unresolved questions. Keep concrete details that help recall them. Omit repetition,\n  incidental tangents, and unclear fragments; do not retain something just because it contains a name\n  or number. Understandable multilingual content is not noise.'
+
+
+NOTE_OUTPUT_LANGUAGE_RULES = '''Use the supplied response_language for the title, overview, headings, note text, action items and events.
+Follow that language even when the transcript or examples use another language. Preserve names and exact quotes.'''
 
 
 def conversation_notes_static_instructions(
@@ -50,6 +63,9 @@ def conversation_notes_static_instructions(
     return f'''{SHARED_CONVERSATION_PREAMBLE}
 
 Create the canonical conversation note and return JSON matching the schema below.
+{NOTE_OUTPUT_LANGUAGE_RULES}
+
+{NOTE_QUALITY_RULES}
 
 NOTE BODY — READABLE, GROUNDED RECAP
 {note_body_opening}

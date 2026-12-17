@@ -58,14 +58,22 @@ class _Usage extends UsageProvider {
   _Usage() : super(deviceTimeZone: () async => 'UTC');
 
   final sessions = <(String, int?, String?)>[];
+
+  /// `superwall_paywall` of each checkout: a native surface always says false.
+  final superwallMarkers = <bool>[];
   @override
-  Future<void> fetchSubscription() async {}
+  Future<void> fetchSubscription({bool fresh = false}) async {}
   @override
   Future<void> loadAvailablePlans() async {}
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     sessions.add((priceId, trialDays, promotionCode));
+    superwallMarkers.add(superwallPaywall);
     return {'error': true, 'status_code': 400, 'detail': 'Fixture: checkout handoff captured'};
   }
 }
@@ -83,9 +91,7 @@ _Usage _usage({bool jpy = false}) {
     transcriptionSecondsUsed: 0,
     transcriptionSecondsLimit: 18000,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
   ));
   usage.debugSetAvailablePlans({
     'plans': [_row(_offer.yearly!), _row(_offer.monthly!)]
@@ -219,9 +225,7 @@ void main() {
           transcriptionSecondsUsed: 0,
           transcriptionSecondsLimit: 0,
           wordsTranscribedUsed: 0,
-          wordsTranscribedLimit: 0,
           insightsGainedUsed: 0,
-          insightsGainedLimit: 0,
           chatQuotaUnit: 'cost_usd',
           chatQuotaUsed: 18.25,
         ));
@@ -262,12 +266,21 @@ void main() {
       for (final price in [_offer.monthly!, _offer.yearly!]) {
         final card = find.byKey(Key('trial_paywall_${price.interval == 'year' ? 'yearly' : 'monthly'}'));
         await _tap(tester, card);
-        expect(find.descendant(of: card, matching: find.text(price.formatted)), findsOneWidget);
+        // Each card leads with the amount it bills; Yearly adds its per-month equivalent as the smaller line.
+        final lead = price.interval == 'year'
+            ? l10n.billingRecurringPrice(price.formatted, price.interval)
+            : l10n.paywallTrialPerMonth(price.formattedPerMonth);
+        expect(find.descendant(of: card, matching: find.text(lead)), findsOneWidget);
+        expect(
+            find.descendant(
+                of: card, matching: find.textContaining(l10n.paywallTrialPerMonth(price.formattedPerMonth))),
+            findsWidgets);
         expect(find.text(l10n.billingTrialPrice(7, price.formatted, price.interval)), findsWidgets);
         expect(price.formatted, price.interval == 'year' ? r'US$269.91' : r'US$29.99');
         await _capture(tester, '${tag}_trial_${price.interval}_card');
         await _tap(tester, find.byKey(const Key('trial_paywall_cta')));
         expect(usage.sessions.last, (price.priceId, 7, null));
+        expect(usage.superwallMarkers.last, isFalse, reason: 'today\'s trial paywall is not a Superwall paywall');
         await tester.pump(const Duration(seconds: 9));
         await tester.pumpAndSettle();
       }
@@ -339,6 +352,7 @@ void main() {
       await _capture(tester, '${tag}_promo');
       await _tap(tester, find.byKey(const Key('plans_sheet_upgrade_button')));
       expect(usage.sessions.last, (_offer.yearly!.priceId, null, 'FIXTURE_PROMO'));
+      expect(usage.superwallMarkers.last, isFalse, reason: 'the plans sheet is not a Superwall paywall');
     });
 
     testWidgets('$tag V2 paid cards show the exact recurring checkout total', (tester) async {
@@ -383,7 +397,7 @@ void main() {
       final l10n = AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
       await _tap(tester, find.text(l10n.cancelReasonTooExpensive));
       await _tap(tester, find.text(l10n.continueButton));
-      await _tap(tester, find.text(l10n.continueButton));
+      await _tap(tester, find.text(l10n.skipForNow));
       expect(find.textContaining(r'US$15.00'), findsOneWidget);
       await _capture(tester, '${tag}_retention');
     });
@@ -455,8 +469,8 @@ void main() {
     expect(formatBillingPrice(2999, 'usd'), r'US$29.99');
     expect(formatBillingPrice(0, 'usd'), r'US$0.00');
     expect(formatBillingPrice(4800, 'jpy'), '¥4,800');
-    expect(formatBillingPrice(2999, 'cad'), 'CAD 29.99');
-    expect(formatBillingPrice(1234, 'kwd'), 'KWD 1.234');
-    expect(formatBillingPrice(500, 'isk'), 'ISK 5.00');
+    expect(formatBillingPrice(2999, 'cad'), r'CA$29.99'); // Stripe Checkout's `en` render
+    expect(formatBillingPrice(1234, 'kwd'), 'KWD\u00a01.234');
+    expect(formatBillingPrice(50000, 'isk'), 'ISK\u00a0500'); // Stripe hundredths, no displayed decimals
   });
 }

@@ -24,9 +24,10 @@ from scripts.runtime_env_capability_contracts import (
     validate_voice_transcription_storage,
 )  # noqa: E402
 from scripts.runtime_env_memory_contract import validate_retired_memory_manifest  # noqa: E402
+from scripts.sync_backfill_routing import compose_expected_routing, read_routing
 from scripts.runtime_env_canary_ops import compose  # noqa: E402
 from scripts.validate_object_lake_bucket_contract import validate_write_admission  # noqa: E402
-from scripts.render_backend_runtime_env import validate_sync_lineage_rollout  # noqa: E402
+from scripts.render_backend_runtime_env import bind_backend_sync_lease, validate_sync_lineage_rollout  # noqa: E402
 from scripts.runtime_env_validation.cloud_run import (
     _fetch_live_cloud_run_state,
     _validate_cloud_run,
@@ -43,6 +44,7 @@ from scripts.runtime_env_validation.common import (
     _as_config_dict,
     _as_config_list,
     _config_map_names,
+    _chart_env_entries,
     _env_entries_by_name,
     _expected_flag_value,
     _get_env_config,
@@ -101,7 +103,9 @@ def _manifest_literal_env_value(env_map: object, key: str) -> str | None:
     return str(entry['value'])
 
 
-def _validate_gke(env_config: ConfigDict, *, strict_provisional: bool) -> list[ValidationError]:
+def _validate_gke(
+    env_config: ConfigDict, *, strict_provisional: bool, chart_root: Path = ROOT
+) -> list[ValidationError]:
     errors: list[ValidationError] = []
     gke_config = _as_config_dict(env_config.get('gke')) or {}
     config_map = _as_config_dict(gke_config.get('config_map'))
@@ -114,9 +118,9 @@ def _validate_gke(env_config: ConfigDict, *, strict_provisional: bool) -> list[V
         if service_config is None:
             errors.append(ValidationError(f'gke/{service}', 'service config must be a mapping'))
             continue
-        values_file = ROOT / service_config['values_file']
+        values_file = chart_root / service_config['values_file']
         values = _load_yaml(values_file)
-        actual_env = _env_entries_by_name(values.get('env', []))
+        actual_env = _chart_env_entries(values)
         # GKE ports are declared in Helm values, while the host may come from
         # the manifest's shared ConfigMap. Validate the effective pair.
         if 'REDIS_DB_HOST' in (service_config.get('env') or {}):
@@ -546,7 +550,10 @@ def _validate_desktop_backend_vertex_pt_contract(env: str, env_config: ConfigDic
 
 
 def _validate_proactivity_v2_flag_hosts(env: str, env_config: ConfigDict) -> list[ValidationError]:
-    """Every feed/mentor host and gateway admission executor needs the dedicated token."""
+    """Every feed/mentor host and gateway admission executor needs the dedicated token.
+
+    The gateway chart's rendering of these keys is checked by _validate_llm_gateway_chart_env.
+    """
     gke = _as_config_dict(env_config.get('gke')) or {}
     cloud_run = _as_config_dict(env_config.get('cloud_run')) or {}
     services = _as_config_dict(cloud_run.get('services')) or {}
@@ -561,23 +568,43 @@ def _validate_proactivity_v2_flag_hosts(env: str, env_config: ConfigDict) -> lis
         errors.extend(
             validate_proactivity_v2_posthog_token(scope=f'{env}/{name}', env_entries=env_map, required=source != 'omi')
         )
+    return errors
 
-    # Gateway has its own manifest section, outside _validate_gke's service loop.
+
+def _validate_llm_gateway_chart_env(
+    env: str, env_config: ConfigDict, *, strict_provisional: bool = False, chart_root: Path = ROOT
+) -> list[ValidationError]:
+    """Every manifest `llm_gateway.env` key must be rendered by the hand-maintained gateway chart values.
+
+    The gateway has its own manifest section, outside _validate_gke's service loop, and Helm deploys
+    only the values file. A key declared here but missing from the chart never reaches the gateway
+    (SCA-6906: LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX served on for backend but absent from the gateway).
+    """
     gateway = _as_config_dict(env_config.get('llm_gateway')) or {}
     gateway_env = _as_config_dict(gateway.get('env')) or {}
-    values = _load_yaml(ROOT / f'backend/charts/llm-gateway/{env}_omi_llm_gateway_values.yaml')
-    errors.extend(
-        _validate_env_entries(
-            scope=f'{env}/llm_gateway',
-            expected={
-                name: gateway_env[name]
-                for name in ('PROACTIVITY_V2_POSTHOG_TOKEN', 'PROACTIVITY_V2_POSTHOG_HOST')
-                if name in gateway_env
-            },
-            actual=_env_entries_by_name(values.get('env', [])),
-            strict_provisional=True,
-        )
+    values = _load_yaml(chart_root / f'backend/charts/llm-gateway/{env}_omi_llm_gateway_values.yaml')
+    actual = _env_entries_by_name(values.get('env', []))
+    scope = f'{env}/llm_gateway'
+    # The gateway chart has no envFrom: a ConfigMap binding is a per-key configMapKeyRef.
+    config_map_bindings = {
+        name: _as_config_dict((_as_config_dict(entry) or {}).get('config_map'))
+        for name, entry in gateway_env.items()
+        if 'config_map' in (_as_config_dict(entry) or {})
+    }
+    errors = _validate_env_entries(
+        scope=scope,
+        expected={name: entry for name, entry in gateway_env.items() if name not in config_map_bindings},
+        actual=actual,
+        strict_provisional=strict_provisional,
     )
+    for name, binding in config_map_bindings.items():
+        value_from = _as_config_dict((actual.get(name) or {}).get('valueFrom')) or {}
+        ref = _as_config_dict(value_from.get('configMapKeyRef')) or {}
+        expected_ref = {'name': (binding or {}).get('name'), 'key': (binding or {}).get('key')}
+        if name not in actual:
+            errors.append(ValidationError(scope, f'missing env {name}'))
+        elif {'name': ref.get('name'), 'key': ref.get('key')} != expected_ref:
+            errors.append(ValidationError(scope, f'env {name} ConfigMap mismatch: expected {expected_ref!r}'))
     return errors
 
 
@@ -667,12 +694,21 @@ def validate_runtime_env(
     check_live_cloud_run: bool = False,
     check_workflows: bool = False,
     workflow_root: Path | None = None,
+    chart_root: Path = ROOT,
     strict_provisional: bool = False,
     integration_canary_state: Path | None = None,
     integration_canary_source: str | None = None,
+    cloud_run_service: str = 'all',
+    sync_routing_env_path: Path | None = None,
 ) -> list[ValidationError]:
     manifest = _load_yaml(manifest_path)
     env_config = _get_env_config(manifest, env)
+    try:
+        bound = bind_backend_sync_lease(env_config, env, os.environ)
+    except ValueError as error:
+        return [ValidationError(env, str(error))]
+    if bound is not env_config:
+        manifest['environments'][env] = env_config = bound
     integration_only = False
     if integration_canary_state or integration_canary_source:
         if env != 'prod' or not (integration_canary_state and integration_canary_source):
@@ -696,7 +732,10 @@ def validate_runtime_env(
     errors.extend(ValidationError(env, error) for error in validate_write_admission(env, env_config))
     errors.extend(_validate_desktop_backend_vertex_pt_contract(env, env_config))
     errors.extend(_validate_proactivity_v2_flag_hosts(env, env_config))
-    errors.extend(_validate_gke(env_config, strict_provisional=strict_provisional))
+    errors.extend(
+        _validate_llm_gateway_chart_env(env, env_config, strict_provisional=strict_provisional, chart_root=chart_root)
+    )
+    errors.extend(_validate_gke(env_config, strict_provisional=strict_provisional, chart_root=chart_root))
     errors.extend(validate_conversation_finalization_capabilities(env, env_config))
     errors.extend(validate_speaker_embedding_hosts(env, env_config))
     errors.extend(validate_voice_transcription_storage(env, env_config))
@@ -721,13 +760,37 @@ def validate_runtime_env(
 
     cloud_run_state = None
     live_config = env_config
+    from scripts.cloud_run_scope import selected
+
+    try:
+        service_scope = selected(cloud_run_service)
+    except ValueError:
+        return [ValidationError(env, 'invalid Cloud Run selector')]
+    if integration_only and cloud_run_service not in ('all', 'backend-integration'):
+        return [ValidationError(env, 'integration-only selector mismatch')]
+    if cloud_run_service != 'all':
+        if any(name not in env_config['cloud_run']['services'] for name in service_scope):
+            return [ValidationError(env, 'manifest lacks selected Cloud Run service')]
+        live_config = deepcopy(env_config)
+        live_config['cloud_run']['services'] = {
+            name: env_config['cloud_run']['services'][name] for name in service_scope
+        }
     if integration_only:
+        if 'backend-integration' not in env_config['cloud_run']['services']:
+            return [ValidationError(env, 'manifest lacks selected Cloud Run service')]
         # Static source/workflow contracts above stay full-manifest. Live
         # comparison follows the sole service this protected profile mutates.
         live_config = deepcopy(env_config)
         live_config['cloud_run']['services'] = {
             'backend-integration': env_config['cloud_run']['services']['backend-integration']
         }
+    if sync_routing_env_path is not None:
+        if 'backend-sync' not in service_scope or integration_only:
+            return [ValidationError(env, 'sync routing overlay outside selected service scope')]
+        try:
+            live_config = compose_expected_routing(live_config, read_routing(sync_routing_env_path))
+        except (ValueError, KeyError, TypeError, OSError):
+            return [ValidationError(env, 'invalid sync routing overlay')]
     if cloud_run_state_path is not None:
         cloud_run_state = _load_json(cloud_run_state_path)
     elif check_live_cloud_run:

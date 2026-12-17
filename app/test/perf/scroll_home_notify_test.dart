@@ -13,7 +13,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
@@ -28,7 +27,7 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
-import 'package:omi/pages/episodes/live_episode_row.dart';
+import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -57,6 +56,10 @@ import 'package:omi/utils/platform/platform_manager.dart';
 // larger and its sync is active; counters isolate the remaining page scan.
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   @override
   BtDevice? get connectedDevice => null;
 
@@ -340,7 +343,6 @@ Widget _app(_Home home) {
         floatingActionButton: const OmiBreathingDot(live: true),
         body: ConversationsPage(
           requestInitialLoad: false,
-          loadRecaps: () async => (items: <DailySummary>[], ok: true),
           pendingWork: PendingWorkStore(
             loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
             loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
@@ -360,7 +362,7 @@ Future<_Home> _pumpHome(WidgetTester tester, {Set<int> background = const {}}) a
   await tester.pumpWidget(_app(home));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
-  expect(find.byType(LiveEpisodeRow), findsOneWidget, reason: 'Home must show the live episode row');
+  expect(find.byType(HomeLiveRowView), findsOneWidget, reason: 'Home must show the live row');
   expect(find.byType(ConversationListItem), findsWidgets);
   expect(tester.binding.transientCallbackCount, greaterThan(0), reason: 'Home must be animating');
   return home;
@@ -432,6 +434,22 @@ void main() {
     AnalyticsManager.resetForTesting();
     VisibilityDetectorController.instance.updateInterval = const Duration(milliseconds: 500);
   });
+  testWidgets('a Home rebuild builds the rows on screen, not all 300', (tester) async {
+    ConversationsPage.rowWidgetBuilds = 0;
+    final home = await _pumpHome(tester);
+    home.conversations.ping();
+    await tester.pump();
+    final onScreen = tester.widgetList(find.byType(ConversationListItem)).length;
+    debugPrint('HOME_ROW_BUILDS rows=300 on_screen=$onScreen built=${ConversationsPage.rowWidgetBuilds}');
+    expect(ConversationsPage.rowWidgetBuilds, lessThan(150), reason: 'on screen: $onScreen of 300, over every pump');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    home.capture.dispose();
+    home.conversations.dispose();
+    home.episodes.dispose();
+    home.sync.dispose();
+  });
+
   testWidgets('handoff: 300-row Home capture and sync fling census', (tester) async {
     final home = await _pumpHome(tester);
     // This is an already-active capture. Avoid first-line metadata/location

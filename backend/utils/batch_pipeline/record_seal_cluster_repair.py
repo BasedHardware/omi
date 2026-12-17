@@ -956,7 +956,7 @@ def row_main(payload, *, progress=lambda _: None):
         with silent_dependencies(), profile.install():
             from database.batch_pipeline_store import FirestoreStore
             from utils.batch_pipeline.artifact_policy import artifacts_for
-            from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof
+            from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof
             from utils.other.local_storage import create_storage_client
 
             budget = SweepBudget(payload['seconds'])
@@ -970,7 +970,7 @@ def row_main(payload, *, progress=lambda _: None):
                     artifacts,
                     payload['path'],
                     flags=config.server_flags(),
-                    inventory=read_pusher_pod_proof,
+                    inventory=read_producer_pod_proof,
                     budget=budget,
                     mode=payload['mode'],
                     reason_out=reason,
@@ -1014,10 +1014,10 @@ def run(*, progress=lambda _: None, shard=0, shards=1, deadline=None, before=lam
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_run_lease import RepairRunLease
-        from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof, require_fresh_proof
+        from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof, require_fresh_proof
 
         config.server_flags()
-        require_fresh_proof(read_pusher_pod_proof())
+        require_fresh_proof(read_producer_pod_proof())
         lease = RepairRunLease(get_firestore_client(), shard, shards)
         acquired = lease.acquire(time.time())
     if not acquired:
@@ -1039,15 +1039,15 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
     # discovery leg, the urgent allocation or the ordinary-job reserve.
     sweep_workers = workers
     config.require_runtime()
-    partition_options: dict[str, Any] = {'partition': (shard, shards)} if shards > 1 else {}
+    partition_options: dict[str, Any] = {'partition': (shard, shards)}
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
         from utils.batch_pipeline.record_seal_repair_cursor import RepairCursor
-        from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof, require_fresh_proof
+        from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof, require_fresh_proof
 
         config.server_flags()  # No cloud access if the explicit policy map is absent.
-        require_fresh_proof(read_pusher_pod_proof())
+        require_fresh_proof(read_producer_pod_proof())
         budget = SweepBudget(60)
         with budget.interrupt_io():
             client = get_firestore_client()
@@ -1180,17 +1180,6 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
             progress({'event': 'record_custody_receipts_expiry', 'outcome': 'budget_exhausted'})
         except Exception:
             progress({'event': 'record_custody_receipts_expiry', 'outcome': 'error'})
-    last_attempted, last_job_attempted, last_urgent_attempted = None, None, None
-
-    def attempted(path):
-        nonlocal last_attempted, last_job_attempted, last_urgent_attempted
-        if path in urgent_cursors:
-            last_urgent_attempted = urgent_cursors[path]
-        elif path in job_cursors:
-            last_job_attempted = job_cursors[path]
-        elif path in selected_cursors:
-            last_attempted = selected_cursors[path]
-
     from utils.batch_pipeline.record_seal_backlog import BacklogLane
 
     backlog = (
@@ -1205,6 +1194,19 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
         if config.jobs_enabled()
         else None
     )
+    last_attempted, last_job_attempted, last_urgent_attempted = None, None, None
+
+    def attempted(path):
+        nonlocal last_attempted, last_job_attempted, last_urgent_attempted
+        if path in urgent_cursors:
+            last_urgent_attempted = urgent_cursors[path]
+        elif path in job_cursors:
+            last_job_attempted = job_cursors[path]
+        elif path in selected_cursors:
+            last_attempted = selected_cursors[path]
+        elif backlog is not None:
+            backlog.attempted(path)
+
     if deadline is not None:
         run_seconds = max(0, min(run_seconds, deadline - time.monotonic() - 30))
     phase_progress('rows')
@@ -1223,11 +1225,13 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
     )
     phase_progress('checkpoint')
     report['invalid_clock_rows'] = report.get('invalid_clock_rows', 0) + invalid_clock_counts['invalid_clock_rows']
-    if mode == 'apply' and (last_attempted or last_job_attempted or last_urgent_attempted):
-        # Preserve exact Firestore nanoseconds, not an age reconstructed clock.
-        # The second point write (lead ruling 4cbd2a) advances past ALL attempts,
-        # never past a deferred row. Initial checkpoint survives interruption;
-        # end-of-pass wrap revisits even the oldest chronic/interrupted row.
+    if mode == 'apply' and (
+        last_attempted or last_job_attempted or last_urgent_attempted or (backlog and backlog.last_attempted)
+    ):
+        # Preserve the exact query position, including Firestore nanoseconds.
+        # Checkpoint attempts and leave deferred rows for the next run.
+        # On interruption the previous checkpoint still holds; wrap revisits
+        # chronic and interrupted rows.
         budget = SweepBudget(30)
         try:
             with silent_dependencies(), budget.interrupt_io():
@@ -1237,6 +1241,8 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
                     jobs_frontier.write(last_job_attempted, budget)
                 if last_urgent_attempted and urgent_frontier is not None:
                     urgent_frontier.write(last_urgent_attempted, budget)
+                if backlog is not None:
+                    backlog.checkpoint_attempted(budget)
         except BudgetExhausted:
             report['cursor_checkpoint_outcome'] = 'budget_exhausted'
             report['work_incomplete'] = True

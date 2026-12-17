@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 import logging
 import random
 import re
@@ -36,6 +37,7 @@ __all__ = [
     "get_customer_firestore_client",
     "get_data_plane_firestore_client",
     "get_firestore_client",
+    "get_pinned_data_plane_firestore_client",
     "get_users_uid",
     "is_document_size_limit_error",
     "is_expired_transaction_error",
@@ -149,17 +151,6 @@ def _install_memory_change_heads() -> None:
 _install_memory_change_heads()
 
 
-def _install_list_projection_writer() -> None:
-    try:
-        from database.list_projection import install_list_projection_writer
-    except ImportError:
-        return
-    install_list_projection_writer()
-
-
-_install_list_projection_writer()
-
-
 def _install_batch_privacy_write_fence() -> None:
     # Legacy bare-Python hygiene runners replace Firestore with a file-less
     # ModuleType stub (there is no real SDK/write surface to fence there).
@@ -180,25 +171,74 @@ _firestore_client_lock = Lock()
 _customer_firestore_client = None
 _customer_firestore_client_lock = Lock()
 
+# Database for clients pinned to the production project only (dev's prod data plane; SCA-6184).
+DATA_PLANE_DATABASE_ENV = "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID"
+
+
+def _selected_database(name: str) -> str | None:
+    """The named database in ``name``; empty and ``(default)`` both mean the default database."""
+    database = (os.getenv(name) or "").strip()
+    return None if not database or database == "(default)" else database
+
 
 def _firestore_database_id(project: str | None = None) -> str | None:
-    """Reject named database overrides outside the emulator, except staging's own DB.
+    """Require a listed named database for production and constrain other overrides.
 
     The staging deployment (contract (i)) reads and writes the named database
     ``staging`` in ``based-hardware-dev``. That is allowed only when
     ``OMI_DEPLOYMENT=staging`` and the client's project is ``based-hardware-dev``;
     the staging isolation fence runs first, so a staging process pointed at prod
     never gets this far.
+
+    A production process may select one of ``PROD_NAMED_DATABASES``, only when the
+    client's project is the production project and the process is not staging. Every
+    other name is refused, so a stray or misspelled value fails at client build
+    instead of reading an empty database.
+
+    ``OMI_FIRESTORE_DATA_PLANE_DATABASE_ID`` selects the database for clients pinned to
+    the production project only. Dev uses it: its data plane is prod (INV-DATA-1), while
+    its bare-ADC clients stay on the dev project's own database, which
+    ``FIRESTORE_DATABASE_ID`` would also retarget. It admits only a listed production
+    database, outside staging. Dev must not set ``FIRESTORE_DATABASE_ID`` at all: it
+    still governs every other client, so a dev-local client refuses a production
+    database even when the two values agree. Two values that disagree are refused.
     """
-    from utils.staging_fence import STAGING_DATABASE, STAGING_PROJECT, assert_staging_isolation, is_staging
+    from utils.staging_fence import (
+        PROD_FIRESTORE_PROJECT,
+        PROD_NAMED_DATABASES,
+        STAGING_DATABASE,
+        STAGING_PROJECT,
+        assert_staging_isolation,
+        is_staging,
+    )
 
     assert_staging_isolation()
-    database = (os.getenv("FIRESTORE_DATABASE_ID") or "").strip()
-    if not database or database == "(default)":
+    database = _selected_database("FIRESTORE_DATABASE_ID")
+    data_plane_database = _selected_database(DATA_PLANE_DATABASE_ENV)
+    if data_plane_database:
+        if data_plane_database not in PROD_NAMED_DATABASES or is_staging():
+            raise RuntimeError(
+                f"{DATA_PLANE_DATABASE_ENV} is restricted to {sorted(PROD_NAMED_DATABASES)} outside staging"
+            )
+        if database and database != data_plane_database:
+            raise RuntimeError(f"FIRESTORE_DATABASE_ID and {DATA_PLANE_DATABASE_ENV} name different databases")
+        if project == PROD_FIRESTORE_PROJECT:
+            return data_plane_database
+    if not database:
+        if project == PROD_FIRESTORE_PROJECT and not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+            raise RuntimeError(
+                f"{PROD_FIRESTORE_PROJECT} requires FIRESTORE_DATABASE_ID or {DATA_PLANE_DATABASE_ENV} "
+                f"set to one of {sorted(PROD_NAMED_DATABASES)}"
+            )
         return None
     if database == STAGING_DATABASE and is_staging() and project == STAGING_PROJECT:
         return database
-    raise RuntimeError("FIRESTORE_DATABASE_ID is restricted to local Firestore emulators and staging")
+    if database in PROD_NAMED_DATABASES and not is_staging() and project == PROD_FIRESTORE_PROJECT:
+        return database
+    raise RuntimeError(
+        "FIRESTORE_DATABASE_ID is restricted to local Firestore emulators, staging, "
+        f"and {sorted(PROD_NAMED_DATABASES)} in {PROD_FIRESTORE_PROJECT}"
+    )
 
 
 def _client_kwargs(credentials: Any, project: str) -> dict[str, Any]:
@@ -235,10 +275,18 @@ def _build_firestore_client() -> Any:
         return firestore.Client(**customer_kwargs)
 
     prepare_google_credentials()
-    database = _firestore_database_id("based-hardware-dev")
+    # Resolve the same project as the SDK's bare-ADC client before choosing its database.
+    project = os.getenv("GOOGLE_CLOUD_PROJECT", os.getenv("GCLOUD_PROJECT"))
+    if project is None:
+        import google.auth
+
+        _, project = google.auth.default()
+        if project is None:
+            raise RuntimeError("Firestore project could not be determined from application default credentials")
+    database = _firestore_database_id(project)
     if database:
-        return firestore.Client(project="based-hardware-dev", database=database)
-    return firestore.Client()
+        return firestore.Client(project=project, database=database)
+    return firestore.Client(project=project)
 
 
 def get_firestore_client() -> Any:
@@ -309,8 +357,10 @@ def _build_data_plane_firestore_client() -> Any:
         if "desktop-backend" in service:
             raise RuntimeError("OMI_FIRESTORE_DATA_PLANE_PROJECT is required on desktop-backend")
         return get_firestore_client()
-    # Resolved only once a data-plane project is pinned: without one this seam is the default client,
-    # which applies its own (project-aware) named-DB check.
+    return _build_pinned_data_plane_firestore_client(data_plane_project)
+
+
+def _build_pinned_data_plane_firestore_client(data_plane_project: str) -> Any:
     database = _firestore_database_id(data_plane_project)
 
     # Bare ADC pinned to another project is not enough: the dev compute
@@ -340,6 +390,22 @@ def _build_data_plane_firestore_client() -> Any:
     if database:
         kwargs["database"] = database
     return firestore.Client(**kwargs)
+
+
+_pinned_data_plane_firestore_client_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def _pinned_data_plane_firestore_client(project: str) -> Any:
+    return _build_pinned_data_plane_firestore_client(project)
+
+
+def get_pinned_data_plane_firestore_client(project: str) -> Any:
+    """Use an explicit customer project without retargeting legacy client seams."""
+    if not project:
+        raise ValueError("customer data project is required")
+    with _pinned_data_plane_firestore_client_lock:
+        return _pinned_data_plane_firestore_client(project)
 
 
 def get_data_plane_firestore_client() -> Any:
@@ -567,6 +633,8 @@ def run_transactional(
     contention spike that retired the previous id.
     ``outcome`` receives ``retried_ok`` or ``exhausted`` when set.
     """
+    from database.firestore_document_probe import observe_transaction_attempt
+
     predicate = is_retryable_firestore_transaction_error if transient else is_expired_transaction_error
     caught: tuple[type[BaseException], ...] | type[Exception] = Exception if transient else (InvalidArgument, Aborted)
     for attempt in range(1, max(1, attempts) + 1):
@@ -574,7 +642,7 @@ def run_transactional(
             transaction = (
                 initial_transaction if attempt == 1 and initial_transaction is not None else client.transaction()
             )
-            with transaction_body():
+            with transaction_body(), observe_transaction_attempt():
                 result = transactional_callable(transaction, *args, **kwargs)
             if outcome is not None and attempt > 1:
                 outcome['status'] = 'retried_ok'

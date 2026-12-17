@@ -60,25 +60,43 @@ def load_real_module(name: str, path: Path):
     return module
 
 
-_REASONS_MODULE = None
+_REAL_MODULES = {}
+# Real modules that also survive cleanup(); see cleanup().
+_PROCESS_MODULES = ('utils.observability.firestore_request_reads', 'utils.sync.upload_response_attribution')
+
+
+def _real_module_once(qualified: str, path: Path, marker: str):
+    """Load ``path`` as ``qualified`` once per process and serve it under the stub packages.
+
+    Some real submodules register Prometheus series at import (reasons: omi_reason_total; the
+    speaker_evidence_erasure counters that utils.metrics imports; the SCA-3376 sync upload
+    answer counters), and cleanup() drops harness-loaded modules, so a re-exec would duplicate
+    the series. ``marker`` is an attribute only the real module defines, so a stub left in
+    sys.modules is not reused.
+    """
+    loaded = sys.modules.get(qualified)
+    if loaded is not None and hasattr(loaded, marker):
+        _REAL_MODULES[qualified] = loaded
+    module = _REAL_MODULES.get(qualified)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(qualified, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[qualified] = module
+        spec.loader.exec_module(module)
+        _REAL_MODULES[qualified] = module
+    sys.modules[qualified] = module
+    return module
+
+
+def _real_observability_module(name: str, marker: str):
+    """Serve the real utils/observability/<name>.py (once per process) under the stub package."""
+    return _real_module_once(
+        f'utils.observability.{name}', BACKEND_DIR / 'utils' / 'observability' / f'{name}.py', marker
+    )
 
 
 def _real_reasons_module():
-    """Load utils/observability/reasons.py once per process: it registers omi_reason_total, and
-    cleanup() drops harness-loaded modules, so a re-exec would duplicate the Prometheus series."""
-    global _REASONS_MODULE
-    loaded = sys.modules.get('utils.observability.reasons')
-    if loaded is not None and hasattr(loaded, 'LiveSttReason'):
-        _REASONS_MODULE = loaded
-    if _REASONS_MODULE is None:
-        spec = importlib.util.spec_from_file_location(
-            'utils.observability.reasons', BACKEND_DIR / 'utils' / 'observability' / 'reasons.py'
-        )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules['utils.observability.reasons'] = module
-        spec.loader.exec_module(module)
-        _REASONS_MODULE = module
-    return _REASONS_MODULE
+    return _real_observability_module('reasons', 'LiveSttReason')
 
 
 def cleanup(saved):
@@ -93,6 +111,11 @@ def cleanup(saved):
             sys.modules.pop(name, None)
         else:
             sys.modules[name] = module
+    # A real module the rest of the process imports normally (outside these stubs) stays
+    # loaded: dropping it would make the next plain import re-register its Prometheus series.
+    for name in _PROCESS_MODULES:
+        if name in _REAL_MODULES and sys.modules.get(name) is None:
+            sys.modules[name] = _REAL_MODULES[name]
 
 
 def wire_common_stubs(install) -> SimpleNamespace:
@@ -109,6 +132,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     allowance = install('utils.stt.allowance_session', ModuleType('utils.stt.allowance_session'))
     allowance.operation = lambda *a, **kw: lambda endpoint: endpoint
     allowance.current = SimpleNamespace(get=lambda: None)
+    # Keep the stub off the real messaging package shared with later tests.
+    install_package('utils.messaging', BACKEND_DIR / 'utils' / 'messaging')
     install('utils.messaging.app_awareness', ModuleType('utils.messaging.app_awareness'))
     load_real_module('models.chat', BACKEND_DIR / 'models' / 'chat.py')
 
@@ -126,7 +151,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.get_chat_session = MagicMock(return_value=None)
     chat_db.get_messages = MagicMock(return_value=[])
     chat_db.get_cache_aligned_messages = MagicMock(return_value=[])
-    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data: message_data)
+    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
     apps_db = install('database.apps')
@@ -146,7 +171,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # registration (document.proto), so stub it like utils.feedback above.
     product_metrics = install('utils.product_metrics', ModuleType('utils.product_metrics'))
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
+    product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
+    install('database.voice_chat_wake').publish_voice_message = AsyncMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
     redis_db.check_rate_limit = MagicMock(return_value=(True, 99, 0))
@@ -155,11 +182,13 @@ def wire_common_stubs(install) -> SimpleNamespace:
     redis_db.r = MagicMock()
 
     executors = install('utils.executors', ModuleType('utils.executors'))
+    executors.get_executor_metrics = MagicMock(return_value=[])
     executors.critical_executor = MagicMock()
     executors.db_executor = MagicMock()
     executors.llm_executor = MagicMock()
     executors.storage_executor = MagicMock()
     executors.sync_executor = MagicMock()
+    executors.submit_with_context = MagicMock()
 
     async def run_blocking_side_effect(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -206,6 +235,26 @@ def wire_common_stubs(install) -> SimpleNamespace:
     reasons = _real_reasons_module()
     sys.modules['utils.observability.reasons'] = reasons
     observability.reasons = reasons
+    # routers.chat -> utils.stt.provider_resilience -> utils.metrics imports the
+    # speaker_evidence_erasure counters from utils.observability; the bare stub package has
+    # no __path__, so serve the real module (once per process) the same way.
+    evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
+    sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
+    observability.speaker_evidence_erasure = evidence_erasure
+    # utils.metrics also installs the logged exception-event counter (SCA-7910).
+    exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
+    sys.modules['utils.observability.exception_events'] = exception_events
+    observability.exception_events = exception_events
+    # routers.chat -> routers.chat_video -> utils.multipart -> utils.sync.upload_response_attribution
+    # imports the request read trace from utils.observability and registers the SCA-3376
+    # omi_sync_upload_* counters at import; serve both real modules once per process.
+    request_reads = _real_observability_module('firestore_request_reads', 'RequestReadTrace')
+    observability.firestore_request_reads = request_reads
+    _real_module_once(
+        'utils.sync.upload_response_attribution',
+        BACKEND_DIR / 'utils' / 'sync' / 'upload_response_attribution.py',
+        'RESPONSES',
+    )
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 
@@ -305,7 +354,13 @@ def wire_common_stubs(install) -> SimpleNamespace:
     auth.timeit = lambda f: f
     storage = install('utils.other.storage', ModuleType('utils.other.storage'))
     storage.get_syncing_file_temporal_signed_url = MagicMock(return_value='https://example.test/audio.wav')
+    storage.get_syncing_file_temporal_signed_url_with_receipt = MagicMock(
+        return_value=('https://example.test/audio.wav', 'receipt')
+    )
     storage.schedule_syncing_temporal_file_deletion = MagicMock()
+    chat_file_thumbnails = install('utils.other.chat_file_thumbnails', ModuleType('utils.other.chat_file_thumbnails'))
+    chat_file_thumbnails.sign_chat_file_dict = MagicMock(side_effect=lambda _uid, item: item)
+    chat_file_thumbnails.sign_message_chat_thumbnails = MagicMock(side_effect=lambda _uid, messages: messages)
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()
     # routers.chat imports this name; these suites never exercise the file branch (their

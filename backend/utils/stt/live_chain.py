@@ -56,7 +56,6 @@ from utils.stt.provider_resilience import (
 from utils.stt.socket import STTSocket
 from utils.stt import parakeet_window as window
 from utils.stt.stream_close import ACCOUNT_REJECTION_REASONS, PROVIDER_RATE_LIMITED
-from utils.stt import paid_admission
 
 Connect = Callable[[], Awaitable[STTSocket | None]]
 logger = logging.getLogger(__name__)
@@ -469,16 +468,6 @@ async def connect_configured_chain(
     capacity_blocked = set()
     capacity_resorts = []
     backoff_skipped = []
-    parakeet_capacity_refused = (
-        active
-        and paid_admission.enabled()
-        and STTService.parakeet in configured_candidates
-        and callbacks.get(STTService.parakeet) is not None
-        and (
-            any(target.family == 'parakeet' and not capacity_available(target) for target in capacity_targets.values())
-            or ((routing_models or {}).get('parakeet') == 'parakeet-window' and not window.admission.available())
-        )
-    )
 
     def attempt_identity(service: STTService, target) -> str:
         if target is not None:
@@ -492,50 +481,12 @@ async def connect_configured_chain(
         if isinstance(outcome, LiveLegOutcome):
             outcome.generations = generations
 
-    async def _restore_configured_chain() -> tuple[STTSocket, STTService]:
-        record_fallback(
-            component='stt_selection',
-            from_mode=origin,
-            to_mode=primary_service.value,
-            reason='config_incomplete',
-            outcome='degraded',
-        )
-        return await connect_configured_chain(
-            primary_service=primary_service,
-            connect_primary=connect_primary,
-            callbacks=callbacks,
-            failed=failed,
-            models=models,
-            routing_uid=routing_uid,
-            routing_language=routing_language,
-            routing_languages=routing_languages,
-            routing_models=routing_models,
-            failed_targets=failed_targets,
-            _routing_static=True,
-        )
-
-    def _paid_spillover_scope(service: STTService) -> bool:
-        return (
-            active
-            and paid_admission.enabled()
-            and service.value in {'soniox', 'modulate', 'deepgram'}
-            and (parakeet_capacity_refused or prior_reason == 'capacity_full')
-        )
-
     async def attempt(
         service: STTService, connect: Connect, target=None, *, force_backoff: bool = False, rescue: bool = False
     ) -> tuple[STTSocket, STTService] | None:
         nonlocal origin, prior_reason, prior_capacity_subtype, primary_open
         if not recovery_on:
-            # Legacy dialing has no backoff lease or recovery reservation
-            # between here and its connect(), so this is already the last
-            # policy gate before the dial.
-            if _paid_spillover_scope(service) and not await paid_admission.admit(service.value):
-                # Release any half-open probe acquired by the route loop.
-                # Budget denial is policy, never a provider-health failure.
-                _, release = target_circuit(target, _circuit_for_primary(service)).deferred_result_callbacks()
-                release()
-                return await _restore_configured_chain()
+            # Legacy dialing has no backoff lease or recovery reservation.
             return await _attempt_legacy(service, connect, target)
         circuit = target_circuit(target, _circuit_for_primary(service))
         on_success, on_close = circuit.deferred_result_callbacks()
@@ -558,20 +509,11 @@ async def connect_configured_chain(
             )
             return None
         try:
-            # The spillover budget admits paid dials, not selection attempts:
-            # spend it only after the backoff lease exists and the episode
-            # still has dial time, so skipped or expired attempts cannot burn
-            # the per-minute cap without any provider traffic.
             episode = current_recovery.get()
             if episode is not None and episode.dial_budget() <= 0:
                 on_close()
                 note_skip(service, 'recovery_budget')
                 return None
-            if _paid_spillover_scope(service) and not await paid_admission.admit(service.value):
-                # Release any half-open probe acquired for this attempt.
-                # Budget denial is policy, never a provider-health failure.
-                on_close()
-                return await _restore_configured_chain()
             return await _attempt_dial(service, connect, target, circuit, on_success, on_close, backoff_lease)
         finally:
             backoff_lease.finish()

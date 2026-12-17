@@ -15,6 +15,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -46,6 +47,7 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     super.externalActions,
     super.audioCodecLoader,
     super.speakerHaptic,
+    super.deviceConnectionLoader,
     super.inProgressConversationLoader,
   });
 
@@ -68,8 +70,28 @@ class _NoSocketCaptureProvider extends CaptureProvider {
   }
 }
 
+class _ButtonLink implements DeviceConnection {
+  final events = StreamController<List<int>>.broadcast(sync: true);
+  bool available = true;
+  final pulses = <int>[];
+
+  @override
+  Future<bool> performPlayToSpeakerHaptic(int level) async {
+    pulses.add(level);
+    return true;
+  }
+
+  @override
+  Future<StreamSubscription?> getBleButtonListener({required void Function(List<int>) onButtonReceived}) async =>
+      available ? events.stream.listen(onButtonReceived) : null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
   int sendCount = 0;
+  void Function()? firstChunk;
 
   @override
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
@@ -80,6 +102,7 @@ class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
     required bool playResponseAudio,
   }) async {
     sendCount++;
+    firstChunk = onFirstChunkRecived;
     return const VoiceQuestionResult.answered("Test answer");
   }
 }
@@ -165,7 +188,6 @@ void main() {
 
   test('disabled Omi actions still deliver tutorial button events', () {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));
@@ -190,7 +212,6 @@ void main() {
 
   test('a tutorial question sent by the 15 s timeout moves the tutorial on (#20786)', () async {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     final actions = _RecordingCaptureExternalActions();
     final provider = _NoSocketCaptureProvider(
       externalActions: actions,
@@ -289,12 +310,100 @@ void main() {
     provider.dispose();
   });
 
+  test('a temporary listener miss on resume does not silence the connected button', () async {
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final actions = _RecordingCaptureExternalActions();
+    var lookups = 0;
+    final provider = _NoSocketCaptureProvider(
+      deviceConnectionLoader: (_) async {
+        lookups++;
+        return link;
+      },
+      externalActions: actions,
+      audioCodecLoader: (_) async => BleAudioCodec.opus,
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    await provider.streamButton('test-id');
+    for (final available in [true, false, true]) {
+      link.available = available;
+      await provider.streamButton('test-id');
+      link.events.add([1, 0, 0, 0]);
+      expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+      provider.addVoiceCommandBytesForTesting([1, 2, 3]);
+      link.events.add([1, 0, 0, 0]);
+      await pumpEventQueue();
+      actions.firstChunk!();
+    }
+    expect(actions.sendCount, 3);
+    expect(link.pulses, List.filled(6, 1));
+    expect(lookups, 4, reason: 'presses use the notifying link without a fresh connection lookup');
+    provider.updateRecordingDevice(null);
+    link.events.add([1, 0, 0, 0]);
+    expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+  });
+
+  test('stopping before audio arrives acknowledges the tap without sending empty audio', () {
+    final actions = _RecordingCaptureExternalActions();
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      externalActions: actions,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    provider.handleButtonEventForTesting('test-id', 1);
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(pulses, [1, 1]);
+    expect(actions.sendCount, 0);
+  });
+
+  test('second tap pulses before codec lookup completes and a late reply stays silent', () async {
+    final actions = _RecordingCaptureExternalActions();
+    final codec = Completer<BleAudioCodec>();
+    final stopWrite = Completer<bool>();
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      externalActions: actions,
+      audioCodecLoader: (_) => codec.future,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        if (pulses.length == 1) return true;
+        return stopWrite.future;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(pulses, [1]);
+    provider.addVoiceCommandBytesForTesting(<int>[1, 2, 3]);
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(pulses, [1, 1]);
+    expect(actions.sendCount, 0);
+
+    codec.complete(BleAudioCodec.opus);
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.sendCount, 1);
+    stopWrite.complete(true);
+    actions.firstChunk!();
+    expect(pulses, [1, 1]);
+  });
+
   test('legacy long-press release still submits the voice question', () async {
     final actions = _RecordingCaptureExternalActions();
+    final pulses = <int>[];
     final provider = _NoSocketCaptureProvider(
       externalActions: actions,
       audioCodecLoader: (_) async => BleAudioCodec.opus,
-      speakerHaptic: (_, __) async => true,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
     );
     provider.updateRecordingDevice(_device(DeviceType.omi));
 
@@ -305,16 +414,23 @@ void main() {
 
     expect(provider.hasVoiceCommandSessionForTesting, isFalse);
     expect(actions.sendCount, 1);
+    expect(pulses, [1]);
+    actions.firstChunk!();
+    expect(pulses, [1, 2]);
     provider.dispose();
   });
 
   test('tap just after auto-submit is ignored, then a later tap starts a new question', () async {
     var now = DateTime.utc(2026, 9, 27, 12);
     final actions = _RecordingCaptureExternalActions();
+    final pulses = <int>[];
     final provider = CaptureProvider(
       externalActions: actions,
       audioCodecLoader: (_) async => BleAudioCodec.opus,
-      speakerHaptic: (_, __) async => true,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
       now: () => now,
     );
     provider.updateRecordingDevice(_device(DeviceType.omi));
@@ -324,6 +440,9 @@ void main() {
     provider.endVoiceCommandSessionForTesting('test-id', autoSubmitted: true);
     await Future<void>.delayed(Duration.zero);
     expect(actions.sendCount, 1);
+    expect(pulses, [1]);
+    actions.firstChunk!();
+    expect(pulses, [1, 2]);
 
     now = now.add(const Duration(milliseconds: 500));
     provider.handleButtonEventForTesting('test-id', 1);
@@ -369,7 +488,6 @@ void main() {
       speakerHaptic: (_, __) async => true,
     );
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep(); // Step 1: single press
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));
     SharedPreferencesUtil().omiButtonActionsEnabled = false;
@@ -400,7 +518,6 @@ void main() {
       speakerHaptic: (_, __) async => true,
     );
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));
     SharedPreferencesUtil().omiButtonActionsEnabled = false;
@@ -447,7 +564,6 @@ void main() {
 
   test('cancelTutorialOwnedVoiceSession cancels a tutorial-owned session', () {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
-    onboarding.advanceStep();
     final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
     provider.deviceOnboardingProvider = onboarding;
     provider.updateRecordingDevice(_device(DeviceType.omi));

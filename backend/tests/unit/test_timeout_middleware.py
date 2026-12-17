@@ -10,6 +10,7 @@ Verifies:
 """
 
 import asyncio
+import json
 import os
 import time
 
@@ -17,9 +18,10 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
+from config.request_clock import started_at
 from utils.other.timeout import TimeoutMiddleware
 
 
@@ -283,3 +285,96 @@ async def test_dream_v2_outer_timeout_is_dynamic_and_path_scoped(monkeypatch, pa
     monkeypatch.setenv('DREAM_AGENT_ENABLED', 'false')
     await middleware.dispatch(request, immediate)
     assert seen == [90, 90 if path == '/other' else 1710, 90]
+
+
+@pytest.mark.asyncio
+async def test_original_upload_arrival_clock_is_server_owned_and_reset():
+    middleware = TimeoutMiddleware(Starlette())
+    seen = []
+
+    async def handler(request):
+        clock = started_at.get()
+        assert isinstance(clock, float) and clock <= time.time()
+        seen.append(clock)
+        await asyncio.sleep(0)
+        assert started_at.get() == clock
+        return Response(status_code=202)
+
+    assert started_at.get() is None
+    responses = await asyncio.gather(*(middleware.dispatch(_make_request(method="POST"), handler) for _ in range(2)))
+    assert [response.status_code for response in responses] == [202, 202]
+    assert len(seen) == 2 and started_at.get() is None
+
+
+@pytest.mark.asyncio
+async def test_original_upload_arrival_clock_resets_on_timeout():
+    middleware = TimeoutMiddleware(Starlette(), methods_timeout={"GET": 0.001})
+    response = await middleware.dispatch(_make_request(), _never_returns)
+    assert response.status_code == 504 and started_at.get() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('service', ['backend-sync', 'backend'])
+async def test_sync_timeout_records_trace_and_executor_pressure(monkeypatch, capsys, service):
+    from utils.other import timeout as timeout_module
+
+    monkeypatch.setenv('K_SERVICE', service)
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'test-project')
+    monkeypatch.setattr(
+        timeout_module,
+        'get_executor_metrics',
+        lambda: [{'name': 'db', 'active_count': 32, 'max_workers': 32, 'queue_depth': 5}],
+    )
+    trace_id = b'123456789012345678901234567890ab'
+    request = _make_request(path='/item/private-id')
+    request.scope['route'] = Route('/item/{item_id}', _never_returns)
+    request.scope['headers'] = [(b'x-cloud-trace-context', trace_id + b'/1;o=0')]
+    middleware = TimeoutMiddleware(Starlette(), methods_timeout={'GET': 0.001})
+
+    response = await middleware.dispatch(request, _never_returns)
+
+    assert response.status_code == 504
+    stdout = capsys.readouterr().out
+    if service != 'backend-sync':
+        assert stdout == ''
+        return
+    assert 'private-id' not in stdout
+    event = json.loads(stdout)
+    assert event['route'] == '/item/{item_id}'
+    assert event['message'] == 'backend_sync_http_timeout'
+    assert event['executors'] == {'db': {'active': 32, 'workers': 32, 'queued': 5}}
+    assert event['logging.googleapis.com/trace'] == f'projects/test-project/traces/{trace_id.decode()}'
+    assert event['logging.googleapis.com/spanId'] == '0000000000000001'
+    assert event['logging.googleapis.com/trace_sampled'] is False
+
+
+@pytest.mark.asyncio
+async def test_sync_long_request_records_pressure_before_application_timeout(monkeypatch, capsys):
+    from utils.other import timeout as timeout_module
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setattr(timeout_module, 'SYNC_DEADLINE_WARNING_SECONDS', 0)
+    snapshot_taken = asyncio.Event()
+
+    def get_metrics():
+        snapshot_taken.set()
+        return [{'name': 'db', 'active_count': 1, 'max_workers': 1, 'queue_depth': 2}]
+
+    async def handler(request):
+        await snapshot_taken.wait()
+        return PlainTextResponse('ok')
+
+    monkeypatch.setattr(timeout_module, 'get_executor_metrics', get_metrics)
+    path = '/v1/conversation-finalization-jobs/run'
+    middleware = TimeoutMiddleware(Starlette(), paths_timeout={path: 1500})
+    request = _make_request(method='POST', path=path)
+    request.scope['route'] = Route(path, handler, methods=['POST'])
+
+    response = await asyncio.wait_for(middleware.dispatch(request, handler), timeout=1)
+
+    assert response.status_code == 200
+    event = json.loads(capsys.readouterr().out)
+    assert event['message'] == 'backend_sync_http_approaching_cloud_run_deadline'
+    assert event['route'] == path
+    assert event['timeout_seconds'] == 1500
+    assert event['executors'] == {'db': {'active': 1, 'workers': 1, 'queued': 2}}

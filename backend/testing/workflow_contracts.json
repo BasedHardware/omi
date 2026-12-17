@@ -44,6 +44,63 @@
   },
   "workflows": [
     {
+      "id": "people_generation_writer_inventory",
+      "risk": "high",
+      "sources": [
+        "backend/docs/people-generation-writers.json"
+      ],
+      "tests": [
+        "tests/unit/test_people_generation_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every new or changed People generation scope requires a matching reviewed fingerprint"
+      ]
+    },
+    {
+      "id": "stuck_sync_private_watchlist",
+      "risk": "high",
+      "sources": [
+        "backend/scripts/stuck_sync_watchlist.py",
+        "backend/docs/metrics/stuck-sync/basis.json"
+      ],
+      "tests": [
+        "tests/unit/test_stuck_sync_watchlist.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "only the private confirmed-account watchlist is assessed; unmapped and incomplete evidence stays unknown",
+        "the producer performs at most six bounded Firestore reads per account, 160 attempts, 960 read operations, one pass per UTC day, and 15 minutes",
+        "production access requires the ro-prod identity and a fresh SCA-4936 same-work receipt-to-finalization preflight",
+        "read failures, stale clocks, and mismatched work scopes never become healthy zeroes or recovery observations",
+        "the SCA-6005 recovery output contains only positive same-work completions after case serving and is stored privately with mode 0600",
+        "UIDs appear only in the private positive-recovery contract; aggregate files and stdout contain no UID"
+      ]
+    },
+    {
+      "id": "home_health_review_and_repair",
+      "risk": "high",
+      "sources": [
+        "backend/scripts/home_health_worker.py",
+        "backend/scripts/home_health_runtime.py",
+        "backend/services/home_health_repair.py",
+        "backend/services/home_health_review.py",
+        "backend/database/batch_summary_debt.py"
+      ],
+      "tests": [
+        "tests/unit/test_home_health_worker.py",
+        "tests/unit/test_batch_live_summary_arming.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "review reads only bounded indexed cohorts and emits content-free aggregates",
+        "private, hidden and intentionally short captures do not become repair candidates",
+        "production apply first verifies repair and admission on the receiving backend integration revisions",
+        "apply verifies protection, original generation, finalizer and outbox in the same transaction",
+        "repair arms only canonical summary scheduling fields with their original clock"
+      ]
+    },
+    {
       "id": "empty_capture_operator_recovery",
       "risk": "high",
       "sources": [
@@ -149,7 +206,6 @@
       "sources": [
         "backend/utils/memory/legacy_backfill.py",
         "backend/utils/memory/legacy_backfill_support.py",
-        "backend/utils/memory/legacy_backfill_inventory.py",
         "backend/scripts/backfill_legacy_memories.py"
       ],
       "tests": [
@@ -176,8 +232,7 @@
         "backend/utils/memory/canonical_memory_adapter.py"
       ],
       "tests": [
-        "tests/unit/test_ws_j_delete_privacy.py",
-        "tests/unit/test_canonical_kg_promotion.py"
+        "tests/unit/test_ws_j_delete_privacy.py"
       ],
       "checks": [
         "no_large_tuple_results"
@@ -271,11 +326,26 @@
       ]
     },
     {
+      "id": "pipeline_ledger_ttl_route",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend.yml"
+      ],
+      "tests": [
+        "tests/unit/test_pipeline_ledger_ttl_workflow.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "TTL planning is main-scoped and uses read-only GitHub permissions without Google authentication",
+        "TTL activation requires the protected prod environment and writes only omi-uc1/pipeline_ledger.expires_at with ACTIVE readback"
+      ]
+    },
+    {
       "id": "sync_cloud_tasks",
       "risk": "high",
       "sources": [
         "backend/routers/sync.py",
-        "backend/utils/sync/pipeline.py",
+        "backend/utils/sync/legacy_segment_core.py",
         "backend/database/sync_jobs.py",
         "backend/utils/sync/*.py",
         "backend/testing/sync_cloud_tasks_stack/**",
@@ -297,7 +367,7 @@
         "segment failures cannot be reported as completed work",
         "status reads cannot bypass run ownership or overwrite a concurrent terminal result; abandoned Cloud Tasks still recover through the lease-owning finalizer",
         "enqueued jobs retain staged blobs until handler completion",
-        "fresh v2 Sync admission runs a credential-free local Firestore, Redis, storage, and separate Cloud Tasks-worker stack gauntlet in blocking PR CI"
+        "fresh v2 Sync admission runs a credential-free local Firestore, Redis, storage, and separate batch serving and worker stack gauntlet in blocking PR CI"
       ]
     },
     {
@@ -509,7 +579,7 @@
         "backend/routers/conversations.py",
         "backend/routers/sync.py",
         "backend/routers/developer.py",
-        "backend/utils/sync/pipeline.py",
+        "backend/utils/sync/legacy_segment_core.py",
         "backend/utils/conversations/process_conversation.py",
         "backend/config/notes_short_clip.py",
         "backend/utils/llm/notes_short_clip.py",
@@ -587,6 +657,7 @@
         "tests/unit/utils/test_listen_pusher_session.py",
         "tests/unit/test_transcribe_teardown_flush.py",
         "tests/unit/test_listen_pusher_stack_ci_wiring.py",
+        "tests/unit/test_listen_pusher_stack_emulator_retry.py",
         "testing/e2e/test_listen_stt.py",
         "testing/e2e/test_listen_pusher_wire_contract.py"
       ],
@@ -629,6 +700,7 @@
         "backend/scripts/render_gke_backend_config.py"
       ],
       "tests": [
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_runtime_env_sources.py",
         "tests/unit/test_render_backend_runtime_env.py",
         "tests/unit/test_render_gke_backend_config.py",
@@ -689,6 +761,13 @@
         "backend/scripts/render_backend_runtime_env.py",
         "backend/scripts/repair_cloud_run_traffic.py",
         "backend/scripts/cloud_run_traffic_snapshot.py",
+        "backend/scripts/stage_split_image.py",
+        "backend/scripts/cloud_run_split_canary.py",
+        "backend/scripts/guard_eval.py",
+        "backend/scripts/serving_has.py",
+        "backend/scripts/serving_revision.py",
+        "backend/scripts/train_readback.py",
+        "backend/cloud-run-guard.json",
         "backend/scripts/firebase_release_probe_token.py",
         "backend/scripts/transcription_capability_probe.py",
         "backend/scripts/pre-deploy-check.sh",
@@ -705,11 +784,18 @@
         "tests/unit/test_resolve_cloud_run_tagged_url.py",
         "tests/unit/test_repair_cloud_run_traffic.py",
         "tests/unit/test_cloud_run_traffic_snapshot.py",
+        "tests/unit/test_stage_split_image.py",
+        "tests/unit/test_split_release_controls.py",
+        "tests/unit/test_plugins_rollout_guard.py",
+        "tests/unit/test_integration_canary_workflow.py",
         "tests/unit/test_deploy_status_report.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_verify_llm_gateway_serving.py",
         "tests/unit/test_llm_gateway_deploy_contract.py",
         "tests/unit/test_sync_two_lane.py",
+        "tests/unit/test_cloud_run_live_caps.py",
+        "tests/unit/test_cloud_run_service_selection.py",
+        "tests/unit/test_cloud_run_rightsizing_pins.py",
         "tests/unit/test_firebase_release_probe_token.py",
         "tests/unit/test_transcription_capability_probe.py",
         "tests/unit/test_validate_x_connector_sync_scheduler.py",
@@ -763,8 +849,8 @@
         "tests/unit/test_verify_pusher_live_alert_route.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_pusher_static_capability_admission.py",
-        "tests/unit/test_verify_pusher_cohost_env_diff.py",
-        "tests/unit/test_conversation_notes_v2_beta_rollout.py"
+        "tests/unit/test_gke_operator_setting_persistence.py",
+        "tests/unit/test_verify_pusher_cohost_env_diff.py"
       ],
       "checks": [],
       "invariants": [
@@ -834,7 +920,10 @@
       "sources": [
         ".gitignore",
         ".github/actions/detect-changes/**",
+        ".github/actions/ci-tier/**",
+        ".github/workflows/backend-hermetic-e2e.yml",
         ".github/workflows/backend-checks.yml",
+        ".github/workflows/mobile-app-checks.yml",
         ".github/workflows/backend-unit-tests.yml",
         ".github/workflows/desktop-checks.yml",
         ".github/workflows/desktop-swift-ci.yml",
@@ -842,17 +931,22 @@
         "scripts/changed-files",
         "scripts/install-git-hooks.sh",
         "scripts/pre-push",
-        "scripts/pre-push-singleflight"
+        "scripts/pre-push-singleflight",
+        "backend/runtime_images.json",
+        "backend/scripts/prepare_backend_unit_shards.sh",
+        "backend/scripts/select_backend_unit_tests.py"
       ],
       "tests": [
         "tests/unit/test_changed_files_script.py",
-        "tests/unit/test_workflow_contracts.py"
+        "tests/unit/test_workflow_contracts.py",
+        "tests/unit/test_backend_unit_sharding.py"
       ],
       "checks": [],
       "invariants": [
         "deletions and both sides of renames select the checks owned by the old and new paths",
         "unmapped backend production paths cannot be hidden by adding one direct test",
-        "desktop-only pushes do not require a backend virtual environment"
+        "desktop-only pushes do not require a backend virtual environment",
+        "every registered deployment workflow has an exact-path source mapping selecting at least one discovered test"
       ]
     },
     {
@@ -904,17 +998,31 @@
       "risk": "high",
       "sources": [
         ".github/workflows/grafana_dashboard_provisioning.yml",
+        ".github/workflows/grafana_sca6845_alert_recovery.yml",
+        "backend/scripts/provision_sca6845_alerts.py",
         "backend/scripts/provision_grafana_dashboards.py",
         "backend/scripts/provision_monitoring_alerts.py",
+        "backend/scripts/restore_soniox_alert.py",
+        "backend/scripts/provision_page_alarms.py",
+        "backend/scripts/provision_retry_cap_alert.py",
+        "backend/scripts/provision_batch_idle_backlog.py",
         "backend/scripts/verify_gmp_frontend_render.py",
         "backend/charts/monitoring/gmp/**",
         "backend/scripts/monitoring_gmp_shadow.py",
         "backend/charts/monitoring/gmp-query-migration-inventory.json",
-        "backend/charts/monitoring/gmp-shadow-mappings.json"
+        "backend/charts/monitoring/gmp-shadow-mappings.json",
+        "backend/scripts/monitoring_scope.py",
+        "backend/charts/monitoring/provisioning-scopes.json"
       ],
       "tests": [
         "tests/unit/test_provision_grafana_dashboards.py",
         "tests/unit/test_provision_monitoring_alerts.py",
+        "tests/unit/test_restore_soniox_alert.py",
+        "tests/unit/test_provision_page_alarms.py",
+        "tests/unit/test_provision_retry_cap_alert.py",
+        "tests/unit/test_provision_batch_idle_backlog.py",
+        "tests/unit/test_grafana_soniox_workflow.py",
+        "tests/unit/test_provision_sca6845_alerts.py",
         "tests/unit/test_monitoring_gmp_frontend.py",
         "tests/unit/test_monitoring_datasource_health.py",
         "tests/unit/test_cloud_run_metrics_egress_workflow.py",
@@ -923,11 +1031,16 @@
       "checks": [],
       "invariants": [
         "production alert changes require explicit prod dispatch with the production Environment secret; dashboard JSON applies to prod on push from the no-reviewer grafana-dashboards-prod environment",
+        "soniox-alert dispatch skips every dashboard step, writes only omi-batch-soniox-daily-hours after read-only receiver and canary checks, and captures a source-bound inverse that verifies restored definition or absence",
+        "capture-retry-cap-shadow apply requires a full source SHA reachable from the main dispatch commit; dry run, preimage and single-rule apply execute code from the dispatch commit and read alert definitions from the pinned source, validation refuses a pinned definition that differs from the dispatch commit's, and the merged definition gate, pre-write artifact and zero-non-target-change readback still apply",
+        "capture-retry-cap-shadow restore verifies a completed main dispatch and binds the preimage to that run ID and the pinned source SHA recorded by the original apply",
+        "batch-idle-backlog applies exactly two reviewed rules from a qualified pinned source after recording previews and preimages, restores only the captured run, and verifies both targets and the non-target baseline at prepare for apply and at the start of restore for rollback",
         "alert upserts retain unknown live rules, preserve provenance, back up before writes, and verify complete definitions",
         "dashboard imports preserve folders and authenticated requests never follow redirects",
         "GMP addition preserves local sources, HPA routing, recording rules and the history warmup pin",
         "canaries are installed, read back and queried before KeepLast business updates",
-        "shadow comparison rejects missingness, nonfinite values and redirected credentials; it never authorizes cutover"
+        "shadow comparison rejects missingness, nonfinite values and redirected credentials; it never authorizes cutover",
+        "a scoped production dispatch writes only the dashboards and rules its reviewed scope selects, never widens to the allowlist, Business boards or unrelated definitions, and backs up only what it can change"
       ]
     },
     {
@@ -1036,7 +1149,10 @@
         "backend/charts/batch-pipeline-worker/**"
       ],
       "tests": [
-        "tests/unit/test_cross_service_deploy_contract.py"
+        "tests/unit/test_cross_service_deploy_contract.py",
+        "tests/unit/test_batch_pipeline_hpa_capacity_replay.py",
+        "tests/unit/test_batch_pipeline_hpa_retune_replay.py",
+        "tests/unit/test_batch_pipeline_hpa_max_replay.py"
       ],
       "checks": [],
       "invariants": [
@@ -1044,6 +1160,173 @@
         "every Cloud Tasks dispatcher targets a same-env service whose handler mode is on, whose audience matches, and whose timeout covers the dispatch deadline",
         "a flag read by a process is set on that process's deployment when its coupled flag is on elsewhere",
         "the public manifest gains no UID-shaped literal and no cross-environment service URL"
+      ]
+    },
+    {
+      "id": "desktop_backend_deployment",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/desktop_backend_prod.yml"
+      ],
+      "tests": [
+        "tests/unit/test_dev_finops_deploy_contract.py",
+        "tests/unit/test_render_backend_runtime_env.py",
+        "tests/unit/test_tts_deploy_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "listen_helm_deployment",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend_listen_helm.yml",
+        ".github/scripts/listen_helm_env_overrides.py",
+        ".github/scripts/listen_helm_argv.py"
+      ],
+      "tests": [
+        "tests/unit/test_listen_helm_env_overrides.py",
+        "tests/unit/test_listen_helm_argv.py",
+        "tests/unit/test_listen_helm_dispatch.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "scheduled_job_deployment",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_day3_reengagement_email_job.yml",
+        ".github/workflows/gcp_day3_reengagement_email_job_auto_dev.yml",
+        ".github/workflows/gcp_frame_request_retention_job.yml"
+      ],
+      "tests": [
+        "tests/unit/test_scheduler_reconcile.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "gpu_image_deployment",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_models.yml",
+        ".github/workflows/gcp_nllb_translation.yml",
+        ".github/workflows/gcp_parakeet.yml"
+      ],
+      "tests": [
+        "tests/unit/test_runtime_image_contracts.py",
+        "tests/unit/test_workflow_contracts.py",
+        "tests/unit/test_nllb_release_image.py",
+        "tests/unit/test_parakeet_helm_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "plugins_image_deployment",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_plugins.yml"
+      ],
+      "tests": [
+        "tests/unit/test_runtime_image_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "finops_deploy_contracts",
+      "risk": "medium",
+      "sources": [
+        ".github/workflows/desktop_backend_prod.yml",
+        ".github/workflows/desktop_backend_auto_dev.yml",
+        ".github/actions/deploy-backend-stack/action.yml",
+        ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
+        ".github/workflows/gcp_backend_pusher.yml",
+        ".github/workflows/grafana_dashboard_provisioning.yml",
+        ".github/workflows/gcp_cloud_run_metrics_egress.yml",
+        "backend/deploy/staging/deploy.sh"
+      ],
+      "tests": [
+        "tests/unit/test_dev_finops_deploy_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every Cloud Run service GMP sidecar attachment uses --config-env rather than minting Secret Manager versions",
+        "non-prod Cloud Run deploy paths preserve request-based CPU throttling",
+        "active workflows do not target retired dev monitoring host monitor.omiapi.com"
+      ]
+    },
+    {
+      "id": "app_client_schema_inventory",
+      "risk": "high",
+      "sources": [
+        "app/lib/backend/**"
+      ],
+      "tests": [
+        "tests/unit/test_app_client_schema_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "Flutter backend client changes run the schema inventory contract before merge"
+      ]
+    },
+    {
+      "id": "flutter_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "app/lib/backend/http/**",
+        "docs/api-reference/app-client-openapi.json",
+        "backend/docs/api/dream-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_flutter_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Flutter REST call site under app/lib/backend/http is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry (#27946 poisoned the queue when only the merge group ran this inventory)"
+      ]
+    },
+    {
+      "id": "macos_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "desktop/macos/Desktop/Sources/**",
+        "docs/api-reference/app-client-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_desktop_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a macOS APIClient call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
+      ]
+    },
+    {
+      "id": "windows_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "desktop/windows/src/**",
+        "docs/api-reference/app-client-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_windows_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Windows desktop REST call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
       ]
     }
   ]

@@ -10,6 +10,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 
 @lru_cache(maxsize=64)
@@ -104,12 +105,19 @@ def constant_names(tree):
         return set()
 
     result = {}
-    for node in ast.walk(tree):
+    pending = [tree]
+    while pending:
+        node = pending.pop()
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            values = strings(node.value)
             for target in targets:
-                if isinstance(target, ast.Name) and strings(node.value):
-                    result.setdefault(target.id, set()).update(strings(node.value))
+                if isinstance(target, ast.Name) and values:
+                    result.setdefault(target.id, set()).update(values)
+        # Assign/AnnAssign are statements: none can occur inside an expression.
+        # Keep traversing every statement scope/control-flow body, but avoid
+        # rescanning RHS calls, decorators and annotations across whole modules.
+        pending.extend(child for child in ast.iter_child_nodes(node) if not isinstance(child, ast.expr))
     return result
 
 
@@ -212,6 +220,48 @@ def function_node(source, qualified):
     return node
 
 
+def phase_metric_gauge_names(tree):
+    """Expand literal instances using only Gauge suffixes in the real factory."""
+    source = (Path(__file__).resolve().parents[2] / 'utils/lifecycle_metrics.py').read_text()
+    factory = function_node(source, 'PhaseMetrics.__init__')
+    assert isinstance(factory, ast.FunctionDef)
+    gauge_factories = {'Gauge'} | {
+        parameter.arg
+        for parameter, default in zip(factory.args.kwonlyargs, factory.args.kw_defaults)
+        if isinstance(default, ast.Name) and default.id == 'Gauge'
+    }
+    suffixes = set()
+    for node in ast.walk(factory):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in gauge_factories
+            and node.args
+        ):
+            continue
+        name = node.args[0]
+        if (
+            isinstance(name, ast.BinOp)
+            and isinstance(name.op, ast.Add)
+            and isinstance(name.left, ast.Name)
+            and name.left.id == 'prefix'
+            and isinstance(name.right, ast.Constant)
+            and isinstance(name.right.value, str)
+        ):
+            suffixes.add(name.right.value)
+    prefixes = {
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == 'PhaseMetrics'
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    }
+    return {prefix + suffix for prefix in prefixes for suffix in suffixes}
+
+
 def value(node, bindings):
     if isinstance(node, ast.Constant):
         return node.value
@@ -283,7 +333,25 @@ def entry_deadline_sites(source, entry, deadline):
         return []
     constants = constant_names(parsed(source))
     bindings = dict(entry.bindings)
-    parents = {child: parent for parent in ast.walk(root) for child in ast.iter_child_nodes(parent)}
+    parents = {}
+    nodes = []
+
+    def collect(node):
+        nodes.append(node)
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            parents[child] = node
+            collect(child)
+
+    # Analysis never enters nested scopes. Build both views in that same walk,
+    # rather than traversing their bodies for parents that cannot be queried.
+    collect(root)
+    assignments = sorted(
+        (node for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))),
+        key=lambda node: node.lineno,
+        reverse=True,
+    )
 
     def guards(node):
         result = []
@@ -312,8 +380,8 @@ def entry_deadline_sites(source, entry, deadline):
 
     def resolved(item, site, seen=frozenset()):
         if isinstance(item, ast.Name) and item.id not in seen:
-            for previous in sorted(nodes, key=lambda node: getattr(node, 'lineno', 0), reverse=True):
-                if not isinstance(previous, (ast.Assign, ast.AnnAssign)) or previous.lineno >= site.lineno:
+            for previous in assignments:
+                if previous.lineno >= site.lineno:
                     continue
                 targets = previous.targets if isinstance(previous, ast.Assign) else [previous.target]
                 if any(isinstance(target, ast.Name) and target.id == item.id for target in targets) and guaranteed(
@@ -333,14 +401,6 @@ def entry_deadline_sites(source, entry, deadline):
     candidates = []
     mutations = []
 
-    def local_nodes(node):
-        yield node
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            yield from local_nodes(child)
-
-    nodes = list(local_nodes(root))
     local_mappings = {
         target.id
         for node in nodes
@@ -354,8 +414,8 @@ def entry_deadline_sites(source, entry, deadline):
         if isinstance(item, ast.Dict):
             return list(zip(item.keys, item.values))
         if isinstance(item, ast.Name) and item.id not in seen:
-            for previous in sorted(nodes, key=lambda node: getattr(node, 'lineno', 0), reverse=True):
-                if not isinstance(previous, (ast.Assign, ast.AnnAssign)) or previous.lineno >= site.lineno:
+            for previous in assignments:
+                if previous.lineno >= site.lineno:
                     continue
                 targets = previous.targets if isinstance(previous, ast.Assign) else [previous.target]
                 if any(isinstance(target, ast.Name) and target.id == item.id for target in targets) and guaranteed(
@@ -428,8 +488,8 @@ def entry_deadline_sites(source, entry, deadline):
         if evaluated != entry.state:
             return False
         if isinstance(item, ast.Name):
-            for previous in sorted(nodes, key=lambda node: getattr(node, 'lineno', 0), reverse=True):
-                if not isinstance(previous, (ast.Assign, ast.AnnAssign)) or previous.lineno >= site.lineno:
+            for previous in assignments:
+                if previous.lineno >= site.lineno:
                     continue
                 targets = previous.targets if isinstance(previous, ast.Assign) else [previous.target]
                 if any(isinstance(target, ast.Name) and target.id == item.id for target in targets) and guaranteed(

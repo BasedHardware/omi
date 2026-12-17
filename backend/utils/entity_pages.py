@@ -5,15 +5,19 @@ Organization already fits knowledge_nodes.node_type (an unrestricted string),
 so no migration is needed. Summaries are a derived dream cache only.
 """
 
+from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
+from typing import Any, Optional
 from uuid import uuid4
 
 from fastapi import HTTPException
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
+from database import transcript_multipart
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.review import EntityRef, ReviewItem
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 MAX_RELATED = 30
 # Each page considers at most 20 fact IDs and runs at most 20 fact source
@@ -29,18 +33,21 @@ def _id(value: str) -> str:
     return value
 
 
-def resolve_entity(uid: str, entity_id: str) -> dict:
+def resolve_entity(uid: str, entity_id: str, *, budget: Optional[ListReadBudget] = None) -> dict:
+    # Without a budget the read sequence is the released unbounded one, so the
+    # seam stays call-compatible for unbudgeted callers and their fakes.
+    budget_kwargs: dict[str, Any] = {'budget': budget} if budget is not None else {}
     _id(entity_id)
-    node = knowledge_graph.get_knowledge_node(uid, entity_id) or {}
+    node = knowledge_graph.get_knowledge_node(uid, entity_id, **budget_kwargs) or {}
     seen = set()
     while node.get('redirect_entity_id'):
         if entity_id in seen or len(seen) >= 8:
             raise store.ReviewStale('Entity redirect cycle')
         seen.add(entity_id)
         entity_id = _id(node['redirect_entity_id'])
-        node = knowledge_graph.get_knowledge_node(uid, entity_id) or {}
+        node = knowledge_graph.get_knowledge_node(uid, entity_id, **budget_kwargs) or {}
     if entity_id.startswith('person:'):
-        person = users.get_person(uid, entity_id.removeprefix('person:'))
+        person = users.get_person(uid, entity_id.removeprefix('person:'), **budget_kwargs)
         if not person:
             raise store.ReviewNotFound('Person not found')
         return dict(
@@ -51,11 +58,14 @@ def resolve_entity(uid: str, entity_id: str) -> dict:
             subtitle=person.get('subtitle') or person.get('role'),
             organization_id=person.get('organization_id') or node.get('organization_id'),
         )
-    workstream = store.user(uid).collection('workstreams').document(entity_id).get().to_dict()
+    workstream = budgeted_document_get(store.user(uid).collection('workstreams').document(entity_id), budget).to_dict()
     if workstream and workstream.get('status') not in {'deleted', 'cancelled'}:
         from database.task_intelligence_control import get_task_workflow_control
 
-        if workstream.get('account_generation', 0) != get_task_workflow_control(uid).account_generation:
+        if (
+            workstream.get('account_generation', 0)
+            != get_task_workflow_control(uid, **budget_kwargs).account_generation
+        ):
             raise store.ReviewNotFound('Project generation changed')
         return dict(
             node,
@@ -188,9 +198,11 @@ def _title(conversation: dict) -> str:
     return conversation.get('user_title') or (conversation.get('structured') or {}).get('title') or ''
 
 
+@transcript_multipart.bounded_read_attempt
 def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
-    """Read one bounded, lean conversation page without photo or transcript hydration."""
+    """Read a bounded page with speech for speaker links and without photos."""
     fields = [
+        'recording',
         'created_at',
         'started_at',
         'finished_at',
@@ -245,7 +257,7 @@ def _entity_ids_for_conversation(uid: str, conversation: dict, *, graph_citation
 
 
 def conversation_entities(uid: str, conversation_id: str) -> list[EntityRef]:
-    conversation = conversations.get_conversation(uid, _id(conversation_id))
+    conversation = read_product_conversation(conversations.get_conversation, uid, _id(conversation_id))
     if not conversation or not conversations.is_visible_conversation(conversation):
         raise store.ReviewNotFound('Conversation not found')
     refs = {}

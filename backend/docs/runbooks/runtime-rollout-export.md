@@ -2,10 +2,18 @@
 
 `omi_runtime_percent{name,revision,revision_name}` reports the numeric control
 used after the process's `_ramp` TTL read, including environment fallback and
-batch nesting. It exports all six registered `RAMP_NAMES`: batch-pipeline,
-first-summary, batch-live-stt-retire, legacy-sync, batch-vendor-routing and
-new-owner-cell1. Enable switches, explicit owner allowlists and the legacy mode
+batch nesting. It exports all eight registered `RAMP_NAMES`: batch-pipeline,
+first-summary, batch-live-stt-retire, legacy-sync, batch-vendor-routing,
+new-owner-cell1, go-finalization, and go-finalization-bucket-percent. Enable switches, explicit owner allowlists and the legacy mode
 remain separate controls; this gauge is not a count of admitted owners.
+
+`go-finalization` and `go-finalization-bucket-percent` are retired and inert.
+Go ordinary-sync admission was removed in Wave B2, so no serving code reads either
+name to decide anything. Both names stay in `RAMP_NAMES` because `_ramp` revisions
+still carry them, and a reader that does not know a name rejects the whole
+document. The tooling never removes a name. To close the switch, write
+`go-finalization=0` (a narrowing write that needs no preflight). The generic cohort
+CLI still refuses `go-finalization`.
 
 The exporter uses the serving cache (30 seconds, existing pending/LKG rules),
 not a second Firestore reader. A scrape refreshes that cache even on an idle

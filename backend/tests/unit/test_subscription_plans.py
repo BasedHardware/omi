@@ -141,6 +141,15 @@ def test_can_pay_basic_stale_defers_plan_change_until_cancellation_ends(monkeypa
     monkeypatch.setattr(sub, "users_db", SimpleNamespace())
     sub.users_db.get_user_valid_subscription = lambda uid: None
     sub.users_db.get_stripe_customer_id = lambda uid: "cus_x"
+    monkeypatch.setattr(
+        sub,
+        "play_subscriptions_db",
+        SimpleNamespace(
+            get_user_fields=lambda uid: {},
+            pending_play_purchase=lambda uid, fields=None: False,
+            has_play_history=lambda fields: False,
+        ),
+    )
     # No active (non-canceling) subscription, so the basic branch proceeds.
     monkeypatch.setattr(sub, "_has_active_stripe_subscription", lambda uid: False)
 
@@ -175,6 +184,15 @@ def _mock_new_buyer(monkeypatch, subscription_module):
     monkeypatch.setattr(sub, "users_db", SimpleNamespace())
     sub.users_db.get_user_valid_subscription = lambda uid: None
     sub.users_db.get_stripe_customer_id = lambda uid: "cus_x"
+    monkeypatch.setattr(
+        sub,
+        "play_subscriptions_db",
+        SimpleNamespace(
+            get_user_fields=lambda uid: {},
+            pending_play_purchase=lambda uid, fields=None: False,
+            has_play_history=lambda fields: False,
+        ),
+    )
     monkeypatch.setattr(sub, "_has_active_stripe_subscription", lambda uid: False)
     monkeypatch.setattr(sub, "find_active_paid_subscription_for_user", lambda uid: None)
 
@@ -312,16 +330,16 @@ def test_price_interval_lookup_handles_price_without_recurring(monkeypatch, subs
     assert not sub.price_ids_match_plan_and_interval(configured_alias_price_id, "price_unlimited_annual")
 
 
-def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch, subscription_module):
+async def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch, subscription_module):
     sub = subscription_module
     stored = SimpleNamespace(plan=PlanType.basic, stripe_subscription_id=None, current_period_end=None)
     recovered = MagicMock()
     recovered.model_dump.return_value = {"stripe_subscription_id": "sub_recovered"}
-    users_db = SimpleNamespace(update_user_subscription=MagicMock())
+    users_db = SimpleNamespace(update_user_subscription=MagicMock(), get_stripe_customer_id=lambda uid: "cus_fixture")
     monkeypatch.setattr(sub, "users_db", users_db)
-    monkeypatch.setattr(sub, "find_active_paid_subscription_for_user", lambda uid: recovered)
+    monkeypatch.setattr(sub, "_find_active_paid_subscription_for_customer", lambda uid, customer_id: recovered)
 
-    assert sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
+    assert await sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
     users_db.update_user_subscription.assert_called_once_with("u1", {"stripe_subscription_id": "sub_recovered"})
 
 
@@ -341,7 +359,9 @@ def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subs
     monthly_usage.assert_not_called()
 
 
-def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeypatch, subscription_module):
+def test_free_never_reads_monthly_usage(monkeypatch, subscription_module):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -357,7 +377,7 @@ def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeyp
     monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', monthly_usage)
 
     assert subscription_module.has_transcription_credits('uid') is False
-    monthly_usage.assert_called_once_with('uid')
+    monthly_usage.assert_not_called()
 
 
 def test_zero_transcription_allowance_is_exhausted_not_unlimited(monkeypatch, subscription_module):
@@ -383,6 +403,8 @@ def test_malformed_transcription_allowance_fails_loudly(monkeypatch, subscriptio
 
 
 def _stub_remaining_deps(monkeypatch, subscription_module, plan, used_seconds):
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(subscription_module.credits, 'read_credit', lambda *a, **k: None)
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -402,14 +424,13 @@ def test_remaining_transcription_seconds_enforces_plus_bounded_cap(monkeypatch, 
     # Plus is a paid plan but carries a bounded 1500-min/month transcription cap. The
     # remaining seconds must be reported (so the freemium on-device switch can fire), not
     # short-circuited to None as if the plan were unlimited.
-    cap = subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
-    assert cap and cap > 0  # Plus is bounded by construction
+    cap = 90_000
     _stub_remaining_deps(monkeypatch, subscription_module, PlanType.plus, used_seconds=cap - 10000)
     assert subscription_module.get_remaining_transcription_seconds('uid') == 10000
 
 
 def test_remaining_transcription_seconds_zero_at_plus_cap(monkeypatch, subscription_module):
-    cap = subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
+    cap = 90_000
     _stub_remaining_deps(monkeypatch, subscription_module, PlanType.plus, used_seconds=cap + 5000)
     assert subscription_module.get_remaining_transcription_seconds('uid') == 0
 
@@ -436,8 +457,7 @@ def test_plus_and_unlimited_v2_price_ids_resolve(monkeypatch, subscription_modul
 def test_plus_is_capped_unlimited_v2_is_unlimited(subscription_module):
     plus = subscription_module.get_plan_limits(PlanType.plus)
     max_ = subscription_module.get_plan_limits(PlanType.unlimited_v2)
-    assert plus.transcription_seconds == subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
-    assert plus.transcription_seconds and plus.transcription_seconds > 0
+    assert plus.transcription_seconds == 90_000
     assert max_.transcription_seconds is None
     assert subscription_module.is_paid_plan(PlanType.plus) is True
     assert subscription_module.is_paid_plan(PlanType.unlimited_v2) is True
@@ -473,24 +493,19 @@ def test_plus_and_unlimited_v2_features_state_transcription_limits(subscription_
     unlim_mobile = m.get_plan_features(PlanType.unlimited_v2, simplified=True)
 
     assert any("minutes of transcription" in f for f in plus_mobile), plus_mobile
-    assert any(f"{m.PLUS_TIER_MINUTES_LIMIT_PER_MONTH:,}" in f for f in plus_mobile), plus_mobile
+    assert any("1,500" in f for f in plus_mobile), plus_mobile
     assert any("Unlimited transcription" in f for f in unlim_mobile), unlim_mobile
     # Must not leak the Free-tier "Unlimited listening time" fallback.
     assert not any("listening" in f for f in plus_mobile), plus_mobile
 
 
-def test_basic_feature_defaults_project_from_plan_limits(monkeypatch, subscription_module):
-    monkeypatch.setattr(
-        subscription_module,
-        'get_plan_limits',
-        lambda plan: SimpleNamespace(transcription_seconds=600, words_transcribed=7, insights_gained=9),
-    )
-
-    features = subscription_module.get_plan_features(PlanType.basic)
-
-    assert '10 minutes of listening per month' in features
-    assert '7 words transcribed per month' in features
-    assert '9 insights per month' in features
+def test_basic_features_show_one_listening_allowance(subscription_module):
+    assert subscription_module.get_plan_features(PlanType.basic) == [
+        '300 minutes of listening per month',
+        'Unlimited words transcribed',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
 
 
 @pytest.mark.parametrize(

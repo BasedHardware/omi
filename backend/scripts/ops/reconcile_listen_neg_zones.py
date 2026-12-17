@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Attach every zonal listen NEG to its global load-balancer backend service."""
+"""Attach every zonal listen NEG to its global load-balancer backend service.
+
+With --min-draining-timeout, also raise (never lower) the backend service's
+connectionDraining.drainingTimeoutSec; --draining-only does just that, without
+Kubernetes or NEG reads, so it can run before a Listen rollout.
+"""
 
 from __future__ import annotations
 
@@ -39,6 +44,9 @@ CAPACITY_FIELDS = {
     "maxInFlightRequests": "--max-in-flight-requests",
 }
 BALANCING_MODES = {"IN_FLIGHT", "RATE", "CONNECTION"}
+# Deadlines for each kubectl/gcloud call, so a stalled API call fails the deploy instead of hanging it.
+READ_TIMEOUT_SECONDS = 120
+ATTACH_TIMEOUT_SECONDS = 600
 
 
 class ReconcileError(Exception):
@@ -48,11 +56,38 @@ class ReconcileError(Exception):
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, help="GCP project containing the backend service and NEGs")
-    parser.add_argument("--namespace", required=True, help="Kubernetes namespace containing the listen Service")
-    parser.add_argument("--service", required=True, help="Listen Kubernetes Service name")
+    parser.add_argument("--namespace", help="Kubernetes namespace containing the listen Service")
+    parser.add_argument("--service", help="Listen Kubernetes Service name")
     parser.add_argument("--backend-service", required=True, help="Global Compute backend service name")
     parser.add_argument(
         "--dry-run", action="store_true", help="Read current state and report changes without attaching NEGs"
+    )
+    parser.add_argument(
+        "--min-draining-timeout",
+        type=int,
+        help="Raise connectionDraining.drainingTimeoutSec to at least this many seconds; never lowers it",
+    )
+    parser.add_argument(
+        "--draining-only",
+        action="store_true",
+        help="Only enforce --min-draining-timeout; skip Kubernetes and NEG reconciliation",
+    )
+    parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="With --draining-only, succeed without changes when the backend service does not exist",
+    )
+    parser.add_argument(
+        "--read-timeout",
+        type=float,
+        default=READ_TIMEOUT_SECONDS,
+        help="Seconds to wait for each kubectl/gcloud read",
+    )
+    parser.add_argument(
+        "--attach-timeout",
+        type=float,
+        default=ATTACH_TIMEOUT_SECONDS,
+        help="Seconds to wait for each gcloud add-backend call",
     )
     return parser.parse_args(argv)
 
@@ -60,12 +95,17 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def _validate_args(args: argparse.Namespace) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.project):
         raise ReconcileError("invalid project identifier")
-    for value, label in (
-        (args.namespace, "namespace"),
-        (args.service, "service"),
-        (args.backend_service, "backend service"),
-    ):
-        if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", value):
+    if args.min_draining_timeout is not None and args.min_draining_timeout <= 0:
+        raise ReconcileError("--min-draining-timeout must be a positive number of seconds")
+    if args.draining_only and args.min_draining_timeout is None:
+        raise ReconcileError("--draining-only requires --min-draining-timeout")
+    if args.allow_missing and not args.draining_only:
+        raise ReconcileError("--allow-missing requires --draining-only")
+    identifiers = [(args.backend_service, "backend service")]
+    if not args.draining_only:
+        identifiers += [(args.namespace, "namespace"), (args.service, "service")]
+    for value, label in identifiers:
+        if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", value):
             raise ReconcileError(f"invalid {label} identifier")
 
 
@@ -97,12 +137,23 @@ def _permission_denial_details(stderr: str) -> tuple[str | None, str | None]:
     return permission_match.group(1) if permission_match else None, resource
 
 
-def _run_json(command: Sequence[str], *, operation: str, permission: str | None = None) -> Any:
+def _run_json(
+    command: Sequence[str],
+    *,
+    operation: str,
+    timeout: float,
+    permission: str | None = None,
+    allow_missing: bool = False,
+) -> Any:
     try:
-        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ReconcileError(f"{operation} timed out after {timeout:g}s; retry the deploy") from None
     except OSError:
         raise ReconcileError(f"{operation} could not start") from None
     if result.returncode != 0:
+        if allow_missing and re.search(r"\bwas not found\b|\bnotFound\b", result.stderr):
+            return None
         if permission and _permission_denied(result.stderr):
             scope = "the target backend service" if permission.startswith("compute.backendServices.") else "the project"
             raise ReconcileError(f"{operation} denied; grant {permission} on {scope}")
@@ -302,11 +353,87 @@ def _add_backend_command(
     return command
 
 
+def _describe_backend_service(args: argparse.Namespace, *, allow_missing: bool = False) -> Any:
+    return _run_json(
+        [
+            "gcloud",
+            "compute",
+            "backend-services",
+            "describe",
+            args.backend_service,
+            "--global",
+            "--format=json",
+            f"--project={args.project}",
+        ],
+        operation="backend service read",
+        timeout=args.read_timeout,
+        permission="compute.backendServices.get",
+        allow_missing=allow_missing,
+    )
+
+
+def _enforce_draining(args: argparse.Namespace, backend_service: dict[str, Any]) -> None:
+    """Raise connectionDraining.drainingTimeoutSec to the floor; never lower it."""
+    minimum = args.min_draining_timeout
+    draining = backend_service.get("connectionDraining") or {}
+    current = draining.get("drainingTimeoutSec") if isinstance(draining, dict) else None
+    current = current or 0
+    if isinstance(current, bool) or not isinstance(current, int):
+        raise ReconcileError("backend service connection draining timeout is invalid")
+    if current >= minimum:
+        print(f"connection draining {current}s >= {minimum}s; unchanged")
+        return
+    if args.dry_run:
+        print(f"dry-run: would raise connection draining {current}s -> {minimum}s")
+        return
+    command = [
+        "gcloud",
+        "compute",
+        "backend-services",
+        "update",
+        args.backend_service,
+        "--global",
+        f"--connection-draining-timeout={minimum}",
+        f"--project={args.project}",
+        "--quiet",
+    ]
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=args.attach_timeout)
+    except subprocess.TimeoutExpired:
+        raise ReconcileError(
+            f"connection draining update timed out after {args.attach_timeout:g}s; retry the deploy"
+        ) from None
+    except OSError:
+        raise ReconcileError("connection draining update could not start") from None
+    if result.returncode != 0:
+        if _permission_denied(result.stderr):
+            denied_permission, denied_resource = _permission_denial_details(result.stderr)
+            detail = denied_permission or "permission unavailable"
+            if denied_resource:
+                detail += f" on {denied_resource}"
+            raise ReconcileError(
+                f"connection draining update denied ({detail}); grant compute.backendServices.update "
+                "on the target backend service"
+            )
+        raise ReconcileError("connection draining update failed")
+    print(f"connection draining raised {current}s -> {minimum}s")
+
+
 def reconcile(args: argparse.Namespace) -> None:
     _validate_args(args)
+    if args.draining_only:
+        backend_service = _describe_backend_service(args, allow_missing=args.allow_missing)
+        if backend_service is None:
+            print("backend service not found; connection draining unchanged")
+            return
+        if not isinstance(backend_service, dict):
+            raise ReconcileError("backend service read returned an unexpected response")
+        _enforce_draining(args, backend_service)
+        return
     service = _run_json(
         ["kubectl", "--namespace", args.namespace, "get", "service", args.service, "--output=json"],
         operation="listen Service lookup",
+        timeout=args.read_timeout,
     )
     neg_name, declared_zones = _neg_status_from_service(service)
 
@@ -321,6 +448,7 @@ def reconcile(args: argparse.Namespace) -> None:
             f"--project={args.project}",
         ],
         operation="NEG listing",
+        timeout=args.read_timeout,
         permission="compute.networkEndpointGroups.list",
     )
     zones, owned_extra = _neg_zones(
@@ -336,20 +464,7 @@ def reconcile(args: argparse.Namespace) -> None:
         missing = ", ".join(sorted(unlisted_declared_zones))
         raise ReconcileError(f"listen Service status declares zones with no listable NEG: {missing}")
 
-    backend_service = _run_json(
-        [
-            "gcloud",
-            "compute",
-            "backend-services",
-            "describe",
-            args.backend_service,
-            "--global",
-            "--format=json",
-            f"--project={args.project}",
-        ],
-        operation="backend service read",
-        permission="compute.backendServices.get",
-    )
+    backend_service = _describe_backend_service(args)
     if not isinstance(backend_service, dict):
         raise ReconcileError("backend service read returned an unexpected response")
     backends = backend_service.get("backends")
@@ -372,6 +487,8 @@ def reconcile(args: argparse.Namespace) -> None:
     )
     print(f"NEG zones missing ({len(missing_zones)}): {', '.join(missing_zones) or 'none'}")
 
+    if args.min_draining_timeout is not None:
+        _enforce_draining(args, backend_service)
     if args.dry_run:
         print(f"dry-run: would attach {len(missing_zones)} zone(s)")
         return
@@ -388,7 +505,11 @@ def reconcile(args: argparse.Namespace) -> None:
             traffic_duration=traffic_duration,
         )
         try:
-            result = subprocess.run(command, check=False, capture_output=True, text=True)
+            result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=args.attach_timeout)
+        except subprocess.TimeoutExpired:
+            raise ReconcileError(
+                f"failed to attach zone {zone}: gcloud timed out after {args.attach_timeout:g}s; retry the deploy"
+            ) from None
         except OSError:
             raise ReconcileError(f"failed to attach zone {zone}: gcloud could not start") from None
         if result.returncode != 0:

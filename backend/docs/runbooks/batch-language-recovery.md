@@ -28,6 +28,13 @@ attempt also prevents an operator from buying Soniox again for the same unit.
   buys neither call.
 - A full positive VAD frame, unknown/invalid VAD, provider failure or malformed
   response cannot authorize this silence disposition. Keep custody held.
+- `BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED` (default **off**) adds
+  one disposition: two **validated empty** recognizers on a unit with a full
+  positive VAD frame settle `no_recoverable_speech` with both receipts and the
+  language-guard evidence, instead of staying held. It is not a silence
+  verdict: the result keeps the measured spans and speech seconds. A refused
+  or failed Soniox call (including units above the 60-second ceiling) still
+  holds. Off restores the hold for new settlements.
 - The job's `recovery.recognizers` / `speech_redrive.recognizers` stores provider,
   outcome, word count (null means unobserved), and measured VAD seconds. The job's
   `measured_held_vad_speech_seconds` remains the T2 census value. `refused` means
@@ -225,3 +232,33 @@ failure code says `empty_asr`.
 
 No production audio, transcripts, account data or vendor calls are needed to
 develop or locally verify this path. Use only synthetic fixtures.
+
+## Parked non-language empty_asr units
+
+`#27398` parks dormant `held` units past the catch-up window into `quarantine_parked`. That
+stranded ~39,000 non-language `worker_failed` holds with `worker_failure.reason == 'empty_asr'`
+that never had a recovery attempt (`#28410`).
+
+- **Default-off scoped pass.** `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED=true` plus
+  `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS` (comma-separated 12-char `sha256(uid)[:12]`
+  owner tags, or `*`) or `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS` (unit ids) lets the
+  recovery leader unpark eligible rows to `quarantined`/`held` with a fresh 7-day
+  `held_deadline_at` and `empty_asr_unparked_at` (anti-repark guard), then dispatch them through
+  the ordinary recovery path (prepare, funding/allowance, privacy, VAD, Modulate -> Soniox).
+- **Disjoint & fail-closed.** Excludes `language_guarded(job)` (`unsupported_language`), any prior
+  recovery keys (`started_at`, `settled_at`, `recognizers`, `provider`, `paid_attempt`,
+  `missing_result_history`), and any `silence_disposition`, `terminal_disposition`, or
+  `speech_redrive`. Aligned with `#28519`: kept `owners/` objects remain eligible past day 59;
+  only `session-staging/` inputs (`age_deleted(job)`) are refused at day 59 (`TERMINAL_SECONDS`).
+- **Bounded reads & hourly rate cap.** Candidate discovery scans at most 4 projected pages of
+  64 rows (`<= 256` reads/pass) using `(state == 'quarantine_parked', __name__)`, persisting the
+  cursor and hourly counter in `control/quarantine_recovery_parked_empty_asr`.
+  `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR` defaults to `200` (clamped `1..2000`;
+  `0` or malformed disables unparking), and per-pass unparks are capped at `max(1, budget // 8)`.
+- **Telemetry & rollback.** `omi_batch_pipeline_parked_empty_asr_recovery_total{outcome}` tracks
+  every attempt (`queued`, `recovered`, `ineligible`, `disabled`, `refused`, `cancelled`,
+  `rate_limited`, `allowance_held`). Rows that are neither proven eligible for a free local
+  `speech_floor` close nor funded (`BYOK`, `legacy_period`, or `sync_allowed`) stay cleanly in
+  `quarantine_parked` with `allowance_held` and zero writes. Setting `_ENABLED=false` or
+  `_MAX_PER_HOUR=0` stops the next pass immediately; already-unparked rows retain their ordinary
+  recovery intent and anti-repark guard.

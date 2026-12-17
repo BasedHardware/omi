@@ -74,16 +74,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    let cancelled = false;
     const auth = getFirebaseAuth();
     const db = getFirebaseDb();
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setLoading(true);
       if (currentUser) {
-        console.log("currentUser", currentUser);
         // Check if user is an Omi admin by looking for their UID in the specific product path
         const adminDocRef = doc(db, "adminData", currentUser.uid);
         try {
           const adminDoc = await getDoc(adminDocRef);
+          if (cancelled || auth.currentUser?.uid !== currentUser.uid) {
+            return;
+          }
           if (adminDoc.exists()) {
             setUser(currentUser);
             setIsAdmin(true);
@@ -102,6 +105,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           }
         } catch (error) {
+          if (cancelled || auth.currentUser?.uid !== currentUser.uid) {
+            return;
+          }
           console.error("Error checking admin status:", error);
           setUser(null);
           setIsAdmin(false);
@@ -114,11 +120,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setIsAdmin(false);
       }
-      setLoading(false);
+      if (!cancelled) {
+        setLoading(false);
+      }
     });
 
     // Cleanup subscription on unmount
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [bypassAuth, router]);
 
   return (

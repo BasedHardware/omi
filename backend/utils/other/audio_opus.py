@@ -1,13 +1,8 @@
 import struct
-from typing import Any, List, Optional
+from importlib import import_module
+from typing import Any, List
 
-try:
-    import opuslib
-except Exception as e:
-    opuslib = None
-    _opus_import_error: Optional[Exception] = e
-else:
-    _opus_import_error = None
+opuslib: Any = None
 
 # Opus encoding constants
 OPUS_SAMPLE_RATE = 16000
@@ -17,12 +12,45 @@ OPUS_FRAME_SIZE = OPUS_SAMPLE_RATE * OPUS_FRAME_DURATION_MS // 1000  # 320 sampl
 
 
 def _get_opuslib() -> Any:
+    global opuslib
     if opuslib is None:
-        raise RuntimeError(
-            'Opus support requires opuslib and the native libopus library. '
-            'Install the OS-level Opus package before encoding or decoding .opus audio.'
-        ) from _opus_import_error
+        # Storage and packet inspection are shared by runtimes without native Opus.
+        try:
+            opuslib = import_module('opuslib')
+        except Exception as exc:
+            raise RuntimeError(
+                'Opus support requires opuslib and the native libopus library. '
+                'Install the OS-level Opus package before encoding or decoding .opus audio.'
+            ) from exc
     return opuslib
+
+
+def opus_packet_samples(packet: bytes, sample_rate: int) -> int:
+    """Count samples from RFC 6716 TOC/framing bytes; no native decoder needed.
+
+    This proves duration geometry only, not successful decoding of the payload.
+    """
+    if not packet or sample_rate not in {8000, 12000, 16000, 24000, 48000}:
+        raise ValueError('invalid Opus packet header')
+    config, code = packet[0] >> 3, packet[0] & 3
+    if config >= 16:  # CELT: 2.5, 5, 10, 20 ms.
+        per_frame = (sample_rate << (config & 3)) // 400
+    elif config >= 12:  # Hybrid: 10, 20 ms.
+        per_frame = (sample_rate << (config & 1)) // 100
+    elif config & 3 == 3:  # SILK: 60 ms.
+        per_frame = sample_rate * 60 // 1000
+    else:  # SILK: 10, 20, 40 ms.
+        per_frame = (sample_rate << (config & 3)) // 100
+    if code == 3:
+        if len(packet) < 2:
+            raise ValueError('truncated Opus frame-count header')
+        frames = packet[1] & 0x3F
+    else:
+        frames = 1 if code == 0 else 2
+    samples = frames * per_frame
+    if not frames or samples > sample_rate * 120 // 1000:
+        raise ValueError('invalid Opus packet duration')
+    return samples
 
 
 def encode_pcm_to_opus(pcm_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, channels: int = OPUS_CHANNELS) -> bytes:
@@ -122,3 +150,18 @@ def decode_opus_to_pcm(opus_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, ch
     if original_pcm_len > 0 and original_pcm_len < len(result):
         result = result[:original_pcm_len]
     return result
+
+
+OPUS_MAX_FRAME_MS = 120
+
+
+def opus_decode_capacity(sample_rate: int) -> int:
+    """Samples to hand `Decoder.decode` as its output-buffer size.
+
+    Opus packets are self-describing: `frame_size` is only the capacity of the buffer the
+    decoder writes into, and it never emits more samples than the packet actually holds, so
+    a 10 ms frame still decodes to 10 ms under a larger buffer. Sizing it to the negotiated
+    frame duration instead made libopus answer `buffer too small` for every longer frame a
+    client sent, and the receiver dropped the whole session's audio one frame at a time.
+    """
+    return sample_rate // 1000 * OPUS_MAX_FRAME_MS

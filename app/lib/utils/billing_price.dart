@@ -1,20 +1,25 @@
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
+import 'package:omi/utils/checkout_currency_format.dart';
 
-/// Purchase amounts use the catalog's currency and Stripe minor units. Keep the
-/// currency unambiguous and the number stable across device/app locales, just
-/// like the fixed-currency checkout. Language around the amount is localized.
+/// Purchase amounts use the catalog's currency and Stripe minor units. The string is
+/// exactly what Stripe Checkout shows at the server-pinned locale for that currency
+/// (checkoutCurrencyFormat: ICU symbol prefix, display decimals, Stripe exponent), so the
+/// offer page and the cart match. The number is stable across device/app locales;
+/// language around the amount is localized.
 String formatBillingPrice(int amountMinor, String currency) {
+  final code = currency.trim().toLowerCase();
+  final (prefix, digits, exponent) = checkoutCurrencyFormat[code] ?? ('${code.toUpperCase()} ', 2, 2);
+  return NumberFormat.currency(locale: 'en_US', name: code.toUpperCase(), symbol: prefix, decimalDigits: digits)
+      .format(amountMinor / math.pow(10, exponent));
+}
+
+/// Play micros (1/1,000,000 of the currency unit) in the minor units [formatBillingPrice] uses.
+int playMinorUnits(int micros, String currency) {
   final code = currency.trim().toUpperCase();
   final digits = _zeroDecimal.contains(code) ? 0 : (_threeDecimal.contains(code) ? 3 : 2);
-  final symbol = switch (code) {
-    'USD' => 'US\$',
-    'JPY' => '¥',
-    _ => '$code ',
-  };
-  return NumberFormat.currency(locale: 'en_US', name: code, symbol: symbol, decimalDigits: digits)
-      .format(amountMinor / math.pow(10, digits));
+  return (micros / math.pow(10, 6 - digits)).round();
 }
 
 // Stripe's charge units, rather than CLDR's cash/payout units (notably ISK/UGX).

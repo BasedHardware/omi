@@ -4,6 +4,15 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/device.dart';
 
 void main() {
+  test('stock Omi names accept the factory short ID without matching variants', () {
+    expect(DeviceUtils.isDefaultOmiName('Omi'), isTrue);
+    expect(DeviceUtils.isDefaultOmiName('Omi 0BEE'), isTrue);
+    expect(DeviceUtils.getDeviceImagePath(deviceName: 'Omi 0BEE'), DeviceUtils.getDeviceImagePath(deviceName: 'Omi'));
+    for (final name in [null, 'Omi DevKit 2', 'OmiGlass', 'Omi Neo', 'Omi G000', 'Omi 00000']) {
+      expect(DeviceUtils.isDefaultOmiName(name), isFalse, reason: '$name');
+    }
+  });
+
   group('DeviceUtils.analyticsHardwareFamily', () {
     BtDevice device(DeviceType type, String model, {String name = 'Omi'}) =>
         BtDevice(id: 'device-id', name: name, type: type, rssi: -50, modelNumber: model);
@@ -19,6 +28,26 @@ void main() {
       expect(DeviceUtils.analyticsHardwareFamily(device(DeviceType.limitless, 'Limitless Pendant')), 'limitless');
       expect(DeviceUtils.analyticsHardwareFamily(device(DeviceType.friendPendant, 'Model 1')), 'friend_pendant');
       expect(DeviceUtils.analyticsHardwareFamily(device(DeviceType.raybanMeta, 'Ray-Ban Meta')), 'rayban_meta');
+    });
+  });
+
+  group('DeviceUtils.pausesAudioInSilence', () {
+    BtDevice device(DeviceType type, String model, {String? firmware = '3.0.21'}) =>
+        BtDevice(id: 'device-id', name: 'Omi', type: type, rssi: -50, modelNumber: model, firmwareRevision: firmware);
+
+    test('CV1 firmware 3.0.18 and later pauses audio in silence', () {
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.18')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Unknown')), isTrue,
+          reason: 'a failed model read falls back to the advertised CV1 name');
+    });
+
+    test('earlier or unknown CV1 firmware and other devices stream continuously', () {
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.17')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: 'Unknown')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi DevKit 2')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.limitless, 'Limitless Pendant')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.raybanMeta, 'Ray-Ban Meta')), isFalse);
     });
   });
 

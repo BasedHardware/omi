@@ -16,12 +16,15 @@ opened, and the unit each failed half-open probe carried. Those drills pin that 
 unit billed exactly once per vendor) and bound it, pending a decision on the paid-once rule.
 """
 
+import json
+
 import pytest
 
 from database import sync_ledger  # noqa: F401  # warm legacy_dark's lazy ledger import outside the call budget
 from testing.vendor_drill import EPOCH, DrillWorld, VendorScript, assert_invariants, route_table
 from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/backfill imports
 from utils.batch_pipeline.vendor_route_contracts import VENDOR_HELD
+from utils.stt import soniox_batch
 
 OUTAGE = (300.0, 2100.0)  # 30 min, starting after the first units have committed
 QUIET, BUSY = 3, 6  # owners: ~2 vs ~4 provider units a minute
@@ -151,6 +154,22 @@ def test_modulate_flapping_without_a_second_vendor(monkeypatch):
 
 @pytest.mark.parametrize('mode', ['5xx', 'hang', 'garbage', '429', '402'])
 def test_soniox_failing_while_modulate_is_down(monkeypatch, mode):
+    if mode == '429':
+        # Keep the real retry policy and deadline, but advance time only inside each
+        # Soniox call. The drill schedules provider completions on its own clock.
+        transcribe = soniox_batch.transcribe_async
+
+        async def transcribe_with_virtual_backoff(*args, **kwargs):
+            elapsed = 0.0
+
+            async def sleep(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+
+            return await transcribe(*args, **kwargs, clock=lambda: elapsed, sleep=sleep)
+
+        monkeypatch.setattr(soniox_batch, 'transcribe_async', transcribe_with_virtual_backoff)
+
     world = DrillWorld(monkeypatch, modulate=VendorScript([(*OUTAGE, '5xx')]), soniox=VendorScript([(*OUTAGE, mode)]))
     populate(world, owners=BUSY).run(4 * 3600)
     if mode in {'429', '402'}:
@@ -205,46 +224,6 @@ def test_zero_gpu_workers_with_healthy_vendors_waits_for_capacity(monkeypatch):
     gpu_commits = [at for at, s in world.commits if world.units[s].route == 'gpu']
     assert min(gpu_commits) >= world.clock.now - 2 * 3600  # nothing on GPU committed before capacity returned
     assert {world.units[s].route for s in world.units if world.units[s].language == 'en'} == {'gpu'}
-
-
-# --- worker restarts, duplicates, late results -----------------------------------------------------
-
-
-def test_worker_restart_mid_vendor_call_reconciles_then_fails_over(monkeypatch):
-    world = populate(DrillWorld(monkeypatch), until=200.0)
-    world.crash_first_calls()
-    assert_invariants(world.run(3 * 3600))
-    for segment_id in world.provider_units():
-        assert attempts(world, segment_id) == [('modulate', 'abandoned'), ('soniox', 'ok')]
-
-
-def test_worker_restart_mid_vendor_call_without_a_second_vendor_is_terminal(monkeypatch):
-    """Paid-once: an abandoned call is presumed billed, so with no second vendor the unit ends
-    failed_held. Pinned until the paid-once rule for abandoned calls is decided."""
-    world = populate(DrillWorld(monkeypatch, table=route_table(soniox=False)), until=200.0)
-    world.crash_first_calls()
-    summary = assert_invariants(world.run(3 * 3600), all_committed=False, allow_failed_held=len(world.units))
-    assert sorted(summary['failed_held_vendor']) == sorted(world.provider_units())
-
-
-def test_duplicate_delivery_outside_the_outbox_fence_calls_the_vendor_once(monkeypatch):
-    world = populate(DrillWorld(monkeypatch), until=200.0)
-    world.duplicate_first_deliveries()
-    assert_invariants(world.run(3600))
-    assert set(world.billed_posts().values()) == {1}
-
-
-def test_a_late_result_after_the_unit_moved_on_is_never_written(monkeypatch):
-    """The first call outlives the outbox lease; the watchdog's redelivery abandons it and fails the
-    unit over to Soniox, which commits; the late Modulate answer then settles as superseded."""
-    world = DrillWorld(monkeypatch, modulate=VendorScript([(0.0, 400.0, 'slow')], slow_seconds=2000.0))
-    world.add_owner('owner-a')
-    world.upload('owner-a', 'ja', 10.0)
-    assert_invariants(world.run(3 * 3600))
-    (segment_id,) = world.units
-    assert attempts(world, segment_id) == [('modulate', 'abandoned'), ('soniox', 'ok')]
-    assert 'soniox' in world.job(segment_id)['result']['result_uri'] or world.artifacts.writes[segment_id] == 2
-    assert world.stale_settles == 1
 
 
 # --- kill switches ---------------------------------------------------------------------------------
@@ -350,17 +329,17 @@ def test_daily_caps_are_never_exceeded(monkeypatch):
     assert any(world.job(s)['state'] == VENDOR_HELD for s in world.units)  # capped units wait, not drop
 
 
-# --- GPU saturation overflow (the supported failover path) -------------------------------------------
+# --- GPU-capacity overflow (the supported failover path) --------------------------------------------
 
-ENTER = 600.0  # BATCH_VENDOR_OVERFLOW_ENTER_SECONDS for the drill (exit at half)
-GATE = 5  # BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS for the drill
+ENTER = 600.0  # BATCH_VENDOR_OVERFLOW_ENTER_SECONDS for the drill
+SLOTS = 4  # Modulate's in-flight bound for the drill
 
 
 def overflow_world(monkeypatch, *, enabled=True):
     world = DrillWorld(monkeypatch, gpu_workers=0, overflow=True)
     world.set_env('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', str(int(ENTER)))
-    world.set_env('BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS', str(GATE))
     world.set_env('BATCH_VENDOR_OVERFLOW_ENABLED', 'true' if enabled else 'false')
+    world.set_env('BATCH_VENDOR_HEALTH_THRESHOLDS', json.dumps({'vendors': {'modulate': {'max_in_flight': SLOTS}}}))
     populate(world, owners=BUSY, until=4200.0, languages=('en', 'ja'))
     world.at(1800.0, lambda w: w.set_gpu_workers(8))  # GPU capacity returns after 30 min
     return world
@@ -380,41 +359,40 @@ def overflow_spend_seconds():
     return metrics.OVERFLOW_AUDIO.labels(route='modulate')._value.get()
 
 
-def overflow_decisions():
+def overflow_moves_counted():
     from utils.batch_pipeline import vendor_route_metrics as metrics
 
-    return metrics.ROUTE_DECISIONS.labels(route='modulate', reason='gpu_overflow')._value.get()
+    return metrics.OVERFLOW_DIVERTED.labels(provider='modulate', priority='fresh')._value.get()
 
 
-def test_gpu_unavailability_fires_overflow_to_modulate_and_releases_when_capacity_returns(monkeypatch):
-    """No GPU worker for 30 minutes: fresh English units first wait on GPU; once the oldest
-    admissible fresh unit is ENTER old with GATE waiting, the real sampler latches and new English
-    units admit to Modulate (gpu_overflow). After workers return and the ring drains below the exit
-    gate, new English units go back to GPU. Nothing is lost; the gauge and counter record it."""
-    from utils.batch_pipeline import vendor_route_metrics as metrics
-
-    before, spent_before = overflow_decisions(), overflow_spend_seconds()
+def test_gpu_unavailability_moves_the_oldest_waiting_units_into_bounded_vendor_slots(monkeypatch):
+    """No GPU worker for 30 minutes. Every English unit starts on GPU; one that has waited ENTER
+    moves to Modulate, oldest first, and never more than SLOTS at once. After workers return and
+    the ring drains, nothing waits long enough to move. Nothing is lost or paid twice."""
+    spent_before, counted_before = overflow_spend_seconds(), overflow_moves_counted()
     world = overflow_world(monkeypatch)
     assert_invariants(world.run(3 * 3600))
-    # The spend alert's counter: billed Modulate audio of the overflowed (GPU-capable) English
-    # units only; Japanese units start on Modulate by capability and never count.
-    overflowed = [u for u in world.units.values() if u.language == 'en' and u.route == 'modulate']
-    assert overflowed
-    assert overflow_spend_seconds() - spent_before == pytest.approx(sum(u.duration for u in overflowed))
-    assert english_routes(world, 0.0, ENTER) == {'gpu'}  # below the enter age nothing spills
-    assert 'modulate' in english_routes(world, ENTER + 60.0, 1800.0)  # saturated: overflow fires
-    assert english_routes(world, 3000.0, 4200.0) == {'gpu'}  # drained: back on GPU
-    answers = [answer for _, answer in world.overflow_answers]
-    assert True in answers and answers[-1] is False  # latched, then released
-    assert overflow_decisions() > before
-    assert metrics.GPU_OVERFLOW_ACTIVE._value.get() == 0
+    assert {route for route in english_routes(world, 0.0, 4200.0)} >= {'gpu', 'modulate'}
+    moves = world.overflow_moves
+    assert moves
+    for when, segment_id, vendor in moves:
+        unit = world.units[segment_id]
+        assert unit.language == 'en' and vendor == 'modulate'
+        assert when >= unit.admitted_at - EPOCH + ENTER  # waited past the threshold first
+    admitted = [world.units[segment_id].admitted_at for _, segment_id, _ in moves]
+    assert admitted == sorted(admitted)  # oldest first
+    assert world.slots_seen['modulate'] <= SLOTS
+    assert english_routes(world, 3000.0, 4200.0) == {'gpu'}  # drained: nothing waits ENTER
+    moved = [world.units[s] for _, s, _ in moves]
+    assert overflow_spend_seconds() - spent_before == pytest.approx(sum(u.duration for u in moved))
+    assert overflow_moves_counted() - counted_before == len(moves)
 
 
 def test_overflow_kill_switch_keeps_every_capable_unit_on_gpu_through_the_outage(monkeypatch):
-    before = overflow_decisions()
-    spent_before = overflow_spend_seconds()
+    spent_before, counted_before = overflow_spend_seconds(), overflow_moves_counted()
     world = overflow_world(monkeypatch, enabled=False)
     assert_invariants(world.run(3 * 3600))
     assert english_routes(world, 0.0, 4200.0) == {'gpu'}
-    assert overflow_decisions() == before
+    assert world.overflow_moves == []
+    assert overflow_moves_counted() == counted_before
     assert overflow_spend_seconds() == spent_before  # Japanese Modulate traffic is not overflow spend

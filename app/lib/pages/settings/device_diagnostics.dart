@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,13 +12,18 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/wals/ring_custody_export.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/ui/ui.dart';
@@ -24,6 +31,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/share_sheet.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 class DeviceDiagnostics extends StatefulWidget {
   final String deviceId;
@@ -57,6 +65,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     PlatformManager.instance.analytics.track('Diagnostics Opened');
     _loadAll();
     _startRssiStreaming();
+    ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
@@ -87,7 +96,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       final extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId));
       since = (extended as Map?)?['counters_since'] as num?;
     } catch (_) {
-      // Extended diagnostics are best-effort; the page falls back to lifetime counts.
+      // Extended diagnostics are best-effort; the page still uses the retained seven-day history.
     }
     if (mounted) {
       setState(() => _countersSinceMs = since?.toInt());
@@ -131,23 +140,37 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   Future<Map<String, dynamic>> _buildBundle() async {
     final deviceProvider = context.read<DeviceProvider>();
-    final device = deviceProvider.pairedDevice ?? deviceProvider.connectedDevice;
+    final deviceId = widget.deviceId;
+    final paired = deviceProvider.pairedDevice;
+    final connected = deviceProvider.connectedDevice;
+    final pairedMatch = paired?.id == deviceId ? paired : null;
+    final connectedMatch = connected?.id == deviceId ? connected : null;
+    final device = pairedMatch ?? connectedMatch;
     final package = await PackageInfo.fromPlatform();
     final phoneModel = Platform.isIOS
         ? (await DeviceInfoPlugin().iosInfo).utsname.machine
         : (await DeviceInfoPlugin().androidInfo).model;
-    final diagnostics = await _bleHostApi.getDeviceDiagnostics(widget.deviceId);
+    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId);
     Map<String, dynamic> extended = {};
     try {
-      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId)) as Map<String, dynamic>;
+      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId)) as Map<String, dynamic>;
     } catch (_) {}
     final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
     final since = extended['counters_since'] as num?;
-    final sinceMs = since?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
-    final windowStart = _recentWindowStart(sinceMs);
-    final ringCustody = await exportCurrentRingCustody(widget.deviceId, device?.firmwareRevision);
+    final sinceMs = since?.toInt();
+    final nowMs = clock.now().millisecondsSinceEpoch;
+    final windowStart =
+        max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
+    final freshFirmware = await deviceProvider.readFirmwareForDiagnostics(deviceId);
+    final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
+        ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
+            normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
+        : device?.firmwareRevision;
+    final firmware = freshFirmware ?? cachedFirmware;
+    final ringCustody = await exportCurrentRingCustody(deviceId, firmware);
+    final hasFirmware = firmware != null && firmware.trim().isNotEmpty && firmware.trim().toLowerCase() != 'unknown';
     return {
-      'device_id': widget.deviceId,
+      'device_id': deviceId,
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'app_version': package.version,
       'app_build': package.buildNumber,
@@ -156,8 +179,10 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'phone_model': phoneModel,
       'device_model': device?.modelNumber,
       'hardware_revision': device?.hardwareRevision,
-      'firmware': device?.firmwareRevision,
+      'firmware': firmware,
+      'firmware_source': freshFirmware != null ? 'fresh' : (hasFirmware ? 'cached' : 'unavailable'),
       'ring_custody': ringCustody,
+      ...autoUploadDiagnosticsFields(),
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
       // Live readings, only valid while the link is up: onDeviceDisconnected() forces
       // isCharging false on link loss, so report null (unknown) instead of a stale snapshot.
@@ -167,11 +192,12 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'reconnection_count': diagnostics.reconnectionCount,
       'fail_to_connect_count': diagnostics.failToConnectCount,
       'counters_since': {'reconnection_count': sinceMs, 'fail_to_connect_count': sinceMs},
-      'reconnection_count_window': disconnects
-          .where((e) => (e['timestamp'] as num? ?? 0) >= windowStart && (e['timeToReconnectMs'] as num? ?? 0) > 0)
-          .length,
+      'reconnection_count_window': diagnosticsWindowDropCount(disconnects, nowMs: nowMs, sinceMs: sinceMs),
       'fail_to_connect_count_window': disconnects
-          .where((e) => (e['timestamp'] as num? ?? 0) >= windowStart && e['eventType'] == 'fail_to_connect')
+          .where((e) =>
+              (e['timestamp'] as num? ?? 0) >= windowStart &&
+              (e['timestamp'] as num? ?? 0) <= nowMs &&
+              e['eventType'] == 'fail_to_connect')
           .length,
       ...feedbackDiagnosticsExportFields(extended,
           captureHealth: BleBridge.instance.diagnosticsCaptureHealth(widget.deviceId), batteryHistory: _batteryHistory),
@@ -282,7 +308,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             children: [
               Text(context.l10n.deviceDiagnosticsUploadDescription),
               const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: SelectableText(json))),
+              Expanded(child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json)))),
             ],
           ),
         ),
@@ -337,7 +363,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       context: context,
       builder: (context) => OmiAlertDialog(
         title: context.l10n.deviceDiagnosticsTicket,
-        content: SelectableText(ticket),
+        content: PostHogMaskWidget(child: SelectableText(ticket)),
         actions: [OmiDialogAction(label: context.l10n.ok, isDefault: true, onPressed: () => Navigator.pop(context))],
       ),
     );
@@ -373,7 +399,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PostHogMaskWidget(
+        child: Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.deviceDiagnostics),
@@ -411,7 +438,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
                 ],
               ),
             ),
-    );
+    ));
   }
 
   Widget _buildRightNow() {
@@ -448,7 +475,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   /// The week verdict, then neutral counts. Lifetime counters read catastrophic after months of
   /// pairing (10k+ reconnections), so the 7-day window leads and the lifetime numbers sit in the
-  /// footnote. Without a window anchor the rows fall back to the lifetime counts, labelled so.
+  /// footnote. A missing anchor still uses retained seven-day rows.
   Widget _buildWeek() {
     final l10n = context.l10n;
     final summary = _summary;
@@ -461,7 +488,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
     return OmiSettingsGroup(
       header: l10n.diagnosticsLast7Days,
-      footer: windowed ? l10n.diagnosticsSincePairingSummary(lifetimeDrops, lifetimeFails) : null,
+      footer: l10n.diagnosticsSincePairingSummary(lifetimeDrops, lifetimeFails),
       children: [
         if (summary.hasTrouble)
           OmiSettingsRow(
@@ -470,7 +497,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             title: l10n.diagnosticsVerdictTrouble,
             subtitle: l10n.diagnosticsVerdictTroubleDetail(summary.failedLast24h),
           )
-        else
+        else if (summary.drops == 0 || median != null)
           OmiSettingsRow(
             key: const Key('diagnostics_verdict_ok'),
             leading: FaIcon(FontAwesomeIcons.circleCheck, color: OmiColors.success),
@@ -481,14 +508,13 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           ),
         OmiSettingsRow(
           title: l10n.diagnosticsDrops,
-          value:
-              rate == null ? (windowed ? '${summary.drops}' : l10n.diagnosticsCountSincePairing(lifetimeDrops)) : null,
+          value: rate == null ? '${summary.drops}' : null,
           trailing: rate == null ? null : _valueStack('${summary.drops}', detail: l10n.diagnosticsDropsPerHour(rate)),
         ),
         OmiSettingsRow(title: l10n.diagnosticsLongestGap, value: longest == null ? '--' : _formatDurationMs(longest)),
         OmiSettingsRow(
           title: l10n.failedConnections,
-          value: windowed ? '${summary.failed}' : l10n.diagnosticsCountSincePairing(lifetimeFails),
+          value: '${summary.failed}',
         ),
       ],
     );
@@ -841,9 +867,9 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
     // A drop is routine (the pendant buffers audio through the gap, and a missing reconnect time
     // can just mean the app restarted), so only a failed connect keeps a status colour: red within
-    // the verdict's 24-hour window, amber before it.
+    // the verdict's 24-hour window, grey before it.
     final recentFail = isFail && event.timestamp >= clock.now().millisecondsSinceEpoch - 24 * 3600 * 1000;
-    final Color dot = recentFail ? OmiColors.danger : (isFail ? OmiColors.warning : OmiColors.textTertiary);
+    final Color dot = recentFail ? OmiColors.danger : OmiColors.textTertiary;
 
     final metaParts = <String>[];
     if (event.rssiTrend.isNotEmpty) metaParts.add(event.rssiTrend);
@@ -883,7 +909,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             ),
           ),
           if (isFail)
-            _badge(l10n.diagnosticsFailBadge, OmiColors.warning, OmiColors.warning.withValues(alpha: 0.15))
+            _badge(l10n.diagnosticsFailBadge, OmiColors.textSecondary, OmiColors.surface2)
           else if (isManual)
             _badge(l10n.manual, OmiColors.textTertiary, OmiColors.surface2),
         ],
@@ -963,19 +989,17 @@ DiagnosticsSignal diagnosticsSignalFor(int rssi) {
   return DiagnosticsSignal.weak;
 }
 
-/// Excellent and Good are success, Fair is warning, Weak is danger.
+/// Neutral until critical: Weak is danger, every other level the primary text colour.
 @visibleForTesting
 Color diagnosticsSignalColor(int rssi) => switch (diagnosticsSignalFor(rssi)) {
-      DiagnosticsSignal.excellent || DiagnosticsSignal.good => OmiColors.success,
-      DiagnosticsSignal.fair => OmiColors.warning,
+      DiagnosticsSignal.excellent || DiagnosticsSignal.good || DiagnosticsSignal.fair => OmiColors.textPrimary,
       DiagnosticsSignal.weak => OmiColors.danger,
     };
 
-/// Success above 20%, warning at 11–20%, danger at 10% and below.
+/// Neutral above 10%, danger at 10% and below.
 @visibleForTesting
 Color diagnosticsBatteryColor(int level) {
-  if (level > 20) return OmiColors.success;
-  if (level > 10) return OmiColors.warning;
+  if (level > 10) return OmiColors.textPrimary;
   return OmiColors.danger;
 }
 
@@ -1013,15 +1037,45 @@ class DiagnosticsSummary {
   bool get hasTrouble => failedLast24h > 0;
 }
 
-/// Summarises [history] since [sinceMs] (the whole history, which native keeps for 7 days, when
-/// null).
+/// The UI and support bundle count the same observed disconnect rows.
+@visibleForTesting
+bool diagnosticsDropInWindow(
+        {required int timestamp,
+        required String eventType,
+        required bool isManual,
+        required int nowMs,
+        int? sinceMs}) =>
+    eventType == 'disconnect' &&
+    !isManual &&
+    timestamp <= nowMs &&
+    timestamp >=
+        max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
+
+@visibleForTesting
+int diagnosticsWindowDropCount(Iterable<Map> rows, {required int nowMs, int? sinceMs}) => rows
+    .where((e) => diagnosticsDropInWindow(
+        timestamp: (e['timestamp'] as num? ?? 0).toInt(),
+        eventType: e['eventType'] as String? ??
+            (e['lostAudioResolvedAt'] != null && e['reasonCode'] == null ? 'audio_recovered' : 'disconnect'),
+        isManual: e['isManual'] == true,
+        nowMs: nowMs,
+        sinceMs: sinceMs))
+    .length;
+
+/// Summarises [history] since [sinceMs], never earlier than the retained seven-day window; a null
+/// anchor uses that window. Rows timestamped after [nowMs] are excluded.
 @visibleForTesting
 DiagnosticsSummary summarizeDiagnostics(List<BleDisconnectEvent> history, {required int nowMs, int? sinceMs}) {
   const hourMs = 3600 * 1000;
   const weekMs = 7 * 24 * hourMs;
-  final window = sinceMs == null ? history : history.where((e) => e.timestamp >= sinceMs).toList();
+  final start = max(sinceMs ?? nowMs - weekMs, nowMs - weekMs);
+  final window = history.where((e) => e.timestamp >= start && e.timestamp <= nowMs).toList();
+  final drops = window
+      .where((e) => diagnosticsDropInWindow(
+          timestamp: e.timestamp, eventType: e.eventType, isManual: e.isManual, nowMs: nowMs, sinceMs: sinceMs))
+      .toList();
   final gaps = [
-    for (final e in window)
+    for (final e in drops)
       if (e.timeToReconnectMs > 0) e.timeToReconnectMs,
   ]..sort();
   int? median;
@@ -1030,16 +1084,16 @@ DiagnosticsSummary summarizeDiagnostics(List<BleDisconnectEvent> history, {requi
     median = gaps.length.isOdd ? gaps[mid] : ((gaps[mid - 1] + gaps[mid]) / 2).round();
   }
   int? perHour;
-  if (sinceMs != null && gaps.isNotEmpty) {
+  if (sinceMs != null && drops.isNotEmpty) {
     final start = sinceMs > nowMs - weekMs ? sinceMs : nowMs - weekMs;
     final hours = (nowMs - start) / hourMs;
     if (hours >= 1) {
-      final rate = (gaps.length / hours).round();
+      final rate = (drops.length / hours).round();
       if (rate >= 1) perHour = rate;
     }
   }
   return DiagnosticsSummary(
-    drops: gaps.length,
+    drops: drops.length,
     failed: window.where((e) => e.eventType == 'fail_to_connect').length,
     failedLast24h: history.where((e) => e.eventType == 'fail_to_connect' && e.timestamp >= nowMs - 24 * hourMs).length,
     medianReconnectMs: median,
@@ -1073,6 +1127,8 @@ Map<String, dynamic> feedbackDiagnosticsExportFields(
             'event_type': e['eventType'],
             'last_rssi': e['lastRssi'],
             'last_rssi_age_ms': e['lastRssiAgeMs'],
+            'ring_read_active': e['ring_read_active'],
+            'ring_read_age_ms': e['ring_read_age_ms'],
             'last_audio_notification_age_ms': e['lastAudioNotificationAgeMs'],
             'connection_duration_ms': e['connectionDurationMs'],
             'app_state': e['appState'],

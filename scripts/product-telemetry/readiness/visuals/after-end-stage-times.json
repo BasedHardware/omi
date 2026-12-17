@@ -1,0 +1,92 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "p50_time",
+        "settings": {
+          "display": {
+            "color": "#238158",
+            "label": "Median",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "p90_time",
+        "settings": {
+          "display": {
+            "color": "#2977bd",
+            "label": "P90",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "p95_time",
+        "settings": {
+          "display": {
+            "color": "#8769b5",
+            "label": "P95",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "p99_time",
+        "settings": {
+          "display": {
+            "color": "#ba594e",
+            "label": "P99",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "mean_time",
+        "settings": {
+          "display": {
+            "color": "#a68739",
+            "label": "Mean",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Minutes after End (log scale)",
+      "scale": "logarithmic",
+      "startAtZero": false
+    }
+  }
+}

@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from typing import Any, Mapping, Optional
 
-from config.episodes import episode_output_language_pinned
+from config.output_language import episode_output_language_pinned
 from utils.translation_language import detect_language
 
 from utils.user_language import normalize_user_language

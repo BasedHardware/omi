@@ -1,0 +1,1 @@
+Batch final-pass identity evidence uses the segment that grouped each word. Overlapping segment clocks can now decode. A source word split across segments contributes no evidence. An unvoiced gap word stays on its abstention segment, as before, so that segment still counts as placed. [Decoder regression tests](../../../tests/unit/test_batch_final_pass.py).

@@ -152,6 +152,14 @@ class _FakeRedis:
             return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.MISS)
         return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.HIT, data=self.cached)
 
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
+        return True
+
     def cache_mcp_api_key_auth_context(
         self,
         hashed_key,
@@ -161,6 +169,7 @@ class _FakeRedis:
         app_id=None,
         memory_grant_seeded=True,
         auth_context_version=mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent=None,
     ):
         payload = {
             'hashed_key': hashed_key,

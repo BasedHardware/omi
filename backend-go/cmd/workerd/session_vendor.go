@@ -1,0 +1,209 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const (
+	vendorTimeout = 6 * time.Minute
+	vendorLease   = vendorTimeout + 30*time.Second
+)
+
+type sessionVendor interface {
+	SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error)
+}
+
+func (s sessionGPU) runVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}) {
+	var group sync.WaitGroup
+	defer group.Wait()
+	for ctx.Err() == nil {
+		// A bad receipt still allows one claim before the error backoff.
+		replayErr := s.replayVendor(ctx, route)
+		claimed, err := s.startVendor(ctx, route, vendor, slots, &group)
+		if (replayErr != nil || err != nil) && ctx.Err() == nil {
+			s.logger.Warn("session log pass failed", "operation", "vendor")
+		}
+		if !claimed || replayErr != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}
+}
+
+func (s sessionGPU) replayVendor(ctx context.Context, route session.Route) error {
+	replay, cancel := context.WithTimeout(ctx, vendorTimeout)
+	defer cancel()
+	// Bound recovery work even when receipts arrive faster than we settle them.
+	for range 8 {
+		if replayed, err := s.store.ReplayVendorReceipt(replay, route); err != nil || !replayed {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s sessionGPU) claimVendor(ctx context.Context, route session.Route) ([]sessionstore.Lease, error) {
+	return s.store.Claim(ctx, route, 1, 7200, vendorLease)
+}
+
+func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}, group *sync.WaitGroup) (bool, error) {
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case slots <- struct{}{}:
+	}
+	// Start both budgets before claiming. Only a claimed lease transfers
+	// ownership of the contexts and slot to an in-flight worker.
+	pass, cancel := context.WithTimeout(ctx, vendorLease)
+	call, stop := context.WithTimeout(pass, vendorTimeout)
+	release := func() {
+		stop()
+		cancel()
+		<-slots
+	}
+	leases, err := s.claimVendor(call, route)
+	if err != nil || len(leases) == 0 {
+		release()
+		return false, err
+	}
+	group.Go(func() {
+		defer release()
+		if err := s.executeVendor(pass, call, leases[0], vendor); err != nil && ctx.Err() == nil {
+			s.logger.Warn("session log pass failed", "operation", "vendor")
+		}
+	})
+	return true, nil
+}
+
+func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
+	c, token := held.Chunk, held.Reservation()
+	return s.queue.Tenant(ctx, c.UID, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		var m session.Metadata
+		if err := json.Unmarshal(c.Metadata, &m); err != nil {
+			return err
+		}
+		duration := c.CaptureEnd - c.CaptureStart
+		speechSeconds, err := session.SpeechLength(m.VendorSpans, duration)
+		if err != nil || speechSeconds <= 0 || m.VendorSkip {
+			return session.ErrInvalid
+		}
+		audio, err := s.objects.Open(call, a, c.Key, c.Object)
+		if err != nil {
+			return err
+		}
+		granted, err := s.store.Authorize(call, a, c.Key, token)
+		if !granted || err != nil {
+			return err
+		}
+		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language})
+		if err != nil {
+			// A lost vendor response offers no evidence that another call is
+			// safe. Record the attempt and never send this chunk again.
+			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
+			return errors.Join(err, settleErr)
+		}
+		return s.finishVendor(ctx, a, held, transcript, speechSeconds, m.VendorSpans)
+	})
+}
+
+func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
+	c, token := held.Chunk, held.Reservation()
+	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err != nil {
+		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
+		if transcript.Release != nil {
+			transcript.Release()
+		}
+		return errors.Join(err, settleErr)
+	}
+	// A shutdown after the paid reply must still leave a replayable receipt.
+	write, cancel := pg.Cleanup(ctx, 5*time.Second)
+	err = s.store.RecordVendorReceipt(write, a, c.Key, token, result)
+	cancel()
+	// Retry only the fenced SQL write, within the original pass budget.
+	// A lost acknowledgement cannot overwrite a receipt or resend audio.
+	for err != nil && !errors.Is(err, session.ErrLease) {
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(time.Second):
+			err = s.store.RecordVendorReceipt(ctx, a, c.Key, token, result)
+		}
+	}
+	// A privacy refusal retires the grant with a terminal paid mark.
+	// Discard the vendor copy even though the transcript was refused.
+	if transcript.Release != nil {
+		transcript.Release()
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
+		return err
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
+}
+
+type vendorWord struct {
+	Text      string     `json:"word"`
+	Speaker   string     `json:"speaker"`
+	Timestamp [2]float64 `json:"timestamp"`
+}
+
+type vendorSpan struct {
+	Start   float64 `json:"start"`
+	End     float64 `json:"end"`
+	Speaker string  `json:"speaker"`
+}
+
+func vendorResult(transcript speech.Transcript, duration, speechSeconds float64, spans []session.SpeechSpan, provider string) (session.Result, error) {
+	words := make([]vendorWord, 0, len(transcript.Utterances))
+	turns := make([]vendorSpan, 0, len(transcript.Utterances))
+	lines := slices.Clone(transcript.Utterances)
+	slices.SortStableFunc(lines, func(a, b speech.Utterance) int { return cmp.Compare(a.Start, b.Start) })
+	for _, line := range lines {
+		start, end := min(line.Start, duration), min(line.End, duration)
+		if !(start >= 0 && end > start) {
+			continue
+		}
+		words = append(words, vendorWord{line.Text, line.Speaker, [2]float64{start, end}})
+		turnStart := start
+		if len(turns) > 0 {
+			turnStart = max(turnStart, turns[len(turns)-1].End)
+		}
+		if end > turnStart && !line.SpeakerFallback {
+			turns = append(turns, vendorSpan{turnStart, end, line.Speaker})
+		}
+
+	}
+	out := session.Result{SpeechSeconds: speechSeconds, Paid: true}
+	if len(words) == 0 {
+		return session.Result{}, session.ErrInvalid
+	}
+	if slices.ContainsFunc(lines, func(line speech.Utterance) bool { return line.SpeakerFallback }) {
+		turns = nil
+	}
+	raw, err := json.Marshal(map[string]any{
+		"audio_seconds": duration, "speech_seconds": speechSeconds, "words_provider": provider, "recovery_version": 1,
+		"language": transcript.Language, "words": words, "speech_spans": spans,
+		"diarization": map[string]any{"turns": turns},
+	})
+	out.Payload = raw
+	return out, err
+}

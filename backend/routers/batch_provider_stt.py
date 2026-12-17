@@ -13,17 +13,25 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import merge_head_wait_seconds, provider_merge_membership_enabled
+from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline.provider_drain import OwnerDrainCoalescer
 from utils.batch_pipeline.provider_stt import ProviderSttConsumer
 from utils.batch_pipeline.serving import serving_for_stage
-from utils.executors import run_blocking, sync_executor
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
+from utils.executors import db_executor, run_blocking, sync_executor
+from utils.observability.reasons import RetryReason
 from utils.sync.stage import current_stage
 from utils.workers.consumer import Result, http_response, run_push, run_push_async
 
+from utils.workers.retry import firestore_retry_reason, retry_response
+
 ROUTE = '/v2/batch-pipeline/provider-stt/run'
 _BOUNDED_ID = 128
+# Leave time before the 600s POST cutoff for an attempt already in flight.
+_TRANSACTION_RETRY_WINDOW_SECONDS = 480.0
 
 
 def verify_provider_stt_task(request: Request) -> int:
@@ -65,9 +73,11 @@ async def _run_sync(fn, *args, **kwargs):
     return await run_blocking(sync_executor, fn, *args, **kwargs)
 
 
-async def _drain_owner(owner_id: str) -> None:
+async def _drain_owner(owner_id: str) -> bool:
     service = await _run_sync(serving_for_stage, current_stage())
     await service.drain_settled_async(owner_id)
+    due = service.merge.wait_due(owner_id)
+    return due is not None and due <= time.time() + ambient.HEAD_WAIT_SECONDS
 
 
 # Per process; created on first use so importing this router constructs nothing.
@@ -80,8 +90,22 @@ def wake_owner_merge(owner_id: str) -> None:
     if not provider_merge_membership_enabled():
         return
     if _owner_drains is None:
-        _owner_drains = OwnerDrainCoalescer(_drain_owner, head_wait=merge_head_wait_seconds)
+        fast = ambient.fast_merge()
+        _owner_drains = OwnerDrainCoalescer(
+            _drain_owner,
+            head_wait=merge_head_wait_seconds,
+            retry_delays=(ambient.HEAD_WAIT_SECONDS,) if fast else (),
+            wake_on_settle=fast,
+            fold_settle=fast,
+        )
     _owner_drains.request(owner_id)
+
+
+def pump_gpu_overflow(stage) -> None:
+    """After a delivery: move the oldest GPU units past the overflow threshold into free vendor slots."""
+    from utils.batch_pipeline.overflow_pump import maybe_pump
+
+    maybe_pump(stage.protocol.store)
 
 
 async def run_delivery_async(
@@ -89,9 +113,14 @@ async def run_delivery_async(
 ) -> Result:
     """The serving delivery: store/GCS/VAD work on the sync executor, the vendor call awaited on the
     event loop (Velma batch is synchronous-only, so its open request must not hold a thread)."""
+    if outbox is None:
+        # The vendor privacy check needs a DB worker after protocol.start records
+        # a paid intent. Check that pool while resolving the outbox, before claim.
+        async with db_preflight_budget():
+            outbox = await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT)
     return await run_push_async(
-        consumer or ProviderSttConsumer(settled=wake_owner_merge),
-        outbox or await _run_sync(outbox_for, OutboxKind.PROVIDER_STT),
+        consumer or ProviderSttConsumer(settled=wake_owner_merge, pump=pump_gpu_overflow),
+        outbox,
         row_id,
         wake_token,
         now=time.time(),
@@ -113,4 +142,13 @@ async def run_provider_stt(request: Request, _retry_count: int = Depends(verify_
         or not _bounded(body['wake_token'])
     ):
         return _malformed()
-    return http_response(await run_delivery_async(body['row_id'], body['wake_token']))
+    try:
+        with transaction_retry_deadline_scope(time.monotonic() + _TRANSACTION_RETRY_WINDOW_SECONDS):
+            return http_response(await run_delivery_async(body['row_id'], body['wake_token']))
+    except DbPreflightExpired:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+    except Exception as error:
+        reason = firestore_retry_reason(error)
+        if reason is None:
+            raise
+        return retry_response(reason)

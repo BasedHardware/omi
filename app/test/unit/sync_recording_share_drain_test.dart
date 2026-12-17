@@ -149,6 +149,54 @@ void main() {
     });
   }
 
+  test('held unknown clocks neither spend nor receive the automatic recovery budget', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final held = await writeWal(2145916800)
+      ..holdForUser = true;
+    held.clockRecoveryValidBatches = maxValidBatchesBeforeClockRecovery - 1;
+    final waiting = await writeWal(2145916900);
+    final valid = await writeWal(now - 60);
+    sync.testWals = [held, waiting, valid];
+    expect(await sync.reserveClockRecoveryBudget([valid], sync.sessionGeneration, now), isTrue);
+    expect(held.clockRecoveryValidBatches, maxValidBatchesBeforeClockRecovery - 1);
+    expect(waiting.clockRecoveryValidBatches, 1,
+        reason: 'a held row cannot advance the shared spent counter of unheld rows');
+    final restored = await WalFileManager.loadWals();
+    expect(
+        restored.singleWhere((w) => w.holdForUser).clockRecoveryValidBatches, maxValidBatchesBeforeClockRecovery - 1);
+    expect(restored.singleWhere((w) => w.filePath == waiting.filePath).clockRecoveryValidBatches, 1);
+  });
+
+  test('valid batches reserve the clock budget without revisiting 6,800 retained rows', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final history = [
+      for (var i = 0; i < 6800; i++)
+        Wal(
+          timerStart: now - 864000 - i,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.synced,
+          storage: WalStorage.disk,
+          device: 'omi',
+          filePath: 'audio_history_$i.bin',
+        )..syncedAt = now - 86400,
+    ];
+    final valid = await writeWal(now - 60);
+    sync.testWals = [...history, valid];
+    final builds = walSliceBuildsForTesting;
+    for (var batch = 0; batch < 100; batch++) {
+      expect(await sync.reserveClockRecoveryBudget([valid], sync.sessionGeneration, now), isTrue);
+    }
+    expect(walSliceBuildsForTesting - builds, lessThanOrEqualTo(1), reason: 'zero unknowns: one visit, then cached');
+
+    // One row's clock turns unknown: the change is seen and that row still earns its turn.
+    final unknown = await writeWal(2145916800);
+    sync.testWals.add(unknown);
+    expect(await sync.reserveClockRecoveryBudget([valid], sync.sessionGeneration, now), isTrue);
+    expect(unknown.clockRecoveryValidBatches, 1);
+    expect(history.every((wal) => wal.clockRecoveryValidBatches == 0), isTrue);
+  });
+
   test('clock-class turn survives repeated service restarts and yields back to valid audio after each batch', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final unknown = [
@@ -156,11 +204,9 @@ void main() {
         await writeWal(2145916800 + i * 60, conversationId: 'shared', seconds: 300)
           ..recordingSessionId = 'same-session',
     ];
-    // An already submitted held refusal retains its existing automatic recovery
-    // authority; a held miss still requires the user's explicit submission.
-    unknown.first
-      ..markUploadRejected(reasonCode: WalUploadRejection.invalidCaptureTime, nowSeconds: now - 10 * 86400)
-      ..holdForUser = true;
+    // This unheld refusal participates in automatic clock recovery. Held rows
+    // require a fresh explicit user action, covered by orphan recovery tests.
+    unknown.first.markUploadRejected(reasonCode: WalUploadRejection.invalidCaptureTime, nowSeconds: now - 10 * 86400);
     final firstValid = await writeWal(now - 100, conversationId: 'shared', seconds: 300)
       ..recordingSessionId = 'same-session';
     sync.testWals = [...unknown, firstValid];

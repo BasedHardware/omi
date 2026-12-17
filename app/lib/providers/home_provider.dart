@@ -1,10 +1,11 @@
-import 'package:omi/utils/platform/platform_manager.dart';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/speech_profile.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart' show ApiExecutionSeams;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/app_globals.dart';
@@ -12,6 +13,7 @@ import 'package:omi/pages/settings/language_selection_dialog.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/lag_recorder.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 class HomeProvider extends ChangeNotifier {
   /// The two pages of the Home shell, switched at the top of the screen.
@@ -20,6 +22,10 @@ class HomeProvider extends ChangeNotifier {
   static const int tabCount = 2;
 
   int _sessionGeneration = 0;
+  int _localLanguageRevision = 0;
+  Future<void> _languageWrites = Future.value();
+  Future<bool>? _localLanguageSave;
+  final ApiExecutionSeams? _languageExecution;
   bool _languageDialogOffered = false;
   int selectedIndex = homeTab;
   Function(int idx)? onSelectedIndexChanged;
@@ -33,6 +39,15 @@ class HomeProvider extends ChangeNotifier {
   bool isMemoriesSearchFieldFocused = false;
   bool showConvoSearchBar = false;
   bool hasSpeakerProfile = true;
+
+  /// Whether [hasSpeakerProfile] came from a successful server read (or the voice flow just ran).
+  /// A failed read leaves [hasSpeakerProfile] true so no banner nags, but voice setup must not take
+  /// that as the owner's voice being in place.
+  bool speakerProfileKnown = false;
+
+  /// The owner-profile read; replaceable in tests.
+  @visibleForTesting
+  Future<bool?> Function() speakerProfileStatus = userSpeakerProfileStatus;
   bool isLoading = false;
   String userPrimaryLanguage = SharedPreferencesUtil().userPrimaryLanguage;
   bool hasSetPrimaryLanguage = SharedPreferencesUtil().hasSetPrimaryLanguage;
@@ -155,7 +170,7 @@ class HomeProvider extends ChangeNotifier {
     }
   }
 
-  HomeProvider() {
+  HomeProvider({ApiExecutionSeams? languageExecution}) : _languageExecution = languageExecution {
     chatFieldFocusNode.addListener(_onFocusChange);
     appsSearchFieldFocusNode.addListener(_onFocusChange);
     convoSearchFieldFocusNode.addListener(_onConvoSearchFocusChange);
@@ -172,6 +187,7 @@ class HomeProvider extends ChangeNotifier {
     isMemoriesSearchFieldFocused = false;
     showConvoSearchBar = false;
     hasSpeakerProfile = false;
+    speakerProfileKnown = false;
     isLoading = false;
     userPrimaryLanguage = '';
     hasSetPrimaryLanguage = false;
@@ -194,6 +210,16 @@ class HomeProvider extends ChangeNotifier {
     // Don't auto-hide search bar when focus is lost - the widget will handle visibility
     // based on whether there's an active search query
     notifyListeners();
+  }
+
+  /// Set by Home: scrolls its list to the newest row.
+  VoidCallback? onShowNewest;
+
+  /// Home's list at its newest row. A finished capture uses it, so the row it made is on screen when
+  /// the reader goes back, not somewhere below (C13).
+  void showNewestOnHome() {
+    setIndex(homeTab);
+    onShowNewest?.call();
   }
 
   void setIndex(int index) {
@@ -236,11 +262,27 @@ class HomeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Reads the owner's voice profile again without Home's loading state; voice setup calls it when
+  /// the startup read failed.
+  Future<void> refreshSpeakerProfile() async {
+    final generation = _sessionGeneration;
+    bool? res;
+    try {
+      res = await speakerProfileStatus();
+    } catch (_) {} // omi-ux-allow: silent-catch -- the profile stays unknown; voice setup shows Try Again
+    if (generation != _sessionGeneration || res == null) return;
+    speakerProfileKnown = true;
+    SharedPreferencesUtil().hasSpeakerProfile = res;
+    setSpeakerProfile(res);
+  }
+
   Future setupHasSpeakerProfile() async {
     final generation = _sessionGeneration;
     setIsLoading(true);
-    var res = await userHasSpeakerProfile();
+    final status = await speakerProfileStatus();
     if (generation != _sessionGeneration) return;
+    speakerProfileKnown = status != null;
+    final res = status ?? true;
     setSpeakerProfile(res);
     SharedPreferencesUtil().hasSpeakerProfile = res;
     Logger.debug('_setupHasSpeakerProfile: ${SharedPreferencesUtil().hasSpeakerProfile}');
@@ -262,14 +304,16 @@ class HomeProvider extends ChangeNotifier {
   }
 
   Future<void> setupUserPrimaryLanguage({Future<String?> Function()? fetchPrimaryLanguage}) async {
-    if (SharedPreferencesUtil().hasSetPrimaryLanguage && SharedPreferencesUtil().userPrimaryLanguage.isNotEmpty) {
-      return;
-    }
+    final prefs = SharedPreferencesUtil();
+    bool hasLocalLanguage() =>
+        prefs.pendingPrimaryLanguage.isNotEmpty ||
+        (prefs.hasSetPrimaryLanguage && prefs.userPrimaryLanguage.isNotEmpty);
+    if (hasLocalLanguage()) return;
 
     final generation = _sessionGeneration;
     try {
       final language = await (fetchPrimaryLanguage ?? getUserPrimaryLanguage)();
-      if (generation != _sessionGeneration) return;
+      if (generation != _sessionGeneration || hasLocalLanguage()) return;
       if (language == null) {
         // User hasn't set a primary language yet
         userPrimaryLanguage = '';
@@ -294,7 +338,7 @@ class HomeProvider extends ChangeNotifier {
       }
       Logger.debug('setupUserPrimaryLanguage: $language, hasSet: $hasSetPrimaryLanguage');
     } catch (e) {
-      if (generation != _sessionGeneration) return;
+      if (generation != _sessionGeneration || hasLocalLanguage()) return;
       Logger.debug('Error setting up user primary language: $e');
       userPrimaryLanguage = '';
       hasSetPrimaryLanguage = false;
@@ -312,28 +356,105 @@ class HomeProvider extends ChangeNotifier {
     LanguageSelectionDialog.show(context);
   }
 
-  Future<bool> updateUserPrimaryLanguage(String languageCode, {UserProvider? userProvider}) async {
+  /// Onboarding commits the choice before letting the user continue.
+  Future<bool> saveOnboardingPrimaryLanguage(String language, {required UserProvider userProvider}) async {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final generation = _sessionGeneration;
+    final revision = ++_localLanguageRevision;
     try {
-      final serverSingleLanguageMode = await setUserPrimaryLanguage(languageCode);
-      if (serverSingleLanguageMode != null) {
-        userPrimaryLanguage = languageCode;
-        hasSetPrimaryLanguage = true;
-        SharedPreferencesUtil().userPrimaryLanguage = languageCode;
-        SharedPreferencesUtil().hasSetPrimaryLanguage = true;
-        PlatformManager.instance.analytics.setUserAttribute('Primary Language', languageCode);
-
-        // The server decides single_language_mode from the live STT policy
-        // (#10022); local state mirrors its response, never a client-side list.
-        userProvider?.updateSingleLanguageModeLocally(serverSingleLanguageMode);
-
-        notifyListeners();
-        return true;
+      // Keep the latest choice in an account-scoped outbox. If the process
+      // stops during the local save, the next sync can finish it from here.
+      bool isLatest() => generation == _sessionGeneration && owner == prefs.uid && revision == _localLanguageRevision;
+      final save = prefs.queuePrimaryLanguage(language).then((queued) async {
+        return queued && isLatest() && await prefs.savePrimaryLanguage(language);
+      });
+      _localLanguageSave = save;
+      try {
+        if (!await save || !isLatest()) return false;
+      } finally {
+        if (identical(_localLanguageSave, save)) _localLanguageSave = null;
       }
-      return false;
+      _publishPrimaryLanguage(language);
+      unawaited(syncPendingPrimaryLanguage(userProvider));
+      return true;
     } catch (e) {
-      Logger.debug('Error setting user primary language: $e');
+      Logger.debug('Error saving onboarding primary language: $e');
       return false;
     }
+  }
+
+  Future<void> syncPendingPrimaryLanguage(UserProvider userProvider) async {
+    await _queueLanguageWrite((isCurrent) async {
+      final prefs = SharedPreferencesUtil();
+      final language = prefs.pendingPrimaryLanguage;
+      if (prefs.uid.isEmpty || language.isEmpty) return false;
+      final revision = _localLanguageRevision;
+      bool isLatest() => isCurrent() && revision == _localLanguageRevision;
+
+      final localSave = _localLanguageSave;
+      if (localSave != null && (!await localSave || !isLatest())) return false;
+      if (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != language) {
+        if (!await prefs.savePrimaryLanguage(language) || !isLatest()) return false;
+      }
+      if (!hasSetPrimaryLanguage || userPrimaryLanguage != language) _publishPrimaryLanguage(language);
+      final mode = await setUserPrimaryLanguage(language, canSend: isLatest, execution: _languageExecution);
+      if (mode == null || !isLatest()) return false;
+
+      userProvider.updateSingleLanguageModeLocally(mode);
+      if (isLatest()) await prefs.clearPendingPrimaryLanguage();
+      return true;
+    });
+  }
+
+  /// Settings commits the choice only after the server accepts it.
+  Future<bool> updateUserPrimaryLanguage(String language, {UserProvider? userProvider}) {
+    final revision = _localLanguageRevision;
+    return _queueLanguageWrite((isCurrent) async {
+      bool isLatest() => isCurrent() && revision == _localLanguageRevision;
+      if (!isLatest()) return false;
+      final mode = await setUserPrimaryLanguage(language, canSend: isLatest, execution: _languageExecution);
+      if (mode == null || !isLatest()) return false;
+
+      final prefs = SharedPreferencesUtil();
+      if (prefs.pendingPrimaryLanguage.isNotEmpty) {
+        await prefs.clearPendingPrimaryLanguage();
+        if (!isLatest()) return false;
+      }
+      if (!await prefs.savePrimaryLanguage(language) || !isLatest()) return false;
+      userProvider?.updateSingleLanguageModeLocally(mode);
+      _publishPrimaryLanguage(language);
+      return true;
+    });
+  }
+
+  // Serialize PATCHes so a slow request for an older choice cannot finish
+  // after the latest choice, including when Settings and a retry overlap.
+  Future<bool> _queueLanguageWrite(Future<bool> Function(bool Function()) write) async {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final generation = _sessionGeneration;
+    bool isCurrent() => generation == _sessionGeneration && owner == prefs.uid;
+
+    final previous = _languageWrites;
+    final done = Completer<void>();
+    _languageWrites = done.future;
+    try {
+      await previous;
+      return isCurrent() && await write(isCurrent);
+    } catch (e) {
+      Logger.debug('Error syncing primary language: $e');
+      return false;
+    } finally {
+      done.complete();
+    }
+  }
+
+  void _publishPrimaryLanguage(String language) {
+    userPrimaryLanguage = language;
+    hasSetPrimaryLanguage = true;
+    PlatformManager.instance.analytics.setUserAttribute('Primary Language', language);
+    notifyListeners();
   }
 
   String getLanguageName(String code) {
@@ -367,6 +488,7 @@ class HomeProvider extends ChangeNotifier {
     appsSearchFieldFocusNode.dispose();
     convoSearchFieldFocusNode.dispose();
     onSelectedIndexChanged = null;
+    onShowNewest = null;
     super.dispose();
   }
 }

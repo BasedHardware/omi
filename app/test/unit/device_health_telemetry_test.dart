@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -23,6 +24,131 @@ void main() {
     await DeviceHealthTelemetry.policySettled;
     AnalyticsManager.resetForTesting();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  test('daily ring read disconnect counts preserve unknowns, day bounds and RSSI threshold', () {
+    final day = DateTime(2026, 11, 17);
+    final start = day.millisecondsSinceEpoch;
+    Map<String, dynamic> row(int rssi, {Object? active = true, int? at, String type = 'disconnect'}) => {
+          'timestamp': at ?? start,
+          'eventType': type,
+          'lastRssi': rssi,
+          if (active != null) 'ring_read_active': active,
+        };
+    final result = DeviceHealthTelemetry.rollup({
+      'disconnect_history_v2': [
+        for (final rssi in [-91, -90, -82, -80, -79, -75, -60, 0]) row(rssi),
+        row(-70, active: false),
+        row(-70, active: null),
+        row(-70, active: 'true'),
+        row(-70, at: start - 1),
+        row(-70, at: start + 86400000),
+        row(-70, type: 'fail_to_connect'),
+      ],
+    }, day);
+    expect(result['disconnects_during_ring_read'], 8);
+    expect(result['disconnects_with_ring_read_state'], 9);
+    expect(result['ring_read_disconnect_rssi_below_minus90'], 1);
+    expect(result['ring_read_disconnect_rssi_minus90_to_minus80'], 2);
+    expect(result['ring_read_disconnect_rssi_minus80_to_minus60'], 3);
+    expect(result['ring_read_disconnect_rssi_at_least_minus60'], 1);
+    expect(result['ring_read_disconnect_rssi_unknown'], 1);
+    final legacy = DeviceHealthTelemetry.rollup({
+      'disconnect_history_v2': [row(-70, active: null)]
+    }, day);
+    expect(legacy['disconnects_during_ring_read'], 0);
+    expect(legacy['disconnects_with_ring_read_state'], 0);
+  });
+
+  test('daily emitter carries the capture-stall day record only for evaluated, same-identity days', () async {
+    final epoch = AnalyticsManager.identityEpoch;
+    final dayOne = DateTime(2026, 11, 15);
+    final dayTwo = DateTime(2026, 11, 16);
+    SharedPreferences.setMockInitialValues({
+      'device_health_day_stall-device': '2026-11-13',
+      CaptureStallLedger.dayKey(dayOne): jsonEncode({
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, deviceFired: true).toJson(),
+        'identity_epoch': epoch,
+      }),
+      // Another identity's row never reaches this account's event.
+      CaptureStallLedger.dayKey(DateTime(2026, 11, 14)): jsonEncode({
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, phoneFired: true).toJson(),
+        'identity_epoch': epoch - 1,
+      }),
+    });
+    final emitted = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(
+      BtDevice.empty().copyWith(id: 'stall-device'),
+      now: DateTime(2026, 11, 17),
+      emissionContext: {},
+      loadDiagnostics: (_) async => jsonEncode({
+        'identity_epoch': epoch,
+        'battery_history_v2': [
+          for (final day in [DateTime(2026, 11, 14), dayOne, dayTwo])
+            {'identity_epoch': epoch, 'ts': day.millisecondsSinceEpoch, 'level': 80},
+        ],
+      }),
+      emit: (_, props) => emitted.add(props),
+    );
+    expect(emitted.map((e) => e['day']), ['2026-11-14', '2026-11-15', '2026-11-16']);
+    expect(emitted[0].keys.where((k) => k.startsWith('capture_stall_')), isEmpty);
+    expect(emitted[1]['capture_stall_variant'], 'shadow');
+    expect(emitted[1]['capture_stall_device_fired'], isTrue);
+    expect(emitted[1]['capture_stall_phone_fired'], isFalse);
+    expect(emitted[1].containsKey('capture_stall_shown'), isFalse);
+    expect(emitted[1]['capture_stall_phone_cleared_24h'], isFalse);
+    expect(emitted[1]['capture_stall_device_cleared_24h'], isFalse);
+    expect(emitted[2].keys.where((k) => k.startsWith('capture_stall_')), isEmpty, reason: 'never evaluated');
+  });
+
+  test('identity retirement drops the capture-stall ledger rows', () async {
+    SharedPreferences.setMockInitialValues({
+      CaptureStallLedger.clocksKey: '{}',
+      CaptureStallLedger.dayKey(DateTime(2026, 11, 15)): '{}',
+      'unrelated': 'kept',
+    });
+    await DeviceHealthTelemetry.syncPolicy(enabled: true, retire: true);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys(), {'unrelated'});
+  });
+
+  test('daily emitter includes registered ring counters once and excludes foreign identity', () async {
+    final emitted = <Map<String, dynamic>>[];
+    final names = <String>[];
+    final start = DateTime(2026, 11, 16).millisecondsSinceEpoch;
+    final epoch = AnalyticsManager.identityEpoch;
+    Future<void> emit() => DeviceHealthTelemetry.maybeEmit(
+          BtDevice.empty().copyWith(id: 'ring-device-local-only'),
+          now: DateTime(2026, 11, 17),
+          emissionContext: {},
+          loadDiagnostics: (_) async => jsonEncode({
+            'identity_epoch': epoch,
+            'disconnect_history_v2': [
+              for (final owner in [epoch, epoch - 1])
+                {
+                  'identity_epoch': owner,
+                  'timestamp': start,
+                  'eventType': 'disconnect',
+                  'ring_read_active': true,
+                  'ring_read_age_ms': 4500,
+                  'lastRssi': -79,
+                },
+            ],
+          }),
+          emit: (name, props) {
+            names.add(name);
+            emitted.add(props);
+          },
+        );
+    await emit();
+    await emit();
+    expect(names, ['Mobile Device Health Daily']);
+    expect(emitted.single['disconnects_during_ring_read'], 1);
+    expect(emitted.single['disconnects_with_ring_read_state'], 1);
+    expect(emitted.single['ring_read_disconnect_rssi_minus80_to_minus60'], 1);
+    expect(emitted.single['rssi_at_disconnect_buckets'], {'<-75': 1});
+    expect(jsonEncode(emitted), isNot(contains('ring-device-local-only')));
+    expect(emitted.single.containsKey('ring_read_age_ms'), false); // Per-drop age stays local.
   });
 
   test('daily rollup clips connected duration and counts only that day', () {
@@ -214,7 +340,7 @@ void main() {
     expect(events.single['lost_audio_seconds'], 86400);
     expect(events.single['unresolved_outage_seconds'], 86400);
     expect(events.single['unresolved_outage_open'], isTrue);
-    expect(events.single['schema_version'], 2);
+    expect(events.single['schema_version'], 3);
   }, tags: ['depends_on_21152']);
 
   test('first recovered packet splits durable outage at midnight after process death', () async {
@@ -260,7 +386,7 @@ void main() {
     await drainDelivery();
     events.addAll(delivered);
     expect(events.map((e) => e['day']), ['2026-10-08', '2026-10-10']);
-    expect(events.first['schema_version'], 2);
+    expect(events.first['schema_version'], 3);
     expect(events.first['app_version'], 'old+1');
     expect(events.last['app_version'], 'new+2');
     expect(events.first['day_app_build'], ['old+1']);

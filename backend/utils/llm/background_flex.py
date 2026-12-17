@@ -1,0 +1,51 @@
+"""Declare Flex budget only at a durable background caller, before model dispatch."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+
+from config.llm_spend import background_flex_retry_enabled
+
+BUDGET_HEADER = 'X-Omi-Background-Flex-Budget-Ms'
+SUMMARY_BUDGET_HEADER = 'X-Omi-Background-Summary-Flex-Budget-Ms'
+
+# These sync call sites borrow a shared worker. Stay inside its existing 60s
+# limit, leave 3s for gateway transport, and share one deadline across calls.
+_MAX_WORKER_SECONDS = 57
+_PUBLICATION_RESERVE_SECONDS = 15
+_deadline: ContextVar[tuple[float, frozenset[str]] | None] = ContextVar('background_flex_deadline', default=None)
+
+
+@contextmanager
+def background_flex(
+    closed_at: datetime | None,
+    *,
+    features: frozenset[str],
+    max_seconds: float = _MAX_WORKER_SECONDS,
+    after_deadline: bool = False,
+):
+    """Scope a Flex budget of at most ``max_seconds`` that keeps close + 2h publishable.
+
+    With ``after_deadline``, a conversation already past close + 2h has no publication deadline left to
+    protect, so only ``max_seconds`` bounds its budget; without it, that conversation gets no Flex.
+    """
+    deadline = None
+    if background_flex_retry_enabled() and isinstance(closed_at, datetime) and closed_at.tzinfo is not None:
+        seconds = max_seconds
+        remaining = (closed_at + timedelta(hours=2) - datetime.now(timezone.utc)).total_seconds()
+        if remaining > 0 or not after_deadline:
+            seconds = min(seconds, remaining - _PUBLICATION_RESERVE_SECONDS)
+        deadline = (monotonic() + seconds, features)
+    token = _deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def budget_ms(feature: str) -> int:
+    scope = _deadline.get()
+    if scope is None or feature not in scope[1]:
+        return 0
+    return max(0, int((scope[0] - monotonic()) * 1000))

@@ -32,6 +32,13 @@ def test_configured_production_still_refuses_every_namespace_only_caller():
     assert jobstore_shadow_admits(NAMESPACE, env, owner_key=OWNER)
 
 
+def test_regional_production_database_keeps_production_context():
+    """SCA-6184: after the nam5 -> us-central1 cutover, prod runs on the listed named database."""
+    env = {**_production_env(), 'FIRESTORE_DATABASE_ID': 'omi-uc1'}
+    assert jobstore_production_mirror_configured(env)
+    assert jobstore_shadow_admits(NAMESPACE, env, owner_key=OWNER)
+
+
 @pytest.mark.parametrize('name', tuple(_production_env()))
 def test_every_missing_production_setting_refuses_an_owner(name):
     env = _production_env()
@@ -54,6 +61,7 @@ def test_every_missing_production_setting_refuses_an_owner(name):
         ('FIRESTORE_DATABASE_ID', ''),
         ('FIRESTORE_DATABASE_ID', 'staging'),
         ('FIRESTORE_DATABASE_ID', 'prod'),
+        ('FIRESTORE_DATABASE_ID', 'omi-uc2'),
         ('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8080'),
         ('GCLOUD_PROJECT', 'based-hardware-dev'),
         ('GCP_PROJECT', 'based-hardware-dev'),

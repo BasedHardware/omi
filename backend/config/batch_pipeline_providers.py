@@ -44,15 +44,17 @@ class ProviderConfig:
     # CUDA graph TDT label-looping decoding: same greedy algorithm and words as
     # eager; the chosen mode is asserted around every transcription. Kill switch.
     asr_cuda_graphs: bool = True
+    # Per-owner Parakeet phrase boosting (NeMo per-stream GPU biasing, alpha 0.8,
+    # 128-tree GPU LRU). Reserves ~145 MiB before the first graph capture; until
+    # callers pass vocabularies every window decodes unboosted. Off restores the
+    # plain decoder. Ramp plan: config/feature-flags.yaml.
+    parakeet_phrase_boosting: bool = False
 
     def __post_init__(self):
-        if self.pool_kind not in {'dedicated_batch', 'shared_live'}:
+        if self.pool_kind != 'dedicated_batch':
             raise ValueError('unknown GPU pool kind')
-        limit = 120 if self.pool_kind == 'shared_live' else 7200
-        if not math.isfinite(self.max_unit_seconds) or not 0 < self.max_unit_seconds <= limit:
+        if not math.isfinite(self.max_unit_seconds) or not 0 < self.max_unit_seconds <= 7200:
             raise ValueError('unit exceeds pool duration limit')
-        if self.pool_kind == 'shared_live' and self.max_padded_seconds > 120:
-            raise ValueError('shared-live model batch must fit 120 audio seconds')
         if not self.words or not self.diarizer:
             raise ValueError('provider names must be nonempty')
         if not 1 <= self.batch_size <= 32:
@@ -76,15 +78,11 @@ def provider_config() -> ProviderConfig:
     pool_kind = os.getenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
     return ProviderConfig(
         pool_kind=pool_kind,
-        max_unit_seconds=float(
-            os.getenv('BATCH_PIPELINE_UNIT_SECONDS', '120' if pool_kind == 'shared_live' else '7200')
-        ),
+        max_unit_seconds=float(os.getenv('BATCH_PIPELINE_UNIT_SECONDS', '7200')),
         words=os.getenv('BATCH_PIPELINE_WORDS_PROVIDER', 'parakeet'),
         diarizer=os.getenv('BATCH_PIPELINE_DIARIZER', 'pyannote'),
         batch_size=int(os.getenv('BATCH_PIPELINE_MODEL_BATCH_SIZE', '8')),
-        max_padded_seconds=float(
-            os.getenv('BATCH_PIPELINE_PADDED_SECONDS', '120' if pool_kind == 'shared_live' else '272')
-        ),
+        max_padded_seconds=float(os.getenv('BATCH_PIPELINE_PADDED_SECONDS', '272')),
         window_seconds=float(os.getenv('BATCH_PIPELINE_WINDOW_SECONDS', '30')),
         context_seconds=float(os.getenv('BATCH_PIPELINE_CONTEXT_SECONDS', '2')),
         reuse_live=rollout_default_off(
@@ -119,5 +117,10 @@ def provider_config() -> ProviderConfig:
         asr_cuda_graphs=rollout_default_on(
             'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED',
             os.getenv('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED', 'true').strip().lower() != 'false',
+        ),
+        # Dark until vocabularies flow and a canary qualifies it: only an explicit 'true' enables it.
+        parakeet_phrase_boosting=rollout_default_off(
+            'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED',
+            os.getenv('BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED', 'false').strip().lower() == 'true',
         ),
     )

@@ -1,0 +1,16 @@
+id: dock/full-battery-chg-high-still-acks
+summary: Docking with /CHG high (full battery) still shows the dock ack via VIN_DETECT, and /CHG transitions while docked do not wake the pendant.
+tags: [dock, guard]
+timeline:
+  - {t: 5000, hold: 3200}
+  - {t: 20000, vin: on}
+  - {t: 30000, charger: on}
+  - {t: 35000, charger: off}
+end: 50000
+expect:
+  boot_count: 2
+  final: "off"
+  boots:
+    - {exit: poweroff, vin_arm: 1}
+    - {reset: off-wake, exit: poweroff, vin: true, charging: false, vin_arm: 2, dock_ack_count: 1, log: ["Dock wake: showing brief charging acknowledgment"]}
+  invariants: [no-stuck-safe, poweroff-waits-release, no-watchdog]

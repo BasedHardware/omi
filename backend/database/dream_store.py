@@ -4,6 +4,7 @@ Abandoned workers retain their reservation and pending dirty versions. New
 admission and reclamation share one transaction, fenced by the current run_id.
 """
 
+import logging
 import os
 import math
 from hashlib import sha256
@@ -12,14 +13,17 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from typing import Any
 
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from google.api_core.exceptions import DeadlineExceeded as FirestoreDeadlineExceeded
 
 from config.dream_agent import (
     Caps,
     canary_eligible,
     canary_uid,
-    backed_off_hunt_interval,
     eligible,
+    hunt_interval,
     may_be_eligible,
     mode,
     DRAIN_TIMEOUT_SECONDS,
@@ -29,6 +33,14 @@ from config.plan_catalog import PAID_PLAN_IDS
 from database import firestore_transaction_retry
 from database.dream_history import review_id
 from database._client import get_firestore_client
+from database.firestore_retry import FIRESTORE_NO_RETRY
+from utils.other.list_budget import (
+    ListReadBudgetExhausted,
+    budgeted_document_get,
+    budgeted_stream_list,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def _review_store():
@@ -123,16 +135,46 @@ def mark_dirty(uid, refs, *, canary=False, firestore_client=None):
         if start + WRITE_CHUNK >= len(refs):
             batch.set(state, {'score': firestore.Increment(weight)}, merge=True)
             batch.set(database.collection('dream_due').document(uid), {'due_at': priority_due})
-        batch.commit()
+        results = batch.commit()
+        # The existing atomic change_count transform returns 1 only for the
+        # first mark. A refresh of an already-dirty reference is not admission.
+        _record_dirty_admissions(results, len(refs[start : start + WRITE_CHUNK]))
         trim_dirty(uid, firestore_client=database)
     return True
 
 
-def dirty_count(uid, *, transaction=None, firestore_client=None):
+def _record_dirty_admissions(results, ref_count):
+    try:
+        admitted = sum(
+            any(value.integer_value == 1 for value in result.transform_results)
+            for result in (results or [])[:ref_count]
+        )
+        if admitted:
+            record_queue_rows('dream_dirty', 'in', admitted)
+    except Exception:
+        logger.warning('event=dream_dirty_flow_unavailable')
+
+
+def dirty_count(uid, *, transaction=None, firestore_client=None, budget=None):
     # Aggregation reads index entries, not every document's contents. Under the
     # 500-ref cap it costs one billed read and avoids a per-write state transaction.
     query = state_ref(client(firestore_client), uid).collection('dirty')
-    return int(query.count().get(transaction=transaction)[0][0].value)
+    aggregation = query.count()
+    if budget is None:
+        return int(aggregation.get(transaction=transaction)[0][0].value)
+    try:
+        rows = aggregation.get(transaction=transaction, timeout=budget.rpc_timeout(), retry=FIRESTORE_NO_RETRY)
+    except FirestoreDeadlineExceeded as exc:
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
+    count = int(rows[0][0].value)
+    try:
+        budget.charge(1)
+    except ListReadBudgetExhausted:
+        # The aggregation already crossed the wire; keep its count and let the
+        # response carry the truncation header.
+        pass
+    return count
 
 
 def dirty_refs(uid, *, limit=DIRTY_LIMIT, newest=True, transaction=None, firestore_client=None):
@@ -150,7 +192,7 @@ def trim_dirty(uid, *, firestore_client=None):
     while (excess := dirty_count(uid, firestore_client=database) - DIRTY_LIMIT) > 0:
         oldest = dirty_refs(uid, limit=min(excess, WRITE_CHUNK), newest=False, firestore_client=database)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def trim(tx):
             # Recheck size in the transaction: a pass may have drained records
             # after the outer count. Only prune current excess, never spare refs.
@@ -160,6 +202,9 @@ def trim_dirty(uid, *, firestore_client=None):
             victims = [s for s, row in current if row.get('version') == s.to_dict()['version']][:excess_now]
             for snapshot in victims:
                 tx.delete(snapshot.reference)
+                stage_queue_rows(
+                    tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None), disposition='retired'
+                )
             if victims:
                 tx.set(state, {'dirty_dropped': firestore.Increment(len(victims))}, merge=True)
 
@@ -219,14 +264,10 @@ def acquire(
     firestore_client=None,
     reclaim_sink: dict[str, Any] | None = None,
     denial_sink: dict[str, Any] | None = None,
-    skip_idle=False,
 ):
     """Return admission and publish count-only reclaim details after commit, even on denial.
 
     ``denial_sink['reason']`` names why a scheduled owner was not admitted.
-    ``skip_idle`` (the idle-skip lever) denies a scheduled hunt with no dirty
-    work and parks the owner: the due row is deleted, and the next product
-    write re-enqueues it through ``mark_dirty``.
     """
     database = client(firestore_client)
     now = now or datetime.now(timezone.utc)
@@ -248,15 +289,8 @@ def acquire(
         if trigger == 'manual' and manual_runs >= caps.manual_runs:
             raise AdmissionDenied('dream_manual_limit')
         last_pass = data.get('last_attempt_at') or data.get('last_pass_at') or EPOCH
-        from database.dream_scheduler import owner_hunt_interval
-
-        interval = owner_hunt_interval(uid, data)
+        interval = hunt_interval(data.get('size_bucket'))
         hunt_due = not canary and (not isinstance(last_pass, datetime) or now - last_pass >= interval)
-        # Hunt-backoff shadow: this hunt would have waited for the backed-off interval.
-        backed_off = backed_off_hunt_interval(data.get('size_bucket'), data.get('dry_hunts'))
-        backoff_would_defer = bool(
-            hunt_due and isinstance(last_pass, datetime) and now - last_pass < backed_off and interval < backed_off
-        )
         has_dirty = dirty_count(uid, transaction=tx, firestore_client=database) > 0
         tomorrow = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         if trigger != 'manual' and passes >= caps.passes:
@@ -266,9 +300,6 @@ def acquire(
             denial_reason = 'run_in_progress'
             started = data['lease'].get('started_at') or now
             return None, {'next_due_at': started + timedelta(seconds=1741)}
-        if skip_idle and not canary and trigger != 'manual' and not has_dirty:
-            denial_reason = 'idle_no_material'
-            return None, {'park': True}
         if (
             mode() == 'off'
             or (not canary and os.getenv('REVIEW_SURFACE_MODE', 'off') != 'on')
@@ -298,7 +329,7 @@ def acquire(
             )
             from database.dream_scheduler import due_time
 
-            return None, {'next_due_at': max(now + timedelta(minutes=5), due_time(data, now, uid))}
+            return None, {'next_due_at': max(now + timedelta(minutes=5), due_time(data, now))}
         lease = {
             'run_id': run_id,
             'day': day,
@@ -313,10 +344,6 @@ def acquire(
             'daily_cap': caps.daily_usd,
             'passes_per_day': caps.passes,
             'hunt': not has_dirty,
-            'dry_hunts': _dry_hunts(data),
-            'backoff_would_defer': backoff_would_defer and not has_dirty,
-            # Weekly whole-corpus state pass cadence; derived from the state doc already read.
-            'state_pass_due': _state_pass_due(data, now),
             'canary': canary,
             'mode': 'shadow' if canary else mode(),
             'size_bucket': data.get('size_bucket', 'light'),
@@ -377,7 +404,6 @@ def acquire(
         except AdmissionDenied as exc:
             # A denial must not roll back reclamation (including manual caps).
             lease, patch, denial = None, {}, exc.reason
-        park = bool(patch.pop('park', False))
         # All reads, including admission's dirty count, precede settlement writes.
         if old_spend is not None and isinstance(started, datetime):
             usage = _abandoned_usage(abandoned)
@@ -420,9 +446,7 @@ def acquire(
             tx.set(spend, {**budget, 'reserved_usd': float(budget.get('reserved_usd', 0))})
         elif reclaimed or patch:
             tx.set(state, {**data, **patch})
-        if park:
-            tx.delete(database.collection('dream_due').document(uid))
-        elif patch.get('next_due_at'):
+        if patch.get('next_due_at'):
             tx.set(database.collection('dream_due').document(uid), {'due_at': patch['next_due_at']})
         return lease, reclaimed, denial
 
@@ -438,50 +462,10 @@ def acquire(
     return lease
 
 
-def park_if_idle(uid, *, firestore_client=None):
-    """Idle-skip lever: drop the due row when no dirty work is queued; True when parked.
-
-    The state read is the conflict fence: every mark_dirty batch writes the
-    state doc (score increment), so a concurrent write aborts and retries this
-    transaction; an aggregation count alone carries no document identity.
-    A positive score also keeps the owner queued, matching discovery's rule.
-    """
-    database = client(firestore_client)
-
-    @firestore.transactional
-    def park(tx):
-        state = state_ref(database, uid).get(transaction=tx).to_dict() or {}
-        if state.get('score', 0) or dirty_count(uid, transaction=tx, firestore_client=database) > 0:
-            return False
-        tx.delete(database.collection('dream_due').document(uid))
-        return True
-
-    return firestore_transaction_retry.run_with_transaction_contention_retry(
-        database.transaction, park, operation_name='dream_park_idle'
-    )
-
-
 def assert_lease(uid, run_id, *, firestore_client=None):
     data = state_ref(client(firestore_client), uid).get().to_dict() or {}
     if (data.get('lease') or {}).get('run_id') != run_id:
         raise RuntimeError('dream_lease_lost')
-
-
-def _state_pass_due(data, now):
-    # Kept here (not utils.dream_state_pass) so acquire stays import-light.
-    try:
-        days = max(1, int(os.getenv('DREAM_STATE_PASS_WEEK_DAYS', '7') or 7))
-    except ValueError:
-        days = 7
-    last = data.get('last_state_pass_at')
-    return not isinstance(last, datetime) or now - last >= timedelta(days=days)
-
-
-def _dry_hunts(data):
-    try:
-        return max(0, int(data.get('dry_hunts', 0) or 0))
-    except (TypeError, ValueError):
-        return 0
 
 
 def finish(
@@ -501,7 +485,6 @@ def finish(
     cleanup_cursor=None,
     now=None,
     firestore_client=None,
-    park_when_idle=False,
 ):
     database = client(firestore_client)
     state = state_ref(database, uid)
@@ -518,7 +501,7 @@ def finish(
     # Seed-only refs have review metadata, never an inspected dirty version.
     deferred_ids = {dirty_id(*ref.split('/', 1)) for ref in deferred - set(seeded)}
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def complete(tx):
         data = state.get(transaction=tx).to_dict() or {}
         current_lease = data.get('lease') or {}
@@ -638,7 +621,11 @@ def finish(
                     frontier = min(frontier, min(remaining_times) - timedelta(microseconds=1))
             watermark = max(watermark, frontier)
         encoded = _review_store().encode_doc(uid, {'source': settled})
+        stage_queue_rows(
+            tx, 'dream_dirty', 'noop', len(waiting) - sum(s.reference.path in acknowledged_paths for s in waiting)
+        )
         for snapshot in acknowledged:
+            stage_queue_rows(tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None))
             tx.delete(snapshot.reference)
         for snapshot in waiting:
             if snapshot.reference.path not in acknowledged_paths:
@@ -714,11 +701,6 @@ def finish(
             patch['last_yield'] = sum(
                 1 for row in report.get('outcomes') or [] if isinstance(row, dict) and row.get('status') == 'applied'
             )
-            # Hunt backoff: consecutive hunts that applied nothing; any yield resets the streak.
-            if patch['last_yield']:
-                patch['dry_hunts'] = 0
-            elif lease.get('hunt') and not lease.get('canary') and lease.get('trigger') == 'schedule':
-                patch['dry_hunts'] = min(16, _dry_hunts(data) + 1)
         if poisoned:
             patch['poisoned'] = int(data.get('poisoned', 0)) + len(poisoned)
         for ref in sorted(deferred if release else ())[:8]:
@@ -730,8 +712,6 @@ def finish(
                 patch['cleanup_cursor'] = cleanup_cursor
             if not zero_refund:
                 patch['last_pass_at'] = lease['started_at']
-                if report.get('state_pass_done'):
-                    patch['last_state_pass_at'] = lease['started_at']
                 for ref in sorted(set(reviewed) - deferred)[:8]:
                     tx.set(
                         state.collection('reviews').document(review_id(ref)),
@@ -741,29 +721,40 @@ def finish(
         tx.update(state, patch)
         from database.dream_scheduler import due_time
 
-        next_due = due_time({**data, **patch}, now, uid)
+        next_due = due_time({**data, **patch}, now)
         if data.get('day') == now.date().isoformat() and data.get('passes', 0) >= current_lease.get(
             'passes_per_day', 2
         ):
             next_due = deferred_until
         if not release:
             next_due = now + timedelta(seconds=1740)
-        if park_when_idle and release and queued_after == 0 and patch['score'] == 0:
-            # Idle-skip lever: nothing left to do, so wait for mark_dirty instead of a timed hunt.
-            tx.delete(database.collection('dream_due').document(uid))
-        else:
-            tx.set(database.collection('dream_due').document(uid), {'due_at': next_due})
+        tx.set(database.collection('dream_due').document(uid), {'due_at': next_due})
+        if success and next_due > now:
+            stage_queue_rows(tx, 'dream_due', 'done')
+        elif not success:
+            stage_queue_rows(tx, 'dream_due', 'noop')
         return settled
 
     report.update(complete(database.transaction()))
 
 
-def own_runs(uid, *, limit=10, firestore_client=None):
+def own_runs(uid, *, limit=10, firestore_client=None, budget=None):
+    """The owner's newest runs, materialized under the request's read budget.
+
+    Without ``budget`` this is the released one-stream read. With one, the
+    stream runs at the budget's per-RPC timeout with no retry, every fetched
+    row is charged, and a blocked or slow stream raises
+    :class:`ListReadBudgetExhausted` with the rows already fetched attached as
+    ``partial_snapshots`` instead of hanging the route to its cutoff.
+    """
     query = client(firestore_client).collection('users').document(uid).collection('dream_runs')
-    return [
-        (s.id, s.to_dict())
-        for s in query.order_by('created_at', direction='DESCENDING').limit(max(1, min(limit, 20))).stream()
-    ]
+    query = query.order_by('created_at', direction='DESCENDING').limit(max(1, min(limit, 20)))
+    try:
+        return [(s.id, s.to_dict()) for s in budgeted_stream_list(query, budget)]
+    except ListReadBudgetExhausted as exc:
+        # A stream cut mid-page keeps its honest prefix in the caller's shape.
+        setattr(exc, 'partial_runs', [(s.id, s.to_dict()) for s in getattr(exc, 'partial_snapshots', [])])
+        raise
 
 
 def own_run(uid, run_id, *, firestore_client=None):
@@ -778,8 +769,9 @@ def own_run(uid, run_id, *, firestore_client=None):
     )
 
 
-def own_state(uid, *, firestore_client=None):
-    return state_ref(client(firestore_client), uid).get().to_dict() or {}
+def own_state(uid, *, firestore_client=None, budget=None):
+    snapshot = budgeted_document_get(state_ref(client(firestore_client), uid), budget)
+    return snapshot.to_dict() or {}
 
 
 def vocabulary(uid, *, firestore_client=None):

@@ -29,6 +29,7 @@ from .conversations import (
     is_visible_conversation,
     prepare_conversation_for_read,
 )
+from . import transcript_multipart
 from utils.observability.fallback import record_fallback
 from utils.people_stats import PEOPLE_STATS_SCAN_CAP
 from utils.other.list_budget import (
@@ -63,6 +64,7 @@ PEOPLE_STATS_BATCH = 100
 # rewrites person labels at read time. Anything else (title, structured) never
 # reaches the aggregator.
 PEOPLE_STATS_FIELD_PATHS = (
+    'recording',
     'id',
     'is_locked',
     'discarded',
@@ -172,6 +174,7 @@ def iter_conversations(
                 if last_snapshot is not None:
                     page_query = page_query.start_after(last_snapshot)
                 page_query = page_query.limit(page_limit)
+                deadline = transcript_multipart.ReadDeadline.start()
                 stream = budgeted_stream_iter(page_query, budget, retry=_scan_retry(budget))
                 page_rows = 0
                 try:
@@ -182,7 +185,8 @@ def iter_conversations(
                         if raw is None or not is_visible_conversation(raw, include_discarded=include_discarded):
                             continue
                         budget.check()
-                        prepared = prepare_conversation_for_read(raw, uid)
+                        with transcript_multipart.use_read_deadline(deadline):
+                            prepared = prepare_conversation_for_read(raw, uid, read_budget=budget)
                         if prepared is None:
                             continue
                         # Decode already consumed budget time: a row prepared past

@@ -81,6 +81,13 @@ class PromotionError(ValueError):
     pass
 
 
+class PlayReviewBlocked(PromotionError):
+    """Google requires the current automatic edit to wait or be handled in Console."""
+
+
+PLAY_HELD_REQUIRED = "set the query parameter changesnotsentforreview to true"
+
+
 @dataclass(frozen=True)
 class IOSBuild:
     id: str
@@ -126,7 +133,7 @@ def require_notes(path: Path, version: str, platform: str) -> str:
             raise PromotionError("mobile changelog tooling unavailable")
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        notes = module.store_notes(version, platform)
+        notes = module.store_notes(version, platform, release_path=path)
     except (ValueError, OSError) as exc:
         raise PromotionError(f"release notes are invalid: {exc}") from exc
     if not isinstance(notes, str) or not notes.strip():
@@ -378,7 +385,7 @@ def select_play_release(
             if (
                 codes != [build_number]
                 or not isinstance(name, str)
-                or production_release_version(name) != version
+                or production_release_version(name, codes) != version
                 or release.get("status") not in ("completed", "inProgress")
             ):
                 raise PromotionError(f"Play {source_track} build does not match the exact version and code")
@@ -388,8 +395,8 @@ def select_play_release(
     for release in production_releases:
         if not isinstance(release, dict) or not isinstance(release.get("name"), str):
             raise PromotionError("Play public release lacks a marketing version")
-        release_codes(release)
-        live_version = production_release_version(release["name"])
+        codes = release_codes(release)
+        live_version = production_release_version(release["name"], codes)
         if live_version is not None and version_parts(version) < version_parts(live_version):
             raise PromotionError("Android target is older than the live public version")
 
@@ -401,20 +408,31 @@ PRODUCTION_NAME_VERSION_RE = re.compile(
 )
 
 
-def production_release_version(name: str) -> str | None:
+PLAY_DEFAULT_RELEASE_NAME_RE = re.compile(r"\s*([1-9][0-9]*)\s*\(([^()]+)\)\s*")
+
+
+def production_release_version(name: str, version_codes: object = None) -> str | None:
     """Return the X.Y.Z a Play production release name carries, if any.
 
     Play Console labels a production release by its build name and may suffix the
-    version code ("1.0.552 (1246)"). Codemagic internal releases use their
-    versioned tag and build UUID ("v1.0.552+1246-android-cm [UUID]"). Older or
-    hand-named releases may carry no version; only a recognised version
-    participates in the ordering check.
+    version code ("1.0.552 (1246)"). The code-first default ("1605 (1.0.595)")
+    is recognized only when the named code is in versionCodes. Codemagic
+    internal releases use their versioned tag and build UUID
+    ("v1.0.552+1246-android-cm [UUID]"). Older or hand-named releases may
+    carry no version; only a recognised version participates in the ordering check.
     """
     match = PRODUCTION_NAME_VERSION_RE.fullmatch(name)
-    return match.group(1) if match else None
+    if match:
+        return match.group(1)
+    default_name = PLAY_DEFAULT_RELEASE_NAME_RE.fullmatch(name)
+    if default_name and isinstance(version_codes, list):
+        code, version = default_name.groups()
+        if VERSION_RE.fullmatch(version) and any(code == str(value) for value in version_codes):
+            return version
+    return None
 
 
-def play_edit() -> tuple[object, str]:
+def play_edit(*, release_lifecycle: bool = False) -> tuple[object, str]:
     """Authenticate with the Codemagic Google Play credentials and open an edit."""
     credentials_raw = os.environ.get("GCLOUD_SERVICE_ACCOUNT_CREDENTIALS")
     if not credentials_raw:
@@ -426,16 +444,24 @@ def play_edit() -> tuple[object, str]:
         credentials = service_account.Credentials.from_service_account_info(
             json.loads(credentials_raw), scopes=["https://www.googleapis.com/auth/androidpublisher"]
         )
-        client = build("androidpublisher", "v3", credentials=credentials, cache_discovery=False)
+        client = build(
+            "androidpublisher", "v3", credentials=credentials, cache_discovery=False,
+            static_discovery=not release_lifecycle,
+        )
     except Exception as exc:
         raise PromotionError("Google Play authentication failed") from exc
+    return client, open_play_edit(client)
+
+
+def open_play_edit(client: object) -> str:
+    """Create a fresh edit on an already authenticated client."""
     for attempt in range(PLAY_EDIT_CREATE_ATTEMPTS):
         try:
             response = client.edits().insert(packageName=PACKAGE_NAME, body={}).execute()
             edit_id = response.get("id") if isinstance(response, dict) else None
             if not isinstance(edit_id, str) or not edit_id:
                 raise PromotionError("Google Play edit creation returned an invalid response")
-            return client, edit_id
+            return edit_id
         except PromotionError:
             raise
         except Exception as exc:
@@ -455,6 +481,23 @@ def play_track(client: object, edit_id: str, track: str) -> object:
         return client.edits().tracks().get(packageName=PACKAGE_NAME, editId=edit_id, track=track).execute()
     except Exception as exc:
         raise PromotionError(f"Google Play {track} track lookup failed") from exc
+
+
+def play_release_lifecycle(client: object, release_name: str, codes: Sequence[str]) -> str | None:
+    """Read Play's review state for an exact production release outside the edit."""
+    try:
+        response = client.applications().tracks().releases().list(
+            parent=f"applications/{PACKAGE_NAME}/tracks/production",
+        ).execute()
+        releases = response.get("releases", [])
+        matching = [
+            release["releaseLifecycleState"] for release in releases
+            if release["track"] == "production" and release["releaseName"] == release_name
+            and sorted(str(artifact["versionCode"]) for artifact in release["activeArtifacts"]) == sorted(codes)
+        ]
+    except Exception as exc:
+        raise PromotionError("Google Play production release lifecycle lookup failed") from exc
+    return matching[0] if len(matching) == 1 else None
 
 
 def promote_internal_android_to_alpha(
@@ -572,6 +615,7 @@ def prepare_android(version: str, build_number: str) -> tuple[object, str]:
 
 
 PLAY_RELEASE_STATUSES = ("completed", "draft", "inProgress", "halted")
+ANDROID_INITIAL_ROLLOUT_FRACTION = 0.10
 
 
 def submit_android(
@@ -587,10 +631,12 @@ def submit_android(
     base_release: dict[str, object] | None = None,
     release_name: str | None = None,
     retained_releases: Sequence[dict[str, object]] = (),
-) -> None:
-    """Submit production changes, abandoning their edit on any failure."""
+    automatic_review: bool = False,
+    hold_if_required: bool = False,
+) -> bool:
+    """Submit production changes. Return whether Play held the commit for manual review."""
     try:
-        _submit_android_edit(
+        return _submit_android_edit(
             client,
             edit_id,
             version,
@@ -602,6 +648,8 @@ def submit_android(
             base_release=base_release,
             release_name=release_name,
             retained_releases=retained_releases,
+            automatic_review=automatic_review,
+            hold_if_required=hold_if_required,
         )
     except Exception:
         discard_play_edit(client, edit_id)
@@ -621,7 +669,9 @@ def _submit_android_edit(
     base_release: dict[str, object] | None = None,
     release_name: str | None = None,
     retained_releases: Sequence[dict[str, object]] = (),
-) -> None:
+    automatic_review: bool = False,
+    hold_if_required: bool = False,
+) -> bool:
     """Write one production release for the given code(s).
 
     status "completed" = fully live; "draft" = Play Console draft; "inProgress"
@@ -645,6 +695,13 @@ def _submit_android_edit(
     retained (one staged release per PUT), and their version codes must not
     overlap the written release's.
     """
+    if hold_if_required and (
+        not automatic_review
+        or status != "inProgress"
+        or user_fraction != ANDROID_INITIAL_ROLLOUT_FRACTION
+        or base_release is not None
+    ):
+        raise PromotionError(f"Play held fallback is permitted only for an initial {ANDROID_INITIAL_ROLLOUT_FRACTION:.0%} submission")
     if status is None:
         status = "draft" if CHANGES_NOT_SENT_FOR_REVIEW else "completed"
     if status not in PLAY_RELEASE_STATUSES:
@@ -687,17 +744,39 @@ def _submit_android_edit(
             track="production",
             body={"track": "production", "releases": [release, *(dict(retained) for retained in retained_releases)]},
         ).execute()
-        # changesNotSentForReview follows CHANGES_NOT_SENT_FOR_REVIEW: while
-        # Play refuses automated review submission, every committed edit is
-        # held until a human clicks Send for review in Play Console ->
-        # Publishing overview (the runbook's only manual step in that mode);
-        # otherwise Play auto-sends changes for review and rejects the
-        # parameter whenever it is present at all.
         commit_kwargs: dict[str, object] = {"packageName": PACKAGE_NAME, "editId": edit_id}
+        if automatic_review:
+            commit_kwargs["changesInReviewBehavior"] = "ERROR_IF_IN_REVIEW"
+            try:
+                client.edits().commit(**commit_kwargs).execute()
+                return False
+            except Exception as exc:
+                # A fallback is safe only for a new 1% submission and Play's explicit
+                # refusal to accept the automatic commit. A network error is ambiguous.
+                if (
+                    not hold_if_required
+                    or getattr(getattr(exc, "resp", None), "status", None) != 400
+                    or PLAY_HELD_REQUIRED not in str(exc).lower()
+                ):
+                    raise
+                commit_kwargs["changesNotSentForReview"] = True
+                client.edits().commit(**commit_kwargs).execute()
+                return True
         if CHANGES_NOT_SENT_FOR_REVIEW:
             commit_kwargs["changesNotSentForReview"] = True
         client.edits().commit(**commit_kwargs).execute()
+        return CHANGES_NOT_SENT_FOR_REVIEW
     except Exception as exc:
+        if automatic_review and getattr(getattr(exc, "resp", None), "status", None) == 400:
+            try:
+                details = json.loads(getattr(exc, "content", b"{}"))["error"]["details"]
+                already_in_review = any(detail.get("reason") == "CHANGES_ALREADY_IN_REVIEW" for detail in details)
+            except (TypeError, ValueError, KeyError, AttributeError):
+                already_in_review = False
+            if already_in_review:
+                raise PlayReviewBlocked("Play already has changes in review") from exc
+            if PLAY_HELD_REQUIRED in str(exc).lower():
+                raise PlayReviewBlocked("Play requires manual review submission") from exc
         # Surface Play's own API message (error code + field-level detail) inside
         # the train log; a bare "rejected" line cost a 2026-10-19 1%->10% ladder
         # hop its root cause — the train only printed this static string.

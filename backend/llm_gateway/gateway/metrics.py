@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -8,11 +9,13 @@ from typing import Protocol
 
 from prometheus_client import Counter, Gauge, Histogram
 
+from utils.llm import margin_attribution
 from llm_gateway.gateway.accounting import AccountingEvent, rate_card_for
 from llm_gateway.gateway.config_loader import GatewayConfig
 from llm_gateway.gateway.errors import GatewayError, GatewayErrorCode, INVALID_REQUEST_REJECTION_CODES
 from llm_gateway.gateway.output_budget import OutputBudgetDecision, output_budget_bucket
 from llm_gateway.gateway.schemas import FailureClass, ProviderRejection, RouteServingClass
+from utils.observability.reasons import ConvStructureFlexFallbackReason
 
 logger = logging.getLogger(__name__)
 
@@ -81,9 +84,26 @@ LUNA_UNSUPPORTED_PARAMS_DROPPED_TOTAL = Counter(
 
 FLEX_FIRST_TOTAL = Counter(
     'llm_gateway_flex_first_total',
-    'Flex-first attempts on background lanes by outcome (flex served, or fell back to standard)',
+    'Flex-first provider attempts and terminal outcomes by lane',
     ['lane_id', 'outcome'],
 )
+
+FLEX_FALLBACK_REASON_TOTAL = Counter(
+    'llm_gateway_flex_fallback_reason_total',
+    'Flex-to-Standard fallbacks by lane and bounded reason',
+    ['lane_id', 'reason'],
+)
+
+CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL = Counter(
+    'llm_gateway_conv_structure_flex_fallback_reason_total',
+    'Conversation structure Flex-to-Standard fallbacks by bounded reason',
+    ['reason'],
+)
+
+# Expose zero-count buckets before their first fallback so increase() can see it.
+CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL.labels(reason=ConvStructureFlexFallbackReason.TIMEOUT)
+CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL.labels(reason=ConvStructureFlexFallbackReason.HTTP_429)
+CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL.labels(reason=ConvStructureFlexFallbackReason.OTHER)
 
 STREAM_TTFB_SECONDS = Histogram(
     'llm_gateway_stream_ttfb_seconds',
@@ -96,6 +116,16 @@ ACCOUNTING_EVENTS_TOTAL = Counter(
     'llm_gateway_accounting_events_total',
     'LLM gateway accounting-event delivery by bounded provider and accounting state',
     ['api_surface', 'provider', 'payer', 'usage_status', 'cost_status', 'delivery'],
+)
+
+KEYED_PROVIDER_ATTEMPTS_TOTAL = Counter(
+    'llm_gateway_keyed_provider_attempts_total',
+    'Keyed provider attempts before dispatch',
+)
+KEYED_ACCOUNTING_DELIVERY_TOTAL = Counter(
+    'llm_gateway_keyed_accounting_delivery_total',
+    'Accounting event delivery for keyed chat provider attempts',
+    ['delivery'],
 )
 
 # Only newly persisted events contribute. Delivery failures/drops remain visible
@@ -117,6 +147,17 @@ ESTIMATED_COST_MICRO_USD_TOTAL = Counter(
     'llm_gateway_estimated_cost_micro_usd_total',
     'Rate-card estimated Omi cost on newly persisted attempts, never invoice-backed savings',
     [*_SPEND_LABELS, 'rate_card_id'],
+)
+
+MARGIN_ATTEMPTS_TOTAL = Counter(
+    'llm_gateway_margin_attempts_total',
+    'Omi-paid conversation attempts by completion cohort and rate-card coverage',
+    ['lane_id', 'revision', 'input_size', 'cost_status'],
+)
+MARGIN_COST_MICRO_USD_TOTAL = Counter(
+    'llm_gateway_margin_cost_micro_usd_total',
+    'Rate-card estimated Omi-paid conversation cost by completion cohort',
+    ['lane_id', 'revision', 'input_size'],
 )
 
 GATEWAY_CONFIG_INFO = Gauge(
@@ -235,6 +276,91 @@ def observe_error(
     )
 
 
+_IMAGE_ERROR_CODES = frozenset(
+    {
+        'billing_hard_limit_reached',
+        'content_policy_violation',
+        'insufficient_quota',
+        'invalid_api_key',
+        'invalid_parameter',
+        'invalid_type',
+        'invalid_value',
+        'missing_required_parameter',
+        'model_not_found',
+        'organization_verification_required',
+        'rate_limit_exceeded',
+        'unknown_parameter',
+        'unsupported_parameter',
+    }
+)
+_IMAGE_ERROR_TYPES = frozenset({'api_error', 'invalid_request_error', 'rate_limit_error', 'server_error'})
+_IMAGE_ERROR_PARAMS = frozenset(
+    {
+        'model',
+        'n',
+        'prompt',
+        'quality',
+        'size',
+        'response_format',
+        'output_format',
+        'background',
+        'user',
+    }
+)
+
+
+def _image_rejection_details(body: object) -> tuple[str, dict[str, str]]:
+    # Provider errors can echo input in any field. Keep only known wire values
+    # and recognize fixed provider message prefixes without copying their text.
+    if not isinstance(body, dict) or not isinstance(error := body.get('error'), dict):
+        return 'unknown', {}
+    fields = {}
+    for field, allowed in (('code', _IMAGE_ERROR_CODES), ('type', _IMAGE_ERROR_TYPES), ('param', _IMAGE_ERROR_PARAMS)):
+        value = error.get(field)
+        if isinstance(value, str) and value in allowed:
+            fields[field] = value
+    message = error.get('message')
+    if isinstance(message, str) and message.startswith('Your organization must be verified'):
+        fields['message'] = 'organization_verification_required'
+    reason = fields.get('message') or fields.get('code') or fields.get('type') or 'unknown'
+    return reason, fields
+
+
+def observe_image_generation(
+    started_at: float,
+    *,
+    request_id: str,
+    model: str,
+    outcome: str,
+    error_class: str,
+    upstream_http_status: int | None,
+    rejection_body: object,
+) -> None:
+    observe_route_result(
+        started_at,
+        lane_id='unknown',
+        route_artifact_id='unknown',
+        provider='openai',
+        model='gpt-image-1' if model == 'gpt-image-1' else 'unknown',
+        credential_source='omi_managed',
+        used_lkg=False,
+        fallback_used=False,
+        fallback_reason=None,
+        outcome=outcome,
+        error_class=error_class,
+        request_id=request_id,
+        api_surface='openai_images_generations',
+        streaming=False,
+        phase='terminal',
+        upstream_http_status=upstream_http_status,
+        image_rejection=(
+            _image_rejection_details(rejection_body)
+            if upstream_http_status is not None and upstream_http_status >= 400
+            else None
+        ),
+    )
+
+
 def observe_route_result(
     started_at: float,
     *,
@@ -263,6 +389,7 @@ def observe_route_result(
     finish_reason: str = 'unknown',
     rejection_reason: str = 'none',
     upstream_http_status: int | None = None,
+    image_rejection: tuple[str, dict[str, str]] | None = None,
 ) -> None:
     labels = {
         'lane_id': _bounded(lane_id),
@@ -296,13 +423,19 @@ def observe_route_result(
             credential_source=labels['credential_source'],
         ).observe(ttfb_seconds)
     terminal_log = logger.warning if outcome == 'error' else logger.info
+    if image_rejection is not None:
+        safe_reason, error_fields = image_rejection
+        rejection_suffix = f' upstream_error={json.dumps(error_fields, separators=(",", ":"))}'
+    else:
+        safe_reason = _safe_rejection_reason(rejection_reason) if error_class == 'invalid_request' else 'none'
+        rejection_suffix = ''
     terminal_log(
         'llm_gateway_terminal request_id=%s surface=%s streaming=%s phase=%s lane=%s route=%s provider=%s '
         'model=%s credential_source=%s outcome=%s error_class=%s route_serving_class=%s failure_class=%s '
         'fallback_used=%s fallback_from=%s fallback_to=%s '
         'provider_rejection=%s '
         'budget_source=%s output_budget=%s completion_size=%s finish_reason=%s ttfb_seconds=%s rejection_reason=%s '
-        'upstream_http_status=%s',
+        'upstream_http_status=%s%s',
         request_id,
         _bounded(api_surface),
         _bool_label(streaming),
@@ -325,8 +458,9 @@ def observe_route_result(
         labels['completion_size'],
         labels['finish_reason'],
         f'{ttfb_seconds:.6f}' if ttfb_seconds is not None else 'none',
-        _safe_rejection_reason(rejection_reason) if error_class == 'invalid_request' else 'none',
+        safe_reason,
         (upstream_http_status if type(upstream_http_status) is int and 100 <= upstream_http_status <= 599 else 'none'),
+        rejection_suffix,
     )
 
 
@@ -355,7 +489,9 @@ def observe_request_rejection(
 
 def observe_accounting_event(event: AccountingEvent, *, delivery: str) -> None:
     """Observe accounting delivery without user, request, or model labels."""
-    delivery_label = delivery if delivery in {'written', 'duplicate', 'failed', 'dropped'} else 'unknown'
+    delivery_label = (
+        delivery if delivery in {'written', 'duplicate', 'failed', 'dropped', 'account_deleted'} else 'unknown'
+    )
     ACCOUNTING_EVENTS_TOTAL.labels(
         api_surface=_bounded(event.api_surface),
         provider=_bounded(event.provider),
@@ -364,6 +500,8 @@ def observe_accounting_event(event: AccountingEvent, *, delivery: str) -> None:
         cost_status=_bounded(event.cost_status.value),
         delivery=delivery_label,
     ).inc()
+    if event.idempotency_scope is not None:
+        KEYED_ACCOUNTING_DELIVERY_TOTAL.labels(delivery_label).inc()
     if delivery_label == 'written':
         observe_accounted_spend(event)
 
@@ -407,12 +545,13 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
             else 'unknown'
         ),
     }
+    cost_status = event.cost_status.value if complete or event.cost_status.value != 'estimated' else 'indeterminate'
     ACCOUNTED_ATTEMPTS_TOTAL.labels(
         **labels,
         usage_status=(
             event.usage_status.value if complete or event.usage_status.value != 'confirmed' else 'indeterminate'
         ),
-        cost_status=event.cost_status.value if complete or event.cost_status.value != 'estimated' else 'indeterminate',
+        cost_status=cost_status,
     ).inc()
     if complete and event.usage_status.value == 'confirmed' and event.unit_type == 'tokens':
         for token_type, value in {
@@ -429,15 +568,22 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
             'reasoning': event.reasoning_tokens,
         }.items():
             ACCOUNTED_TOKENS_TOTAL.labels(**labels, token_type=token_type).inc(max(value, 0))
-    if (
-        complete
-        and event.payer == 'omi'
-        and event.cost_status.value == 'estimated'
-        and event.estimated_cost_micro_usd is not None
-    ):
+    price = event.estimated_cost_micro_usd if cost_status == 'estimated' and event.payer == 'omi' else None
+    if price is not None:
         ESTIMATED_COST_MICRO_USD_TOTAL.labels(**labels, rate_card_id=_bounded(event.rate_card_id or 'unknown')).inc(
-            max(event.estimated_cost_micro_usd, 0)
+            max(price, 0)
         )
+    if event.payer == 'omi' and event.lane_id in margin_attribution.LANES:
+        margin = {
+            'lane_id': event.lane_id,
+            'revision': event.margin_revision if event.margin_revision in margin_attribution.REVISIONS else 'unknown',
+            'input_size': (
+                event.margin_input_size if event.margin_input_size in margin_attribution.INPUTS else 'unknown'
+            ),
+        }
+        MARGIN_ATTEMPTS_TOTAL.labels(**margin, cost_status=cost_status).inc()
+        if price is not None:
+            MARGIN_COST_MICRO_USD_TOTAL.labels(**margin).inc(max(price, 0))
 
 
 def observe_gateway_config_identity(config: GatewayConfig, *, build_identity: str) -> None:

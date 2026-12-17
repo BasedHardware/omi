@@ -29,22 +29,25 @@ on:
         description: 'Source: main or a full SHA on main (prod); any branch or SHA (staging)'
         required: true
         default: 'main'
+      queue:
+        description: 'Optional enabled Cloud Tasks queue name. Leave empty for the full ops file.'
+        required: false
+        type: string
       break_glass_lock:
         description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)'
         required: false
         default: false
         type: boolean
 
-# B5: every prod deploy writer shares one prod-train lock. Break-glass falls back to
-# this workflow's own target lock so an urgent ops fix never waits behind a train.
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890; main sync 15).
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
+# Serialize Cloud Run revision changes with backend deploys and cutovers.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 permissions:
@@ -62,6 +65,7 @@ jobs:
     env:
       OPS_ENV: ${{ github.event.inputs.environment }}
       OPS_MODE: ${{ github.event.inputs.mode }}
+      OPS_QUEUE: ${{ github.event.inputs.queue }}
       OPS_REF: ${{ github.event.inputs.ref }}
       BREAK_GLASS: ${{ github.event.inputs.break_glass_lock }}
     steps:
@@ -106,7 +110,7 @@ jobs:
             echo "- source: \`$source_sha\`"
             echo "- actor: \`$GITHUB_ACTOR\`"
             echo "- ops sha256: \`$(sha256sum "backend/deploy/ops/$OPS_ENV.yaml" | cut -c1-12)\`"
-            if [[ "$OPS_ENV" == prod && "$BREAK_GLASS" == true ]]; then echo "- **break-glass: prod-train lock skipped**"; fi
+            if [[ "$OPS_ENV" == prod && "$BREAK_GLASS" == true ]]; then echo "- **break-glass: deploy-backend-cloud-run-prod lock skipped**"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate ops files
@@ -138,7 +142,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          python3 backend/scripts/ops_train.py plan --env "$OPS_ENV" --report artifacts/config-train-plan.json
+          python3 backend/scripts/ops_train.py plan --env "$OPS_ENV" ${OPS_QUEUE:+"--queue=$OPS_QUEUE"} --report artifacts/config-train-plan.json
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           case "$rc" in
@@ -155,7 +159,7 @@ jobs:
           REVISION_SUFFIX: ${{ steps.source.outputs.suffix }}
         run: |
           set -euo pipefail
-          python3 backend/scripts/ops_train.py apply --env "$OPS_ENV" \
+          python3 backend/scripts/ops_train.py apply --env "$OPS_ENV" ${OPS_QUEUE:+"--queue=$OPS_QUEUE"} \
             --revision-suffix "$REVISION_SUFFIX" --report artifacts/config-train-apply.json
           echo "- applied and verified (revision suffix \`$REVISION_SUFFIX\`)" >> "$GITHUB_STEP_SUMMARY"
 

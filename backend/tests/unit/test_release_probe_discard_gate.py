@@ -65,7 +65,6 @@ _STUBBED = [
     'database.apps',
     'database.goals',
     'database.notifications',
-    'database.tasks',
     'database.trends',
     'database.calendar_meetings',
     'database.screen_activity',
@@ -76,6 +75,8 @@ _STUBBED = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'langchain_core',
     'langchain_core.output_parsers',
     'langchain_core.callbacks',
@@ -92,11 +93,9 @@ _STUBBED = [
     'modal',
     'utils.cloud_tasks',
     'utils.other.storage',
-    'utils.other.hume',
     'utils.webhooks',
     'utils.task_sync',
     'utils.analytics',
-    'utils.retrieval.rag',
     'utils.llm.memories',
     'utils.llm.conversation_processing',
     'utils.llm.external_integrations',
@@ -144,6 +143,8 @@ def _loaded_process_conversation():
     fakes['utils.metrics'] = AutoMockModule('utils.metrics')
     for name, module in package_submodule_stubs('utils.observability').items():
         fakes[name] = module
+    # summary_delivery constructs a real Prometheus histogram at import time.
+    fakes['utils.observability.batch_rollout'].CLOSED_BUCKETS = (30, 60)  # type: ignore[attr-defined]
 
     with stub_modules(fakes):
         module = load_module_fresh(

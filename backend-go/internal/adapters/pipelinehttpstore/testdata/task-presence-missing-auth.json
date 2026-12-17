@@ -1,0 +1,27 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "task-presence",
+  "id": "task-presence-missing-auth",
+  "rules": [
+    "task-presence.auth"
+  ],
+  "python": {
+    "recorder": "none: derived from backend/routers/conversation_tasks.py and backend/database/conversation_task_links.py"
+  },
+  "given": {
+    "clock": "2026-12-15T00:00:00Z",
+    "firestore": {},
+    "redis": {}
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/conversations/task-presence",
+    "query": [],
+    "headers": [],
+    "json": {
+      "conversation_ids": [
+        "c1"
+      ]
+    }
+  }
+}

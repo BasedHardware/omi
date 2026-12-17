@@ -237,6 +237,7 @@ def test_get_executor_metrics_returns_all_pools():
         'speaker_tag_verify',
         'cimd',
         'open_loops',
+        'speaker_label_offer',
     }
     assert expected <= names
     assert names == {executor.name for executor in _ALL_EXECUTORS}
@@ -397,6 +398,64 @@ def test_submit_with_context_logs_byok_quota_halt_without_traceback(caplog):
     assert not any('openrouter.ai/settings/credits' in record.message for record in caplog.records)
 
 
+def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog, monkeypatch):
+    """Raw OpenRouter 404 restriction and 402 in-flight budget halts stay WARNING with no traceback."""
+    import httpx
+    import openai
+
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
+    workspace_body = {
+        'error': {
+            'message': 'No endpoints found that can be served by your own provider keys. '
+            'This workspace is restricted to BYOK capacity. Add provider keys at https://openrouter.ai/workspaces/default/byok',
+            'code': 404,
+            'metadata': {'failed_routing_step': 'Add BYOK Endpoints'},
+        }
+    }
+    workspace_err = openai.NotFoundError(
+        f'Error code: 404 - {workspace_body}',
+        response=httpx.Response(404, request=request, json=workspace_body),
+        body=workspace_body,
+    )
+    in_flight_body = {
+        'error': {
+            'message': 'This request would exceed your available credits given your current in-flight requests.',
+            'code': 402,
+            'metadata': {'limit_source': 'openrouter_in_flight_budget'},
+        }
+    }
+    in_flight_err = openai.APIStatusError(
+        f'Error code: 402 - {in_flight_body}',
+        response=httpx.Response(402, request=request, json=in_flight_body),
+        body=in_flight_body,
+    )
+
+    set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid_byok_executors')
+    try:
+        for err, expected_class in ((workspace_err, 'byok_route_unavailable'), (in_flight_err, 'byok_rate_limit')):
+            caplog.clear()
+            with caplog.at_level(logging.INFO, logger='utils.executors'):
+                future = submit_with_context(_test_executor, lambda e=err: (_ for _ in ()).throw(e))
+                with pytest.raises(openai.APIStatusError):
+                    future.result(timeout=2)
+                time.sleep(0.05)
+
+            assert any(
+                f'halted reason={expected_class}' in r.message
+                and f'byok=true failure_class={expected_class}' in r.message
+                for r in caplog.records
+            )
+            assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+            assert not any(r.exc_info not in (None, (None, None, None)) for r in caplog.records)
+            assert not any('openrouter.ai' in r.message for r in caplog.records)
+    finally:
+        set_validated_byok_keys({}, 'uid_byok_executors')
+        set_byok_uid(None)
+
+
 @pytest.mark.asyncio
 async def test_start_background_task_logs_exceptions(caplog):
     """Exceptions in background tasks must be logged, not silently swallowed."""
@@ -553,17 +612,17 @@ def test_task_gauges_include_queued_cancelled_and_failed_work():
     pool = MonitoredThreadPoolExecutor('test-task-gauges', max_workers=1, max_queue_size=1)
     started, release = threading.Event(), threading.Event()
 
-    def record_moment():
+    def process_conversation():
         started.set()
         release.wait(5)
         raise ValueError('fixture failure')
 
-    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='record_moment')
-    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='record_moment')
+    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='process_conversation')
+    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='process_conversation')
     try:
-        first = pool.submit(record_moment)
+        first = pool.submit(process_conversation)
         assert started.wait(2)
-        second = pool.submit(record_moment)
+        second = pool.submit(process_conversation)
         assert active._value.get() == 1
         assert queued._value.get() == 1
         assert second.cancel()
@@ -601,18 +660,16 @@ async def test_backpressure_waits_for_capacity_and_preserves_work():
         pool.shutdown()
 
 
-def test_lifecycle_pool_isolation_and_shadow_rollback(monkeypatch):
+def test_lifecycle_pool_and_shadow_rollback(monkeypatch):
     from utils.executors import lifecycle_executor, postprocess_executor
 
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'off')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'shadow')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
-    episode = lifecycle_executor('test-account', episode=True)
     postprocess = lifecycle_executor('test-account')
-    assert episode is not postprocess
-    assert (episode._max_workers, episode.max_queue_size) == (2, 8)
+    assert postprocess is not postprocess_executor
     assert (postprocess._max_workers, postprocess.max_queue_size) == (24, 96)
 
 

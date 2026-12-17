@@ -41,7 +41,8 @@ US_CLIENT_GONE = 'us_client_gone'
 US_DRAIN = 'us_drain'
 US_FAILOVER = 'us_failover'
 US_TIMEOUT = 'us_timeout'
-CLOSERS = (VENDOR, US_CLIENT_GONE, US_DRAIN, US_FAILOVER, US_TIMEOUT)
+US_BACKGROUND = 'us_background'
+CLOSERS = (VENDOR, US_CLIENT_GONE, US_DRAIN, US_FAILOVER, US_TIMEOUT, US_BACKGROUND)
 
 # ``none``: the stream ended before any close frame was seen in either direction.
 CODE_CLASSES = ('1000', '1001', '1006', '1011', '4xxx', 'other', 'none')
@@ -315,6 +316,10 @@ class ProviderStreamEnd:
         if self._first_audio_at is None:
             self._first_audio_at = self._clock()
 
+    @property
+    def text_seen(self) -> bool:
+        return self._first_text_seen
+
     def note_text(self) -> None:
         if self._first_text_seen:
             return
@@ -413,6 +418,7 @@ class _DetachedStreamEnd(ProviderStreamEnd):
 
     def __init__(self) -> None:
         self.provider = 'unknown'
+        self._first_text_seen = False
         self.request_id_header = self.request_id = None
 
     @property

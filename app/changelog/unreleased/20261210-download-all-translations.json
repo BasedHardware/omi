@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Translates the new Download all button from #27976, which has not shipped in a store build yet; its changelog entry already covers the user-visible change."
+}

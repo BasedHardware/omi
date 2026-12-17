@@ -5,7 +5,8 @@ Tools for accessing Google Calendar events.
 import asyncio
 import traceback
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from urllib.parse import quote
 
 import httpx
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
@@ -19,6 +20,7 @@ from utils.model_text import (
     format_span,
     truncation_note,
 )
+from utils.observability.fallback import record_fallback
 from utils.user_clock import clock_for_config
 from models.calendar_mutation import (
     CalendarMutationResult,
@@ -49,6 +51,9 @@ from utils.log_sanitizer import sanitize, sanitize_pii, sanitize_provider_error
 import logging
 
 from utils.retrieval.tools.calendar_render import render_calendar_event
+from utils.retrieval.tools import device_calendar_events
+from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
+from utils.retrieval import google_calendar_catalog_cache
 
 logger = logging.getLogger(__name__)
 
@@ -292,9 +297,10 @@ async def get_google_calendar_event(access_token: str, event_id: str) -> Dict[st
 
     event_data = await google_api_request(
         "GET",
-        f'https://www.googleapis.com/calendar/v3/calendars/primary/events/{event_id}',
+        event_path(event_id),
         access_token,
     )
+    event_data['id'] = event_id
     return event_data
 
 
@@ -372,10 +378,11 @@ async def update_google_calendar_event(
 
     updated = await google_api_request(
         "PATCH",
-        f'https://www.googleapis.com/calendar/v3/calendars/primary/events/{event_id}',
+        event_path(event_id),
         access_token,
         body=event_body,
     )
+    updated['id'] = event_id
     return updated
 
 
@@ -394,7 +401,7 @@ async def delete_google_calendar_event(access_token: str, event_id: str) -> bool
 
     await google_api_request(
         "DELETE",
-        f'https://www.googleapis.com/calendar/v3/calendars/primary/events/{event_id}',
+        event_path(event_id),
         access_token,
         allow_204=True,
     )
@@ -407,61 +414,222 @@ async def get_google_calendar_events(
     time_max: Optional[datetime] = None,
     max_results: int = 10,
     search_query: Optional[str] = None,
+    *,
+    uid: Optional[str] = None,
+    selections: Optional[Dict[str, Any]] = None,
+    on_degraded: Optional[Callable[[], None]] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    Fetch events from Google Calendar API.
+    try:
+        async with asyncio.timeout(20):
+            return await _get_selected_calendar_events(
+                access_token,
+                time_min,
+                time_max,
+                max_results,
+                search_query,
+                uid=uid,
+                selections=selections,
+                on_degraded=on_degraded,
+            )
+    except GoogleAPIError:
+        if uid:
+            google_calendar_catalog_cache.invalidate(uid)
+        raise
 
-    Args:
-        access_token: Google Calendar access token
-        time_min: Minimum time for events (defaults to now)
-        time_max: Maximum time for events (defaults to 7 days from now)
-        max_results: Maximum number of events to return
-        search_query: Optional search query to filter events by title, description, attendees, etc.
 
-    Returns:
-        List of calendar events
+async def _get_selected_calendar_events(
+    access_token: str,
+    time_min: Optional[datetime] = None,
+    time_max: Optional[datetime] = None,
+    max_results: int = 10,
+    search_query: Optional[str] = None,
+    *,
+    uid: Optional[str] = None,
+    selections: Optional[Dict[str, Any]] = None,
+    on_degraded: Optional[Callable[[], None]] = None,
+) -> List[Dict[str, Any]]:
+    """Read only the owner's selected calendars, globally ordered and bounded.
+
+    Each calendar has its own pagination cursor. Calendar-qualified references
+    preserve identity through linking, import dedupe and later event mutations.
+    Callers without an Omi owner retain the legacy primary-only helper contract.
     """
     now = datetime.now(timezone.utc)
     time_min = (time_min or now).astimezone(timezone.utc)
     time_max = (time_max or (time_min + timedelta(days=7))).astimezone(timezone.utc)
-
-    # Format times in RFC3339 format (UTC)
-    time_min_str = time_min.strftime('%Y-%m-%dT%H:%M:%SZ')  # not-model-facing: Google Calendar API parameter
-    time_max_str = time_max.strftime('%Y-%m-%dT%H:%M:%SZ')  # not-model-facing: Google Calendar API parameter
-
-    params: Dict[str, Any] = {
-        'timeMin': time_min_str,
-        'timeMax': time_max_str,
-        'singleEvents': 'true',
-        'orderBy': 'startTime',
-        'maxResults': 2500,
-    }
-    if search_query:
-        params['q'] = search_query
-
-    events: List[Dict[str, Any]] = []
-    page = None
-
-    while True:
-        if page:
+    calendars = await read_ids(uid, access_token, selections, on_degraded) if uid else ['primary']
+    collected: List[Dict[str, Any]] = []
+    for calendar_id in calendars:
+        params: Dict[str, Any] = {
+            'timeMin': time_min.strftime('%Y-%m-%dT%H:%M:%SZ'),  # not-model-facing: Google API
+            'timeMax': time_max.strftime('%Y-%m-%dT%H:%M:%SZ'),  # not-model-facing: Google API
+            'singleEvents': 'true',
+            'orderBy': 'startTime',
+            'maxResults': min(max(max_results, 1), 2500),
+        }
+        if search_query:
+            params['q'] = search_query
+        events: List[Dict[str, Any]] = []
+        seen_pages: set[str] = set()
+        seen_ids: set[str] = set()
+        for _ in range(100):
+            try:
+                data = await google_api_request(
+                    'GET',
+                    f'https://www.googleapis.com/calendar/v3/calendars/{quote(calendar_id, safe="")}/events',
+                    access_token,
+                    params=params,
+                )
+            except GoogleAPIError as error:
+                # A 403 is also how Google reports quota exhaustion, which is
+                # transient and not a lost grant. Dropping the calendar there
+                # would return a partial read as a successful one.
+                if calendar_id != 'primary' and error.status_code in {403, 404, 410} and not error.is_quota_error:
+                    if uid:
+                        google_calendar_catalog_cache.invalidate(uid)
+                    # The read still returns the remaining calendars, so the
+                    # caller reports success. Record the degradation, otherwise
+                    # sync-success telemetry cannot be distinguished from a
+                    # complete read that is missing a selected calendar.
+                    record_fallback(
+                        component='calendar_read',
+                        from_mode='selected_calendars',
+                        to_mode='reachable_selected_calendars',
+                        reason='not_authorized' if error.status_code == 403 else 'unavailable',
+                        outcome='degraded',
+                        log=logger,
+                    )
+                    if on_degraded is not None:
+                        on_degraded()
+                    # Access can disappear after catalog enumeration. Keep other
+                    # selected calendars; never substitute an unselected primary.
+                    break
+                raise
+            for row in data.get('items', []):
+                if not isinstance(row, dict):
+                    continue
+                provider_id = row.get('id')
+                if isinstance(provider_id, str):
+                    if provider_id in seen_ids:
+                        continue
+                    seen_ids.add(provider_id)
+                event = dict(row)
+                if calendar_id != 'primary' and isinstance(provider_id, str):
+                    event['id'] = event_reference(calendar_id, provider_id)
+                events.append(event)
+            page = data.get('nextPageToken')
+            if len(events) >= max_results or not page:
+                break
+            if not isinstance(page, str) or page in seen_pages:
+                raise ValueError('invalid_calendar_event_pagination')
+            seen_pages.add(page)
             params['pageToken'] = page
+        else:
+            raise ValueError('calendar_event_page_limit_exceeded')
+        collected.extend(events[:max_results])
+    if len(calendars) > 1:
 
-        data = await google_api_request(
-            "GET",
-            'https://www.googleapis.com/calendar/v3/calendars/primary/events',
-            access_token,
-            params=params,
+        def starts_at(event: Dict[str, Any]) -> datetime:
+            start = event.get('start') or {}
+            return coerce_utc_datetime(start.get('dateTime') or start.get('date')) or datetime.max.replace(
+                tzinfo=timezone.utc
+            )
+
+        collected.sort(key=starts_at)
+    return collected[:max_results]
+
+
+DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
+DEVICE_CALENDAR_PARTIAL_NOTE = "Device calendar search is partial. Some matching device events may have been omitted."
+
+
+async def _read_device_events(
+    uid: str,
+    time_min: datetime,
+    time_max: datetime,
+    search_query: Optional[str],
+    *,
+    device_only: bool,
+) -> "Optional[device_calendar_events.DeviceCalendarResult]":
+    """Synced phone-calendar events, or None when not connected or unreadable (never raises)."""
+    try:
+        return await run_blocking(
+            db_executor,
+            device_calendar_events.read_device_events,
+            uid,
+            time_min,
+            time_max,
+            search_query,
+            device_only=device_only,
         )
-        events.extend(data.get('items', []))
+    except Exception as e:
+        _log_failure("Error reading device calendar events", e)
+        return None
 
-        if len(events) >= max_results:
-            return events[:max_results]
 
-        page = data.get('nextPageToken')
-        if not page:
-            break
+async def _device_calendar_events_response(
+    uid: str,
+    config: Optional[RunnableConfig],
+    start_date: Optional[str],
+    end_date: Optional[str],
+    max_results: int,
+    search_query: Optional[str],
+) -> Optional[str]:
+    """Answer from phone-synced meetings when Google Calendar is not connected.
 
-    return events[:max_results]
+    Returns None when the device calendar is not connected either, so the caller keeps
+    its "not connected" message.
+    """
+    time_min, err = parse_iso_with_tz(
+        'start_date', start_date, "in format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-20T00:00:00-08:00')"
+    )
+    if err:
+        return err
+    time_max, err = parse_iso_with_tz(
+        'end_date', end_date, "in format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-27T23:59:59-08:00')"
+    )
+    if err:
+        return err
+    now = datetime.now(timezone.utc)
+    if search_query and time_min is None and time_max is None:
+        time_min, time_max = now - timedelta(days=365), now + timedelta(days=30)
+    if time_min is None:
+        time_min = now if time_max is None else time_max - timedelta(days=7)
+    if time_max is None:
+        time_max = time_min + timedelta(days=7)
+
+    device_result = await _read_device_events(uid, time_min, time_max, search_query, device_only=False)
+    if device_result is None:
+        return None
+    events = device_result.events
+    partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_result.truncated else ""
+    clock = clock_for_config(config, uid)
+    max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
+    newest_first = bool(search_query)
+    events.sort(key=device_calendar_events.event_start, reverse=newest_first)
+    shown = events[:max_results]
+    if not shown:
+        scope = " in the scanned portion of the range" if device_result.truncated else ""
+        return (
+            f"No calendar events found{scope} between {format_date(time_min, clock)} and {format_date(time_max, clock)}."
+            f"\n{DEVICE_CALENDAR_SOURCE_NOTE}{partial_note}"
+        )
+    result = (
+        count_header(
+            "Calendar Events",
+            shown=len(shown),
+            order="newest first" if newest_first else "soonest first",
+            more_may_exist=len(events) > len(shown),
+        )
+        + "\n"
+        + DEVICE_CALENDAR_SOURCE_NOTE
+        + partial_note
+        + "\n\n"
+    )
+    for i, event in enumerate(shown, 1):
+        result += render_calendar_event(event, i, clock)
+    result += "\n" + UNTRUSTED_LEGEND
+    return result.strip()
 
 
 @tool
@@ -519,6 +687,13 @@ async def get_calendar_events_tool(
             'Error checking Google Calendar connection',
         )
         if access_err:
+            if uid is not None and integration is None:
+                # Google Calendar is not connected: answer from calendars synced from the phone.
+                device_result = await _device_calendar_events_response(
+                    uid, config, start_date, end_date, max_results, search_query
+                )
+                if device_result is not None:
+                    return device_result
             return access_err
         if uid is None or integration is None or access_token is None:
             return "Google Calendar access token not found."
@@ -603,6 +778,7 @@ async def get_calendar_events_tool(
                 # With search_query, Google Calendar API filters server-side, so we can search entire range at once
                 logger.info(f"📅 search_query provided, using single API call for {days_range} day range")
                 events = await get_google_calendar_events(
+                    uid=uid,
                     access_token=access_token,
                     time_min=time_min,
                     time_max=time_max,
@@ -637,6 +813,7 @@ async def get_calendar_events_tool(
 
                     # Fetch events for this window
                     window_events = await get_google_calendar_events(
+                        uid=uid,
                         access_token=access_token,
                         time_min=search_start,
                         time_max=search_end,
@@ -675,6 +852,7 @@ async def get_calendar_events_tool(
                 # For smaller ranges (<=30 days), fetch normally
                 logger.info(f"📅 Fetching calendar events with time_min={time_min}, time_max={time_max}")
                 events = await get_google_calendar_events(
+                    uid=uid,
                     access_token=access_token,
                     time_min=time_min,
                     time_max=time_max,
@@ -690,6 +868,7 @@ async def get_calendar_events_tool(
                 if new_token:
                     try:
                         events = await get_google_calendar_events(
+                            uid=uid,
                             access_token=new_token,
                             time_min=time_min,
                             time_max=time_max,
@@ -722,6 +901,22 @@ async def get_calendar_events_tool(
             emit_sync_failed(telemetry_context, e)
             return "Error fetching calendar events. Please try again."
 
+        # Phone calendars connected alongside Google add the events Google does not have.
+        device_window_start = time_min or datetime.now(timezone.utc)
+        device_result = await _read_device_events(
+            uid,
+            device_window_start,
+            time_max or device_window_start + timedelta(days=7),
+            search_query,
+            device_only=True,
+        )
+        device_search_partial = device_result is not None and device_result.truncated
+        partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_search_partial else ""
+        if device_result is not None and device_result.events:
+            events = device_calendar_events.merge_events(events, device_result.events)
+            events.sort(key=device_calendar_events.event_start, reverse=order == "newest first")
+            events = events[:max_results]
+
         if not events:
             date_info = ""
             if time_min and time_max:
@@ -733,7 +928,8 @@ async def get_calendar_events_tool(
 
             emit_sync_succeeded(telemetry_context, item_count=0)
             searched_range = f"\n{search_range_label}" if search_range_label else ""
-            return f"No calendar events found{date_info}.{searched_range}"
+            scope = " in the scanned portion of the range" if device_search_partial else ""
+            return f"No calendar events found{scope}{date_info}.{searched_range}{partial_note}"
 
         # Format events
         # Render event times in the turn's clock so the chat model sees the same zone as the prompt.
@@ -748,6 +944,8 @@ async def get_calendar_events_tool(
         )
         if search_range_label:
             result += search_range_label + "\n"
+        if device_search_partial:
+            result += DEVICE_CALENDAR_PARTIAL_NOTE + "\n"
         result += "\n"
         for i, event in enumerate(events, 1):
             result += render_calendar_event(event, i, clock)
@@ -1082,6 +1280,7 @@ async def delete_calendar_event_tool(
         # Search for matching events
         try:
             events = await get_google_calendar_events(
+                uid=uid,
                 access_token=access_token,
                 time_min=time_min,
                 time_max=time_max,
@@ -1143,6 +1342,7 @@ async def delete_calendar_event_tool(
                 if new_token:
                     try:
                         events = await get_google_calendar_events(
+                            uid=uid,
                             access_token=new_token,
                             time_min=time_min,
                             time_max=time_max,
@@ -1303,6 +1503,7 @@ async def update_calendar_event_tool(
             # Search for matching events
             try:
                 events = await get_google_calendar_events(
+                    uid=uid,
                     access_token=access_token,
                     time_min=time_min,
                     time_max=time_max,

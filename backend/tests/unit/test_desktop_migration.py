@@ -153,6 +153,7 @@ client_stub.db = mock_db
 client_stub.delete_collection_recursive = MagicMock()
 client_stub.document_id_from_seed = MagicMock(return_value="seed-id")
 client_stub.get_firestore_client = MagicMock(return_value=mock_db)
+client_stub.run_transactional = MagicMock()
 # database.screen_activity imports the data-plane seam's lazy proxy at its own
 # import site (see database/_client.py's get_data_plane_firestore_client()).
 client_stub.data_plane_db = mock_db
@@ -270,7 +271,7 @@ from routers.advice import CreateAdviceRequest  # noqa: E402
 from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
 import routers.staged_tasks as staged_router  # noqa: E402
 
-# Cannot import routers.users directly — it pulls in database.conversations → utils.other.hume
+# Cannot import routers.users directly — it pulls in database.conversations
 # which has heavy deps. Mirror the models here and verify parity via AST test below.
 
 
@@ -2650,8 +2651,9 @@ class TestInitialMessageEndpoint:
 class TestGenerateTitleEndpoint:
     """Test v2/chat/generate-title endpoint."""
 
+    @patch('database.chat.get_chat_session_by_id', return_value={'id': 's1'})
     @patch('database.chat.update_chat_session')
-    def test_returns_title(self, mock_update):
+    def test_returns_title(self, mock_update, _mock_get_session):
         from routers.chat_sessions import generate_session_title, GenerateTitleRequest, TitleMessageInput
 
         mock_llm = MagicMock()
@@ -2671,8 +2673,9 @@ class TestGenerateTitleEndpoint:
         mock_get_llm.assert_called_once_with('session_titles')
         mock_update.assert_called_once_with('u1', 's1', title='Project Discussion')
 
+    @patch('database.chat.get_chat_session_by_id', return_value={'id': 's1'})
     @patch('database.chat.update_chat_session')
-    def test_empty_response_defaults_to_new_chat(self, mock_update):
+    def test_empty_response_defaults_to_new_chat(self, mock_update, _mock_get_session):
         from routers.chat_sessions import generate_session_title, GenerateTitleRequest, TitleMessageInput
 
         mock_llm = MagicMock()

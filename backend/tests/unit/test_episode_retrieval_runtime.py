@@ -16,7 +16,7 @@ from config import summary_context
 from database import vector_db
 from database.pinecone_partition_index import OwnerIndex
 from utils import generated_compute
-from utils.episodes import composer_context
+from utils.summary_context import composer_context
 from utils.llm import summary_embeddings
 from utils.memory import read_resilience
 from utils.memory.memory_service import MemoryService
@@ -96,20 +96,31 @@ def locked_transports(monkeypatch):
     controller.db._index_api.api_client.close()
 
 
-def test_owner_retrieval_with_locked_sdks_and_production_settings(locked_transports):
+def test_owner_retrieval_with_locked_sdks_and_production_settings(locked_transports, monkeypatch):
     members = [
         {
             'structured': {'title': 'Atlas launch', 'overview': 'Release commitments'},
             'transcript_segments': [{'text': 'Priya ships Atlas.'}, {'text': 'Priya reviews Atlas.'}],
         }
     ]
+    from database import memories
+
+    monkeypatch.setattr(memories, 'recent_search_memories', Mock(return_value=[]))
     assert generated_compute.generated_compute_configured()
-    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 8, max_documents=640)
-    assert composer_context._search_memories('synthetic', members, budget=budget) == []
-    assert locked_transports == {'discovery': 1, 'embedding': 6, 'vector': 6}
+    for setting, total_calls in [(None, 3), ('on', 9)]:
+        if setting is None:
+            monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+        else:
+            monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', setting)
+        budget = ListReadBudget(deadline_monotonic=time.monotonic() + 8, max_documents=640)
+        assert composer_context._search_memories('synthetic', members, budget=budget) == []
+        assert locked_transports == {'discovery': 1, 'embedding': total_calls, 'vector': total_calls}
 
 
 def test_three_owner_searches_keep_the_overall_budget(monkeypatch):
+    from database import memories
+
+    monkeypatch.setattr(memories, 'recent_search_memories', Mock(return_value=[]))
     repo = MemoryService(db_client=Mock())
     repo._canonical.search = Mock(return_value=[])
     repo.history.search = Mock(return_value=[])

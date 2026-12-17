@@ -1,13 +1,42 @@
 """Admission protocol fencing and rollback with synthetic content identities."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import json
+import threading
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 
+from config.policy import ProjectionPolicy
+from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_intake import AdmissionDisabled, admit
+from database.batch_pipeline_projection import ProjectionStore
+from database.batch_pipeline_store import FirestoreStore, Store
+from database.sync_ledger import sync_content_ledger_ref
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database.batch_pipeline_staging import artifact_id
+from database.batch_pipeline_upload_metrics import INTAKE_SILENCE_DROPS
+from utils.batch_pipeline import go_session, go_session_intake, intake, intake_silence
+from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
+from utils.batch_pipeline.audio import audio_unit
+from utils.batch_pipeline.contracts import WorkItem, WorkResult
+from utils.batch_pipeline.merge import OrderedMerge
+from utils.batch_pipeline.projection import Projector
+from utils.batch_pipeline.recovery_disposition import silence_payload
+from utils.batch_pipeline.scheduler import Scheduler
+from utils.stt import local_vad
+from utils.observability import batch_rollout
+from utils.sync.legacy_dark import LegacySyncMode
+from utils.sync.upload_response_attribution import attribute
 from config.record_audio import record_identity
+from tests.unit.test_batch_pipeline_artifacts import ObjectClient
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.scheduler import owner_key
@@ -213,16 +242,61 @@ def test_lost_admission_ack_retries_without_duplicate_queue_or_binding(cohort):
     assert sum(table == 'jobs' for table, _ in store.rows) == 1
 
 
+def test_state_only_poll_skips_privacy_but_upload_and_rollback_keep_it(cohort, monkeypatch):
+    from fastapi import HTTPException
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = MemoryStore()
+    submit(store, *proposal())
+
+    def reject(*args, **kwargs):
+        raise BatchPrivacyBlocked('account_deleted')
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', reject)
+    answer = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert answer['status'] == 'queued' and answer['result'] is None
+    with pytest.raises(HTTPException) as foreign_owner:
+        durable_status(store, 'other-owner', 'bp_first', poll=True)
+    assert foreign_owner.value.status_code == 403
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        durable_status(store, 'synthetic-owner', 'bp_first')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+
+
+def test_state_poll_keeps_fence_when_it_may_redrive(cohort, monkeypatch):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = MemoryStore()
+    submit(store, *proposal())
+    store.rows['jobs', 'segment'].update(state='dead', merge_pending=True)
+
+    def reject(*args, **kwargs):
+        raise BatchPrivacyBlocked('account_deleted')
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', reject)
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert store.rows['jobs', 'segment']['state'] == 'dead'
+
+
 def test_status_is_durable_and_completed_result_is_authoritative(cohort):
     store = MemoryStore()
     submit(store, *proposal())
     assert durable_status(store, 'synthetic-owner', 'bp_first')['status'] == 'queued'
     ledger = store.rows['content', 'synthetic-owner/content']
+    completed_at = datetime(2026, 11, 22, 1, 0, tzinfo=timezone.utc)
     ledger.update(
         status='completed',
+        completed_at=completed_at,
         result={'new_memories': [], 'updated_memories': [], 'failed_segments': 0, 'total_segments': 1, 'errors': []},
     )
-    assert durable_status(store, 'synthetic-owner', 'bp_first')['status'] == 'completed'
+    status = durable_status(store, 'synthetic-owner', 'bp_first')
+    assert status['status'] == 'completed'
+    assert status['completed_at'] == completed_at
     with pytest.raises(Exception) as error:
         durable_status(store, 'foreign-owner', 'bp_first')
     assert error.value.status_code == 403
@@ -294,40 +368,8 @@ def test_completed_legacy_content_gets_durable_alias_without_gpu_or_redis(cohort
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('status', ['processing', 'retryable', 'completed'])
-async def test_prior_legacy_receipt_uses_canonical_legacy_recovery_without_staging(monkeypatch, status):
-    from utils.batch_pipeline import intake
-
-    store = MemoryStore()
-    store.rows['content', 'synthetic-owner/content'] = {'status': status, 'job_id': 'expired-legacy'}
-    monkeypatch.setattr(intake, 'FirestoreStore', lambda *a, **kw: store)
-    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError('legacy receipt entered batch staging')
-
-    monkeypatch.setattr(intake, 'decode_units', forbidden)
-    monkeypatch.setattr(intake, 'artifacts_for', forbidden)
-    response = await intake.accept_upload(
-        uid='synthetic-owner',
-        job_id='retry',
-        content_id='content',
-        paths=['retained.bin'],
-        lane='backfill',
-        recording_age_seconds=60,
-        source='omi',
-        should_lock=False,
-        conversation_id=None,
-        client_device_id=None,
-        client_platform='ios',
-        byok_enabled=True,
-    )
-    assert response is None  # Caller invokes original cap/stale/missing-Redis claim logic.
-    assert not any(table == 'jobs' for table, _ in store.rows)
-
-
-@pytest.mark.asyncio
-async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch):
+@pytest.mark.parametrize('journal', [False, True], ids=['legacy-store', 'claim-fenced-store'])
+async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch, journal):
     from utils.batch_pipeline import intake
 
     store = MemoryStore()
@@ -347,6 +389,10 @@ async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monke
         client_device_id=None,
         client_platform='ios',
     )
+    if journal:
+        # A namespace-cached primary could belong to a different journal claim.
+        monkeypatch.setattr(intake, 'shadow_from_env', lambda _: pytest.fail('cached a claim-scoped store'))
+        arguments['admission_store'] = store
     response = await intake.accept_upload(**arguments)
     assert response is not None and response.status_code == 409
 
@@ -391,7 +437,6 @@ async def test_store_initialization_leaves_event_loop_and_fails_closed(monkeypat
 
 def test_admitted_duration_emits_only_after_new_committed_ownership(cohort, monkeypatch):
     from database import batch_pipeline_intake as module
-    from unittest.mock import Mock
 
     metric = Mock()
     monkeypatch.setattr(module, 'record_correctness', metric)
@@ -563,7 +608,7 @@ def test_other_privacy_denials_still_raise(cohort, monkeypatch, reason):
     }
     deleting_privacy(monkeypatch, reason)
     with pytest.raises(BatchPrivacyBlocked):
-        durable_status(store, 'synthetic-owner', 'bp_cached')
+        durable_status(store, 'synthetic-owner', 'bp_cached', poll=True)
 
 
 def test_deletion_beside_another_denial_never_acks(cohort, monkeypatch):
@@ -610,7 +655,7 @@ def test_deleted_conversation_on_unfinished_upload_still_raises(cohort, monkeypa
         durable_status(store, 'synthetic-owner', 'bp_first')
 
 
-def upload_arguments():
+def upload_arguments() -> dict[str, Any]:
     return dict(
         uid='synthetic-owner',
         job_id='retry',
@@ -661,3 +706,455 @@ async def test_reupload_of_held_batch_upload_keeps_original_owner_and_custody(co
     assert response is not None and response.status_code == 202
     body = json.loads(response.body)
     assert body['status'] == 'processing' and body['job_id'] == 'bp_first' and body['poll_after_ms'] == 300000
+
+
+def allowance_upload(store, sibling_state='allowance_held'):
+    works, binding = proposal()
+    sibling = replace(works[0], segment_id='sibling', capture_at=works[0].capture_at + 30)
+    submit(store, [works[0], sibling], replace(binding, segment_ids=('segment', 'sibling')))
+    store.rows['jobs', 'segment'].update(state='allowance_held')
+    store.rows['jobs', 'sibling'].update(state=sibling_state)
+
+
+@pytest.mark.parametrize('sibling_state', ['allowance_held', 'committed'])
+def test_held_upload_has_no_automatic_release_eta(cohort, sibling_state):
+    store = MemoryStore()
+    allowance_upload(store, sibling_state)
+    before = dict(store.rows)
+    status = durable_status(store, 'synthetic-owner', 'bp_first')
+    assert status['status'] == ('queued' if sibling_state == 'allowance_held' else 'processing')
+    assert status['reason_code'] == 'allowance_held'
+    assert status.get('retry_after') is None and status['poll_after_ms'] == 300000
+    assert store.rows == before
+
+
+@pytest.mark.parametrize('sibling_state', ['ready', 'retry'])
+def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort, sibling_state):
+    store = MemoryStore()
+    allowance_upload(store, sibling_state)
+    status = durable_status(store, 'synthetic-owner', 'bp_first')
+    assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
+
+
+@pytest.fixture
+def vad_intake(cohort, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    store = MemoryStore()
+    monkeypatch.setattr(store, 'namespace', NAMESPACE, raising=False)
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda _: LegacySyncMode.DARK)
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'local')
+    monkeypatch.setattr(intake.time, 'time', lambda: 1000.0)
+    monkeypatch.delenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+
+    def authorize(store, work, snapshots):
+        snapshots['user'] = {'language': 'en'}
+        return ProtectionContext('standard', 0)
+
+    def reserve(work, uri, kind, context, *, intake_silence=False, **_):
+        store.rows['artifacts', artifact_id(work.segment_id, uri)] = {
+            'uri': uri,
+            'kind': kind,
+            'owner_id': work.owner_id,
+            'privacy_generation': context.generation,
+            'write_pending_until': datetime.fromtimestamp(1100, timezone.utc),
+            'segment_id': work.segment_id,
+            'intake_silence_result': intake_silence,
+        }
+
+    artifacts = ArtifactStore(
+        ObjectClient(),
+        bucket='synthetic',
+        namespace=NAMESPACE,
+        authorize=lambda _: ProtectionContext('standard', 0),
+        key_for_owner=lambda _: b'k' * 32,
+        register_artifact=reserve,
+    )
+    monkeypatch.setattr(artifacts, 'stage_intake_silence', Mock(wraps=artifacts.stage_intake_silence))
+    monkeypatch.setattr(
+        intake,
+        'select_intake_route',
+        lambda *a, **k: (intake.SttRoute('parakeet', 'none', 'none', 'en'), False, None),
+    )
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
+    monkeypatch.setattr(intake, '_cached_decode_refusal', _no_decode_refusal)
+    classify = Mock(
+        return_value=(
+            SimpleNamespace(language='en', parakeet_safe=True, evidence='audio_lid', confidence=1.0, probe_seconds=0.0),
+            None,
+        )
+    )
+
+    async def classify_unit(*args):
+        return classify(*args)
+
+    monkeypatch.setattr(intake, '_classify_unit', classify_unit)
+    probe = Mock(return_value=[])
+    monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', probe)
+    return store, artifacts, classify, probe
+
+
+async def _no_decode_refusal(*args):
+    return None, False
+
+
+def one_unit(max_seconds):
+    yield audio_unit(990.0, bytes(32000))
+
+
+def silence_drops():
+    return next(
+        sample.value
+        for metric in INTAKE_SILENCE_DROPS.collect()
+        for sample in metric.samples
+        if sample.name == 'omi_batch_pipeline_intake_silence_drops_total'
+    )
+
+
+@pytest.mark.asyncio
+async def test_intake_rejects_a_replaced_silence_generation_without_publishing_a_receipt(vad_intake):
+    store, artifacts, _, _ = vad_intake
+    stage = artifacts.stage_intake_silence
+
+    def replace_generation(work, *args, **kwargs):
+        uri = stage(work, *args, **kwargs)
+        reservation = store.rows['artifacts', artifact_id(work.segment_id, uri)]
+        reservation.update(result_reservation_id='reserved', result_object_generation='999')
+        return uri
+
+    artifacts.stage_intake_silence = replace_generation
+    before = silence_drops()
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 503
+    assert not any(table in {'jobs', 'content', 'queues'} for table, _ in store.rows)
+    assert silence_drops() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('provider_route', [False, True])
+async def test_strict_silence_admits_same_result_as_gpu_with_no_dispatch_and_retains_audio(
+    vad_intake, monkeypatch, provider_route
+):
+    store, artifacts, classify, probe = vad_intake
+    if provider_route:
+        monkeypatch.setattr(
+            intake,
+            'select_intake_route',
+            lambda *a, **k: (intake.SttRoute('provider', 'unsupported_language', 'modulate', 'ja'), True, None),
+        )
+    outbox = Mock(side_effect=AssertionError('silence started a provider outbox'))
+    monkeypatch.setattr(intake, 'outbox_for', outbox)
+    dropped_before = silence_drops()
+
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 202
+    assert json.loads(bytes(response.body))['status'] == 'processing'  # Ordered projection follows intake.
+    outbox.assert_not_called()
+    classify.assert_not_called()
+    probe.assert_called_once_with(bytes(32000))
+    artifacts.stage_intake_silence.assert_called_once()
+    assert not any(table in {'queues', 'control'} for table, _ in store.rows)
+
+    job = next(value for (table, _), value in store.rows.items() if table == 'jobs')
+    assert job['state'] == 'result_ready'
+    assert job['intake_vad_speech_seconds'] == 0
+    assert job['attempt'] == 0
+    assert not job['requires_compute_admission']
+    result = WorkResult(job['segment_id'], job['result']['result_uri'], 'silence')
+    assert job['result'] == result.to_dict()
+    assert artifacts.load_result(WorkItem.from_dict(job), result.result_uri) == silence_payload(1.0)
+    assert artifacts.fetch_audio(WorkItem.from_dict(job))[:4] == b'RIFF'
+    assert store.rows['artifacts', artifact_id(job['segment_id'], job['audio_uri'])]['cleanup_after'] == (
+        datetime.fromtimestamp(1000, timezone.utc) + timedelta(hours=24)
+    )
+    assert silence_drops() == dropped_before + 1
+    duplicate = upload_arguments()
+    duplicate['job_id'] = 'duplicate'
+    reply = await intake.accept_upload(**duplicate, decode=one_unit)
+    assert reply is not None
+    assert json.loads(bytes(reply.body)) == json.loads(bytes(response.body))
+    assert silence_drops() == dropped_before + 1
+
+    previous = MemoryStore()
+    previous.rows = {key: value for key, value in store.rows.items() if key[0] != 'jobs'}
+    gpu_job = {**job, 'state': 'leased', 'attempt': 1, 'token': 'gpu-lease', 'lease_until': 1100.0}
+    gpu_job.pop('result')
+    previous.rows['jobs', job['segment_id']] = gpu_job
+    assert Scheduler(cast(Store, previous)).complete(result, 'gpu-lease', 1000.0)
+    assert OrderedMerge(store).commit_next(job['owner_id'], 1001.0) == (
+        OrderedMerge(cast(Store, previous)).commit_next(job['owner_id'], 1001.0)
+    )
+    status = _project_silence(store, job, monkeypatch)
+    assert status is not None
+    assert status == _project_silence(previous, job, monkeypatch)
+    assert status['status'] == 'completed'
+    assert status['poll_after_ms'] == 0
+    assert status['result'] == {
+        'new_memories': [],
+        'updated_memories': [],
+        'total_segments': 1,
+        'failed_segments': 0,
+        'errors': [],
+        'outcome': 'expected_silence',
+    }
+
+
+def _project_silence(memory, job, monkeypatch):
+    # Exercise real assignment and completion with the strict document fake.
+    client = StrictFirestore()
+    store = ProjectionStore(cast(FirestoreStore, SimpleNamespace(client=client, namespace=NAMESPACE)))
+    monkeypatch.setattr(store, 'run', lambda operation, **kw: operation(client.transaction()))
+    monkeypatch.setattr(store, '_mirror', lambda *a, **k: None)
+    binding = ProjectionBinding(**job['projection_binding'])
+    client.collection('users').document(binding.owner_id).create({'data_protection_level': 'standard'})
+    policy = ProjectionPolicy()
+    for (table, key), row in memory.rows.items():
+        if table in {'owners', 'jobs', 'results'}:
+            if table == 'jobs':
+                row = {**row, 'policy_parts': {'projection': policy.to_dict()}}
+            store.ref(table, key).create(row)
+    ledger_key = binding.owner_id + '/' + binding.content_id
+    ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id)
+    ledger.create(memory.rows['content', ledger_key])
+    projector = Projector.__new__(Projector)
+    projector.store, projector.clock = store, lambda: 1002.0
+    monkeypatch.setattr(projector, 'publish_completion', lambda _, result, **kw: result)
+    sid = job['segment_id']
+    store.session(sid, binding, 1002.0, policy=policy).persist_empty(silence=True)
+    projector.complete_content(sid, binding, policy=policy, silence=True)
+    memory.rows['content', ledger_key] = ledger.get().to_dict()
+    return durable_status(memory, binding.owner_id, binding.job_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('decision', ['disabled', 'error', 'timeout', 'speech', 'stage_error'])
+async def test_no_confident_silence_keeps_compute_admission(vad_intake, monkeypatch, decision):
+    store, artifacts, classify, probe = vad_intake
+    if decision == 'disabled':
+        monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    elif decision == 'error':
+        probe.side_effect = RuntimeError('synthetic VAD failure')
+    elif decision == 'timeout':
+        monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0)
+    elif decision == 'stage_error':
+        artifacts.stage_intake_silence.side_effect = RuntimeError('synthetic result staging failure')
+    else:
+        probe.return_value = [{'start': 0.0, 'end': 0.032}]
+
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 202
+    assert json.loads(bytes(response.body))['status'] == 'queued'
+    classify.assert_called_once()
+    if decision == 'stage_error':
+        artifacts.stage_intake_silence.assert_called_once()
+    else:
+        artifacts.stage_intake_silence.assert_not_called()
+    job = next(value for (table, _), value in store.rows.items() if table == 'jobs')
+    assert job['state'] == 'ready' and job['requires_compute_admission']
+    assert 'cleanup_after' not in store.rows['artifacts', artifact_id(job['segment_id'], job['audio_uri'])]
+    if decision in {'disabled', 'timeout'}:
+        probe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_timed_out_intake_vad_does_not_occupy_record_language_pool(monkeypatch):
+    from utils.executors import record_language_executor
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    started, release = threading.Event(), threading.Event()
+
+    def blocked_vad(*_):
+        started.set()
+        release.wait(timeout=2)
+        return None, 0.0, []
+
+    monkeypatch.setattr(intake_silence, 'intake_vad_executor', pool)
+    monkeypatch.setattr(intake_silence, 'inspect_audio', blocked_vad)
+    monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(intake_silence, 'record_fallback', Mock())
+    try:
+        task = asyncio.create_task(intake_silence.inspect_intake_audio(object(), b''))
+        assert await asyncio.wait_for(asyncio.to_thread(started.wait), timeout=1)
+        assert await task is None
+        assert record_language_executor.submit(lambda: 'available').result(timeout=1) == 'available'
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+async def test_long_intake_audio_skips_non_cancellable_full_unit_vad(monkeypatch):
+    inspect = Mock(side_effect=AssertionError('long units must bypass full-unit VAD'))
+    monkeypatch.setattr(intake_silence, 'inspect_audio', inspect)
+
+    item = SimpleNamespace(duration_seconds=intake_silence.MAX_VAD_SCAN_SECONDS + 0.01)
+    assert await intake_silence.silence_duration(item, b'') is None
+    inspect.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sampled_all_silent_upload_skips_fallback_and_language_probe(vad_intake, monkeypatch):
+    store, _, classify, probe = vad_intake
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED', 'true')
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda _: LegacySyncMode.ON)
+    monkeypatch.setattr(intake, '_batch_admission', lambda *_: ('multi', 'unknown_multilingual_conversation'))
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 202
+    classify.assert_not_called()
+    probe.assert_called_once()
+    assert [row['state'] for (table, _), row in store.rows.items() if table == 'jobs'] == ['result_ready']
+
+
+@pytest.mark.asyncio
+async def test_mixed_upload_keeps_speech_in_the_gpu_ring(vad_intake):
+    store, _, classify, probe = vad_intake
+    probe.side_effect = [[], [{'start': 0.0, 'end': 0.032}]]
+
+    def mixed_units(max_seconds):
+        yield from one_unit(max_seconds)
+        yield audio_unit(992.0, bytes(32000))
+
+    response = await intake.accept_upload(**upload_arguments(), decode=mixed_units)
+    assert response is not None and response.status_code == 202
+    classify.assert_called_once()
+    jobs = sorted((row for (table, _), row in store.rows.items() if table == 'jobs'), key=lambda row: row['capture_at'])
+    assert [job['state'] for job in jobs] == ['result_ready', 'ready']
+    assert Scheduler(store).pull(1001.0)[0].item.segment_id == jobs[1]['segment_id']
+
+
+def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):
+    from config.policy import resolve_batch_policy
+
+    route, provider, overflow = intake_support.select_intake_route(
+        'ja',
+        uid='synthetic-owner',
+        byok=False,
+        policy=resolve_batch_policy('synthetic-owner'),
+        mode=LegacySyncMode.ON,
+        vendor_table=False,
+        store=MemoryStore(),
+        priority=0,
+        sync_predecessor=False,
+        batch_owned=True,
+    )
+    assert provider
+    assert route.stt_route == 'provider'
+    assert route.provider_reason == 'unsupported_language'
+    assert overflow is None
+
+
+@pytest.mark.asyncio
+async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'admit_session_upload', lambda *a, **kw: pytest.fail('journal submitted to Go'))
+    monkeypatch.setattr(
+        go_session_intake, 'enroll_external_owner', lambda *a, **kw: pytest.fail('journal enrolled owner in Go')
+    )
+    response = await intake.accept_upload(
+        uid='synthetic-owner',
+        job_id='journal',
+        content_id='journal-work',
+        paths=['retained.bin'],
+        lane='backfill',
+        recording_age_seconds=60,
+        source='omi',
+        should_lock=False,
+        conversation_id=None,
+        client_device_id=None,
+        client_platform=None,
+        admission_store=store,
+        routing_pin=EnginePin('go', 7),
+    )
+    # Retryable: the journal keeps the original until a Python batch receipt exists.
+    assert response is not None and response.status_code == 503
+    assert not any(table == 'jobs' for table, _ in store.rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'result', ['complete', 'empty', 'draining', 'pages', 'replay', 'cancelled', 'repinned', 'unavailable']
+)
+async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
+    store, artifacts, classify, _ = vad_intake
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    args = upload_arguments()
+    owner = 'owners', owner_key(args['uid'])
+    ledger = 'content', f"{args['uid']}/{args['content_id']}"
+    store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 4, 'go_batch_external': True}
+    handle = 'bp_go_' + 'a' * 64
+    calls = []
+    monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: True)
+
+    def park(store, uid):
+        store.rows[owner]['batch_engine'] = 'to_python'
+        return EnginePin('to_python', 4)
+
+    def finish(store, uid, epoch):
+        assert epoch == 4 and store.rows[owner]['batch_engine'] == 'to_python'
+        calls.append(epoch)
+        if result == 'draining':
+            raise go_session.GoEpochDraining('outstanding work')
+        if result == 'unavailable':
+            raise go_session.GoAdmissionUnavailable('lost response')
+        if result == 'pages' or (result != 'empty' and len(calls) == 1):
+            if result in ('replay', 'cancelled'):
+                status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
+                store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
+            return EnginePin('to_python', epoch)
+        store.rows[owner] = {'batch_engine': 'python', 'batch_engine_epoch': epoch + 1}
+        if result == 'repinned':
+            store.rows[owner] = {'batch_engine': 'to_go', 'batch_engine_epoch': epoch + 2}
+        return EnginePin('python', epoch + 1)
+
+    monkeypatch.setattr(go_session_intake, 'park_external_go_owner', park)
+    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    status = Mock(
+        return_value=dict(
+            job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='backfill'
+        )
+    )
+    monkeypatch.setattr(go_session, 'status', status)
+    decode = Mock(side_effect=one_unit)
+    stage = Mock(wraps=artifacts.stage_audio)
+    monkeypatch.setattr(artifacts, 'stage_audio', stage)
+    errors = batch_rollout.python_intake_error._value.get()
+    response = await intake.accept_upload(**args, decode=decode)
+    assert response is not None
+    assert batch_rollout.python_intake_error._value.get() == errors + int(response.status_code == 503)
+    decode.assert_called_once()
+    stage.assert_called_once()
+    classify.assert_called_once()
+    assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
+    assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
+    if result in ('complete', 'empty', 'replay', 'cancelled'):
+        assert response.status_code == 202
+        body = json.loads(bytes(response.body))
+        assert body['job_id'] == ('bp_retry' if result in ('complete', 'empty') else handle)
+        if result == 'cancelled':
+            assert body['reason_code'] == 'owner_cancelled'
+        replay = await intake.accept_upload(**args, decode=decode)
+        assert replay is not None and replay.body == response.body
+        decode.assert_called_once()
+        stage.assert_called_once()
+        assert len(calls) == (1 if result == 'empty' else 2)
+    else:
+        assert ledger not in store.rows
+        assert response.headers['Retry-After'] == '30'
+        assert attribute(response) == (
+            '503',
+            'sync_batch_unavailable',
+            {
+                'draining': 'go_epoch_draining',
+                'pages': 'go_receipt_page',
+                'repinned': 'go_pin_changed',
+                'unavailable': 'go_handback_unavailable',
+            }[result],
+            '-',
+        )
+    assert status.call_count == (2 if result == 'replay' else 0)

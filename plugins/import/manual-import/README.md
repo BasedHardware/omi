@@ -83,7 +83,7 @@ python app.py
 
 If you encounter port conflicts:
 
-1. You can change the port in `app.py` by modifying the line: `app.run(host='0.0.0.0', port=5001, debug=True)`
+1. You can change the port in `app.py` by modifying the `app.run(...)` line. Debug mode is off by default; set `FLASK_DEBUG=1` to turn it on for local development.
 2. On macOS, port 5000 is often used by AirPlay Receiver. You can disable this service in System Preferences > Sharing.
 
 If the AI extraction is not working:

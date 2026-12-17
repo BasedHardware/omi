@@ -45,6 +45,31 @@ consent, and excluded rows alone never finish the choice to waiting-choice.
 This change adds no scheduler lifecycle or indexes; the pre-existing job and
 index prerequisites below are unchanged and are not deployed by this lane.
 
+## Monthly live held-storage quota
+
+Listen reserves capacity for the UTC month of capture before it uploads held
+audio or hands it to the encrypted staging journal. When quota blocks a
+reservation, the affected PCM stays in the bounded, process-local hold for the
+existing final flush attempt. Previously committed held audio and its redrive
+remain available. If the final attempt also hits quota, the pending PCM has no
+held receipt and can be lost when the sink is released. The held-seconds client
+receipt includes only published audio.
+
+Listen normally offers incoming frames to a separate raw archive before STT
+admission. That path depends on private cloud sync consent, the active archive
+lane, and a successful commit. A held-storage refusal alone therefore shows a
+gap in held custody. Complete audio loss occurs when no other copy committed.
+The quota refusal has no durable user-facing receipt of its own.
+
+Use `omi_held_content_live_storage_quota_refusals_total` and
+`event=stt_cap_live_held outcome=storage_quota_refused` to count affected
+sessions. Both count the first refusal per session, including a session whose
+final retry succeeds. For a post-deploy readback, confirm the serving digest
+and count quota-caused `stt_shutdown` task exceptions over the first full hour
+on that digest. The expected count is zero. The quota metric and warning
+contain no owner or session identifiers, so neither can produce daily unique
+owner counts.
+
 ## Deployment prerequisites
 
 1. Merge and approve the production Firestore index apply. Three new ascending
@@ -86,7 +111,7 @@ calls choose, creates upgrade intent, extends cutoff or adopts a new month. It
 visits existing `state=processing` summaries, then awaits the existing worker
 with up to eight owners concurrently on existing executors. Each owner may
 consider up to ten candidates per round for at most 100 rounds (1,000
-candidates), in ten-row audio/text pages, with a monotonic 900-second budget
+candidates), in ten-row audio/text pages, with a monotonic 300-second budget
 checked before each next candidate and frozen audio piece. A reserved item
 resumes first and also obeys the piece budget. No new compute pool is added.
 Current reservations are retried before a new page;
@@ -112,12 +137,20 @@ current valid paid subscription using `get_user_valid_subscription(provision=Fal
 paid owners go first, then basic, missing, or unreadable subscriptions. This
 page-bounded lookup cannot provision or write a default subscription.
 `CAP_HOLD_REDRIVE_ITEMS_PER_OWNER` (default and ceiling 10) bounds one owner's
-candidates per rotation turn; turns still advance every visited owner equally
-before any peer gets another turn. Each stream wraps on a short/empty page. The
+candidates per turn. Each of the eight slots runs on its own: its owner keeps
+taking turns, and when that owner has no work left the slot goes to the next paid
+owner in the rotation, until the 300-second budget ends or the rotation has gone
+once around. The budget is short because sealing, cleanup, hand-off erasure, the
+pendant journal and the fleet gauge each run once per sweep, and the gauge alerts
+at 900 seconds. A slow owner holds one slot and never the other seven. The cursor
+moves one owner at a time, so owners the sweep did not reach start the next one.
+With the parallel drain off, all five owners wait for each other after every item
+and the budget is 900 seconds, as before. Each stream wraps on a short/empty page. The
 cursor advances before work,
 so a blocked owner cannot hide later existing users. A crash can defer that page
 until the next rotation; it cannot erase intent. For N queued owners, discovery
-latency is roughly `ceil(N/choices_page)` successful scheduler executions; blocked choices
+latency is one trip around the rotation: one sweep when few owners have long work,
+more when eight or more owners fill every slot for the whole budget; blocked choices
 also consume visits. A long request delays subsequent scheduler delivery.
 [Cloud Scheduler's Job.schedule contract](https://docs.cloud.google.com/scheduler/docs/reference/rpc/google.cloud.scheduler.v1#job)
 serializes regular executions of the same job: a later scheduled execution waits
@@ -125,7 +158,7 @@ for the current one to finish. This is bounded fair recovery, not a per-user
 two-minute SLA. The per-owner candidate budget is up to 1,000 per sweep instead
 of 100; an exact 1,000-item boundary can require a later no-op finish visit.
 Slow calls constrain this:
-900 seconds permits about three 300-second provider calls before the next-piece
+300 seconds permits about one 300-second provider call before the next-piece
 check stops the visit. The existing global recovery token bucket remains the
 capacity authority: 60 audio-seconds per wall second and 12,000 provider intents
 per hour by default. Fan-out and per-owner budgets do not raise that sustained

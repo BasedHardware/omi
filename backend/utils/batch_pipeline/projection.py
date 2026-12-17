@@ -4,11 +4,17 @@ Synchronous worker seam: offload the call from an async serving coordinator.
 No admission flag is consulted: already accepted work drains after rollback.
 """
 
+from config import batch_pipeline_ambient as ambient
+from utils.observability import ambient as ambient_metrics
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
+from config.batch_idle_backlog import stamp_idle_contributor
 from config.policy import ProjectionPolicy, kill_switch
+from config.policy.batch import cohort_bucket
+from config.policy.stages import projection_phase_sample_percent
 from collections.abc import Iterator
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from cryptography.exceptions import InvalidTag
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -17,7 +23,9 @@ import threading
 import time
 import math
 import logging
-from typing import TYPE_CHECKING, Callable, NamedTuple, cast
+from random import randrange
+import json
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 from config.batch_pipeline import (
     owner_drain_enabled,
@@ -29,42 +37,71 @@ from config.batch_pipeline import (
     projection_hold_recovery_enabled,
     sweep_owner_chain_enabled,
     serving_sweep_page_rows,
+    silence_read_skip_enabled,
 )
 from config.record_latency import recent_native_record
+from config.reliability_experiments import enabled as experiment
+from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
+from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
+from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
+from utils.batch_pipeline.projection_closing_retry import OwnerHints
+from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
+from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_quarantine_recovery import held_candidates
 from database.batch_pipeline_store import PROJECTION_ASSIGNMENT_STATES, PROJECTION_FINISH_STATES, FirestoreStore
+from database.batch_pipeline_upload_metrics import observe_full_completion
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
-from utils.batch_pipeline.projection_finish_backoff import FinishBackoff
-from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
+from utils.batch_pipeline.projection_overlap import observed_namespace
+from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
+from utils.batch_pipeline.projection_finish_page import FinishPage
+from utils.batch_pipeline.projection_stock_pace import StockPace
+from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
+from utils.batch_pipeline import missing_target_placement
+from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
+from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from utils.batch_pipeline.projection_index import ProjectionIndex
 from database import conversations as conversations_db
+from utils.batch_pipeline.projection_block_reasons import projection_block_reason, sweep_block_group, sweep_block_reason
 from utils.batch_pipeline.projection_walk_stop import walk_block_stop, walk_head_stop
 from utils.batch_pipeline import projection_drain_diagnostics as drain_diagnostics
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, projection_speech_spans
 from utils.batch_pipeline import artifact_missing
 from utils.batch_pipeline.errors import error_site_field
 from utils.batch_pipeline.correctness_metrics import record_labels
-from utils.batch_pipeline.metrics import PROJECTION_FINISH_COMPLETED, PROJECTION_FINISH_READS
+from utils.batch_pipeline.metrics import (
+    PROJECTION_FINISH_COMPLETED,
+    PROJECTION_FINISH_READS,
+    SilentReadOutcome,
+    SilentReadStage,
+    record_silent_completion_reads,
+    record_silent_read_skip,
+)
 from utils.batch_pipeline.recovery_disposition import result_outcome
 from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_conflict, log_conflict_hold
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
-from utils.batch_pipeline.projection_segments import projection_segments
+from utils.batch_pipeline.projection_segments import (
+    ProjectionSegmentOverCap,
+    projection_segments,
+    projection_strict_spans,
+)
+from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
+from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
 )
 from utils.stt.transcript_admission import filter_admission
-from utils.episodes import transcript_receipts
 
 if TYPE_CHECKING:
+    from asyncio import Semaphore
     from utils.batch_pipeline.projection_prefetch import Prefetched
 
 logger = logging.getLogger(__name__)
@@ -79,18 +116,6 @@ OWNER_DRAIN_STEP_ROWS = 128
 CANDIDATE_WAIT_SECONDS = 10.0
 # Held units read per partial-completion scan.
 HELD_PARTIAL_PAGE = 32
-BATCH_PROJECTION_BLOCK_REASONS = frozenset(
-    {
-        'intake_binding_mismatch',
-        'invalid_recording_clock',
-        'invalid_recording_identity',
-        'invalid_recording_interval',
-        'invalid_upload_filenames',
-        'lineage_identity_missing',
-        'lineage_ambiguous',
-        'other',
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -158,28 +183,11 @@ def fence_reason_field(error: BaseException) -> str:
     return ''
 
 
-def projection_block_reason(error: BaseException) -> str:
-    """Return only the closed, log-safe projection block reason token."""
-    try:
-        attributes = cast(object, error.__dict__)
-        reason = attributes.get('block_reason') if isinstance(attributes, dict) else None
-    except Exception:
-        reason = None
-    if type(reason) is str and reason in BATCH_PROJECTION_BLOCK_REASONS:
-        return reason
-    return 'other'
-
-
 # Bounded retry for a failing owner-chain head. Infrastructure contention and
 # fresh awaiting-writer conflicts may keep a head waiting, but not forever:
 # once a head has failed for this long it takes the held disposition so the
 # chain can advance (audio retained; a reviewed redrive owns the unit).
 PROJECTION_HEAD_RETRY_SECONDS = 24 * 3600.0
-
-# Result-row fields stamping a bounded-retry head's first failure. Written
-# once per failure episode; the release redrive clears them with the receipt.
-PROJECTION_HEAD_BLOCKED_SINCE = 'projection_blocked_since'
-PROJECTION_HEAD_BLOCK_TYPE = 'projection_block_type'
 
 
 def projection_exception_transient(error: BaseException) -> bool:
@@ -257,15 +265,25 @@ def head_retry_bound_exceeded(entry: dict, now: float) -> bool:
 
 
 @contextmanager
-def projection_phase(phase: str, policy: ProjectionPolicy | None = None) -> Iterator[None]:
+def projection_phase(
+    phase: str, policy: ProjectionPolicy | None = None, *, unit_key: str | None = None
+) -> Iterator[None]:
     """Static phase tokens only; never log bindings, payloads or exception text."""
     if policy is None or not policy.projection_timing:
         yield
         return
+    percent = projection_phase_sample_percent()
+    log_success = percent == 100
+    if 0 < percent < 100:
+        bucket = cohort_bucket(unit_key, 'batch-projection-phase') if unit_key else randrange(100)
+        log_success = bucket < percent
     started = time.monotonic()
-    logger.info('event=batch_projection_phase phase=%s outcome=started', phase)
+    if log_success:
+        logger.info('event=batch_projection_phase phase=%s outcome=started', phase)
     try:
         yield
+    except NativeAudioPending:
+        raise
     except Exception as error:
         logger.info(
             'event=batch_projection_phase phase=%s outcome=error elapsed_ms=%d exception_type=%s%s%s block_reason=%s',
@@ -278,15 +296,16 @@ def projection_phase(phase: str, policy: ProjectionPolicy | None = None) -> Iter
         )
         raise
     else:
-        logger.info(
-            'event=batch_projection_phase phase=%s outcome=completed elapsed_ms=%d',
-            phase,
-            int((time.monotonic() - started) * 1000),
-        )
+        if log_success:
+            logger.info(
+                'event=batch_projection_phase phase=%s outcome=completed elapsed_ms=%d',
+                phase,
+                int((time.monotonic() - started) * 1000),
+            )
 
 
 def build_incoming(
-    item: WorkItem, binding, payload: dict, *, geolocation=None, batch_segment_id=None, policy=None
+    item: WorkItem, binding, payload: dict, *, geolocation=None, batch_segment_id=None, policy=None, receipt_source=None
 ) -> dict:
     """Use legacy word alignment, segment grouping and minimum conversation shape."""
     from models.conversation import Conversation, CreateConversation
@@ -297,15 +316,15 @@ def build_incoming(
     segments = projection_segments(item, binding, payload, batch_segment_id=batch_segment_id, policy=policy)
     started = datetime.fromtimestamp(item.capture_at, timezone.utc)
     finished = datetime.fromtimestamp(item.capture_at + max(s.end for s in segments), timezone.utc)
-    # Projected sync must use the same narrow admission rules as legacy sync.
-    # Keep original clocks/accounting; shadow retains the identical segments.
-    segments, admission_receipts = filter_admission(item.owner_id, segments, origin='sync')
-    for reason in sorted({receipt.rule for receipt in admission_receipts}):
+    # Projected sync uses the same admission rules as legacy sync, preserving clocks/accounting.
+    spans = projection_strict_spans(item, payload)
+    segments, receipts = filter_admission(item.owner_id, segments, origin='sync', projected=True, strict_spans=spans)
+    for reason in sorted({r.rule for r in receipts}):
         logger.info(
             'event=batch_media_admission reason=%s count=%d serving=%s',
             reason,
-            sum(receipt.rule == reason for receipt in admission_receipts),
-            str(any(receipt.dropped for receipt in admission_receipts)).lower(),
+            sum(r.rule == reason for r in receipts),
+            str(any(r.dropped for r in receipts)).lower(),
         )
     create = CreateConversation(
         started_at=started,
@@ -326,52 +345,14 @@ def build_incoming(
         **create.model_dump(),
     ).model_dump()
     incoming['data_protection_level'] = binding.data_protection_level
-    # Consumed by the existing assignment transaction, never a separate write.
-    incoming['_episode_transcript_receipt'] = True
     if item.capture_time_trust is not None:
-        incoming['capture_time_trust'] = item.capture_time_trust
-        # Use raw-source identity rather than receipt time for replay. This
-        # pre-existing partition also fences new rows from older row readers.
-        incoming['id'] = item.conversation_id or incoming['id']
-        incoming['sync_clock_run'] = incoming['id']
-        incoming['clock'] = 'imported'
+        from utils.sync.receipt_provenance import stamp
+
+        stamp(incoming, item, binding, receipt_source)
     from utils.sync.intake_completion import apply_capture_evidence_dark_write
 
     apply_capture_evidence_dark_write(incoming, None, segments)
     return incoming
-
-
-def publish_client_completion(binding, result: dict) -> None:
-    """A current Redis lease publishes only the already durable ledger result.
-
-    Missing Redis jobs are recovered by intake/WAL from the content ledger;
-    they must never make an accepted job eligible for legacy compute again.
-    """
-    from database.sync_jobs import (
-        get_sync_job,
-        try_acquire_sync_job_run_lock,
-        release_job_run_lock,
-        fenced_finalize_sync_job_from_durable_ledger,
-    )
-
-    if binding.native_record:
-        return
-    job = get_sync_job(binding.job_id)
-    if job is None:
-        return
-    if job.get('uid') != binding.owner_id or job.get('content_id') != binding.content_id:
-        raise ProjectionBlocked('client job binding mismatch')
-    if job.get('status') == 'completed' and job.get('result') == result:
-        return
-    token = try_acquire_sync_job_run_lock(binding.job_id)
-    if token is None:
-        raise ProjectionBlocked('client job publication lease busy')
-    try:
-        mutation = fenced_finalize_sync_job_from_durable_ledger(binding.job_id, token, result)
-        if not mutation.applied:
-            raise ProjectionBlocked('client job publication fenced')
-    finally:
-        release_job_run_lock(binding.job_id, token)
 
 
 def record_speech_step(binding, source: str, previous: float, committed: float) -> None:
@@ -417,8 +398,9 @@ def record_speech(binding, accounting: dict, now: float) -> None:
     if not accounting['completed']:
         steps = list(accounting.get('steps') or [0.0])
         times: list[float | None] = list(accounting.get('step_times') or [None] * (len(steps) - 1))
-        if accounting['seconds'] > steps[-1]:
-            steps.append(accounting['seconds'])
+        fair_use_seconds = accounting.get('fair_use_seconds', accounting['seconds'])
+        if fair_use_seconds > steps[-1]:
+            steps.append(fair_use_seconds)
             times.append(now)
         record_speech_steps(binding, accounting['source'], steps, times, now)
 
@@ -448,12 +430,23 @@ class Projector:
         # behind work already queued, never ahead of it, so discovery's cursor
         # position cannot strand them and other owners are not starved.
         self.chain_followups: list[str] = []
-        self.discovery = ProjectionDiscovery(store)
-        self.finish_backoff = FinishBackoff(self)
+        self.followup_owners = OwnerHints()  # who owns the rows walks hand to the follow-up scheduler
+        self.outbox_coverage: Callable[[], bool] | None = None
+        self.outbox_followup_slots: Semaphore | None = None
+        self.discovery = ProjectionDiscovery(store, outbox_coverage=self.has_outbox_coverage)
+        self.finish_page = FinishPage(self)
+        self.stock_pace = StockPace()
         # Pending-page mode: assignment never spends page slots on rows it can
         # only replay, and persisted/ready rows advance on their own cursor.
-        self.assignment_discovery = ProjectionDiscovery(store, states=PROJECTION_ASSIGNMENT_STATES, recent=True)
-        self.finish_discovery = ProjectionDiscovery(store, states=PROJECTION_FINISH_STATES)
+        self.assignment_discovery = ProjectionDiscovery(
+            store, states=PROJECTION_ASSIGNMENT_STATES, recent=True, outbox_coverage=self.has_outbox_coverage
+        )
+        self.finish_discovery = ProjectionDiscovery(
+            store, states=PROJECTION_FINISH_STATES, outbox_coverage=self.has_outbox_coverage
+        )
+        # SCA-6814 shadow sizing; None (off, or not a direct Firestore read) keeps every discovery call exact.
+        # A DualStore is excluded: its optional query parity deep-copies call kwargs, snapshots included.
+        self.sweep_shadow_namespace = observed_namespace(store, mirror=False)
         # Search/people-stats work walks owe, converged off the ordered chain.
         self.index = ProjectionIndex()
         # Owners a sweep or wake wants drained; ``draining`` is live in this process.
@@ -466,11 +459,16 @@ class Projector:
         self.handoff = threading.Lock()
         # Resume point of the held-partial scan; a short page wraps it.
         self.held_after: str | None = None
+        self._held_cursor_baseline: dict | None = None
+        self._held_sweep_lock = threading.Lock()
         # Upload dedupe of the held-partial pass in flight; spans budget stops
         # and wraps only when the scan's cursor does.
         self.held_pass_seen: set[tuple[str, str]] = set()
         # Resume point of the held-release scan; a short page wraps it.
         self.release_after: str | None = None
+
+    def has_outbox_coverage(self) -> bool:
+        return self.outbox_coverage is not None and self.outbox_coverage()
 
     def request_drain(self, owner_id: str, *, reason: str = 'unknown') -> None:
         with self.handoff:
@@ -542,18 +540,47 @@ class Projector:
                 raise ProjectionBlocked('projection assignment claim busy')
             return self._assign(segment_id, job, entry, binding, finish=False, hint=hint)
 
-    async def start_followups(self, priority=(), *, discover=True):
+    async def start_followups(self, priority=(), *, discover=True, include_walk=False, recent=False):
         # Imported lazily: the synchronous worker seam remains lightweight.
         from utils.batch_pipeline.projection_followup import ProjectionFollowups
 
         if self.followups is None:
             self.followups = ProjectionFollowups(self)
         with self.handoff:
-            tail, self.chain_followups = (self.chain_followups, []) if discover else ((), self.chain_followups)
-        await self.followups.schedule(priority, tail=tail, discover=discover)
+            tail, self.chain_followups = (
+                (self.chain_followups, []) if discover or include_walk else ((), self.chain_followups)
+            )
+        if not discover and include_walk:
+            priority, tail = (*priority, *tail), ()
+        await self.followups.schedule(priority, tail=tail, discover=discover, **({'recent': True} if recent else {}))
 
     def project(self, segment_id: str) -> dict | None:
         return self._project_read(segment_id, *self.store.read(segment_id))
+
+    def apply_outbox_snapshot(self, segment_id, job, entry, binding) -> str:
+        """Apply a delivery through the ordinary policy and receipt fences."""
+        policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+        try:
+            if not policy.async_projection:
+                self._project_read(segment_id, job, entry, binding)
+                return 'incomplete'
+            if entry['projection_state'] == 'pending':
+                if self._persist_read(segment_id, job, entry, binding) is PRIVACY_HELD:
+                    return 'blocked'
+        except ProjectionPredecessorPending:
+            if sweep_owner_chain_enabled() and projection_predecessor_replay_enabled():
+                if owner_drain_enabled():
+                    self.request_drain(binding.owner_id, reason='predecessor_replay')
+                else:
+                    try:
+                        self.owe_followups(self.project_owner(binding.owner_id))
+                    except Exception as error:
+                        logger.error(
+                            'event=batch_projection action=outbox_chain outcome=error exception_type=%s',
+                            error_type(error),
+                        )
+            raise
+        return 'followup'
 
     @settle_refusals()
     def _project_read(self, segment_id, job, entry, binding, *, hint=None, claimed=False):
@@ -574,14 +601,14 @@ class Projector:
                     if not acquired:
                         logger.info('event=batch_projection action=claim outcome=busy')
                         return None
-                with projection_phase('project', policy):
+                with projection_phase('project', policy, unit_key=segment_id):
                     result = self._project(segment_id, job, entry, binding, hint=hint)
                 logger.info(
                     'event=batch_projection action=project outcome=%s',
                     'completed' if result is not None else 'waiting',
                 )
                 return result
-        with projection_phase('project', policy):
+        with projection_phase('project', policy, unit_key=segment_id):
             return self._project(segment_id, job, entry, binding, hint=hint)
 
     def _project(self, segment_id, job, entry, binding, *, hint=None):
@@ -593,22 +620,41 @@ class Projector:
             raise ProjectionBlocked('shadow publication forbidden')
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+        if item.source_reuse_key:
+            load = lambda: self._payload(item, entry, hint)  # noqa: E731
+            if project_racer_alias(
+                self.store, item, binding, self.clock(), policy=policy, job=job, entry=entry, load_payload=load
+            ):
+                return
         session = self.store.session(segment_id, binding, self.clock(), policy=policy)
         if job.get('_projection_privacy_deleted'):
             persist_disposition(session, privacy_deleted=True)
             return
+        skip_enabled = silence_read_skip_enabled()
+        eligible = (
+            (entry.get('result') or {}).get('outcome') == 'silence'
+            and not binding.record_origin
+            and not binding.native_record
+        )
+        silent = skip_enabled and eligible
+        outcome = SilentReadOutcome.NOT_SILENT
+        if eligible:
+            outcome = SilentReadOutcome.SKIPPED if silent else SilentReadOutcome.DISABLED
         # A walk's fresh read showed no receipt; the transaction still fences.
-        prechecked = not (hint is not None and hint.successor and not entry.get('projection'))
+        walk_skips_check = hint is not None and hint.successor and not entry.get('projection')
+        if not walk_skips_check:
+            record_silent_read_skip(SilentReadStage.ASSIGNMENT_PRECHECK, outcome)
+        prechecked = not silent and not walk_skips_check
         if prechecked:
             try:
-                with projection_phase('predecessor', policy):
-                    self.store.check(session)
+                with projection_phase('predecessor', policy, unit_key=segment_id):
+                    self.store.check(session, precheck=True)
             except ProjectionReplay:
                 return
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
                 return
         if entry['result']['outcome'] in {'silence', 'no_recoverable_speech'}:
             if entry['result']['outcome'] == 'no_recoverable_speech':
@@ -623,7 +669,13 @@ class Projector:
                 if binding.record_origin:
                     self.assign_record_silence(item, binding, session, hint=hint)
                 else:
-                    session.persist_empty()
+                    if silent:
+                        # prepare() in this transaction retains every authority,
+                        # binding and predecessor fence. No follow-up is owed.
+                        session.persist_empty(silence=True)
+                        record_silent_read_skip(SilentReadStage.READY_ACK, outcome)
+                    else:
+                        session.persist_empty()
             except ProjectionReplay:
                 if prechecked and not policy.projection_contention:
                     raise
@@ -635,16 +687,20 @@ class Projector:
             except SyncAssignmentConflict as error:
                 if not quarantines_assignment_conflict(error, job, now=self.clock()):
                     raise
-                receipt = persist_disposition(session, quarantined=True, hold_reason='conflict')
+                receipt = persist_disposition(
+                    session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype
+                )
                 if receipt.get('state') == 'quarantined':
                     log_conflict_hold(error)
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
         else:
-            with projection_phase('assignment', policy):
+            with projection_phase('assignment', policy, unit_key=segment_id):
                 self.assign_parts(item, entry, binding, finish=finish, policy=policy, hint=hint, job=job)
+        if not silent:
+            record_silent_read_skip(SilentReadStage.READY_ACK, outcome)
 
     def _payload(self, item, entry, hint):
         prefetched = hint.prefetched if hint is not None else None
@@ -662,6 +718,7 @@ class Projector:
         serial lookup would have run, for the span the words predict. Returns
         (span, future), or None when the span cannot be predicted.
         """
+        from database.firestore_read_origin import carry_read_origin
         from utils.executors import db_executor
 
         try:
@@ -670,7 +727,9 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                conversations_db.get_closest_conversation_to_timestamps, binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_fenced_conversation_to_timestamps),
+                binding.owner_id,
+                *span,
             )
         except Exception:
             return None
@@ -707,25 +766,66 @@ class Projector:
             sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
         ):
             self.finish_part(item, binding, receipt, int(index) if index is not None else None, policy=policy)
-        return self.complete_content(item.segment_id, binding, policy=policy)
+        return self.complete_content(
+            item.segment_id,
+            binding,
+            policy=policy,
+            silence=entry.get('result', {}).get('outcome') == 'silence',
+        )
 
-    def complete_content(self, segment_id, binding, *, policy=None):
+    def complete_content(self, segment_id, binding, *, policy=None, silence=False):
         policy = policy or self.store.policy(segment_id)
-        with projection_phase('accounting', policy):
-            accounting = self.store.prepare_accounting(binding, self.clock())
+        entries = None
+        eligible = silence and not binding.record_origin and not binding.native_record
+        skip_enabled = eligible and silence_read_skip_enabled()
+        if skip_enabled:
+            # Reuse ordinary accounting's result reads to rule out known mixed
+            # uploads before paying for a speculative completion transaction.
+            with projection_phase('completion_scan', policy, unit_key=segment_id):
+                entries = self.store.completion_entries(binding)
+            if len(entries) == len(binding.segment_ids) and all(
+                entry.get('result', {}).get('outcome') == 'silence'
+                and (entry.get('projection') or {}).get('state') == 'ready'
+                and not entry.get('projection_parts')
+                for entry in entries.values()
+            ):
+                # This hint never authorizes completion: ALL sibling identities,
+                # outcomes, privacy and accounting are verified transactionally.
+                with projection_phase('completion', policy, unit_key=segment_id):
+                    result = self.store.complete(segment_id, binding, self.clock(), None, policy=policy)
+                if result is not None:
+                    record_silent_read_skip(SilentReadStage.ACCOUNTING, SilentReadOutcome.SKIPPED)
+                    record_silent_completion_reads(SilentReadOutcome.SKIPPED)
+                    return self.publish_completion(binding, result, policy=policy, segment_id=segment_id)
+        outcome = SilentReadOutcome.DISABLED if eligible and not skip_enabled else SilentReadOutcome.NOT_SILENT
+        record_silent_read_skip(SilentReadStage.ACCOUNTING, outcome)
+        with projection_phase('accounting', policy, unit_key=segment_id):
+            accounting = (
+                self.store.prepare_accounting(binding, self.clock(), result_entries=entries)
+                if entries is not None
+                else self.store.prepare_accounting(binding, self.clock())
+            )
         if accounting is None:
             self.store.hold_for_quarantine(segment_id, binding, self.clock(), policy=policy)
             return None
         if not accounting.get('source_deleted'):
-            with projection_phase('usage', policy):
+            with projection_phase('usage', policy, unit_key=segment_id):
+                # Accounting may have waited on reads after this worker lost
+                # its claim. Recheck before dispatching the idempotent Redis step.
+                assert_delivery_claim(segment_id, lambda: self.store.ref('results', segment_id).get().to_dict() or {})
                 record_speech(binding, accounting, self.clock())
-        with projection_phase('completion', policy):
+        with projection_phase('completion', policy, unit_key=segment_id):
             result = self.store.complete(segment_id, binding, self.clock(), accounting, policy=policy)
+        if result is not None:
+            record_silent_completion_reads(outcome)
+        return self.publish_completion(binding, result, policy=policy, segment_id=segment_id)
+
+    def publish_completion(self, binding, result, *, policy, segment_id=None):
         if result is not None:
             # complete() aggregated every part before setting this disposition.
             # Never call the publisher, even with empty IDs, for a deleted job.
             if result.get('reason_code') != 'source_deleted':
-                with projection_phase('publication', policy):
+                with projection_phase('publication', policy, unit_key=segment_id):
                     self.publish(binding, result)
             from utils.batch_pipeline.retention import expire_completed_segment
 
@@ -733,10 +833,16 @@ class Projector:
                 retained = self.store.ref('results', sibling).get().to_dict() or {}
                 if retained.get('projection_state') == 'erased':
                     continue
-                with projection_phase('retention', policy):
+                count_this_ack = sibling == binding.segment_ids[0]
+                with projection_phase('retention', policy, unit_key=sibling):
                     if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
                         raise ProjectionBlocked('completion retention receipt unavailable')
-                    self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                    acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                if acknowledged and count_this_ack:
+                    # The binding order is stable across attempts. Only its first sibling can claim the
+                    # unit sample, so a retry that applies a later sibling after this ack committed
+                    # cannot count the same multipart unit again.
+                    observe_full_completion(binding, result)
         return result
 
     def complete_held(self, binding):
@@ -762,6 +868,42 @@ class Projector:
         return result
 
     def sweep_held(
+        self, limit: int = HELD_PARTIAL_PAGE, *, deadline: float | None = None, max_pages: int | None = None
+    ) -> dict[str, int]:
+        """Resume from the shared checkpoint, with local progress during read or write failures."""
+        with self._held_sweep_lock:
+            durable = projection_release.load_held_partial_cursor(self.store)
+            if durable is not None and durable != self._held_cursor_baseline:
+                # A first successful read of a missing document confirms the
+                # local scan started at the beginning. Keep any unsaved work.
+                if self._held_cursor_baseline is not None or durable:
+                    self.held_after = projection_release.cursor_after_id(durable)
+                    self.held_pass_seen.clear()
+                self._held_cursor_baseline = durable
+            counts = self._sweep_held_pages(limit, deadline=deadline, max_pages=max_pages)
+            counts['reads'] += 1  # The initial checkpoint lookup.
+
+            def record_cursor_read():
+                counts['reads'] += 1
+
+            confirmed = durable is not None
+            # A nonempty pass can scan from None back to None. Publish that
+            # wrap too, so a concurrent advance can fence out its completion.
+            wrapped_with_work = not counts['more'] and counts['units'] > 0
+            if durable is not None and (
+                self.held_after != projection_release.cursor_after_id(durable) or wrapped_with_work
+            ):
+                committed = projection_release.advance_held_partial_cursor(
+                    self.store, durable, self.held_after, self.clock(), record_read=record_cursor_read
+                )
+                confirmed = committed is not None
+                if committed is not None:
+                    self._held_cursor_baseline = committed
+            if not counts['more'] and not confirmed:
+                counts['wrap_unconfirmed'] = 1
+            return counts
+
+    def _sweep_held_pages(
         self, limit: int = HELD_PARTIAL_PAGE, *, deadline: float | None = None, max_pages: int | None = None
     ) -> dict[str, int]:
         """Pages of held units chained into one bounded pass; one partial attempt per upload.
@@ -872,7 +1014,10 @@ class Projector:
             '_batch_replace_live': {
                 'start': item.capture_at,
                 'end': item.capture_at + item.duration_seconds,
-                'terminal_empty_outcome': (session.entry.get('result') or {}).get('outcome'),
+                # Masked speech must not serve as evidence that the source recording was silent.
+                'terminal_empty_outcome': (
+                    None if item.live_receipt_overlap_samples else (session.entry.get('result') or {}).get('outcome')
+                ),
             },
         }
         try:
@@ -896,23 +1041,8 @@ class Projector:
 
     def _note_head_blocked(self, segment_id: str, error: BaseException) -> None:
         """Stamp a bounded-retry head's first failure time; one write per episode."""
-
-        def commit(transaction):
-            row = self.store.ref('results', segment_id).get(transaction=transaction).to_dict() or {}
-            if row.get(PROJECTION_HEAD_BLOCKED_SINCE) is not None or row.get('projection_state') not in (
-                'pending',
-                'persisted',
-                'ready',
-            ):
-                return False
-            transaction.update(
-                self.store.ref('results', segment_id),
-                {PROJECTION_HEAD_BLOCKED_SINCE: self.clock(), PROJECTION_HEAD_BLOCK_TYPE: error_type(error)},
-            )
-            return True
-
         try:
-            self.store.run(commit)
+            self.store.note_head_blocked(segment_id, self.clock(), error_type(error))
         except Exception as note_error:
             logger.warning(
                 'event=batch_projection action=head_block_note outcome=retry exception_type=%s',
@@ -947,14 +1077,56 @@ class Projector:
         self._note_head_blocked(segment_id, error)
         return False
 
+    def _observe_committed_part(self, item, entry, binding, index, part, assigned, receipt, job, session):
+        record_labels(assigned[2])
+        capture_latency.observe(item, binding.owner_id, self.clock(), job)
+        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
+        tail_priority_metrics.observe_text(item, self.clock, job, session)
+        try:
+            if assigned[2]:
+                ambient_metrics.observe_text(job, session.entry, assigned[0], self.clock())
+        except Exception as error:
+            logger.warning('event=ambient_text_metric exception_type=%s', type(error).__name__)
+        # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
+        dispatch_batch_realtime_webhooks(
+            binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
+        )
+
+    def _resolve_part_context(self, item, part, binding, manifest, policy):
+        from utils.batch_pipeline.context import ResolvedContext, resolve_context
+
+        context = ResolvedContext(binding.target_conversation_id)
+        if manifest is not None and item.requires_compute_admission:
+            with projection_phase('context', policy, unit_key=item.segment_id):
+                context = resolve_context(
+                    item,
+                    binding,
+                    manifest,
+                    self.store.client,
+                    projection_item=part,
+                    require_lineage_fence=self.require_lineage_fence,
+                )
+        # A target the resolver discovered (not the intake's own binding, not a
+        # record unit, not a repair under a proven lineage fence) may be dropped
+        # in-transaction when recording policy denies it. No read here: the
+        # assignment transaction already loads the row.
+        discovered_target = (
+            not binding.record_origin
+            and not binding.native_record
+            and not self.require_lineage_fence
+            and context.target_id is not None
+            and context.target_id != binding.target_conversation_id
+        )
+        return context, discovered_target
+
     def assign_parts(self, item, entry, binding, *, finish=True, policy=None, hint=None, job=None):
         policy = policy or self.store.policy(item.segment_id)
-        from database.conversations import get_closest_conversation_to_timestamps
-        from utils.batch_pipeline.context import ResolvedContext, resolve_context, require_repair_manifest
+        from database.conversations import get_closest_fenced_conversation_to_timestamps
+        from utils.batch_pipeline.context import require_repair_manifest
         from utils.batch_pipeline.projection_parts import split_result
 
         try:
-            with projection_phase('load_result', policy):
+            with projection_phase('load_result', policy, unit_key=item.segment_id):
                 payload = self._payload(item, entry, hint)
             if not isinstance(payload, dict):
                 # load_result is json.loads over the committed artifact: a
@@ -982,10 +1154,14 @@ class Projector:
                     raise ProjectionBlocked('authenticated intake manifest loader required')
                 from utils.batch_pipeline.audio import read_context
 
-                with projection_phase('manifest', policy):
+                with projection_phase('manifest', policy, unit_key=item.segment_id):
                     prefetched = hint.prefetched if hint is not None else None
                     if prefetched is not None and prefetched.manifest is not None:
+                        prefetched.settle_audio('consumed')
                         manifest = prefetched.manifest
+                    elif prefetched is not None and prefetched.native_audio is not None:
+                        assert hint is not None
+                        manifest = prefetched.native_audio.context(self.fetch_audio, item, hint.deadline)
                     else:
                         manifest = read_context(self.fetch_audio(item))
             require_repair_manifest(item, binding, manifest, self.require_lineage_fence)
@@ -1026,21 +1202,12 @@ class Projector:
                     and item.capture_time_trust != 'untrusted'
                 ):
                     pending_candidate = self._start_candidate(binding, part, part_payload)
-                context = ResolvedContext(binding.target_conversation_id)
-                if manifest is not None and item.requires_compute_admission:
-                    with projection_phase('context', policy):
-                        context = resolve_context(
-                            item,
-                            binding,
-                            manifest,
-                            self.store.client,
-                            projection_item=part,
-                            require_lineage_fence=self.require_lineage_fence,
-                        )
+                context, discovered_target = self._resolve_part_context(item, part, binding, manifest, policy)
+                frame_spans: list[int] | None = None
                 if not part_payload['words']:
                     receipt = session.persist_empty()
                 else:
-                    with projection_phase('build', policy):
+                    with projection_phase('build', policy, unit_key=item.segment_id):
                         incoming = build_incoming(
                             part,
                             binding,
@@ -1048,7 +1215,10 @@ class Projector:
                             geolocation=context.geolocation,
                             batch_segment_id=item.segment_id,
                             policy=policy,
+                            receipt_source=None if context.target_id else item,
                         )
+                    stamp_idle_contributor(incoming, job, self.clock)
+                    ambient.stamp_clock(incoming, job)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:
@@ -1056,6 +1226,9 @@ class Projector:
                             'start': item.capture_at,
                             'end': item.capture_at + item.duration_seconds,
                             **({'preserve_existing': True} if binding.partial_record else {}),
+                            'whole_native_record': (
+                                binding.native_record and not binding.partial_record and len(binding.segment_ids) == 1
+                            ),
                         }
                     if (binding.record_origin or policy.require_live_target) and context.target_id:
                         incoming['_batch_require_live_target'] = True
@@ -1063,10 +1236,16 @@ class Projector:
                         incoming['_batch_redrive_target'] = True
                     if context.binding_reason is not None and context.target_id:
                         incoming['_sync_lineage_binding'] = context.binding_reason
+                    if discovered_target:
+                        incoming['_sync_discovered_target'] = True
                     if context.lineage_eligible:
                         incoming['_sync_lineage_eligible'] = True
                     from utils.capture.batch_coverage import admit_projection, record_projection
 
+                    if experiment('batch_frame_outcomes', binding.owner_id):
+                        # Experiment batch_frame_outcomes: where this part's segments lie on the
+                        # unit's sample clock, taken before coverage admission can drop any.
+                        frame_spans = frame_outcomes.segment_samples(incoming, item.capture_at)
                     admit_projection(binding.owner_id, incoming, manifest, capture_at=item.capture_at)
                     session.incoming_segment_count = len(incoming['transcript_segments'])
                     receipt_box = []
@@ -1080,17 +1259,34 @@ class Projector:
                         and incoming['transcript_segments']
                         and item.capture_time_trust != 'untrusted'
                     ):
-                        with projection_phase('candidate', policy):
+                        with projection_phase('candidate', policy, unit_key=item.segment_id):
                             span = (int(incoming['started_at'].timestamp()), int(incoming['finished_at'].timestamp()))
                             deadline = hint.deadline if hint is not None else None
                             found, candidate = self._parallel_candidate(pending_candidate, span, deadline)
                             if not found:
-                                candidate = get_closest_conversation_to_timestamps(binding.owner_id, *span)
+                                candidate = get_closest_fenced_conversation_to_timestamps(binding.owner_id, *span)
                     if not incoming['transcript_segments']:
                         receipt = session.persist_empty()
                     else:
+                        from utils.conversations.v3 import triggers as v3_triggers, manual_cuts as v3_manual_cuts
+
+                        # Same v3 admission as sync intake, or admitted owners get legacy duplicates.
+                        v3_triggers.mark_new(binding.owner_id, incoming)
+                        # Reliability experiment end_open_conversation: a unit recorded after an End does
+                        # not join a recording row that began before it (None, and no read, when off).
+                        ends = v3_manual_cuts.ends_around(
+                            binding.owner_id, incoming, firestore_client=self.store.client
+                        )
+                        if ends is not None:
+                            incoming[v3_manual_cuts.ATTACH_KEY] = ends
                         try:
-                            assigned = (self.assign_conversation or conversations_db.assign_sync_conversation)(
+                            assigned = missing_target_placement.assign_or_place(
+                                self.assign_conversation or conversations_db.assign_sync_conversation,
+                                binding,
+                                job,
+                                entry,
+                                self,
+                            )(
                                 binding.owner_id,
                                 incoming,
                                 target_id=context.target_id,
@@ -1101,11 +1297,14 @@ class Projector:
                                 after_assign=persisted,
                                 retry_contention=policy.projection_contention,
                                 timing=policy.projection_timing,
+                                exclude_recording_denied=True,
                                 **self._index_options(hint),
                             )
                         finally:
+                            incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
+                            incoming.pop('_sync_discovered_target', None)
                             self._mirror_assignment(session)
-                        transcript_receipts.enqueue(binding.owner_id, assigned[0], firestore_client=self.store.client)
+                        v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
                         incoming.pop('_sync_lineage_eligible', None)
                         record_projection(
                             binding.owner_id,
@@ -1116,7 +1315,20 @@ class Projector:
                             survivors=assigned[2],
                         )
                         receipt = receipt_box[0]
-                        record_labels(assigned[2])
+                        self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
+                if experiment('batch_frame_outcomes', binding.owner_id):
+                    # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
+                    # so record its text spans for the upload's status. Best-effort and after the
+                    # commit: a replay, hold or supersession leaves no record, hence no verdict.
+                    frame_outcomes.record_part(
+                        self.store,
+                        binding,
+                        item,
+                        entry,
+                        index,
+                        len(parts),
+                        frame_spans if part_payload['words'] else [],
+                    )
             except ProjectionReplay as replay:
                 receipt = replay.receipt
             except ProjectionGenerationAmbiguous:
@@ -1126,7 +1338,9 @@ class Projector:
             except SyncAssignmentConflict as error:
                 if not quarantines_assignment_conflict(error, job, now=self.clock()):
                     raise
-                receipt = persist_disposition(session, quarantined=True, hold_reason='conflict')
+                receipt = persist_disposition(
+                    session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype
+                )
                 if receipt.get('state') == 'quarantined':
                     log_conflict_hold(error)
             except BatchPrivacyBlocked as error:
@@ -1138,7 +1352,7 @@ class Projector:
                             fence_reason_field(error),
                         )
                     raise
-                receipt = persist_disposition(session, privacy_deleted=True)
+                receipt = settle_deleted(session, error)
             except PAYLOAD_CONTRACT_ERRORS as error:
                 if not payload_contract_violation(error):
                     raise
@@ -1161,7 +1375,12 @@ class Projector:
         assignment conflict: quarantine receipt, watermark advance, recovery
         owns the unit, audio retained."""
         session = session or self.store.session(item.segment_id, binding, self.clock(), policy=policy)
-        receipt = persist_disposition(session, quarantined=True, hold_reason='payload_contract')
+        hold_reason = 'payload_contract'
+        if isinstance(error, ProjectionSegmentOverCap):
+            hold_reason = 'segment_over_cap'
+        elif isinstance(error, BatchValidationError) and error.reason == ValidationReason.WORD_CLOCK.value:
+            hold_reason = 'transcript_clock'
+        receipt = persist_disposition(session, quarantined=True, hold_reason=hold_reason)
         logger.warning(
             'event=batch_projection action=assignment outcome=payload_contract_quarantined exception_type=%s%s',
             error_type(error),
@@ -1183,21 +1402,28 @@ class Projector:
         if receipt.get('conversation_id'):
             from utils.sync.bridge import finish_sync_bridges
 
-            with projection_phase('bridge', policy):
-                canonical = (
-                    receipt['conversation_id']
-                    if binding.record_origin
-                    else finish_sync_bridges(
-                        binding.owner_id,
-                        receipt['conversation_id'],
-                        silent=receipt.get('silent_redrive') is True,
-                    )
-                )
+            with projection_phase('bridge', policy, unit_key=item.segment_id):
+                if binding.record_origin:
+                    canonical = receipt['conversation_id']
+                else:
+                    try:
+                        canonical = finish_sync_bridges(
+                            binding.owner_id,
+                            receipt['conversation_id'],
+                            silent=receipt.get('silent_redrive') is True,
+                            require_python_owner=True,
+                        )
+                    except SyncAssignmentSuperseded:
+                        # The assignment already committed; a user-managed anchor
+                        # refuses the pending bridge. Keep this receipt's own row
+                        # and settle normally instead of failing the walk.
+                        canonical = receipt['conversation_id']
+                        logger.debug('event=batch_projection action=bridge outcome=superseded')
             outputs = receipt.get('size_rollover_outputs') or [{'conversation_id': canonical}]
             for output in outputs:
                 output_id = output['conversation_id']
                 if receipt.get('audio_required') and not binding.native_record:
-                    with projection_phase('playback', policy):
+                    with projection_phase('playback', policy, unit_key=item.segment_id):
                         if self.playback is not None:
                             self.playback(item, output_id)
                         else:
@@ -1206,7 +1432,7 @@ class Projector:
                 if (receipt.get('speaker_scope') or '').startswith('final:batch:'):
                     for output in outputs:
                         prepare_voice_evidence(self, item, binding, output['conversation_id'])
-                with projection_phase('enrichment', policy):
+                with projection_phase('enrichment', policy, unit_key=item.segment_id):
                     self.store.mark_enrichment(
                         item.segment_id,
                         binding,
@@ -1279,8 +1505,7 @@ class Projector:
             output = io.BytesIO()
             sliced.export(output, format='wav')
             audio = output.getvalue()
-        # Deliberately share the legacy audio persistence and partial-overlap
-        # policy; its stable chunk timestamps make replay an overwrite.
+        # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
 
         store_intake_audio(
@@ -1292,7 +1517,11 @@ class Projector:
             receipt['incoming_segment_count'],
             True,
             canonical,
+            retry_on=projection_exception_transient,
         )
+        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
+
+        persist_sync_playback(binding.owner_id, canonical, row)
 
     def status(self, uid: str, content_id: str) -> dict | None:
         return self.store.status(uid, content_id)
@@ -1304,7 +1533,22 @@ class Projector:
         recovered: str | None = None,
         limit: int = OWNER_CHAIN_LIMIT,
         budget_seconds: float = OWNER_CHAIN_SECONDS,
+        origin: str = 'other',
     ) -> list[str]:
+        """The follow-ups of ``walk_owner``: what every caller but a counted wake needs."""
+        return self.walk_owner(
+            owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds, origin=origin
+        ).followups
+
+    def walk_owner(
+        self,
+        owner_id: str,
+        *,
+        recovered: str | None = None,
+        limit: int = OWNER_CHAIN_LIMIT,
+        budget_seconds: float = OWNER_CHAIN_SECONDS,
+        origin: str = 'other',
+    ) -> Walk:
         """Walk one owner's result log forward from its projection watermark.
 
         A recovered unit commits at the log tail, behind successors the global
@@ -1316,26 +1560,33 @@ class Projector:
         plus their contents' persisted, not-yet-ready siblings, grouped by
         content with the ``recovered`` unit's content first. With the owner
         drain on, an owner the wake left unfinished is handed to the drain.
+
+        ``origin`` names what asked for the walk on the commit-to-text series
+        (``commit_to_text.PATHS``). The whole ``Walk`` is returned so a caller
+        can tell a busy owner claim (``stop == 'claim_busy'``) from a chain
+        with nothing left to write.
         """
-        walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
+        with commit_to_text.walk_origin(origin):
+            walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
         if walk.more and owner_drain_enabled():
             self.request_drain(owner_id, reason='targeted_wake')
-        logger.info(
+        logger.debug(
             'event=batch_projection action=owner_chain outcome=summary advanced=%d followups=%d stop=%s',
             len(walk.advanced),
             len(walk.followups),
             walk.stop or 'end',
         )
-        return walk.followups
+        return walk
 
     def drain_step(self, owner_id: str, budget_seconds: float, *, prefetch=None) -> Walk:
         """One bounded, claim-holding step of the owner drain (blocking).
 
         ``prefetch`` is the drain turn's read-ahead, kept across its steps.
         """
-        return self._walk(
-            owner_id, recovered=None, limit=OWNER_DRAIN_STEP_ROWS, budget_seconds=budget_seconds, prefetch=prefetch
-        )
+        with commit_to_text.walk_origin('drain'):
+            return self._walk(
+                owner_id, recovered=None, limit=OWNER_DRAIN_STEP_ROWS, budget_seconds=budget_seconds, prefetch=prefetch
+            )
 
     def chain_prefetch(self, owner_id: str):
         """A read-ahead for one owner's chain, or None when switched off."""
@@ -1356,6 +1607,7 @@ class Projector:
         seed: tuple[str, ProjectionBinding] | None = None,
     ) -> tuple[list[str], list[str]]:
         """Returns (follow-ups, rows this walk advanced in chain order)."""
+        commit_to_text.found_by(step='chain')  # the sweep's own walk: what it writes was not on the page
         walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds, seed=seed)
         return walk.followups, walk.advanced
 
@@ -1389,7 +1641,7 @@ class Projector:
                     projection_claim(self.store.store.namespace, owner_key(owner_id)),
                 )
                 if not acquired:
-                    logger.info('event=batch_projection action=owner_chain outcome=claim_busy')
+                    logger.debug('event=batch_projection action=owner_chain outcome=claim_busy')
                     return Walk([], [], stop='claim_busy')
             if prefetch is None and budget_seconds > 0:
                 prefetch = self.chain_prefetch(owner_id)
@@ -1492,9 +1744,8 @@ class Projector:
                 # The predecessor check walks erased receipts; so does discovery.
                 previous = segment_id
                 continue
-            job = entry = binding = None
+            job = entry = binding = prefetched = None
             try:
-                prefetched = None
                 if prefetch is not None:
                     prefetched = drain_diagnostics.observe(
                         'prefetch_wait', prefetch.take, segment_id, timeout=deadline - time.monotonic()
@@ -1527,6 +1778,16 @@ class Projector:
                     )
                 else:
                     self._project_read(segment_id, job, entry, binding, hint=hint, claimed=drain)
+            except NativeAudioPending:
+                if (
+                    prefetch is not None
+                    and isinstance(prefetched, Prefetched)
+                    and prefetch.defer(segment_id, prefetched)
+                ):
+                    prefetched = None  # The turn still owns the pending candidate.
+                more = True
+                stop = 'prefetch_wait'
+                break
             except StepDeadline:
                 more = True  # a partial multipart; the next step resumes it
                 stop = 'step_deadline'
@@ -1535,6 +1796,14 @@ class Projector:
                 stop, blocked_head = 'privacy_blocked', (segment_id, getattr(snapshot, 'update_time', None))
                 break
             except ProjectionBlocked as error:
+                if binding is not None and park_reason(error):
+                    try:  # #28140: a gone-target head parks past its bound; the chain moves on.
+                        if park_head(self.store, segment_id, job, entry, binding, error, self.clock()):
+                            previous = segment_id
+                            advanced.append(segment_id)
+                            continue
+                    except Exception as park_error:
+                        failed(park_error)
                 stop = walk_block_stop(error, projection_block_reason(error))
                 if stop.startswith('blocked_privacy_'):
                     blocked_head = (segment_id, getattr(snapshot, 'update_time', None))
@@ -1557,6 +1826,9 @@ class Projector:
                 previous = segment_id
                 advanced.append(segment_id)
                 continue
+            finally:
+                if isinstance(prefetched, Prefetched):
+                    prefetched.abandon_audio()
             try:
                 watermark = self.store.projection_watermark(key)
             except Exception as error:
@@ -1584,13 +1856,17 @@ class Projector:
             stop = 'limit'
         ordered = [groups.pop(first)] if first is not None else []
         followups = list(dict.fromkeys(sid for group in ordered + list(groups.values()) for sid in group))
+        self.followup_owners.note(owner_id, followups)
         return Walk(followups, advanced, more, stop, blocked_head, tuple(eager_followups))
 
+    # Every row this pass writes itself, on its page or on a chain it walks, is the scan's.
+    @commit_to_text.walk_origin('sweep')
     def sweep(self, limit: int | None = None) -> dict[str, int]:
         """Bounded durable-log recovery; no in-memory callback is an outbox."""
         from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
         counts = {'completed': 0, 'waiting': 0, 'blocked': 0, 'error': 0}
+        blocked: Counter[tuple[str, str]] = Counter()
         contention = False
         self.has_async_followups = False
         page_rows = serving_sweep_page_rows()
@@ -1601,6 +1877,13 @@ class Projector:
         # owners for it and still hands its own persisted page rows off.
         drain = chain and owner_drain_enabled()
         discovery = self.assignment_discovery if pending_page else self.discovery
+        # Metrics only: reuses documents the page query already streamed; no read, claim or write changes.
+        shadow = SweepShadow(self.sweep_shadow_namespace)
+        snapshots = shadow.snapshots()
+        reuse = {} if snapshots is None else {'snapshots': snapshots}
+        # Old stock (main cursor, finish page) may be paced; the newest commits never are.
+        page = None if not pending_page or self.stock_pace.due() else discovery.newest(limit=size, **reuse)
+        stock = page is None
         # At most one walk per owner per sweep. Page rows a walk already
         # persisted are skipped unread and left out of ``counts``: the
         # sweep_chain summary owns them. Every other row is attempted as before.
@@ -1614,9 +1897,21 @@ class Projector:
         handed: set[str] = set()
         # The shared budget starts with the first walk, not the page.
         chain_deadline: float | None = None
-        for segment_id in discovery.next(limit=size):
+        if page is not None:
+            rows = page
+        elif snapshots is None:
+            rows = discovery.next(limit=size)
+        else:
+            rows = discovery.next(limit=size, snapshots=snapshots)
+        # A paced newest-only pass reads half a page (``ProjectionDiscovery.recent_page``): record what it had.
+        capacity = size if page is None else size // 2
+        shadow.page(discovery.streamed, capacity)
+        for segment_id in rows:
+            read = 'newest' if segment_id in discovery.newest_rows else 'main'
             if segment_id in chained:
+                shadow.row(read, 'chained_skip')
                 continue
+            commit_to_text.found_by(read)
             binding = None
             job = entry = None
             try:
@@ -1625,6 +1920,7 @@ class Projector:
                     # That chain is the drain's: walking now (its claim would
                     # only refuse the row) or handed over earlier in this pass.
                     counts['waiting'] += 1
+                    shadow.row(read, 'drain_skip')
                     continue
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 contention = contention or policy.projection_contention
@@ -1636,9 +1932,11 @@ class Projector:
                 else:
                     result = self._project_read(segment_id, job, entry, binding)
                 counts['completed' if result is not None else 'waiting'] += 1
+                shadow.row(read, 'completed' if result is not None else 'waiting')
                 touched.add(segment_id)
             except ProjectionPredecessorPending:
-                counts['blocked'] += 1
+                blocked[sweep_block_group(entry, 'predecessor_pending')] += 1
+                shadow.row(read, 'blocked')
                 # Discovery may have paged past the unprojected head. Rebuild it
                 # from the watermark rather than waiting for the cursor to wrap.
                 # The walk still runs every transactional assignment fence.
@@ -1652,6 +1950,7 @@ class Projector:
                     if drain:
                         handed.add(binding.owner_id)
                         self.request_drain(binding.owner_id, reason='predecessor_replay')
+                        shadow.request(binding.owner_id)
                     else:
                         if chain_deadline is None:
                             chain_deadline = time.monotonic() + OWNER_CHAIN_SECONDS
@@ -1670,11 +1969,13 @@ class Projector:
                                 error_type(error),
                             )
                 continue
-            except (ProjectionBlocked, BatchPrivacyBlocked):
-                counts['blocked'] += 1
+            except (ProjectionBlocked, BatchPrivacyBlocked) as error:
+                blocked[sweep_block_group(entry, sweep_block_reason(error))] += 1
+                shadow.row(read, 'blocked')
                 continue
             except Exception as error:
                 counts['error'] += 1
+                shadow.row(read, 'error')
                 logger.error(
                     'event=batch_projection action=sweep outcome=error exception_type=%s%s',
                     error_type(error),
@@ -1685,7 +1986,7 @@ class Projector:
                     # whose step fails terminally holds instead of re-erroring
                     # on every pass.
                     if self.resolve_failing_head(segment_id, job, entry, binding, error):
-                        counts['blocked'] += 1
+                        blocked[sweep_block_group(entry, 'failing_head_held')] += 1
                 continue
             if chain and entry.get('projection_state') == 'pending':
                 # This row was assignable and passed every fence: keep walking
@@ -1699,6 +2000,7 @@ class Projector:
                 if drain:
                     handed.add(binding.owner_id)
                     self.request_drain(binding.owner_id, reason='discovery_after_assignment')
+                    shadow.request(binding.owner_id)
                 elif binding.owner_id not in walked:
                     if chain_deadline is None:
                         chain_deadline = time.monotonic() + OWNER_CHAIN_SECONDS
@@ -1726,15 +2028,27 @@ class Projector:
                             'event=batch_projection action=sweep_chain outcome=error exception_type=%s',
                             error_type(error),
                         )
-        if pending_page:
-            contention = self._sweep_finish(size, counts, touched | chained) or contention
-        if contention:
+        if pending_page and stock:
+            contention = self._sweep_finish(size, counts, blocked, touched | chained, shadow) or contention
+            self.stock_pace.read(self.has_async_followups)
+        elif pending_page:
+            self.has_async_followups = self.stock_pace.paced() or self.has_async_followups
+        shadow.finish()
+        counts['blocked'] = sum(blocked.values())
+        # A read can be fenced before its policy is available. Include those
+        # attempts without changing the historical contention-summary denominator.
+        if contention or blocked:
             logger.info(
-                'event=batch_projection action=sweep outcome=summary completed=%d waiting=%d blocked=%d error=%d',
+                'event=batch_projection action=%s outcome=summary completed=%d waiting=%d blocked=%d error=%d '
+                'blocked_groups=%s',
+                'sweep' if contention else 'sweep_blocked',
                 counts['completed'],
                 counts['waiting'],
                 counts['blocked'],
                 counts['error'],
+                json.dumps(
+                    [[reason, digest, n] for (reason, digest), n in sorted(blocked.items())], separators=(',', ':')
+                ),
             )
         if chain and walked:
             logger.info(
@@ -1744,55 +2058,61 @@ class Projector:
             )
         return counts
 
-    def _sweep_finish(self, size: int, counts: dict[str, int], touched: set[str]) -> bool:
+    def _sweep_finish(
+        self,
+        size: int,
+        counts: dict[str, int],
+        blocked: Counter[tuple[str, str]],
+        touched: set[str],
+        shadow: SweepShadow | None = None,
+    ) -> bool:
         """Advance persisted/ready rows that the pending-only assignment page skips.
 
         Async rows belong to the follow-up drain; seeing one keeps it scheduled.
         Synchronous-policy rows replay assignment and finish exactly as the
         mixed page did, so no persisted or ready obligation loses its retry.
-        FinishBackoff owns async discovery hints and synchronous deferral; see
-        utils/batch_pipeline/projection_finish_backoff.py.
         """
         from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
         contention = False
-        for segment_id in self.finish_backoff.page(size):
+        shadow = shadow if shadow is not None else SweepShadow(None)
+        snapshots = shadow.snapshots()
+        rows = self.finish_page.page(size, **({} if snapshots is None else {'snapshots': snapshots}))
+        shadow.page(self.finish_discovery.streamed, size, read='finish')
+        for segment_id in rows:
             if segment_id in touched:
+                shadow.row('finish', 'chained_skip')
                 continue
+            commit_to_text.found_by('finish')
             PROJECTION_FINISH_READS.inc()
-            entry = None
-            result = None
-            defer = True
+            entry = preimage = None
             try:
                 job, entry, binding = self.store.read(segment_id)
+                # The row as read, before any attempt mutates the hint in place: the park fence.
+                preimage = deepcopy(entry)
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 contention = contention or policy.projection_contention
                 if policy.async_projection:
-                    self.finish_backoff.observed_async(segment_id, entry)
-                    defer = False
+                    self.finish_page.observed_async(segment_id, entry)
+                    shadow.row('finish', 'async_skip')
                     continue
                 result = self._project_read(segment_id, job, entry, binding)
                 counts['completed' if result is not None else 'waiting'] += 1
+                shadow.row('finish', 'completed' if result is not None else 'waiting')
                 if result is not None:
                     PROJECTION_FINISH_COMPLETED.inc()
-            except (ProjectionBlocked, BatchPrivacyBlocked):
-                counts['blocked'] += 1
+            except (ProjectionBlocked, BatchPrivacyBlocked) as error:
+                blocked[sweep_block_group(entry, sweep_block_reason(error))] += 1
+                shadow.row('finish', 'blocked')
+                # BATCH_SCAN_PARKING: an unchanged blocked row leaves this page until its clock is due
+                # again. A hold release, a state move or a dependency event makes it due at once.
+                self.finish_page.park(segment_id, preimage)
             except Exception as error:
                 counts['error'] += 1
+                shadow.row('finish', 'error')
                 logger.error(
                     'event=batch_projection action=sweep outcome=error exception_type=%s%s',
                     error_type(error),
                     error_site_field(error),
                 )
-            finally:
-                if defer:
-                    # A failed deferral leaves the row due for the next page.
-                    try:
-                        self.finish_backoff.settled(segment_id, entry, result)
-                    except Exception as error:
-                        logger.error(
-                            'event=batch_projection action=sweep outcome=defer_error exception_type=%s%s',
-                            error_type(error),
-                            error_site_field(error),
-                        )
         return contention

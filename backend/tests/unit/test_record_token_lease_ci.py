@@ -1,5 +1,6 @@
 """The strongest local lease proofs must have an automatic CI caller."""
 
+from functools import lru_cache
 from pathlib import Path
 import yaml
 import pytest
@@ -16,18 +17,26 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
         'backend/tests/integration/test_record_custody_append_emulator.py',
         'backend/tests/unit/test_record_seal_nojob_emulator.py',
     ]
+    # The proof scope list lives with the scope resolver, not in the trigger.
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        'backend_unit_scope', ROOT / '.github/actions/ci-tier/backend_unit_scope.py'
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    paths = list(module.PATH_PRESETS['emulator-proofs'])
+    assert 'paths' not in events['pull_request']  # the scope job decides; a filter would drop the required check
     for path in files:
         assert path.removeprefix('backend/') in runner
-        for event in ('push', 'pull_request'):
-            assert path in events[event]['paths']
+        assert path in paths
+    assert 'push' not in events
     assert '"$PYTHON" -m testing.lifecycle_sim.run' in runner
     assert '--extra-test-module testing/lifecycle_properties/test_properties.py' in runner
     # These proofs must execute before the long legacy corpus consumes the
     # existing advisory job's deadline; keep its runner and timeout unchanged.
     assert runner.index('"$PYTHON" -m testing.lifecycle_sim.run') < runner.index('run_proof "sync/live overlap')
-    assert all(
-        'backend/testing/lifecycle_properties/**' in events[event]['paths'] for event in ('push', 'pull_request')
-    )
+    assert 'backend/testing/lifecycle_properties/**' in paths
     steps = workflow['jobs']['emulator-proofs']['steps']
     assert any('redis-server' in step.get('run', '') and 'ffmpeg' in step.get('run', '') for step in steps)
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
@@ -148,3 +157,63 @@ def test_invalid_rollout_vector_cannot_partially_write_job_env(monkeypatch, tmp_
     with pytest.raises(ValueError):
         exec(compile(code, '<actual composite binding step>', 'exec'), {})
     assert target.read_text() == 'PREVIOUS=kept\n'
+
+
+LEASE_FALLBACKS = {
+    'RECORD_TOKEN_LEASE_MODE': 'off',
+    'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT': '0',
+    'RECORD_TOKEN_LEASE_SECONDS': '3600',
+    'RECORD_TOKEN_LEASE_DEPLOYED_AT': '0',
+}
+
+
+@lru_cache(maxsize=None)
+def _workflow(name):
+    return yaml.safe_load((ROOT / '.github/workflows' / name).read_text())
+
+
+@lru_cache(maxsize=1)
+def _deploy_backend_stack_callers():
+    # Text prefilter keeps this inside the per-test CPU budget: only workflows
+    # that mention the composite are parsed; the parsed step is authoritative.
+    callers = []
+    for path in sorted((ROOT / '.github/workflows').glob('*.y*ml')):
+        if 'actions/deploy-backend-stack' not in path.read_text():
+            continue
+        config = _workflow(path.name)
+        for job_name, job in (config.get('jobs') or {}).items():
+            for step in job.get('steps', []):
+                if step.get('uses') == './.github/actions/deploy-backend-stack':
+                    callers.append((path.name, job_name, job, step))
+    return callers
+
+
+def test_every_deploy_backend_stack_caller_passes_the_shared_lease_vector():
+    # SCA-3748: a caller that omits these inputs gets the composite defaults,
+    # so an ordinary backend deploy silently resets the production lease ramp.
+    callers = _deploy_backend_stack_callers()
+    assert {name for name, *_ in callers} >= {'gcp_backend.yml', 'gcp_backend_auto_dev.yml'}
+    for name, job_name, job, step in callers:
+        where = f'{name}:{job_name}'
+        # Protected environment variables only resolve once the job declares its environment.
+        assert job.get('environment'), where
+        inputs = step.get('with') or {}
+        for key, fallback in LEASE_FALLBACKS.items():
+            assert inputs.get(key.lower()) == f"${{{{ vars.{key} || '{fallback}' }}}}", where
+
+
+def test_stack_callers_use_the_same_lease_expressions_as_listen_and_pusher():
+    callers = _deploy_backend_stack_callers()
+    for workflow in ('gcp_backend_pusher.yml', 'gcp_backend_listen_helm.yml'):
+        config = _workflow(workflow)
+        bindings = [
+            step['env']
+            for job in config['jobs'].values()
+            for step in job.get('steps', [])
+            if step.get('name') == 'Bind shared record token lease rollout inputs'
+        ]
+        assert bindings, workflow
+        for env in bindings:
+            for name, job_name, _, step in callers:
+                for key in LEASE_FALLBACKS:
+                    assert step['with'][key.lower()] == env[key], f'{name}:{job_name} vs {workflow} {key}'

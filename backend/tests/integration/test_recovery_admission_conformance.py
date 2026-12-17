@@ -88,7 +88,7 @@ def held(h):
 def coordinator(h, *, provider=None):
     artifacts = Mock()
     artifacts.fetch_audio.return_value = wav_bytes()
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.persist_recovery_result.return_value = 'gs://synthetic/result#18'
     provider = provider or Mock(side_effect=RuntimeError('synthetic vendor credit unavailable'))
     second = Mock(side_effect=AssertionError('provider failure is not an empty-recognition receipt'))
@@ -125,7 +125,7 @@ def test_pl057_provider_failure_retains_speech_and_never_replays_paid_intent(h, 
     assert job(h) == failed
     provider.assert_called_once()
     second.assert_not_called()
-    assert artifacts.method_calls == [call.fetch_audio(provider.call_args.args[0])]
+    assert artifacts.method_calls == [call.fetch_audio(provider.call_args.args[0], confirm_retained_digest=True)]
 
 
 def test_pl057_lost_result_ack_reconciles_same_object_without_a_second_paid_call(h):
@@ -140,8 +140,7 @@ def test_pl057_lost_result_ack_reconciles_same_object_without_a_second_paid_call
     # The write landed but its acknowledgment did not. A new process finds it
     # by the original intent token and settles through the real transaction.
     restarted, reconciled, _, _ = coordinator(h, provider=provider)
-    reconciled.find_recovery_result.return_value = uri
-    reconciled.load_result.return_value = payload
+    reconciled.recover_result.return_value = (uri, payload)
     assert restarted.recover(work.segment_id, work.owner_id) == 'reconciled'
     complete = job(h)
     assert complete['recovery']['token'] == running['recovery']['token']
@@ -164,7 +163,7 @@ def test_pl072_account_deletion_cancels_recovery_before_paid_work_or_upload(h, p
         h.customer.delete_account(work.owner_id)
     else:
 
-        def download(_item):
+        def download(_item, *, confirm_retained_digest=False):
             h.customer.delete_account(work.owner_id)
             return wav_bytes()
 

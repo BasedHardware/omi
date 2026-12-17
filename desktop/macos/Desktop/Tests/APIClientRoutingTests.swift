@@ -691,7 +691,7 @@ final class APIClientRoutingTests: XCTestCase {
 
   func testDeleteConversationRoutesToPython() async {
     let client = await makeTestClient()
-    try? await client.deleteConversation(id: "conv-456")
+    _ = try? await client.deleteConversation(id: "conv-456")
     assertRoutes(
       URLCapture.capturedRequests, host: "python-test", port: 9001,
       pathContains: "v1/conversations/conv-456?cascade=true", method: "DELETE",
@@ -895,16 +895,6 @@ final class APIClientRoutingTests: XCTestCase {
       URLCapture.capturedRequests, host: "python-test", port: 9001,
       pathContains: "v1/users/me/subscription", method: "GET",
       label: "getUserSubscription")
-  }
-
-  func testGetReferralLinkRoutesToAuthAuthority() async {
-    setenv("OMI_AUTH_API_URL", "http://auth-test:9003", 1)
-    let client = await makeTestClient()
-    _ = try? await client.getReferralLink() as ReferralLinkResponse
-    assertRoutes(
-      URLCapture.capturedRequests, host: "auth-test", port: 9003,
-      pathContains: "v1/users/me/referral", method: "GET",
-      label: "getReferralLink")
   }
 
   // MARK: - Routing behavior: Rust-routed endpoints (customBaseURL: rustBackendURL)

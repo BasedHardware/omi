@@ -22,6 +22,7 @@ def _isolate_firestore_collection_iterators(monkeypatch):
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "export_plugin_user_state", MagicMock(return_value={}))
 
 
 def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
@@ -73,6 +74,7 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
         "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS},
         "jit_data": {name: [{"id": f"{name}-1"}] for name in data_export.JIT_EXPORT_COLLECTIONS},
         "people": [{"id": "person1"}],
+        "plugin_integrations": {},
         "action_items": [{"id": "task1"}],
         "frame_vision_receipts": [{"id": "frame_vision_receipts-1"}],
         "conversation_keyframe_jobs": [{"id": "conversation_keyframe_jobs-1"}],
@@ -88,7 +90,9 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     }
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)
     data_export.iter_all_action_items.assert_called_once_with("uid1")
-    data_export.conversations_db.iter_all_conversations.assert_called_once_with("uid1", include_discarded=True)
+    data_export.conversations_db.iter_all_conversations.assert_called_once_with(
+        "uid1", include_discarded=True, include_recordings=True
+    )
     data_export.chat_db.iter_all_messages.assert_called_once_with("uid1")
 
 

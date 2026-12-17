@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-companion-microphone-purpose-missing",
+  "family": "deploy-prerequisite",
+  "violated_contract": "The Watch executable that requests microphone access must ship its own nonempty microphone purpose string in every build configuration. A string in the paired iPhone application cannot satisfy the Watch bundle's permission request.",
+  "canonical_prevention": "Resolve the actual Watch target Info.plist for every configuration in preflight and check the built companion app's Info.plist before exercising the platform permission path.",
+  "canonical_prevention_artifact": [
+    "app/ios/test/watch_recording_presentation_test.rb",
+    "app/ios/test/watch_recording_controls_probe.rb"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/ios/omiWatchApp-Info.plist",
+    "app/ios/Runner.xcodeproj/project.pbxproj"
+  ],
+  "status": "open"
+}

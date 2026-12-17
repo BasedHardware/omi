@@ -140,6 +140,9 @@ class Subscription(BaseModel):
     # have None until their first post-deploy webhook fires (renewal/cancel/etc.)
     # and are treated as pre-cutoff (grandfathered) until then.
     current_period_start: Optional[int] = None
+    # Provider-confirmed trial interval (Unix seconds); display metadata only.
+    trial_start: Optional[int] = None
+    trial_end: Optional[int] = None
     stripe_subscription_id: Optional[str] = None
     current_price_id: Optional[str] = None
     features: List[str] = []
@@ -147,6 +150,22 @@ class Subscription(BaseModel):
     limits: PlanLimits = PlanLimits()
     deprecated: bool = False
     deprecation_message: Optional[str] = None
+    # Billing provider when it is not Stripe ('play'); omitted for Stripe and every legacy row.
+    provider: Optional[Literal['play']] = None
+    # True for a prepaid no-card plan that ends on its own (nothing to renew or resubscribe); omitted otherwise.
+    prepaid: Optional[bool] = None
+
+    @model_serializer(mode='wrap')
+    def serialize_optional_provider(self, handler):
+        data = handler(self)
+        if isinstance(data, dict) and data.get('provider') is None:
+            data.pop('provider', None)
+        if isinstance(data, dict) and data.get('prepaid') is None:
+            data.pop('prepaid', None)
+        for key in ('trial_start', 'trial_end'):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class PricingOption(BaseModel):
@@ -242,6 +261,22 @@ class ProcessingBacklog(BaseModel):
     exceeds_remaining: bool = False
 
 
+class FreeMinutesWarning(BaseModel):
+    """Home may tell this free owner how much of the month's transcription allowance is used.
+
+    Present only for a mobile reader on the free plan with no billing relationship of any kind,
+    from half of the allowance up to the limit. ``used_seconds`` and ``limit_seconds`` are the
+    figures transcription admission counts. ``period_end`` (unix seconds, start of the next UTC
+    month) belongs to the same usage read; ``as_of`` is the server clock at that read, so a client
+    can time the reset without trusting its own clock. Built by ``utils.free_minutes_warning``.
+    """
+
+    used_seconds: int
+    limit_seconds: int
+    period_end: int
+    as_of: int
+
+
 class PaymentIssueMonthlySwitch(BaseModel):
     """The plan's catalog monthly price, charged today by POST /v1/payments/payment-issue/monthly-switch.
 
@@ -254,26 +289,85 @@ class PaymentIssueMonthlySwitch(BaseModel):
     yearly_amount: int
 
 
-class PaymentIssue(BaseModel):
-    """A paid plan whose renewal charge failed and can still be paid.
+class PaymentIssueAutoMonthly(BaseModel):
+    """This account's place in the ``yearly-decline-step-down`` test (utils/auto_monthly.py).
 
-    Set only while the stored Stripe subscription is past_due or unpaid with an
-    open invoice. The fix is a Stripe-hosted page the client opens through
+    ``arm`` is what the app reports as the exposure. The other fields are set together, only in
+    ``auto_monthly`` and only once a device accepted the advance notice: on or after
+    ``move_not_before`` (Unix seconds) the server moves the plan to ``monthly_amount`` a month if the
+    yearly charge of ``yearly_amount`` still fails. Amounts are minor units of ``currency``.
+    """
+
+    arm: Literal['control', 'auto_monthly']
+    move_not_before: Optional[int] = None
+    monthly_amount: Optional[int] = None
+    yearly_amount: Optional[int] = None
+    currency: Optional[str] = None
+
+    @model_serializer(mode='wrap')
+    def serialize_without_unset_move(self, handler):
+        data = handler(self)
+        return {name: value for name, value in data.items() if value is not None}
+
+
+class MonthlyMove(BaseModel):
+    """The server moved this account's declined yearly plan to monthly (utils/auto_monthly.py).
+
+    Sent for 30 days after the move so the app can confirm it once. ``amount`` (minor units of
+    ``currency``) was charged at ``moved_at`` (Unix seconds).
+    """
+
+    amount: int
+    currency: str
+    moved_at: int
+
+
+class PaymentIssue(BaseModel):
+    """A paid plan whose charge failed and can still be paid.
+
+    ``renewal_declined``: a renewal charge failed; set while the stored Stripe subscription is
+    past_due or unpaid with an open invoice. ``trial_charge_declined``: the first charge after a
+    free trial failed; set only while the subscription is past_due and Stripe still retries that
+    invoice. The fix is a Stripe-hosted page the client opens through
     POST /v1/payments/customer-portal; this response carries no payment URL.
     """
 
     status: Literal['past_due', 'unpaid']
     plan: PlanType
+    # Omitted for a renewal, so a renewal body is unchanged; clients read a missing kind as a renewal.
+    # Clients that predate ``kind`` ignore it and draw the renewal row.
+    kind: Literal['renewal_declined', 'trial_charge_declined'] = 'renewal_declined'
     # A declined yearly renewal may move to the same plan's monthly price instead
     # (utils/monthly_switch.py). Omitted when not offered; older clients ignore it.
     monthly_switch: Optional[PaymentIssueMonthlySwitch] = None
+    # Set only for an account the yearly-decline-step-down test enrolls; omitted otherwise, so the
+    # body is unchanged for everyone else. Older clients ignore it.
+    auto_monthly: Optional[PaymentIssueAutoMonthly] = None
 
     @model_serializer(mode='wrap')
     def serialize_optional_monthly_switch(self, handler):
         data = handler(self)
         if data.get('monthly_switch') is None:
             data.pop('monthly_switch', None)
+        if data.get('auto_monthly') is None:
+            data.pop('auto_monthly', None)
+        if data.get('kind') == 'renewal_declined':
+            data.pop('kind', None)
         return data
+
+
+class PlayBasePlan(BaseModel):
+    id: str
+    interval: Literal['month', 'year']
+
+
+class PlayBillingConfig(BaseModel):
+    """What an Android client needs to sell Omi Pro through Google Play Billing."""
+
+    product_id: str
+    base_plans: List[PlayBasePlan]
+    trial_offer_id: str
+    obfuscated_account_id: str
 
 
 class UserSubscriptionResponse(BaseModel):
@@ -316,10 +410,25 @@ class UserSubscriptionResponse(BaseModel):
     cloud_screen_vectors: Optional[bool] = None
     # A failed renewal the user can still pay. Omitted when there is none; older clients ignore it.
     payment_issue: Optional[PaymentIssue] = None
+    # Set only when this Android build must buy through Google Play; omitted otherwise.
+    play_billing: Optional[PlayBillingConfig] = None
+    # True when this user may redeem a prepaid code with no card; omitted otherwise.
+    prepaid_code_redeem: Optional[bool] = None
+    # Set only while Home may warn a free owner about used minutes; omitted otherwise. Older
+    # clients ignore it, and a client must show no warning without it.
+    free_minutes_warning: Optional[FreeMinutesWarning] = None
+    # Set for 30 days after the server moved a declined yearly plan to monthly; omitted otherwise.
+    monthly_move: Optional[MonthlyMove] = None
 
     @model_serializer(mode='wrap')
     def serialize_optional_held_audio(self, handler):
         data = handler(self)
+        if data.get('monthly_move') is None:
+            data.pop('monthly_move', None)
+        if data.get('prepaid_code_redeem') is None:
+            data.pop('prepaid_code_redeem', None)
+        if data.get('play_billing') is None:
+            data.pop('play_billing', None)
         if data.get('cloud_screen_vectors') is None:
             data.pop('cloud_screen_vectors', None)
         if data.get('held_audio') is None:
@@ -328,6 +437,8 @@ class UserSubscriptionResponse(BaseModel):
             data.pop('processing_backlog', None)
         if data.get('payment_issue') is None:
             data.pop('payment_issue', None)
+        if data.get('free_minutes_warning') is None:
+            data.pop('free_minutes_warning', None)
         return data
 
 

@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories/action_items are properly guarded
 in the Developer API write endpoints and knowledge graph rebuild.
 """
 
+from contextlib import nullcontext
 from unittest.mock import patch, MagicMock
 import os
 import pytest
@@ -57,6 +58,8 @@ _stubs = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'google.cloud.firestore_v1.FieldFilter',
     'pinecone',
     'typesense',
@@ -301,9 +304,15 @@ class TestDevApiConversationLockEnforcement:
 
         from routers.developer import delete_conversation_endpoint
 
-        result = delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
+        # Deletion also erases the conversation's WAL handoff objects in GCS.
+        with (
+            patch('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext()),
+            patch('database.batch_pipeline_purge.purge_record_wal_owner') as wal_purge,
+        ):
+            result = delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
         conversations_db.delete_conversation.assert_called_once_with('test-uid', 'conv-1')
+        wal_purge.assert_any_call('test-uid', 'conv-1')
 
 
 # =============================================================================

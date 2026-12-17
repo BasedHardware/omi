@@ -8,6 +8,8 @@ maintenanceMode: false
 replicaCount: 1
 # Safe without an environment overlay. Dev explicitly opts into the fleet.
 fleetRetired: true
+# 15s preStop + the 120s gateway request timeout, with margin.
+terminationGracePeriodSeconds: 150
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
@@ -212,15 +214,6 @@ tolerations: []
 affinity: {}
 
 topologySpreadConstraints: []
-
-# Japanese live-window model (templates/ja-deployment.yaml). Off by default; when on,
-# listen reaches it at http://<release>-parakeet-ja.<namespace>.svc.cluster.local:<port>
-# through HOSTED_PARAKEET_JA_API_URL, ramped by PARAKEET_JA_WINDOW_PERCENT.
-ja:
-  enabled: false
-  replicaCount: 1
-  model: nvidia/parakeet-tdt_ctc-0.6b-ja
-  extraEnv: []
 
 # Shared internal Gateway is opt-in; old Service/Ingress remain rollback paths.
 gateway:

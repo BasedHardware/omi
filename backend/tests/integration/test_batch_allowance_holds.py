@@ -1,13 +1,26 @@
 """Allowance parking/release on the shared sim, Firestore and Postgres matrix."""
 
+import json
+from datetime import datetime, timezone
 from unittest.mock import Mock
+from threading import Barrier, Lock
+import time
 
 import pytest
+from google.api_core.exceptions import Aborted
 
 from testing.store_fixtures import store_backend  # noqa: F401
-from utils.batch_pipeline.allowance_hold import AllowanceHolds
-from database.batch_pipeline_allowance_hold import OWNERS, STATE, park
-from utils.batch_pipeline.contracts import WorkItem, WorkResult, Priority
+from database import batch_pipeline_allowance_migration as migration
+from database import batch_pipeline_store as store_module
+from database.batch_pipeline_allowance_migration import KEY, apply_page, counts
+from database.batch_pipeline_intake import admit
+from config import batch_idle_backlog
+from config.policy import BatchUnitPolicy
+from utils.batch_pipeline import idle_promote
+from utils.batch_pipeline.allowance_hold import AllowanceHolds, Entitlement, authority, generation
+from utils.batch_pipeline.input_retention import STAGING_BUCKET
+from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, STATE, park
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult, Priority
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
@@ -16,14 +29,16 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def h(store_backend, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED', raising=False)
+    monkeypatch.delenv('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', raising=False)
     store_backend.seed_user('owner')
     return store_backend
 
 
-def enqueue(h, segment='a', capture=1):
+def enqueue(h, segment='a', capture=1, owner='owner'):
     queue = Scheduler(h.store)
-    queue.enqueue(WorkItem(segment, h.uid('owner'), capture, f'gs://synthetic/{segment}', 30, Priority.DEEP), 0)
+    queue.enqueue(WorkItem(segment, h.uid(owner), capture, f'gs://synthetic/{segment}', 30, Priority.DEEP), 0)
     return queue
 
 
@@ -31,11 +46,199 @@ def get(h, segment='a'):
     return h.store.run(lambda tx: tx.get('jobs', segment))
 
 
-def hold(h, segment='a', capture=1, now=2):
-    queue = enqueue(h, segment, capture)
+def hold(h, segment='a', capture=1, now=2, owner='owner'):
+    queue = enqueue(h, segment, capture, owner)
     lease = queue.pull(now - 1)[0]
     assert queue.defer(segment, lease.token, now, held_reason='allowance_exhausted', admission_refused=True)
     return queue
+
+
+def admit_intake(h, now, refusal, segments=('z', 'a')):
+    uid = h.uid('owner')
+    items = [
+        WorkItem(
+            segment,
+            uid,
+            now - 600 + offset,
+            f'gs://synthetic/{segment}',
+            30,
+            Priority.DEEP,
+            privacy_generation=0,
+            requires_compute_admission=True,
+        )
+        for offset, segment in enumerate(segments)
+    ]
+    binding = ProjectionBinding(uid, 'bp_intake', 'content', segments)
+    return admit(
+        h.store,
+        items,
+        binding,
+        now,
+        namespace=h.namespace,
+        policy=BatchUnitPolicy(batch_enabled=True),
+        intake={'owner_id': uid, 'lane': 'backfill', 'segment_ids': list(segments)},
+        intake_refusal=refusal,
+    )
+
+
+def test_intake_parks_before_queueing_and_releases_in_capture_order(h):
+    now = time.time()
+    refusal = IntakeRefusal(now, (None, None))
+    key = owner_key(h.uid('owner'))
+    receipt = admit_intake(h, now, refusal)
+    assert admit_intake(h, now, refusal) == receipt
+    owner = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert owner['held_count'] == owner['revision'] == 2 and owner['active']
+
+    for segment in ('z', 'a'):
+        row = get(h, segment)
+        assert row['state'] == STATE and row['allowance_held_at'] == now
+        assert row['compute_decision'] == {'outcome': 'held', 'reason': 'allowance_exhausted', 'at': now}
+        assert row['last_policy_hold'] == {'reason': 'allowance_exhausted', 'at': now}
+        assert not row['merge_pending'] and not row['token'] and not row['lease_until']
+        assert row['next'] == '' and row['attempt'] == 0
+        assert 'retry_started_at' not in row and 'admission_refusals' not in row
+
+    queue = Scheduler(h.store)
+    assert h.store.run(lambda tx: (tx.first_pending(key), tx.fresh_first_pending(key))) == (None, None)
+    assert not h.store.run(lambda tx: tx.get('queues', f'2_{key}'))
+    # Frozen GPU recovery discovers only leased/retry rows, and pull follows ready owner queues.
+    for state in ('leased', 'retry'):
+        assert h.store.due(state, now + 10000, 100) == []
+    assert queue.pull(now + 1) == []
+    assert h.store.oldest(2) is None
+
+    current = ['exhausted', False]
+    service = AllowanceHolds(h.store, lambda *args: tuple(current))
+    assert service.tick(now + 2) == 0
+    current[:] = ['upgraded', True]
+    assert service.tick(now + 400, page_size=1) == 1
+    assert service.tick(now + 401, page_size=1) == 1
+    assert service.tick(now + 402, page_size=1) == 0
+    assert [lease.item.segment_id for lease in queue.pull(now + 403, limit=2)] == ['z', 'a']
+    for segment in ('z', 'a'):
+        row = get(h, segment)
+        assert row['compute_decision'] == {'outcome': 'unattempted'} and not row.get('compute_admission_token')
+    owner = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert owner['held_count'] == 0 and not owner['active']
+
+
+def test_pl1003_month_rollover_preserves_held_stock_until_authority_changes(h, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'off')
+    december = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    november = december - 3600
+    snapshot = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    key = owner_key(h.uid('owner'))
+    queue = hold(h, capture=november - 60, now=november)
+
+    def resolve(uid, now, previous):
+        assert uid == h.uid('owner')
+        return Entitlement(generation(snapshot, now), now >= december, authority(snapshot, now))
+
+    assert AllowanceHolds(h.store, resolve).tick(november) == 0
+    previous = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert previous['generation'] == generation(snapshot, november)
+
+    # A replacement controller reads the persisted authority across the month boundary.
+    controller = AllowanceHolds(h.store, resolve)
+    assert controller.tick(december) == 0
+    current = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert current['generation'] == generation(snapshot, december)
+    assert current['generation'] != previous['generation']
+    assert current['authority'] == previous['authority']
+    assert current['held_count'] == 1 and not current['draining']
+    assert get(h)['state'] == STATE
+    assert queue.pull(december) == []
+
+    snapshot['subscription']['plan'] = 'unlimited_v2'
+    assert controller.tick(december + 3600) == 1
+    assert controller.tick(december + 7200) == 0
+    assert h.store.run(lambda tx: tx.get(OWNERS, key))['held_count'] == 0
+    assert [lease.item.segment_id for lease in queue.pull(december + 7200)] == ['a']
+
+
+def test_pl1004_closed_month_idle_drain_preserves_ordinary_priority(h, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'true')
+    november = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
+    december = datetime(2026, 12, 2, tzinfo=timezone.utc).timestamp()
+    queue = Scheduler(h.store)
+    backlog_ids = {f'held-{index}' for index in range(9)}
+    for index, segment in enumerate(sorted(backlog_ids)):
+        hold(h, segment=segment, capture=november + index, now=november + 60 + index)
+
+    def resolve(*_):
+        return Entitlement('current', False, 'authority')
+
+    assert AllowanceHolds(h.store, resolve, idle_until=december).tick(december) == 0
+    assert queue.pull(december, 32) == []
+    now = december + 3600
+    assert AllowanceHolds(h.store, resolve, idle_until=now + 60).tick(now) == len(backlog_ids)
+    for priority in (Priority.FRESH, Priority.RECENT, Priority.DEEP):
+        segment = f'ordinary-{priority.name}'
+        assert queue.enqueue(WorkItem(segment, h.uid('owner'), now, f'gs://synthetic/{segment}', 30, priority), now)
+
+    ordinary = queue.pull(now, 32)
+    assert [lease.item.priority for lease in ordinary] == [Priority.FRESH, Priority.RECENT]
+    assert [lease.item.priority for lease in queue.pull(now, 32)] == [Priority.DEEP]
+    backlog = queue.pull(now, 32)
+    assert len(backlog) == 8
+    assert all(lease.item.priority == Priority.BACKLOG for lease in backlog)
+    assert {lease.item.segment_id for lease in backlog} < backlog_ids
+    for segment in backlog_ids:
+        assert get(h, segment)['idle_backlog']['period'] == '2026-11'
+
+
+@pytest.mark.parametrize('from_backlog', [False, True])
+def test_pl1004_staged_age_promotes_once_at_day_45(h, monkeypatch, from_backlog):
+    staged = datetime(2026, 11, 10, tzinfo=timezone.utc).timestamp()
+    capture = datetime(2026, 10, 31, tzinfo=timezone.utc).timestamp()
+    due = staged + 45 * 86400
+    queue = hold(h, capture=capture, now=staged + 60)
+
+    def set_staging_clock(tx):
+        row = tx.get('jobs', 'a')
+        row.update(audio_staged_at=staged, enqueued_at=staged, audio_uri=f'gs://{STAGING_BUCKET}/synthetic/a')
+        tx.put('jobs', 'a', row)
+
+    h.store.run(set_staging_clock)
+    if from_backlog:
+        assert h.store.run(lambda tx: queue.release_backlog_in_transaction(tx, tx.get('jobs', 'a'), due - 2))
+    # Candidate discovery is Firestore-specific. Exercise the shared promotion
+    # decision and transaction on every store with one synthetic candidate.
+    monkeypatch.setattr(
+        idle_promote,
+        'candidates',
+        lambda store, backlog, field, *args: (
+            [('a', staged)] if backlog == from_backlog and field == 'audio_staged_at' else []
+        ),
+    )
+    before = get(h)
+    idle_promote.promote_page(h.store, due - 1, None)
+    assert get(h) == before
+    idle_promote.promote_page(h.store, due, None)
+    after = get(h)
+    assert after['state'] == 'ready' and after['priority'] == Priority.DEEP
+    assert after['idle_backlog']['period'] == '2026-10'
+    assert h.store.run(lambda tx: tx.get(OWNERS, owner_key(h.uid('owner'))))['held_count'] == 0
+    idle_promote.promote_page(h.store, due + 1, None)
+    assert get(h) == after
+
+
+def test_probe_crossing_owner_release_falls_back_to_worker(h):
+    now = time.time()
+    key = owner_key(h.uid('owner'))
+    h.store.run(
+        lambda tx: tx.put(
+            OWNERS,
+            key,
+            {'owner_id': h.uid('owner'), 'owner_key': key, 'generation': 'upgraded', 'cutoff': now},
+        )
+    )
+    admit_intake(h, now, IntakeRefusal(now, (None, None)), segments=('z',))
+    assert get(h, 'z')['state'] == 'ready'
+    assert 'held_count' not in h.store.run(lambda tx: tx.get(OWNERS, key))
 
 
 def test_held_is_absent_from_retry_pending_and_age_scans_and_retains_audio(h):
@@ -261,11 +464,10 @@ def test_privacy_fence_prevents_release_without_resurrecting_work(h):
     assert h.store.allowance_owners(10000, 100) == []
 
 
-def test_migration_count_only_resume_and_cas(h, monkeypatch):
+@pytest.mark.parametrize('concurrency', [1, 4])
+def test_migration_count_only_resume_and_cas(h, monkeypatch, concurrency):
     if h.name != 'emulator':
         pytest.skip('Firestore migration queries require the actual emulator')
-    from database.batch_pipeline_allowance_migration import apply_page, counts
-
     monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')
     hold(h, 'a')
     hold(h, 'b', capture=2, now=4)
@@ -273,31 +475,268 @@ def test_migration_count_only_resume_and_cas(h, monkeypatch):
     assert counts(h.store) == {'retry': 3, 'allowance_retry': 3, 'policy_held': 0}
     assert get(h)['state'] == 'retry'  # Dry-run cannot mutate rows.
     monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED')
-    assert apply_page(h.store, 10, size=1)['parked'] == 1
+    assert apply_page(h.store, 10, size=1, concurrency=concurrency)['parked'] == 1
     # The scheduler can race the migration's next page. Its state CAS and the
     # migration predicate must neither append nor count a parked row twice.
     assert queue.recover(100) == 2
-    assert apply_page(h.store, 101, size=1)['complete']
+    assert apply_page(h.store, 101, size=1, concurrency=concurrency)['complete']
     assert counts(h.store) == {'retry': 0, 'allowance_retry': 0, 'policy_held': 3}
-    assert apply_page(h.store, 102, size=1)['parked'] == 0
+    assert apply_page(h.store, 102, size=1, concurrency=concurrency)['parked'] == 0
 
 
-def test_migration_failure_preserves_checkpoint(h, monkeypatch):
+@pytest.mark.parametrize('concurrency', [1, 4])
+def test_migration_failure_preserves_checkpoint(h, monkeypatch, concurrency):
     if h.name != 'emulator':
         pytest.skip('Firestore migration queries require the actual emulator')
-    from database.batch_pipeline_allowance_migration import KEY, apply_page
-
     monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')
     hold(h, 'a')
     hold(h, 'b', capture=2, now=4)
     monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED')
-    assert apply_page(h.store, 10, size=1)['parked'] == 1
+    assert apply_page(h.store, 10, size=1, concurrency=concurrency)['parked'] == 1
     marker = h.store.client.collection(f'{h.namespace}_migrations').document(KEY)
     before = marker.get().to_dict()
     original = h.store.run
     monkeypatch.setattr(h.store, 'run', Mock(side_effect=RuntimeError('injected failure')))
     with pytest.raises(RuntimeError, match='injected failure'):
-        apply_page(h.store, 11, size=1)
+        apply_page(h.store, 11, size=1, concurrency=concurrency)
     assert marker.get().to_dict() == before
     monkeypatch.setattr(h.store, 'run', original)
-    assert apply_page(h.store, 12, size=1)['parked'] == 1
+    assert apply_page(h.store, 12, size=1, concurrency=concurrency)['parked'] == 1
+
+
+def test_migration_parallel_commit_fences_and_stale_page_replay(h, monkeypatch):
+    if h.name != 'emulator':
+        pytest.skip('Firestore migration requires actual transaction commits')
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')
+    h.seed_user('other')
+    h.seed_user('blocked')
+    for index, (key, owner) in enumerate([('a', 'owner'), ('b', 'other'), ('c', 'owner'), ('d', 'blocked')]):
+        hold(h, key, capture=index + 1, now=index * 2 + 2, owner=owner)
+    monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED')
+    # Capture exactly the discovery hints a driver could have seen before a crash.
+    rows = list(migration.candidates(h.store).order_by('__name__').limit(100).select(['owner_key']).stream())
+    h.customer.block_privacy(h.uid('blocked'))  # Fresh fence after discovery.
+    barrier = Barrier(2, timeout=10)
+    active, seen = set(), []
+    lock = Lock()
+    original = h.store.run
+    marker = h.store.client.collection(f'{h.namespace}_migrations').document(migration.KEY)
+
+    def run(body, **options):
+        identity = []
+
+        def wrapped(tx):
+            result = body(tx)
+            if result:
+                job = next(value for (table, _), value in tx.writes.items() if table == 'jobs')
+                owner = job['owner_key']
+                identity.append(owner)
+                with lock:
+                    assert owner not in active
+                    active.add(owner)
+                    seen.append(job['segment_id'])
+                if job['segment_id'] in ('a', 'b'):
+                    barrier.wait()
+                assert not marker.get().exists
+            return result
+
+        try:
+            return original(wrapped, **options)
+        finally:
+            if identity:
+                with lock:
+                    active.remove(identity[0])
+
+    monkeypatch.setattr(h.store, 'run', run)
+    report = migration.apply_page(h.store, 20, concurrency=2)
+    assert report == {'examined': 4, 'parked': 3, 'fenced': 1, 'complete': True}
+    assert seen.index('a') < seen.index('c')
+    monkeypatch.setattr(h.store, 'run', original)
+    before = {key: get(h, key) for key in ('a', 'b', 'c', 'd')}
+    owners = h.store.client.collection(f'{h.namespace}_allowance_holds')
+    marks = {label: owners.document(owner_key(h.uid(label))).get().to_dict() for label in ('owner', 'other')}
+    # Re-examine already parked rows from the stale page: zero new holds/writes.
+    assert migration._apply_rows(h.store, rows, 21, 4, migration.RowRateLimiter(50)) == (0, 1)
+    assert {key: get(h, key) for key in before} == before
+    assert {label: owners.document(owner_key(h.uid(label))).get().to_dict() for label in marks} == marks
+    assert marks['owner']['held_count'] == 2 and marks['other']['held_count'] == 1
+    assert get(h, 'd')['state'] == 'retry'
+
+
+@pytest.mark.parametrize('retry_kind', ['outer_read', 'sdk_commit'])
+def test_migration_sdk_retry_is_rate_limited(h, monkeypatch, retry_kind):
+    if h.name != 'emulator':
+        pytest.skip('Actual Firestore SDK transaction retry required')
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')
+    hold(h)
+    monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED')
+    limiter = migration.RowRateLimiter(50)
+    api = h.store.client._firestore_api
+    begin = Mock(wraps=api.begin_transaction)
+    monkeypatch.setattr(api, 'begin_transaction', begin)
+    original_acquire = limiter.acquire
+    permits = []
+
+    def permit(stopped):
+        assert begin.call_count == len(permits)  # Permit must precede BeginTransaction.
+        permits.append(True)
+        original_acquire(stopped)
+
+    acquire = Mock(side_effect=permit)
+    monkeypatch.setattr(limiter, 'acquire', acquire)
+    attempts = []
+    original = h.store.run
+    monkeypatch.setattr(store_module, 'contention_retry_enabled', lambda: retry_kind == 'outer_read')
+    if retry_kind == 'sdk_commit':
+        commit = api.commit
+        aborted = []
+
+        def commit_after_abort(*args, **kwargs):
+            if not aborted:
+                aborted.append(True)
+                # A real Aborted response releases the attempt's locks. Model
+                # that server-side effect before injecting the SDK response.
+                request = kwargs['request']
+                api.rollback(
+                    request={'database': request['database'], 'transaction': request['transaction']},
+                    metadata=kwargs.get('metadata', ()),
+                )
+                raise Aborted('synthetic commit abort')
+            return commit(*args, **kwargs)
+
+        monkeypatch.setattr(api, 'commit', commit_after_abort)
+
+    def run(body, **options):
+        def retry_once(tx):
+            result = body(tx)
+            attempts.append(True)
+            if len(attempts) == 1 and retry_kind == 'outer_read':
+                raise Aborted('synthetic abort before flush')
+            return result
+
+        return original(retry_once, **options)
+
+    monkeypatch.setattr(h.store, 'run', run)
+    assert migration.apply_page(h.store, 10, concurrency=2, rate_limiter=limiter)['parked'] == 1
+    assert len(attempts) == acquire.call_count == 2
+    monkeypatch.setattr(h.store, 'run', original)
+    assert get(h)['state'] == STATE
+    assert h.store.run(lambda tx: tx.get(OWNERS, owner_key(h.uid('owner'))))['held_count'] == 1
+
+
+@pytest.mark.parametrize('concurrency,row_reads', [(1, 5), (2, 4)])
+def test_migration_rpc_envelope_keeps_fences_and_batches_only_job_owner(h, monkeypatch, concurrency, row_reads):
+    if h.name != 'emulator':
+        pytest.skip('Measure actual SDK RPCs against loopback Firestore')
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')
+    hold(h)
+    monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":0,"privacy_negative_lookup_cache":0}')
+    api = h.store.client._firestore_api
+    calls = {}
+    for name in ('begin_transaction', 'batch_get_documents', 'commit', 'run_query'):
+        calls[name] = Mock(wraps=getattr(api, name))
+        monkeypatch.setattr(api, name, calls[name])
+    assert apply_page(h.store, 10, concurrency=concurrency)['parked'] == 1
+    # Page overhead: initial progress get + query + begin/get/commit checkpoint.
+    assert calls['begin_transaction'].call_count == 2
+    assert calls['batch_get_documents'].call_count == row_reads + 2
+    assert calls['commit'].call_count == 2
+    assert calls['run_query'].call_count == 1
+
+
+@pytest.mark.parametrize('frontier_hint', [0, 100], ids=['transactional-frontier', 'hinted-frontier'])
+def test_release_allowance_input_rpc_envelope_keeps_fences(h, monkeypatch, frontier_hint):
+    from database.batch_pipeline_quarantine_recovery import RecoveryStore
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    now = time.time()
+    monkeypatch.setenv(
+        'FIRESTORE_READ_LEVERS',
+        json.dumps(
+            {
+                'bpp_generation_memo': 0,
+                'privacy_negative_lookup_cache': 0,
+                'bpp_owner_memo': 0,
+                'admission_frontier_hint': frontier_hint,
+            }
+        ),
+    )
+    uid = h.uid('owner')
+    key = owner_key(uid)
+    admit(
+        h.store,
+        [
+            WorkItem(
+                'z',
+                uid,
+                now - 600,
+                f'gs://{STAGING_BUCKET}/z#1',
+                30,
+                Priority.DEEP,
+                privacy_generation=0,
+                requires_compute_admission=True,
+            )
+        ],
+        ProjectionBinding(uid, 'bp_intake', 'content', ('z',)),
+        now,
+        namespace=h.namespace,
+        policy=BatchUnitPolicy(batch_enabled=True),
+        intake={'owner_id': uid, 'lane': 'backfill', 'segment_ids': ['z']},
+        intake_refusal=IntakeRefusal(now, (None, None)),
+    )
+    snapshot = get(h, 'z')
+    recovery = RecoveryStore(h.store)
+
+    tx_runs = 0
+    writes_by_table = []
+    original_run = h.store.run
+
+    def tracked_run(body, **options):
+        nonlocal tx_runs
+        tx_runs += 1
+
+        def wrapped(tx):
+            orig_put = tx.put
+
+            def put(table, doc_key, value):
+                writes_by_table.append((table, doc_key))
+                return orig_put(table, doc_key, value)
+
+            tx.put = put
+            return body(tx)
+
+        return original_run(wrapped, **options)
+
+    monkeypatch.setattr(h.store, 'run', tracked_run)
+    rpc_calls = {}
+    if h.name == 'emulator':
+        api = h.store.client._firestore_api
+        for name in ('begin_transaction', 'batch_get_documents', 'commit', 'run_query'):
+            rpc_calls[name] = Mock(wraps=getattr(api, name))
+            monkeypatch.setattr(api, name, rpc_calls[name])
+
+    # Unentitled release fails closed before opening any store transaction or Firestore RPC.
+    assert not recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: False)
+    assert tx_runs == 0 and not writes_by_table
+    if h.name == 'emulator':
+        assert sum(call.call_count for call in rpc_calls.values()) == 0
+
+    # Entitled release runs one transaction touching only allowance hold, queue, control, and job rows.
+    assert recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: True)
+    assert tx_runs == 1
+    assert {table for table, _ in writes_by_table} == {'allowance_holds', 'queues', 'control', 'jobs'}
+    if h.name == 'emulator':
+        # A hinted activation rechecks the frontier and lifts the control shard
+        # in one separate transaction after the primary release commits.
+        extra = int(bool(frontier_hint))
+        assert rpc_calls['begin_transaction'].call_count == 1 + extra
+        assert rpc_calls['commit'].call_count == 1 + extra
+        assert rpc_calls['run_query'].call_count <= 1 + extra
+        assert rpc_calls['batch_get_documents'].call_count <= 16 + extra
+
+    # Read-back opens its own transactions. Check the release budget before it.
+    released = get(h, 'z')
+    assert released['state'] == 'ready' and released['compute_decision'] == {'outcome': 'unattempted'}
+    hold_row = original_run(lambda tx: tx.get(OWNERS, key))
+    assert hold_row['held_count'] == 0 and not hold_row['active']

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 
 import pytest
+from psycopg import sql
 
 from database import batch_pipeline_shadow_hook as hook
 from database import batch_pipeline_store
@@ -41,14 +42,14 @@ class Conn:
         self.shadow, self.result = shadow, []
 
     def execute(self, query, params=None):
-        text = str(query)
+        text = query.as_string(None) if isinstance(query, sql.Composable) else str(query)
         self.shadow.statements.append((text, params))
         self.result = []
         # Only owner-census SQL needs results; normal copy reads/writes use
         # Shadow's document seam. Match the current SQL's owner predicates.
-        if text.startswith('SELECT key, doc->'):
+        if text.startswith('SELECT key FROM jobs'):
             self.result = [
-                (key, doc.get('shared_gpu_key'))
+                (key,)
                 for (table, key), doc in self.shadow.rows.items()
                 if table == 'jobs' and (doc.get('owner_key') == params[1] or doc.get('owner_id') == params[2])
             ]
@@ -271,6 +272,9 @@ def test_privacy_purge_reaches_retained_target_with_all_mirror_controls_off(prod
     primary, shadow, mirror = production
     uid, key = owner()
     shadow.rows[('jobs', 'erased')] = {'owner_key': key, 'owner_id': uid}
+    reservation = {'segment_id': 'legacy-segment', 'token': 'legacy-token', 'lease_until': 123}
+    primary.rows[('gpus', 'legacy')] = reservation.copy()
+    shadow.rows[('gpus', 'legacy')] = reservation.copy()
     monkeypatch.setenv('BATCH_JOBSTORE_MODE', 'firestore')
     monkeypatch.setenv('JOBSTORE_SHADOW_WRITES', 'off')
     monkeypatch.setenv('JOBSTORE_PRODUCTION_MIRROR', 'off')
@@ -289,6 +293,8 @@ def test_privacy_purge_reaches_retained_target_with_all_mirror_controls_off(prod
     assert not jobstore_mirror_factory_admits(NAMESPACE)
     assert hook.purge_owner(NAMESPACE, uid) >= 1
     assert ('jobs', 'erased') not in shadow.rows and shadow.upserts == []
+    assert ('gpus', 'legacy') not in shadow.rows
+    assert primary.rows[('gpus', 'legacy')] == reservation
     assert built == ([] if cached else [NAMESPACE])
     assert not shadow.pool.closed  # cold and cached handles now borrow process-owned pools
     assert any('pg_advisory_xact_lock(hashtextextended' in query for query, _ in shadow.statements)
@@ -302,9 +308,9 @@ def test_previously_handed_out_index_falls_back_after_production_config_kill(pro
     monkeypatch.setattr(dual_store, '_configured_copy', lambda actual_primary: mirror)
     store = hook.shadow_from_env(primary)
     assert isinstance(store, IndexStore) and store.enabled()
-    assert store.due('leased', 1) == ['primary']  # initial authoritative sweep
-    monkeypatch.setattr(store._index, 'due', lambda *args: ['pg-hint'])
-    assert store.due('leased', 1) == ['pg-hint']
+    assert store.due('leased', 1) == ['primary']
+    monkeypatch.setattr(store._index, 'due', lambda *args: pytest.fail('unproven production coverage'))
+    assert store.due('leased', 1) == ['primary']  # configuration is not complete-query coverage
     monkeypatch.setenv('JOBSTORE_PRODUCTION_MIRROR', 'off')
     assert not store.enabled()
     assert store.due('leased', 1) == ['primary']

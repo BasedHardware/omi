@@ -88,6 +88,7 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
     http_client = _module(
         'utils.http_client',
         get_auth_client=lambda: None,
+        get_pinned_delivery_client=lambda: None,
         # Passthrough: none of this file's tests exercise the setup_completed_url
         # branch (default is_user_app_enabled=True skips it), so this only needs
         # to satisfy the import and match safe_request_target's (url, extra) shape.

@@ -11,8 +11,13 @@ fails after deployment is included. Exit 0: clean; 1: matching held units;
 import argparse
 import datetime as dt
 import json
+from pathlib import Path
 import subprocess
+import sys
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.firestore_target import PROD_PROJECT, resolve_database_id  # noqa: E402
 
 
 def scalar(value):
@@ -48,8 +53,13 @@ def summarize(rows, since):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--database')
     parser.add_argument('--since', required=True, help='UTC release time, e.g. 2026-11-04T00:00:00Z')
     args = parser.parse_args()
+    try:
+        database = resolve_database_id(PROD_PROJECT, args.database)
+    except ValueError as error:
+        parser.error(str(error))
     since = dt.datetime.fromisoformat(args.since.replace('Z', '+00:00'))
     if since.tzinfo is None:
         parser.error('--since requires a timezone')
@@ -72,7 +82,7 @@ def main():
             ['gcloud', 'auth', 'print-access-token'], capture_output=True, text=True, check=True, timeout=60
         ).stdout.strip()
         request = urllib.request.Request(
-            'https://firestore.googleapis.com/v1/projects/based-hardware/databases/(default)/documents:runQuery',
+            f'https://firestore.googleapis.com/v1/projects/{PROD_PROJECT}/databases/{database}/documents:runQuery',
             data=json.dumps(query).encode(),
             headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
         )

@@ -1,16 +1,28 @@
+import 'dart:async';
+
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/widgets/freemium_switch_dialog.dart';
+import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_markdown_widget.dart';
 import 'package:omi/pages/conversation_detail/widgets/note_sections_sliver.dart';
@@ -22,6 +34,9 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/omi_map_preview.dart';
 import 'maps_util.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 /// The detail page's length label: the same rule and format as the conversation list row
 /// ([ServerConversation.getDurationInSeconds], [OmiDuration.compact]), so both always agree.
@@ -126,13 +141,14 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     final text = widget.controller?.text ?? '';
     // At rest the title is drawn as text so a long one ends in "…" instead of being cut off; the
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
-    final atRest = text.isNotEmpty && !(widget.focusNode?.hasFocus ?? false);
+    final preview = widget.displayText?.call(text) ?? text;
+    final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
     final field = _buildField(context);
     if (!atRest) return field;
     return Stack(
       children: [
-        Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
-        Positioned.fill(
+        SizedBox(
+          width: double.infinity,
           child: IgnorePointer(
             child: ExcludeSemantics(
               child: Text(
@@ -143,6 +159,12 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
                 style: widget.style,
               ),
             ),
+          ),
+        ),
+        Positioned.fill(
+          child: Semantics(
+            label: text.isEmpty ? preview : null,
+            child: Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
           ),
         ),
       ],
@@ -198,6 +220,130 @@ class ReprocessDiscardedWidget extends StatelessWidget {
   }
 }
 
+/// Whether an empty Summary tab shows the failed-processing slot: Retry, or the not-transcribed
+/// notice once the server said a summary retry cannot help. The held detail copy carries no
+/// Home step and is not retryable, so the not-transcribed answer itself must open the slot;
+/// otherwise the tab would offer "Generate Summary", which can only be answered 409 again.
+bool summaryRetrySlotApplies(ServerConversation conversation) {
+  if (conversation.isTranscriptionAllowanceHeld || conversation.isAdmittedForTranscription) return false;
+  return TranscriptionPendingConversations.shows(conversation) ||
+      (isFailedConversation(conversation) && !conversation.discarded && !conversation.isLocked) ||
+      conversation.showsSummaryRetry ||
+      (conversation.status == ConversationStatus.failed && !conversation.discarded && !conversation.isLocked);
+}
+
+/// The step a server-side processing pass is on, as one line: on v3 the step itself
+/// ("Transcribing…", then "Writing summary…"), otherwise "Processing conversation…". Null when the
+/// conversation is not being worked on.
+String? conversationProgressLabel(AppLocalizations l10n, ServerConversation? conversation, {required bool v3}) {
+  final tile = v3 ? conversation?.v3?.tileState : null;
+  if (tile == ConversationTileState.transcribing) return l10n.homeStepTranscribing;
+  if (tile == ConversationTileState.writing) return l10n.writingSummaryStatus;
+  if (conversation?.status == ConversationStatus.processing) return l10n.processingConversationProgress;
+  return null;
+}
+
+/// Who shows the open conversation's processing on the tab on screen. The activity strip and the
+/// tab bodies all read this one answer, so the page shows one loader, the strip or the tab's centred
+/// one and never both, and nothing spins beside a Try Again.
+enum ProcessingSurface {
+  /// The tab shows content, a failure or nothing of its own: the strip reports any processing.
+  strip,
+
+  /// The tab's centred loader names the step; the strip stays out.
+  loader,
+
+  /// The detail read failed: the tab offers Try Again and nothing spins until it is tapped.
+  readFailed,
+
+  /// The strip's re-reads ran out: its "Still working on it" with Try Again is the one surface, and
+  /// the tab's loader slot stays empty until it is tapped.
+  paused,
+
+  /// The v3 live section stands in for the summary with its own progress, Try Again or text; the
+  /// strip stays out.
+  liveSection,
+}
+
+/// [ProcessingSurface] for the Summary tab. [liveSection] says the v3 `LiveSummarySection` stands in
+/// for the summary (the Summary tab's `liveWanted`); it shows the centred loader exactly while the
+/// transcript is still arriving, whatever summary is stored.
+ProcessingSurface summaryProcessingSurface(ConversationDetailProvider provider, {required bool liveSection}) {
+  final conversation = provider.conversationOrNull;
+  if (conversation == null || conversation.discarded) return ProcessingSurface.strip;
+  if (liveSection) {
+    if (provider.detailAccessUnavailable) return ProcessingSurface.strip;
+    if (conversation.v3?.tileState != ConversationTileState.transcribing) return ProcessingSurface.liveSection;
+    return _processingSlot(provider);
+  }
+  if (provider.isReprocessingOpenConversation) return ProcessingSurface.strip;
+  if (provider.getDisplayedSummarySelection().kind != ConversationSummaryKind.empty) return ProcessingSurface.strip;
+  if (conversation.isTranscriptionAllowanceHeld) return ProcessingSurface.strip;
+  final failure = SummaryGenerationV2Gate.isEnabled ? provider.summaryFailure : null;
+  if (failure != null && !conversation.isAdmittedForTranscription) return ProcessingSurface.strip;
+  if (summaryRetrySlotApplies(conversation)) return ProcessingSurface.strip;
+  if (!conversation.isAdmittedForTranscription && conversation.status != ConversationStatus.processing) {
+    return ProcessingSurface.strip;
+  }
+  return _processingSlot(provider);
+}
+
+/// [ProcessingSurface] for the Transcript tab: a centred loader while no lines, photos or imported
+/// text are here yet and they load or the server still works on the conversation; Try Again when
+/// the read failed.
+ProcessingSurface transcriptProcessingSurface(ConversationDetailProvider provider) {
+  final conversation = provider.conversationOrNull;
+  if (conversation == null || conversation.transcriptSegments.isNotEmpty || conversation.photos.isNotEmpty) {
+    return ProcessingSurface.strip;
+  }
+  if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return ProcessingSurface.strip;
+  return switch (provider.detailLoad) {
+    ConversationDetailLoad.loading => ProcessingSurface.loader,
+    ConversationDetailLoad.failed => ProcessingSurface.readFailed,
+    ConversationDetailLoad.idle =>
+      transcriptStillProcessing(provider, conversation) ? _processingSlot(provider) : ProcessingSurface.strip,
+  };
+}
+
+/// A tab that would spin: Try Again after a failed read, the empty slot under the strip's paused
+/// notice, or the loader.
+ProcessingSurface _processingSlot(ConversationDetailProvider provider) {
+  if (provider.detailLoad == ConversationDetailLoad.loading) return ProcessingSurface.loader;
+  if (provider.detailLoad == ConversationDetailLoad.failed) return ProcessingSurface.readFailed;
+  if (provider.processingReadsPaused) return ProcessingSurface.paused;
+  return ProcessingSurface.loader;
+}
+
+/// The Summary tab's processing slot for [surface]: the centred loader naming the step, Try Again
+/// after a failed read, or nothing under the strip's paused notice. Null for the other surfaces.
+Widget? summaryProcessingSlot(
+  BuildContext context,
+  ProcessingSurface surface, {
+  required String label,
+  required FutureOr<void> Function() onRetry,
+}) {
+  return switch (surface) {
+    ProcessingSurface.loader => Padding(
+        key: const Key('summary_processing_state'),
+        padding: const EdgeInsets.only(top: 18.0),
+        child: OmiLoadingState(label: label),
+      ),
+    ProcessingSurface.readFailed => Padding(
+        key: const Key('summary_load_failed'),
+        padding: const EdgeInsets.only(top: OmiSpacing.xxl),
+        child: OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: onRetry),
+      ),
+    ProcessingSurface.paused => const SizedBox.shrink(key: Key('summary_processing_paused')),
+    ProcessingSurface.strip || ProcessingSurface.liveSection => null,
+  };
+}
+
+/// Whether the server is still working on the open conversation, so its transcript may yet come.
+bool transcriptStillProcessing(ConversationDetailProvider provider, ServerConversation conversation) =>
+    conversation.status == ConversationStatus.processing ||
+    conversation.status == ConversationStatus.in_progress ||
+    provider.isReprocessingOpenConversation;
+
 /// "Summary failed" with Retry, for a row the server marked retryable: its summary pass failed on
 /// a transient error, so a reprocess can still succeed. Success replaces the conversation, which
 /// clears the marker and removes this widget.
@@ -206,12 +352,26 @@ class SummaryRetryWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<Map<String, DateTime>>(
+      valueListenable: TranscriptionPendingConversations.ids,
+      builder: (context, _, __) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
     return Consumer<ConversationDetailProvider>(
       builder: (context, provider, child) {
         if (provider.loadingReprocessConversation && provider.reprocessConversationId == provider.conversation.id) {
           return Padding(
             padding: const EdgeInsets.only(top: 18.0),
             child: OmiLoadingState(label: context.l10n.summarizingConversation),
+          );
+        }
+        if (TranscriptionPendingConversations.shows(provider.conversation)) {
+          return _SummaryWaitingNotice(
+            key: const Key('conversation_detail_transcription_pending'),
+            title: context.l10n.summaryTranscriptionPendingTitle,
+            body: context.l10n.summaryTranscriptionPendingBody,
           );
         }
         return _SummaryCallToAction(
@@ -221,6 +381,54 @@ class SummaryRetryWidget extends StatelessWidget {
           onPressed: () => provider.reprocessConversation(),
         );
       },
+    );
+  }
+}
+
+/// A centred status: the server is still transcribing, so there is nothing to retry. A recording
+/// held by the free allowance adds its one action (Upgrade).
+class _SummaryWaitingNotice extends StatelessWidget {
+  const _SummaryWaitingNotice({
+    super.key,
+    required this.title,
+    required this.body,
+    this.actionLabel,
+    this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
+
+  final String title;
+  final String body;
+  final String? actionLabel;
+  final Future<void> Function()? onAction;
+  final String? secondaryLabel;
+  final Future<void> Function()? onSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xxl),
+      child: Column(
+        children: [
+          Text(title, style: OmiType.title3, textAlign: TextAlign.center),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(
+            body,
+            style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
+            textAlign: TextAlign.center,
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: OmiSpacing.xl),
+            OmiButton.secondary(key: const Key('summary_waiting_action'), label: actionLabel!, onPressed: onAction),
+          ],
+          if (secondaryLabel != null && onSecondary != null) ...[
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton.tertiary(
+                key: const Key('summary_waiting_secondary'), label: secondaryLabel!, onPressed: onSecondary),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -286,6 +494,13 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
   FocusNode? _focusNode;
   ConversationSummarySelection? _editingSelection;
   String? _editingOriginalContent;
+
+  /// The store app the attribution row opens. The built-in template ("The Best Summarizer") is a
+  /// local stand-in with no store entry, so its detail page could only fail; it gets no row.
+  App? get _attributionApp {
+    final app = widget.app;
+    return app == null || app.id == builtInSummaryTemplateAppId ? null : app;
+  }
 
   @override
   void dispose() {
@@ -382,7 +597,8 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
                         ),
                       ),
           ),
-          if (content.isNotEmpty && !_isEditing && widget.app != null) _buildAppAttribution(context, widget.app!),
+          if (content.isNotEmpty && !_isEditing && _attributionApp != null)
+            _buildAppAttribution(context, _attributionApp!),
         ],
       ),
     );
@@ -450,9 +666,10 @@ class GetAppsWidgets extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: SummaryGenerationV2Gate.listenable,
-      builder: (context, _, __) => Consumer<ConversationDetailProvider>(
+    return ListenableBuilder(
+      // The not-transcribed answer changes which empty state applies, including when it expires.
+      listenable: Listenable.merge([SummaryGenerationV2Gate.listenable, TranscriptionPendingConversations.ids]),
+      builder: (context, _) => Consumer<ConversationDetailProvider>(
         builder: (context, provider, child) {
           final redesign = SummaryGenerationV2Gate.isEnabled;
           // One progress surface: while a summary is being written, the tab shows that, never the
@@ -463,24 +680,68 @@ class GetAppsWidgets extends StatelessWidget {
           final failure = redesign ? provider.summaryFailure : null;
           final selection = provider.getDisplayedSummarySelection();
           if (selection.kind == ConversationSummaryKind.empty) {
-            if (failure != null) return SliverToBoxAdapter(child: SummaryFailureCard(failure: failure));
             final conversation = provider.conversation;
-            // A failed processing pass can be retried the same way as a failed summary.
-            if (conversation.homeStep == 'failed' ||
-                conversation.showsSummaryRetry ||
-                (conversation.status == ConversationStatus.failed &&
-                    !conversation.discarded &&
-                    !conversation.isLocked)) {
-              return const SliverToBoxAdapter(child: SummaryRetryWidget());
-            }
-            if (conversation.status == ConversationStatus.processing) {
+            if (conversation.isTranscriptionAllowanceHeld) {
+              final l = context.l10n;
+              final usage = context.watch<UsageProvider?>();
+              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
+              Future<void> upgrade() =>
+                  FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail');
+              // SCA-6157 C (contract v5): held audio processes free once its capture month has closed;
+              // until then this month's minutes can process this conversation now (§4, by conversation).
+              final capturedAt = conversation.startedAt ?? conversation.createdAt;
+              final started = heldFreeProcessingStarted(capturedAt, clock.now());
+              if (!started && usage != null && usage.hasAllowanceLeft) {
+                final plan = usage.subscription?.subscription.plan;
+                final canUpgrade = upgradeMinutes != null ||
+                    (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
+                return SliverToBoxAdapter(
+                  child: _SummaryWaitingNotice(
+                    key: const Key('conversation_detail_held_recording'),
+                    title: l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
+                    actionLabel: l.processNow,
+                    onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
+                    secondaryLabel: canUpgrade ? l.upgrade : null,
+                    onSecondary: canUpgrade ? upgrade : null,
+                  ),
+                );
+              }
+              final offersUpgrade = !started && upgradeMinutes != null;
               return SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 18.0),
-                  child: OmiLoadingState(label: context.l10n.processingConversationProgress),
+                child: AllowanceBlockObservation(
+                  key: ValueKey(conversation.id),
+                  subscription: offersUpgrade ? usage?.subscription : null,
+                  source: AllowanceBlockShownSource.heldRecordingDetail,
+                  child: _SummaryWaitingNotice(
+                    key: const Key('conversation_detail_held_recording'),
+                    title: started ? l.cloudHeldAudioProcessing : l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
+                    actionLabel: offersUpgrade ? l.heldAudioUpgradeToProcess : null,
+                    onAction: offersUpgrade ? upgrade : null,
+                  ),
                 ),
               );
             }
+            if (failure != null && !conversation.isAdmittedForTranscription) {
+              return SliverToBoxAdapter(child: SummaryFailureCard(failure: failure));
+            }
+            // A failed processing pass can be retried the same way as a failed summary.
+            if (summaryRetrySlotApplies(conversation)) {
+              return const SliverToBoxAdapter(child: SummaryRetryWidget());
+            }
+            // The page's one progress surface while the server works: it names the step, and the
+            // activity strip above the tabs stays out so nothing above it appears or moves. This
+            // body shows only while no live section stands in for the summary.
+            final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
+            final processing = summaryProcessingSlot(
+              context,
+              summaryProcessingSurface(provider, liveSection: false),
+              label: conversationProgressLabel(context.l10n, conversation, v3: v3) ??
+                  context.l10n.processingConversationProgress,
+              onRetry: () => provider.refreshConversation(trackLoad: true),
+            );
+            if (processing != null) return SliverToBoxAdapter(child: processing);
             if (redesign) return SliverToBoxAdapter(child: SummaryEmptyState(onOpenTranscript: onOpenTranscript));
             return SliverToBoxAdapter(child: child!);
           }
@@ -549,7 +810,11 @@ class GetGeolocationWidgets extends StatelessWidget {
     return Selector<ConversationDetailProvider, Geolocation?>(
       selector: (context, provider) {
         if (provider.conversation.discarded) return null;
-        return provider.conversation.geolocation;
+        final geolocation = provider.conversation.geolocation;
+        // Experimental design: a place with no name is not shown at all, instead of a map
+        // captioned "Unknown location".
+        if (ExperimentalDesign.enabled && (geolocation?.address ?? '').trim().isEmpty) return null;
+        return geolocation;
       },
       builder: (context, geolocation, child) {
         return Column(
@@ -660,13 +925,13 @@ extension _AppResultDetailWidgetSliver on _AppResultDetailWidgetState {
                 : () => _startEditing(content),
           ),
         ),
-        if (widget.app != null) SliverToBoxAdapter(child: _buildAppAttribution(context, widget.app!)),
+        if (_attributionApp != null) SliverToBoxAdapter(child: _buildAppAttribution(context, _attributionApp!)),
       ],
     );
   }
 
-  /// The app that wrote this summary, opening its page. Omi's own summary (and an app the catalog no
-  /// longer knows) has nowhere to go, so it shows no row; the bottom pill names the source either way.
+  /// The app that wrote this summary, opening its page. Omi's own summary, the built-in template and an
+  /// app the catalog no longer knows have nowhere to go, so they show no row; the bottom pill names the source either way.
   Widget _buildAppAttribution(BuildContext context, App app) {
     const avatarRadius = 12.0;
     // An app without an image has nothing to fetch.

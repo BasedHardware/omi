@@ -1018,24 +1018,17 @@ def test_finalization_intent_retries_contention_and_invalidates_only_on_creation
 
 def test_cache_client_bounds_socket_io(monkeypatch):
     """A stalled Redis must not block conversation writers: the cache client carries socket timeouts."""
-    built = {}
-
-    class _Recorder:
-        def __init__(self, **kwargs):
-            built.update(kwargs)
-
     monkeypatch.setattr(people_stats_cache, '_bounded_client', None)
-    monkeypatch.setattr(redis_db.redis, 'Redis', _Recorder)
     monkeypatch.setenv('REDIS_DB_HOST', 'redis.internal')
     monkeypatch.setenv('REDIS_DB_PORT', '6380')
     monkeypatch.setenv('REDIS_DB_PASSWORD', 'cache-secret')
-    assert isinstance(people_stats_cache._redis(), _Recorder)
-    assert built['host'] == 'redis.internal'
-    assert built['port'] == 6380
-    assert built['password'] == 'cache-secret'
-    assert built['socket_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
-    assert built['socket_connect_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
-    assert built['health_check_interval'] == 30
+    kwargs = people_stats_cache._redis().connection_pool.connection_kwargs
+    assert kwargs['host'] == 'redis.internal'
+    assert kwargs['port'] == 6380
+    assert kwargs['password'] == 'cache-secret'
+    assert kwargs['socket_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
+    assert kwargs['socket_connect_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
+    assert kwargs['health_check_interval'] == 30
     assert 0 < people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS <= 0.5
 
 

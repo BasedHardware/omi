@@ -108,7 +108,7 @@ def test_real_cache_is_bounded_and_account_purge_covers_each_conversation(privat
 
 
 def test_cache_upload_uses_real_owner_write_fence(private_bucket, monkeypatch):
-    monkeypatch.setattr(storage, '_uses_real_gcs_bucket', lambda bucket: True)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.delenv('PROVIDER_MODE', raising=False)
     calls = []

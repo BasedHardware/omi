@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -16,11 +17,13 @@ import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
+import 'package:omi/services/wals/sync_reconciler.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 
@@ -127,6 +130,173 @@ void main() {
     expect(sync.testWals.single.status, WalStatus.synced);
   });
 
+  group('status_fetch_failure_isolated', () {
+    tearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    late List<String> calls;
+    LocalWalSyncImpl stalledFirstJob() {
+      calls = <String>[];
+      return LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          jobStatusFetcher: (id) async {
+            calls.add(id);
+            if (id == 'job-0') throw TimeoutException('stalled status GET');
+            return SyncJobFetch(SyncJobFetchOutcome.ok,
+                SyncJobStatusResponse(jobId: id, status: id == 'job-1' ? 'processing' : 'completed'));
+          })
+        ..testWals = [for (var i = 0; i < 3; i++) pending(i)];
+    }
+
+    test('on: a timed-out GET and a still-processing job do not hide a completed sibling', () async {
+      ReliabilityExperiments.overrideForTesting({'status_fetch_failure_isolated'});
+      final sync = stalledFirstJob();
+      await sync.reconcileUploadedWals();
+      expect(calls, ['job-0', 'job-1', 'job-2']);
+      expect(sync.testWals.map((w) => w.status), [WalStatus.uploaded, WalStatus.uploaded, WalStatus.synced]);
+    });
+
+    test('off (baseline): a timed-out GET ends the pass before its siblings are read', () async {
+      ReliabilityExperiments.overrideForTesting({});
+      final sync = stalledFirstJob();
+      await expectLater(sync.reconcileUploadedWals(), throwsA(isA<TimeoutException>()));
+      expect(calls, ['job-0']);
+      expect(sync.testWals.map((w) => w.status), [WalStatus.uploaded, WalStatus.uploaded, WalStatus.uploaded]);
+    });
+  });
+
+  group('receipt_long_poll: paced status polls for jobs the wait covers', () {
+    tearDown(() => ReliabilityExperiments.overrideForTesting(null));
+
+    test('a waiting job is polled once it is a minute old, then at most once a minute', () async {
+      ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+      final calls = <String>[];
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          receiptWaitFetcher: (ids, abort) => abort.then((_) => const SyncReceiptBatch({}, {})),
+          jobStatusFetcher: (id) async {
+            calls.add(id);
+            return SyncJobFetch(SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'processing'));
+          });
+      final seconds = now.millisecondsSinceEpoch ~/ 1000;
+      sync.testWals = [pending(0)..uploadedAt = seconds - 30, pending(1)..uploadedAt = seconds - 120];
+      sync.startReceiptWait((_) async {});
+      await sync.reconcileUploadedWals();
+      expect(calls, ['job-1']);
+      // Thirty seconds on: the newer job turns a minute old; the older one was polled 30 s ago.
+      now = now.add(const Duration(seconds: 30));
+      await sync.reconcileUploadedWals();
+      expect(calls, ['job-1', 'job-0']);
+      now = now.add(const Duration(seconds: 30));
+      await sync.reconcileUploadedWals();
+      expect(calls, ['job-1', 'job-0', 'job-1']);
+      sync.stopReceiptWait();
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test('a longer server hint outlasts the one-minute floor', () async {
+      ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+      final calls = <String>[];
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          receiptWaitFetcher: (ids, abort) => abort.then((_) => const SyncReceiptBatch({}, {})),
+          jobStatusFetcher: (id) async {
+            calls.add(id);
+            return SyncJobFetch(
+                SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'processing', pollAfterMs: 300000));
+          });
+      sync.testWals = [pending(0)..uploadedAt = now.millisecondsSinceEpoch ~/ 1000 - 120];
+      sync.startReceiptWait((_) async {});
+      await sync.reconcileUploadedWals();
+      now = now.add(const Duration(seconds: 120));
+      await sync.reconcileUploadedWals();
+      expect(calls, ['job-0']);
+      now = now.add(const Duration(seconds: 180));
+      await sync.reconcileUploadedWals();
+      expect(calls, ['job-0', 'job-0']);
+      sync.stopReceiptWait();
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test('the foreground pass timer stops growing at one minute with the master on', () {
+      ReliabilityExperiments.overrideForTesting({});
+      expect([for (var i = 0; i < 7; i++) SyncReconciler.idleDelaySeconds(i)], [20, 20, 30, 45, 60, 120, 120]);
+      ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+      expect([for (var i = 0; i < 7; i++) SyncReconciler.idleDelaySeconds(i)], [20, 20, 30, 45, 60, 60, 60]);
+    });
+  });
+
+  group('receipt_long_poll on the GET polling path', () {
+    tearDown(() => ReliabilityExperiments.overrideForTesting(null));
+
+    for (final on in [false, true]) {
+      test(
+          on
+              ? 'on: a result is not applied to a file that moved to another job during the GET'
+              : 'off (baseline): a result is applied under the handle the first file holds after the GET', () async {
+        ReliabilityExperiments.overrideForTesting(on ? {'receipt_long_poll'} : {});
+        late final LocalWalSyncImpl sync;
+        sync = LocalWalSyncImpl(_Listener(),
+            now: () => now,
+            persistWals: (_) async {},
+            jobStatusFetcher: (id) async {
+              sync.testWals.single.jobId = 'job-reclaimed';
+              return SyncJobFetch(SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'completed'));
+            });
+        sync.testWals = [pending(0)];
+        await sync.reconcileUploadedWals();
+        expect(sync.testWals.single.status, on ? WalStatus.uploaded : WalStatus.synced);
+        expect(sync.testWals.single.jobId, on ? 'job-reclaimed' : isNull);
+      });
+    }
+
+    for (final on in [false, true]) {
+      test(
+          on
+              ? 'on: SyncReconciler.dispose detaches the phone store'
+              : 'off (baseline): SyncReconciler.dispose only cancels its timer; a later poke still reconciles',
+          () async {
+        ReliabilityExperiments.overrideForTesting(on ? {'receipt_long_poll'} : {});
+        addTearDown(() => RecordingTransferCoordinator.instance.setForeground(true));
+        final calls = <String>[];
+        final sync = LocalWalSyncImpl(_Listener(),
+            now: () => now,
+            persistWals: (_) async {},
+            jobStatusFetcher: (id) async {
+              calls.add(id);
+              return SyncJobFetch(SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'completed'));
+            });
+        sync.testWals = [pending(0)];
+        final reconciler = SyncReconciler.instance;
+        // Backgrounded: attach opens no receipt wait and a pass arms no timer.
+        reconciler.onBackground();
+        reconciler.attach(sync, (_) async {});
+        reconciler.dispose();
+        await reconciler.poke();
+        expect(calls, on ? isEmpty : ['job-0']);
+      });
+    }
+
+    test('off (baseline): startReceiptWait creates no waiter, so every accepted job stays on GET polling', () async {
+      ReliabilityExperiments.overrideForTesting({});
+      final calls = <String>[];
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          jobStatusFetcher: (id) async {
+            calls.add(id);
+            return SyncJobFetch(SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'processing'));
+          });
+      sync.testWals = [pending(0), pending(1)];
+      sync.startReceiptWait((_) async {});
+      await sync.reconcileUploadedWals();
+      sync.stopReceiptWait();
+      expect(calls, ['job-0', 'job-1']);
+      await expectLater(waitForSyncReceipts(['job-0'], Completer<void>().future), throwsStateError);
+    });
+  });
+
   test('first polls are immediate unless an upload explicitly supplies a poll deadline', () async {
     final poller = SyncJobPoller(clock: () => now);
     final seen = <String>[];
@@ -174,6 +344,123 @@ void main() {
     poller.validateOwner(UploadFilesResult.queued('expired'));
     await poller.fetch('job-0', fetch);
     expect(requests, 18, reason: 'a new test can poll the same job at the same time');
+  });
+
+  group('park during receipt reconciliation', () {
+    final coordinator = RecordingTransferCoordinator.instance;
+    final reconciler = SyncReconciler.instance;
+    late bool parked;
+    late List<String> surfaced;
+
+    void attach(LocalWalSyncImpl phone, {RecordingTransferDrain? drain}) {
+      parked = false;
+      surfaced = [];
+      reconciler.onBackground();
+      reconciler.attach(phone, (result) async => surfaced.addAll(result.newConversationIds));
+      coordinator.holdsBacklogForParkedUplink = () => parked;
+      coordinator.configure(
+        reconcile: reconciler.poke,
+        discover: () async {},
+        refreshPending: () async {},
+        drain: drain ?? () async => const RecordingTransferDrainResult.skipped(),
+        hasAcceptedJobs: () => phone.hasUploadedWals,
+        autoUploadEnabled: () => drain != null,
+        connectivityChanges: const Stream.empty(),
+        initiallyConnected: true,
+      );
+    }
+
+    tearDown(() {
+      coordinator.holdsBacklogForParkedUplink = null;
+      coordinator.setForeground(true);
+      coordinator.dispose();
+      reconciler.dispose();
+      ReliabilityExperiments.overrideForTesting(null);
+    });
+
+    test('a park during server cancellation holds the first status GET until unpark', () async {
+      final store = PreferencesWalServerCancelStore();
+      await store.save([const WalServerCancelTombstone(jobId: 'deleted', ownerUid: null, createdAt: 1)]);
+      final cancelling = Completer<void>();
+      final reply = Completer<SyncJobCancelResult>();
+      final reads = <String>[];
+      final phone = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          serverCancelStore: store,
+          serverCancel: (_) {
+            cancelling.complete();
+            return reply.future;
+          },
+          jobStatusFetcher: (id) async {
+            reads.add(id);
+            return const SyncJobFetch(SyncJobFetchOutcome.transient);
+          });
+      phone.testWals = [pending(0)];
+      attach(phone);
+      final pass = coordinator.wake(WakeTrigger.periodic);
+      await cancelling.future;
+      parked = true;
+      reply.complete(const SyncJobCancelResult(SyncJobCancelOutcome.alreadyProcessed));
+      await pass;
+      expect(await store.load(), isEmpty, reason: 'keep the cancellation result');
+      expect(reads, isEmpty);
+      parked = false;
+      now = now.add(LocalWalSyncImpl.reconcilePassInterval);
+      await coordinator.wake(WakeTrigger.parkedUplinkUnparked);
+      expect(reads, ['job-0'], reason: 'End and storage risk unpark before waking');
+    });
+
+    testWidgets('a receipt tick keeps the first answer but issues no next GET after parking', (tester) async {
+      ReliabilityExperiments.overrideForTesting({'receipt_check_during_drain'});
+      final drain = Completer<RecordingTransferDrainResult>();
+      final first = Completer<SyncJobFetch>();
+      final reads = <String>[];
+      final saved = <WalStatus>[];
+      final phone = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (rows) async => saved.addAll(rows.map((w) => w.status)),
+          jobStatusFetcher: (id) async {
+            reads.add(id);
+            if (id == 'job-0') return first.future;
+            return const SyncJobFetch(SyncJobFetchOutcome.transient);
+          });
+      attach(phone, drain: () => drain.future);
+      final pass = coordinator.wake(WakeTrigger.periodic);
+      await tester.pump();
+      phone.testWals = [pending(0), pending(1)];
+      now = now.add(SyncJobPoller.minimumInterval);
+      await tester.pump(SyncJobPoller.minimumInterval);
+      expect(reads, ['job-0']);
+      parked = true;
+      first.complete(SyncJobFetch(
+          SyncJobFetchOutcome.ok,
+          SyncJobStatusResponse(
+              jobId: 'job-0',
+              status: 'completed',
+              result: SyncLocalFilesResponse(newConversationIds: ['conv'], updatedConversationIds: []))));
+      drain.complete(const RecordingTransferDrainResult.skipped());
+      await tester.pump();
+      await pass;
+      expect(surfaced, ['conv']);
+      expect(saved, [WalStatus.synced, WalStatus.uploaded]);
+      expect(phone.testWals.last.jobId, 'job-1');
+      expect(reads, ['job-0'], reason: 'job-1 must wait for a later window');
+    });
+
+    for (final trigger in [WakeTrigger.manualRingUpload, WakeTrigger.parkedUplinkBurst]) {
+      test('${trigger.name} may still read receipts while parked', () async {
+        final reads = <String>[];
+        final phone = LocalWalSyncImpl(_Listener(), jobStatusFetcher: (id) async {
+          reads.add(id);
+          return const SyncJobFetch(SyncJobFetchOutcome.transient);
+        });
+        phone.testWals = [pending(0), pending(1)];
+        attach(phone);
+        parked = true;
+        await coordinator.wake(trigger);
+        expect(reads, ['job-0', 'job-1']);
+      });
+    }
   });
 
   test('50 pending jobs and five serial wakes cannot produce 250 polls', () async {

@@ -72,6 +72,8 @@ final class WALService: ObservableObject {
       _ mode: MetadataWriteMode
     ) throws -> Void
   typealias TimestampProvider = @Sendable () -> Int
+  typealias FrameWriteOverride = @Sendable (Data, URL) async throws -> Void
+  typealias FrameRetryScheduler = @MainActor (Duration, @escaping @MainActor () -> Void) -> Void
 
   private struct ActiveFrameBuffer {
     let device: String
@@ -128,6 +130,9 @@ final class WALService: ObservableObject {
 
   /// Chunk duration in seconds (create WAL every N seconds)
   static let chunkSizeInSeconds = 60
+  static let maxPendingFrameBatches = 8
+  private static let maxFrameRetryDelaySeconds = 60
+  private static let droppedAudioMessage = "Some recorded audio could not be saved and was lost."
 
   /// Flush interval in seconds (write in-memory WALs to disk)
   static let flushIntervalInSeconds = 90
@@ -150,10 +155,18 @@ final class WALService: ObservableObject {
   private let frameWriter: FrameWriter
   private let metadataWriter: MetadataWriter
   private let timestampProvider: TimestampProvider
+  private let scheduleFrameRetry: FrameRetryScheduler
+
+  /// Test seam: replaces the off-main frame-file write so a test can hold the
+  /// write open and prove the main actor stays responsive. `nil` in production.
+  private let frameWriteOverride: FrameWriteOverride?
   private let walMetadataWriteQueue = DispatchQueue(label: "me.omi.desktop.wal.metadata.write")
   private let walMetadataWriteState = WALMetadataWriteState()
   private var walMetadataRevision = 0
   private var frameWriteTask: Task<Void, Never>?
+  private var frameRetryScheduled = false
+  private var frameRetryDelaySeconds = 1
+  private var didDropAudio = false
 
   /// Test seam — when set, bypasses `APIClient.uploadLocalFilesV2`.
   var uploadLocalFilesHandler: ((URL) async throws -> UploadLocalFilesResult)?
@@ -241,10 +254,13 @@ final class WALService: ObservableObject {
     metadataWriter: MetadataWriter? = nil,
     walDirectoryForTesting: URL? = nil,
     walDirectoryUnavailableForTesting: Bool = false,
-    timestampProvider: TimestampProvider? = nil
+    timestampProvider: TimestampProvider? = nil,
+    frameWriteOverride: FrameWriteOverride? = nil,
+    frameRetryScheduler: FrameRetryScheduler? = nil
   ) {
     self.apiClient = apiClient
     self.reconciler = reconciler ?? .shared
+    self.frameWriteOverride = frameWriteOverride
     self.frameWriter =
       frameWriter ?? { request in
         try await Self.writeFrameTransaction(request)
@@ -254,6 +270,13 @@ final class WALService: ObservableObject {
         try Self.writeMetadataFiles(data: data, file: file, backup: backup, mode: mode)
       }
     self.timestampProvider = timestampProvider ?? { Int(Date().timeIntervalSince1970) }
+    self.scheduleFrameRetry =
+      frameRetryScheduler ?? { delay, retry in
+        Task {
+          try? await Task.sleep(for: delay)
+          retry()
+        }
+      }
     if walDirectoryUnavailableForTesting {
       walDirectory = nil
     } else if let walDirectoryForTesting {
@@ -279,11 +302,12 @@ final class WALService: ObservableObject {
       persistenceState = .ready
       directoryRecreateAttempts = 0
       logger.info("WAL directory: \(walDir.path)")
+      startFramePersistenceIfNeeded()
     } catch {
       directoryRecreateAttempts += 1
       let reason = error.localizedDescription
       persistenceState = .degraded(reason: reason)
-      errorMessage = "Audio backup storage unavailable. Recording continues locally in memory."
+      setFramePersistenceMessage("Audio backup storage unavailable. Recording continues locally in memory.")
       log(
         "WALService: failed to create WAL directory "
           + "(failure_class=wal_persistence_degraded recovery_action=recreate_directory "
@@ -627,7 +651,19 @@ final class WALService: ObservableObject {
   private func freezeActiveFrameBuffer() {
     guard var active = activeFrameBuffer, !active.frames.isEmpty else { return }
     precondition(active.frames.count == active.syncFlags.count)
-    let timerStart = reserveTimerStart(device: active.device, proposed: active.startTime)
+    // Keep FIFO persistence in timerStart order across recording changes and
+    // wall-clock adjustments while batches are queued.
+    let proposedStart = max(active.startTime, pendingFrameBatches.last?.startTime ?? active.startTime)
+    let timerStart = reserveTimerStart(device: active.device, proposed: proposedStart)
+    let droppedBatch: PendingFrameBatch?
+    if pendingFrameBatches.count == Self.maxPendingFrameBatches {
+      // Preserve the head while a write is in flight or when its audio and
+      // recovery record are already on disk and awaiting a metadata commit.
+      let preserveHead = frameWriteTask != nil || pendingFrameBatches[0].recoveryRecord != nil
+      droppedBatch = pendingFrameBatches.remove(at: preserveHead ? 1 : 0)
+    } else {
+      droppedBatch = nil
+    }
     pendingFrameBatches.append(
       PendingFrameBatch(
         id: UUID(),
@@ -640,8 +676,11 @@ final class WALService: ObservableObject {
     )
     active.frames = []
     active.syncFlags = []
-    active.startTime = timestampProvider()
+    active.startTime = max(timestampProvider(), timerStart < Int.max ? timerStart + 1 : timerStart)
     activeFrameBuffer = active
+    if let droppedBatch {
+      recordDroppedFrameBatch(droppedBatch, reason: "wal_pending_batch_limit")
+    }
   }
 
   private func reserveTimerStart(device: String, proposed: Int) -> Int {
@@ -664,11 +703,11 @@ final class WALService: ObservableObject {
 
   @discardableResult
   private func startFramePersistenceIfNeeded() -> Bool {
-    guard frameWriteTask == nil, !pendingFrameBatches.isEmpty else { return true }
+    guard frameWriteTask == nil, !frameRetryScheduled, !pendingFrameBatches.isEmpty else { return true }
     guard walDirectory != nil else {
       let reason = "wal_directory_unavailable"
       persistenceState = .degraded(reason: reason)
-      errorMessage = "Audio backup storage unavailable. Recording continues locally in memory."
+      setFramePersistenceMessage("Audio backup storage unavailable. Recording continues locally in memory.")
       log(
         "WALService: skipping WAL chunk — no directory "
           + "(failure_class=wal_persistence_degraded recovery_action=retain_frames recovery_result=degraded)")
@@ -687,6 +726,25 @@ final class WALService: ObservableObject {
     return true
   }
 
+  private func retryFramePersistenceAfterBackoff() {
+    frameWriteTask = nil
+    frameRetryScheduled = true
+    let delay = frameRetryDelaySeconds
+    frameRetryDelaySeconds = min(delay * 2, Self.maxFrameRetryDelaySeconds)
+    scheduleFrameRetry(.seconds(delay)) { [weak self] in
+      guard let self else { return }
+      self.frameRetryScheduled = false
+      self.startFramePersistenceIfNeeded()
+    }
+  }
+
+  private func discardCollidingHead(_ batch: PendingFrameBatch) {
+    pendingFrameBatches.removeFirst()
+    recordDroppedFrameBatch(batch, reason: "wal_identity_collision")
+    frameWriteTask = nil
+    startFramePersistenceIfNeeded()
+  }
+
   private func persistHeadFrameBatch() async {
     guard let batch = pendingFrameBatches.first else {
       frameWriteTask = nil
@@ -695,8 +753,7 @@ final class WALService: ObservableObject {
 
     if batch.recoveryRecord == nil {
       guard let request = makeFramePersistenceRequest(for: batch) else {
-        frameWriteTask = nil
-        recordFrameWriteFailure(walId: walID(for: batch), reason: "wal_identity_collision")
+        discardCollidingHead(batch)
         return
       }
       do {
@@ -709,14 +766,17 @@ final class WALService: ObservableObject {
         pendingFrameBatches[0].recoveryURL = request.recoveryURL
         applyPersistedWal(record.wal)
         updatePendingWals()
+      } catch let error as CocoaError where error.code == .fileWriteFileExists {
+        discardCollidingHead(batch)
+        return
       } catch {
-        frameWriteTask = nil
         let reason = error.localizedDescription
         log(
           "WALService: Failed to write frames to disk "
             + "(failure_class=wal_write_failed recovery_action=retain_batch recovery_result=degraded): "
             + reason)
-        recordFrameWriteFailure(walId: walID(for: batch), reason: reason)
+        recordFrameWriteFailure(walId: walID(for: batch), reason: "frame_write_failed")
+        retryFramePersistenceAfterBackoff()
         return
       }
     } else if let record = batch.recoveryRecord {
@@ -732,15 +792,15 @@ final class WALService: ObservableObject {
       // metadata writes share one revisioned serial queue.
       try await persistCurrentWalMetadata()
     } catch {
-      frameWriteTask = nil
       let reason = error.localizedDescription
       persistenceState = .degraded(reason: reason)
-      errorMessage = "Failed to save audio backup metadata. Audio remains recoverable."
+      setFramePersistenceMessage("Failed to save audio backup metadata. Retrying.")
       DesktopDiagnosticsManager.shared.recordWalPersistenceDegraded(
         reason: reason,
         recoveryAction: "retain_batch",
         recoveryResult: "degraded"
       )
+      retryFramePersistenceAfterBackoff()
       return
     }
 
@@ -749,12 +809,13 @@ final class WALService: ObservableObject {
       return
     }
     let recoveryURL = pendingFrameBatches[0].recoveryURL
-    pendingFrameBatches.removeFirst()
     if let recoveryURL {
       await Self.removeRecoveryFile(recoveryURL)
     }
+    pendingFrameBatches.removeFirst()
+    frameRetryDelaySeconds = 1
     persistenceState = .ready
-    errorMessage = nil
+    setFramePersistenceMessage(nil)
     frameWriteTask = nil
     startFramePersistenceIfNeeded()
   }
@@ -809,6 +870,11 @@ final class WALService: ObservableObject {
     _ request: FramePersistenceRequest
   ) async throws -> FrameRecoveryRecord {
     try await Task.detached(priority: .utility) {
+      let fileManager = FileManager.default
+      // Leave an existing audio file and its recovery record intact.
+      guard !fileManager.fileExists(atPath: request.fileURL.path) else {
+        throw CocoaError(.fileWriteFileExists)
+      }
       let fileData = encodeFrames(request.frames)
       let record = FrameRecoveryRecord(
         wal: request.wal,
@@ -824,9 +890,14 @@ final class WALService: ObservableObject {
       let temporaryURL = request.fileURL
         .deletingLastPathComponent()
         .appendingPathComponent(".\(request.fileURL.lastPathComponent).\(UUID().uuidString).tmp")
-      defer { try? FileManager.default.removeItem(at: temporaryURL) }
-      try fileData.write(to: temporaryURL, options: .withoutOverwriting)
-      try FileManager.default.moveItem(at: temporaryURL, to: request.fileURL)
+      defer { try? fileManager.removeItem(at: temporaryURL) }
+      do {
+        try fileData.write(to: temporaryURL, options: .withoutOverwriting)
+        try fileManager.moveItem(at: temporaryURL, to: request.fileURL)
+      } catch {
+        try? fileManager.removeItem(at: request.recoveryURL)
+        throw error
+      }
       log("WALService: Wrote \(request.frames.count) frames to \(request.fileURL.lastPathComponent)")
       return record
     }.value
@@ -908,10 +979,14 @@ final class WALService: ObservableObject {
     }
   }
 
-  /// Synchronous variant that writes off-main but blocks the caller until the
-  /// file is on disk and filePath is set. Returns false when persistence fails.
+  /// Async variant that writes off-main and suspends the caller until the file
+  /// is on disk and `filePath` is set. Returns false when persistence fails.
+  ///
+  /// Suspends instead of blocking: the SD-card sync callers are `@MainActor`,
+  /// so a synchronous wait here froze the whole UI for the duration of a large
+  /// (hundreds of MB) download's disk write.
   @discardableResult
-  private func writeFramesToDiskAndWait(frames: [Data], wal: WALEntry) -> Bool {
+  private func writeFramesToDiskAndWait(frames: [Data], wal: WALEntry) async -> Bool {
     guard let walDir = walDirectory else {
       recordFrameWriteFailure(walId: wal.id, reason: "wal_directory_unavailable")
       return false
@@ -920,30 +995,15 @@ final class WALService: ObservableObject {
     let fileName = wal.generateFileName()
     let fileUrl = walDir.appendingPathComponent(fileName)
     let walId = wal.id
-
-    var fileData = Data()
-    for frame in frames {
-      var length = UInt32(frame.count).littleEndian
-      fileData.append(Data(bytes: &length, count: 4))
-      fileData.append(frame)
-    }
-    let fileDataPayload = fileData
-
+    let fileDataPayload = Self.encodeFrames(frames)
     let frameCount = frames.count
-    let writeSucceeded: Bool = DispatchQueue.global(qos: .utility).sync {
-      do {
-        try fileDataPayload.write(to: fileUrl, options: .atomic)
-        log("WALService: Wrote \(frameCount) frames to \(fileName)")
-        return true
-      } catch {
-        let reason = error.localizedDescription
-        log(
-          "WALService: Failed to write frames to disk "
-            + "(failure_class=wal_write_failed recovery_action=retain_frames recovery_result=degraded): "
-            + reason)
-        return false
-      }
-    }
+
+    let writeSucceeded = await Self.writeFramesOffMain(
+      fileDataPayload,
+      to: fileUrl,
+      frameCount: frameCount,
+      override: frameWriteOverride
+    )
 
     if writeSucceeded, let index = wals.firstIndex(where: { $0.id == walId }) {
       wals[index].storage = .disk
@@ -957,13 +1017,68 @@ final class WALService: ObservableObject {
     return false
   }
 
+  /// Performs the frame-file write on a background queue and resumes when it
+  /// finishes. `nonisolated` so the disk I/O never runs on the main actor.
+  nonisolated private static func writeFramesOffMain(
+    _ data: Data,
+    to fileUrl: URL,
+    frameCount: Int,
+    override: FrameWriteOverride? = nil
+  ) async -> Bool {
+    if let override {
+      do {
+        try await override(data, fileUrl)
+        log("WALService: Wrote \(frameCount) frames to \(fileUrl.lastPathComponent)")
+        return true
+      } catch {
+        let reason = error.localizedDescription
+        log(
+          "WALService: Failed to write frames to disk "
+            + "(failure_class=wal_write_failed recovery_action=retain_frames recovery_result=degraded): "
+            + reason)
+        return false
+      }
+    }
+
+    return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          try data.write(to: fileUrl, options: .atomic)
+          log("WALService: Wrote \(frameCount) frames to \(fileUrl.lastPathComponent)")
+          continuation.resume(returning: true)
+        } catch {
+          let reason = error.localizedDescription
+          log(
+            "WALService: Failed to write frames to disk "
+              + "(failure_class=wal_write_failed recovery_action=retain_frames recovery_result=degraded): "
+              + reason)
+          continuation.resume(returning: false)
+        }
+      }
+    }
+  }
+
   private func recordFrameWriteFailure(walId: String, reason: String) {
-    errorMessage = "Failed to save audio backup. Recording continues in memory."
+    setFramePersistenceMessage("Failed to save audio backup. Recording continues in memory.")
     persistenceState = .degraded(reason: reason)
     log(
       "WALService: frame write failed for \(walId) "
         + "(failure_class=wal_write_failed recovery_action=retain_frames recovery_result=degraded reason=\(reason))")
     DesktopDiagnosticsManager.shared.recordWalWriteFailed(walId: walId, reason: reason)
+  }
+
+  private func setFramePersistenceMessage(_ message: String?) {
+    errorMessage = didDropAudio ? Self.droppedAudioMessage : message
+  }
+
+  private func recordDroppedFrameBatch(_ batch: PendingFrameBatch, reason: String) {
+    didDropAudio = true
+    setFramePersistenceMessage(nil)
+    persistenceState = .degraded(reason: reason)
+    let walId = walID(for: batch)
+    let bytes = batch.frames.reduce(0) { $0 + $1.count }
+    log("WALService: dropped \(bytes) audio bytes for \(walId) (reason=\(reason))")
+    DesktopDiagnosticsManager.shared.recordWalWriteFailed(walId: walId, reason: reason, droppedBytes: bytes)
   }
 
   private func writeWalToDisk(at index: Int) {
@@ -1038,8 +1153,12 @@ final class WALService: ObservableObject {
     logger.info("Removed empty SD card WAL after failed/aborted sync: \(walId)")
   }
 
-  /// Update WAL with downloaded data
-  func updateWalWithDownloadedData(walId: String, downloadedBytes: Int, frames: [Data]) {
+  /// Update WAL with downloaded data.
+  ///
+  /// `async` because the frame write is awaited off-main: the SD-card sync
+  /// callers are `@MainActor`, so blocking here froze the UI for the duration
+  /// of a large download's disk write.
+  func updateWalWithDownloadedData(walId: String, downloadedBytes: Int, frames: [Data]) async {
     guard let index = wals.firstIndex(where: { $0.id == walId }) else {
       logger.warning("WAL not found for update: \(walId)")
       return
@@ -1048,14 +1167,16 @@ final class WALService: ObservableObject {
     wals[index].storageOffset += downloadedBytes
     wals[index].totalFrames = frames.count
 
-    // Write frames to disk and wait for completion so filePath is set before
-    // the caller (finishSync → syncToCloud) reads it. The write itself runs
-    // off-main; the BLE download path that calls this is already off-main.
-    writeFramesToDiskAndWait(frames: frames, wal: wals[index])
+    // Await the off-main write so `filePath` is set before the caller
+    // (finishSync → syncToCloud) reads it, without blocking the main actor.
+    await writeFramesToDiskAndWait(frames: frames, wal: wals[index])
+
+    // Re-resolve the index: the await may have let other WAL mutations land.
+    guard let updatedIndex = wals.firstIndex(where: { $0.id == walId }) else { return }
 
     // Check if download complete
-    if wals[index].storageOffset >= wals[index].storageTotalBytes {
-      wals[index].storage = .disk
+    if wals[updatedIndex].storageOffset >= wals[updatedIndex].storageTotalBytes {
+      wals[updatedIndex].storage = .disk
       logger.info("SD card download complete for WAL: \(walId)")
     }
 

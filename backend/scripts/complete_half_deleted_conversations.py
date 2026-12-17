@@ -34,6 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from google.cloud import firestore
 
+from database.operator_firestore import operator_firestore_database
+
 TOMBSTONES = 'deleted_conversations'
 OBLIGATIONS = 'conversation_batch_purge_jobs'
 DEFAULT_SINCE = '2026-10-27'
@@ -149,7 +151,10 @@ def main(argv=None):
         return 2
     since = datetime.fromisoformat(args.since).replace(tzinfo=timezone.utc)
     if args.project:
-        client, bindings, digest = firestore.Client(project=args.project), {'firestore_project': args.project}, None
+        database = operator_firestore_database(args.project)
+        client = firestore.Client(project=args.project, database=database)
+        bindings = {'firestore_project': args.project, 'firestore_database': database}
+        digest = None
     else:
         client = runtime_client()
         bindings = runtime_bindings(client)
@@ -172,7 +177,10 @@ def main(argv=None):
             owners.add(uid)
             work.append((uid, cid))
     counts['accounts_with_live_leftovers'] = len(owners)
-    counts['batch_purge_obligations_pending'] = sum(1 for _ in client.collection(OBLIGATIONS).select([]).stream())
+    # Obligations have SHA-256 hex IDs; underscore IDs are reserved control metadata.
+    counts['batch_purge_obligations_pending'] = sum(
+        1 for row in client.collection(OBLIGATIONS).select([]).stream() if not row.id.startswith('_')
+    )
     print(f'since={since.date().isoformat()} mode={"execute" if args.execute else "dry-run"}')
     print(f'bindings={json.dumps(bindings, sort_keys=True, default=str)}')
     print(f'runtime_digest={digest or "n/a (standalone scan cannot authorize --execute)"}')

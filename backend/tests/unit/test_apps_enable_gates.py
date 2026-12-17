@@ -244,9 +244,11 @@ def test_setup_probe_uses_the_pinned_target():
 
     def _pin(url):
         seen['pinned_from'] = url
+        query = url.partition('?')[2]
+        suffix = f'?{query}' if query else ''
         return [
             (
-                'https://93.184.216.34/status',
+                f'https://93.184.216.34/status{suffix}',
                 {
                     'headers': {'Host': 'provider.test'},
                     'extensions': {'sni_hostname': 'provider.test'},
@@ -274,7 +276,7 @@ def test_setup_probe_uses_the_pinned_target():
         response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})
 
     assert response.status_code == 200
-    assert seen['pinned_from'] == 'https://provider.test/status'
+    assert seen['pinned_from'] == 'https://provider.test/status?uid=user-1'
     assert seen['url'] == 'https://93.184.216.34/status?uid=user-1'
     assert seen['kwargs']['headers'] == {'Host': 'provider.test'}
     assert seen['kwargs']['extensions'] == {'sni_hostname': 'provider.test'}
@@ -295,9 +297,11 @@ def test_setup_probe_tries_every_safe_address_before_reporting_unavailable():
             return _response(200)
 
     def _pin(url):
+        query = url.partition('?')[2]
+        suffix = f'?{query}' if query else ''
         return [
-            ('https://93.184.216.34/status', {'headers': {}, 'extensions': {}}),
-            ('https://93.184.216.35/status', {'headers': {}, 'extensions': {}}),
+            (f'https://93.184.216.34/status{suffix}', {'headers': {}, 'extensions': {}}),
+            (f'https://93.184.216.35/status{suffix}', {'headers': {}, 'extensions': {}}),
         ]
 
     fastapi_app = FastAPI()

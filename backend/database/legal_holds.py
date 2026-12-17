@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,7 @@ from database.account_deletion_marker import account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
+from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,9 @@ GATE_STALE_AFTER_SECONDS = 6 * 60 * 60
 # a lingering "running" row of this kind is always an abandoned artifact.
 _OBSOLETE_WRITER_GATE_KIND = "external_data_write"
 _ACTIVE_GATE: ContextVar[tuple[str, str, str] | None] = ContextVar("active_legal_hold_deletion_gate", default=None)
+# The account wipe's acquired gate, visible only to journal erasure (``journal_erasure_unit``) so
+# every other ``_ACTIVE_GATE`` consumer keeps its behaviour inside the wipe.
+_ACCOUNT_WIPE_GATE: ContextVar[tuple[str, str] | None] = ContextVar("account_wipe_deletion_gate", default=None)
 # Backoff between acquisition attempts while a same-kind peer holds the gate.
 _GATE_WAIT_BACKOFF_SECONDS = (0.1, 0.2, 0.4, 0.5)
 # Bounded destructive units (background purges): body RPC deadline, total hold incl.
@@ -120,7 +125,7 @@ def _snapshot_payload(snapshot: Any, *, label: str) -> dict[str, Any] | None:
     return payload
 
 
-def _validated_hold(snapshot: Any) -> dict[str, Any] | None:
+def validate_legal_hold_snapshot(snapshot: Any) -> dict[str, Any] | None:
     payload = _snapshot_payload(snapshot, label="legal-hold authority")
     if payload is None:
         return None
@@ -189,7 +194,7 @@ def _gate_owned_by_this_context(gate: dict[str, Any] | None, uid: str) -> bool:
 
 
 def _assert_hold_inactive(snapshot: Any) -> None:
-    hold = _validated_hold(snapshot)
+    hold = validate_legal_hold_snapshot(snapshot)
     if hold is not None and hold["active"] is True:
         raise LegalHoldActive("destructive deletion is blocked by an active legal hold")
 
@@ -209,6 +214,32 @@ def assert_account_deletion_permitted(uid: str, *, firestore_client: Any | None 
         raise LegalHoldAuthorityUnavailable("legal-hold authority unavailable") from exc
 
 
+# Optional audit fields an operator path records on the hold and on its event
+# history. ``legal_hold.v1`` documents without them stay valid: the fence reads
+# only ``schema_version``, ``issuer`` and ``active``.
+LEGAL_HOLD_EVENTS_SUBCOLLECTION = "events"
+_HOLD_AUDIT_FIELDS = frozenset({"ticket", "reason", "actor", "agent", "review_by"})
+
+
+def _hold_audit_fields(audit: dict[str, Any] | None) -> dict[str, Any]:
+    if not audit:
+        return {}
+    unknown = set(audit) - _HOLD_AUDIT_FIELDS
+    if unknown:
+        raise LegalHoldAuthorityUnavailable(f"legal-hold audit fields are unsupported: {sorted(unknown)}")
+    clean: dict[str, Any] = {}
+    for key, value in audit.items():
+        if value is None:
+            continue
+        if key == "review_by":
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise LegalHoldAuthorityUnavailable("legal-hold review_by must be a timezone-aware datetime")
+        elif not isinstance(value, str) or not value.strip() or len(value) > 500:
+            raise LegalHoldAuthorityUnavailable(f"legal-hold {key} must be a non-empty string")
+        clean[key] = value
+    return clean
+
+
 @transactional
 def _place_legal_hold_transaction(
     transaction: Any,
@@ -217,6 +248,8 @@ def _place_legal_hold_transaction(
     issuer: str,
     active: bool,
     now: datetime,
+    audit: dict[str, Any] | None = None,
+    event_id: str | None = None,
 ) -> None:
     hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
@@ -225,16 +258,27 @@ def _place_legal_hold_transaction(
     account = _snapshot_payload(account_ref.get(transaction=transaction), label="account deletion authority")
     if active and (_gate_blocks(gate, now) or (account is not None and account.get("wipe_status") == "running")):
         raise DestructiveOperationInProgress("legal hold cannot overtake deletion already in progress")
-    transaction.set(
-        hold_ref,
-        {
-            "schema_version": LEGAL_HOLD_SCHEMA_VERSION,
-            "issuer": issuer,
-            "active": active,
-            "updated_at": now,
-        },
-        merge=True,
-    )
+    payload: dict[str, Any] = {
+        "schema_version": LEGAL_HOLD_SCHEMA_VERSION,
+        "issuer": issuer,
+        "active": active,
+        "updated_at": now,
+    }
+    if audit:
+        if active:
+            payload.update({"ticket": audit.get("ticket"), "reason": audit.get("reason")})
+            payload.update({"placed_by": audit.get("actor"), "placed_at": now})
+            payload["review_by"] = audit.get("review_by")
+        else:
+            payload.update({"released_by": audit.get("actor"), "released_at": now})
+            payload["release_reason"] = audit.get("reason")
+    transaction.set(hold_ref, payload, merge=True)
+    if audit and event_id:
+        event_path = f"{LEGAL_HOLDS_COLLECTION}/{uid}/{LEGAL_HOLD_EVENTS_SUBCOLLECTION}/{event_id}"
+        transaction.set(
+            _document(client, event_path),
+            {"action": "place" if active else "release", "issuer": issuer, "at": now, **audit},
+        )
 
 
 @cache_writer('legal_hold_fence_cache')
@@ -245,16 +289,52 @@ def place_legal_hold(
     active: bool = True,
     firestore_client: Any | None = None,
     now: datetime | None = None,
+    audit: dict[str, Any] | None = None,
 ) -> None:
-    """Server/admin-only legal-hold writer coordinated with destructive work."""
+    """Server/admin-only legal-hold writer coordinated with destructive work.
+
+    ``audit`` (operator paths) records who placed or released the hold, for
+    which ticket and why, on the hold document and as an append-only
+    ``legal_holds/{uid}/events/{id}`` entry in the same transaction.
+    """
 
     if not uid or issuer not in _AUTHORIZED_ISSUERS:
         raise LegalHoldAuthorityUnavailable("legal-hold placement authority is invalid")
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None or current.utcoffset() is None:
         raise LegalHoldAuthorityUnavailable("legal-hold placement timestamp must be timezone-aware")
+    clean_audit = _hold_audit_fields(audit)
+    event_id = f"{current.strftime('%Y%m%dT%H%M%S%fZ')}-{uuid4().hex[:8]}" if clean_audit else None
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    _place_legal_hold_transaction(client.transaction(), client, uid, issuer, active, current)
+    _place_legal_hold_transaction(
+        client.transaction(), client, uid, issuer, active, current, clean_audit or None, event_id
+    )
+
+
+def read_legal_hold(uid: str, *, firestore_client: Any | None = None) -> dict[str, Any] | None:
+    """The validated hold document for ``uid``, or None when no hold was ever written."""
+
+    if not uid:
+        raise LegalHoldAuthorityUnavailable("legal-hold lookup requires a uid")
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
+    return validate_legal_hold_snapshot(_document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}").get())
+
+
+def list_legal_holds(
+    *, active_only: bool = True, limit: int = 500, firestore_client: Any | None = None
+) -> list[dict[str, Any]]:
+    """Hold documents with their uid, for operator review (bounded by ``limit``)."""
+
+    # The collection holds a handful of documents; a bounded scan keeps this an
+    # operator-only read with no serving query or index to register.
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
+    holds: list[dict[str, Any]] = []
+    for snapshot in client.collection(LEGAL_HOLDS_COLLECTION).limit(limit).stream():
+        payload = snapshot.to_dict() or {}
+        if active_only and payload.get("active") is not True:
+            continue
+        holds.append({"uid": snapshot.id, **payload})
+    return holds
 
 
 @transactional
@@ -352,6 +432,8 @@ def _finish_destructive_operation_transaction(
             logger.info("destructive operation finish already recorded")
             return
         raise LegalHoldAuthorityUnavailable("destructive operation gate is already terminal")
+    if kind == "account_deletion" and gate.get("remote_inflight"):
+        raise LegalHoldAuthorityUnavailable("account deletion remote outcome is unresolved")
     transaction.set(gate_ref, {**gate, "state": outcome, "finished_at": now})
 
 
@@ -508,23 +590,44 @@ def _is_transaction_contention(error: BaseException) -> bool:
     return isinstance(error, ValueError) and str(error).startswith('Failed to commit transaction')
 
 
-def same_kind_gate_running(uid: str, *, kind: str, firestore_client: Any | None = None) -> bool:
-    """Lock-free read: a fresh running gate of ``kind`` holds the account (False if free, other, unreadable)."""
+def same_kind_gate_running(
+    uid: str,
+    *,
+    kind: str,
+    firestore_client: Any | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
+) -> bool:
+    """Lock-free read: a fresh running gate of ``kind`` (or transient ``peer_kinds``) holds the account."""
 
-    return _blocking_gate_kind(account_deletion_firestore_client(firestore_client=firestore_client), uid) == kind
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
+    return _blocking_gate_kind(account_deletion_firestore_client(firestore_client=firestore_client), uid) in {
+        kind,
+        *peer_kinds,
+    }
 
 
-def gate_busy_with_peer(error: BaseException, uid: str, *, kind: str, firestore_client: Any | None = None) -> bool:
+def gate_busy_with_peer(
+    error: BaseException,
+    uid: str,
+    *,
+    kind: str,
+    firestore_client: Any | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
+) -> bool:
     """Whether a failed acquisition of ``kind`` only lost to a same-kind peer (or contention on the gate).
 
-    Another kind (account wipe, retention, audio deletion), a legal hold, or an
-    unreadable gate is never "busy with a peer".
+    ``peer_kinds`` names other kinds the caller also treats as transient peers.
+    Any other kind (account wipe by default), a legal hold, or an unreadable
+    gate is never "busy with a peer".
     """
 
     if not isinstance(error, DestructiveOperationInProgress) and not _is_transaction_contention(error):
         return False
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    return _blocking_gate_kind(client, uid) in {None, kind}
+    return _blocking_gate_kind(client, uid) in {None, kind, *peer_kinds}
 
 
 def _acquire_with_same_kind_wait(
@@ -536,15 +639,20 @@ def _acquire_with_same_kind_wait(
     wait_seconds: float,
     expires_in: float | None = None,
     max_attempts: int | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
 ) -> float:
-    """Acquire, waiting out a running gate of the same kind for at most ``wait_seconds``.
+    """Acquire, waiting out a running gate of the same kind (or transient ``peer_kinds``) for at most ``wait_seconds``.
 
     Same-account deletes arrive in bursts (multi-select, client retries) and each
-    holds the gate for seconds, so a peer of the same kind is waited for instead
-    of answered with an immediate 409. Any other kind (account wipe, retention,
-    audio deletion), a legal hold, or an unreadable gate still fails at once.
+    holds the gate for seconds, so a peer of the same kind (or an explicitly named
+    transient peer such as ``explicit_memory_deletion`` / ``audio_conversation_deletion``)
+    is waited for instead of answered with an immediate 409. An account wipe, any
+    unnamed kind, a legal hold, or an unreadable gate still fails at once.
     """
 
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
+    waitable_kinds = {None, kind, *peer_kinds}
     deadline = _gate_wait_clock() + max(0.0, wait_seconds)
     waits = 0
     while True:
@@ -585,7 +693,7 @@ def _acquire_with_same_kind_wait(
             while True:
                 remaining = deadline - _gate_wait_clock()
                 blocking_kind = _blocking_gate_kind(client, uid) if remaining > 0 else ""
-                if blocking_kind not in {None, kind}:
+                if blocking_kind not in waitable_kinds:
                     if waits:
                         logger.warning("destructive operation gate wait exhausted kind=%s waits=%d", kind, waits)
                     raise
@@ -612,14 +720,18 @@ def destructive_operation_gate(
     firestore_client: Any | None = None,
     wait_seconds: float = 0.0,
     max_attempts: int | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
 ) -> Iterator[str]:
     """Acquire one account-wide gate, reusing it for nested deletion layers.
 
     ``wait_seconds`` bounds how long acquisition waits behind a running gate of
-    the same kind; zero keeps the fail-fast contract for every other caller.
-    ``max_attempts`` caps the acquisition transaction's own contention retries.
+    the same kind (or transient ``peer_kinds``); zero keeps the fail-fast contract
+    for every other caller. ``max_attempts`` caps the acquisition transaction's
+    own contention retries.
     """
 
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
     active = _ACTIVE_GATE.get()
     if active is not None:
         active_uid, active_kind, active_token = active
@@ -630,7 +742,13 @@ def destructive_operation_gate(
     token = uuid4().hex
     client = account_deletion_firestore_client(firestore_client=firestore_client)
     _acquire_with_same_kind_wait(
-        uid, kind=kind, token=token, client=client, wait_seconds=wait_seconds, max_attempts=max_attempts
+        uid,
+        kind=kind,
+        token=token,
+        client=client,
+        wait_seconds=wait_seconds,
+        max_attempts=max_attempts,
+        peer_kinds=peer_kinds,
     )
     reset = _ACTIVE_GATE.set((uid, kind, token))
     try:
@@ -672,6 +790,7 @@ def _mark_remote_erasure_transaction(
     inflight: bool,
     now: datetime,
     target: str | None = None,
+    unit: str | None = None,
 ) -> None:
     hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
@@ -684,6 +803,26 @@ def _mark_remote_erasure_transaction(
         raise DestructiveGateTakeover("remote erasure no longer owns the account gate")
     if inflight and gate.get("expires_at") is not None and now >= gate["expires_at"]:
         raise DestructiveGateTakeover("unit gate expired before its remote erasure was sent")
+    if gate.get("remote_inflight") and (unit is not None or gate.get("remote_unit") is not None):
+        if inflight:
+            # An unresolved erasure (identified, or one an identified unit would overwrite) must be
+            # settled before another unit may mark: overwriting it would lose its only record.
+            raise DestructiveGateTakeover("an unresolved remote erasure still holds the gate")
+        if gate.get("remote_unit") != unit:
+            return  # Only a unit's own mark is cleared; another unit's stays for its settlement.
+        if gate.get("remote_recovery_claim") or gate.get("remote_recovery_reason"):
+            # Recovery has claimed (or tried) this unit and may have its own request out: only a
+            # claimed settlement clears it now, so the gate stays held.
+            raise DestructiveGateTakeover("remote erasure is already under recovery")
+    identity = {}
+    if unit is not None or "remote_unit" in gate:
+        # Identified units (journal erasure) let recovery claim and settle one exact unit.
+        identity = {
+            "remote_unit": unit if inflight else None,
+            "remote_recovery_claim": None,
+            "remote_recovery_claimed_at": None,
+            "remote_recovery_reason": None,
+        }
     transaction.set(
         gate_ref,
         {
@@ -691,16 +830,33 @@ def _mark_remote_erasure_transaction(
             "remote_inflight": inflight,
             "remote_inflight_at": now if inflight else None,
             "remote_target": target if inflight else None,
+            **identity,
         },
     )
 
 
 def mark_remote_erasure(
-    uid: str, *, kind: str, token: str, inflight: bool, firestore_client: Any, target: str | None = None
+    uid: str,
+    *,
+    kind: str,
+    token: str,
+    inflight: bool,
+    firestore_client: Any,
+    target: str | None = None,
+    unit: str | None = None,
 ) -> None:
     """Record (or clear) that this unit has an irreversible remote erasure whose outcome is unknown."""
+    extra = {} if unit is None else {"unit": unit}
     _mark_remote_erasure_transaction(
-        firestore_client.transaction(), firestore_client, uid, kind, token, inflight, datetime.now(timezone.utc), target
+        firestore_client.transaction(),
+        firestore_client,
+        uid,
+        kind,
+        token,
+        inflight,
+        datetime.now(timezone.utc),
+        target,
+        **extra,
     )
 
 
@@ -709,6 +865,8 @@ def stuck_remote_erasure(uid: str, *, kind: str, firestore_client: Any) -> tuple
     gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
     if gate is None or gate["state"] != "running" or gate["kind"] != kind or not gate.get("remote_inflight"):
         return None
+    if gate.get("remote_unit") is not None:
+        return None  # An identified unit settles only through its own claim (stuck_remote_unit).
     since = gate.get("remote_inflight_at")
     target = gate.get("remote_target")
     if not isinstance(since, datetime) or not isinstance(target, str) or not target:
@@ -726,8 +884,8 @@ def _settle_remote_erasure_transaction(
     gate = _validated_gate(gate_ref.get(transaction=transaction))
     if gate is None or gate["state"] != "running" or gate["kind"] != kind or gate["token"] != token:
         return False
-    if not gate.get("remote_inflight"):
-        return False
+    if not gate.get("remote_inflight") or gate.get("remote_unit") is not None:
+        return False  # Identified units settle only via settle_claimed_remote_erasure.
     transaction.set(
         gate_ref,
         {**gate, "state": "failed", "finished_at": now, "remote_inflight": False, "remote_target": None},
@@ -739,6 +897,122 @@ def settle_stuck_remote_erasure(uid: str, *, kind: str, token: str, firestore_cl
     """Release a stuck unit gate once its remote erasure is proven settled (same gate token, still in flight)."""
     return _settle_remote_erasure_transaction(
         firestore_client.transaction(), firestore_client, uid, kind, token, datetime.now(timezone.utc)
+    )
+
+
+def stuck_remote_unit(uid: str, *, kind: str, firestore_client: Any, stuck_after: float) -> dict[str, Any] | None:
+    """The identified unit (token, target, unit) whose remote erasure outcome stayed unknown past ``stuck_after``."""
+    gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
+    if gate is None or gate["state"] != "running" or gate["kind"] != kind or not gate.get("remote_inflight"):
+        return None
+    since, target, unit = gate.get("remote_inflight_at"), gate.get("remote_target"), gate.get("remote_unit")
+    if not isinstance(since, datetime) or not all(isinstance(value, str) and value for value in (target, unit)):
+        return None
+    if (datetime.now(timezone.utc) - since).total_seconds() < stuck_after:
+        return None
+    return {"token": gate["token"], "target": target, "unit": unit}
+
+
+def _same_stuck_unit(gate: dict[str, Any] | None, uid: str, kind: str, token: str, target: str, unit: str) -> bool:
+    return (
+        gate is not None
+        and gate["state"] == "running"
+        and gate["uid"] == uid
+        and gate["kind"] == kind
+        and gate["token"] == token
+        and bool(gate.get("remote_inflight"))
+        and gate.get("remote_target") == target
+        and gate.get("remote_unit") == unit
+    )
+
+
+@transactional
+def _claim_remote_erasure_transaction(
+    transaction: Any, client: Any, uid: str, kind: str, token: str, target: str, unit: str, claim: str, lease: float
+) -> bool:
+    gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
+    gate = _validated_gate(gate_ref.get(transaction=transaction))
+    if gate is None or not _same_stuck_unit(gate, uid, kind, token, target, unit):
+        return False
+    now = datetime.now(timezone.utc)
+    held_at = gate.get("remote_recovery_claimed_at")
+    if gate.get("remote_recovery_claim") and isinstance(held_at, datetime) and (now - held_at).total_seconds() < lease:
+        return False  # Another recovery holds a live claim on this unit.
+    transaction.set(gate_ref, {**gate, "remote_recovery_claim": claim, "remote_recovery_claimed_at": now})
+    return True
+
+
+def claim_stuck_remote_erasure(
+    uid: str, *, kind: str, token: str, target: str, unit: str, claim: str, firestore_client: Any, lease: float
+) -> bool:
+    """Claim one stuck unit for recovery: same token, exact target and unit, and no live claim."""
+    return _claim_remote_erasure_transaction(
+        firestore_client.transaction(), firestore_client, uid, kind, token, target, unit, claim, lease
+    )
+
+
+@transactional
+def _settle_claimed_remote_erasure_transaction(
+    transaction: Any,
+    client: Any,
+    uid: str,
+    kind: str,
+    token: str,
+    target: str,
+    unit: str,
+    claim: str,
+    release: bool,
+    reason: str | None,
+    proven: bool,
+) -> bool:
+    gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
+    gate = _validated_gate(gate_ref.get(transaction=transaction))
+    if gate is None or not _same_stuck_unit(gate, uid, kind, token, target, unit):
+        return False
+    if gate.get("remote_recovery_claim") != claim:
+        return False
+    if not proven:
+        # Unproven replay: the unit stays stuck and held; free the claim so the next run resumes it.
+        update = {"remote_recovery_claim": None, "remote_recovery_claimed_at": None, "remote_recovery_reason": reason}
+        transaction.set(gate_ref, {**gate, **update})
+        return True
+    cleared = {
+        "remote_inflight": False,
+        "remote_inflight_at": None,
+        "remote_target": None,
+        "remote_unit": None,
+        "remote_recovery_claim": None,
+        "remote_recovery_claimed_at": None,
+        "remote_recovery_reason": None,
+    }
+    terminal = {"state": "failed", "finished_at": datetime.now(timezone.utc)} if release else {}
+    transaction.set(gate_ref, {**gate, **cleared, **terminal})
+    return True
+
+
+def settle_claimed_remote_erasure(
+    uid: str,
+    *,
+    kind: str,
+    token: str,
+    target: str,
+    unit: str,
+    claim: str,
+    firestore_client: Any,
+    release: bool,
+) -> bool:
+    """After a proven replay, clear the claimed unit's mark, and (``release``) end its abandoned gate as failed."""
+    return _settle_claimed_remote_erasure_transaction(
+        firestore_client.transaction(), firestore_client, uid, kind, token, target, unit, claim, release, None, True
+    )
+
+
+def release_remote_erasure_claim(
+    uid: str, *, kind: str, token: str, target: str, unit: str, claim: str, reason: str, firestore_client: Any
+) -> bool:
+    """Give back an unproven recovery claim with a bounded reason; the gate stays held and resumable."""
+    return _settle_claimed_remote_erasure_transaction(
+        firestore_client.transaction(), firestore_client, uid, kind, token, target, unit, claim, False, reason, False
     )
 
 
@@ -784,6 +1058,7 @@ class UnitAuthority:
         self.uid, self.kind, self.token, self.client = uid, kind, token, client
         self._ceiling = ceiling
         self.unresolved = False
+        self.remote_ran = False
 
     def fence(self, transaction: Any) -> None:
         """Re-prove, in the caller's erasing transaction, no active hold and this unit's gate token."""
@@ -795,26 +1070,44 @@ class UnitAuthority:
         at = rpc_deadline.now() + seconds
         return rpc_deadline.override(at if self._ceiling is None else min(at, self._ceiling))
 
-    def remote(self, call: Callable[[], Any], *, target: str | None = None) -> Any:
+    def remote(
+        self,
+        call: Callable[[], Any],
+        *,
+        target: str | None = None,
+        prove: Callable[[], Any] | None = None,
+        unit: str | None = None,
+    ) -> Any:
         """Run one irreversible remote erasure without letting the gate change hands until its outcome is known.
 
         The in-flight mark commits before the request is sent and keeps the gate
         blocking (expiry ignored) until a definitive outcome clears it. An outcome
-        that stays unknown leaves the gate held: fail closed.
+        that stays unknown leaves the gate held: fail closed. ``prove`` (default:
+        ``call``) is what settles an unknown outcome; a multi-step erasure passes one
+        that returns only when the whole target is gone. ``unit`` identifies this
+        erasure on the gate so recovery can claim and settle exactly it.
         """
+        identity = {} if unit is None else {"unit": unit}
+        self.remote_ran = True
         mark_remote_erasure(
-            self.uid, kind=self.kind, token=self.token, inflight=True, firestore_client=self.client, target=target
+            self.uid,
+            kind=self.kind,
+            token=self.token,
+            inflight=True,
+            firestore_client=self.client,
+            target=target,
+            **identity,
         )
         try:
             result = call()
         except BaseException as error:
-            if not remote_outcome_known(error) and not self._resolve(call):
+            if not remote_outcome_known(error) and not self._resolve(call if prove is None else prove):
                 self.unresolved = True
                 logger.error("remote erasure outcome unknown; account gate stays held: %s", type(error).__name__)
                 raise
-            self._clear()
+            self._clear(identity)
             raise
-        self._clear()
+        self._clear(identity)
         return result
 
     def _resolve(self, call: Callable[[], Any]) -> bool:
@@ -824,12 +1117,17 @@ class UnitAuthority:
                     return True
         return False
 
-    def _clear(self) -> None:
+    def _clear(self, identity: dict[str, str] | None = None) -> None:
         with self._after_call(UNIT_REMOTE_CLEAR_SECONDS):
             for attempt in range(_RELEASE_CONTENTION_ATTEMPTS):
                 try:
                     mark_remote_erasure(
-                        self.uid, kind=self.kind, token=self.token, inflight=False, firestore_client=self.client
+                        self.uid,
+                        kind=self.kind,
+                        token=self.token,
+                        inflight=False,
+                        firestore_client=self.client,
+                        **(identity or {}),
                     )
                     return
                 except Exception as error:  # noqa: BLE001 - an uncleared mark only keeps the gate held
@@ -840,6 +1138,42 @@ class UnitAuthority:
                         )
                         return
                     _gate_wait_sleep(UNIT_RELEASE_RETRY_SECONDS)
+
+
+@contextmanager
+def journal_erasure_unit(uid: str, *, firestore_client: Any) -> Iterator[UnitAuthority]:
+    """Reuse the account wipe's authority, or acquire a bounded unit for standalone recovery."""
+    active = bound_journal_authority(uid)
+    if active is None:
+        with bounded_destructive_unit(uid, kind='pendant_original_erasure', firestore_client=firestore_client) as unit:
+            yield unit
+        return
+    kind, token = active
+    yield UnitAuthority(uid, kind, token, firestore_client, rpc_deadline.current())
+
+
+def bound_journal_authority(uid: str) -> tuple[str, str] | None:
+    """(kind, token) of the gate this context already holds for ``uid``, which journal erasure reuses."""
+    active = _ACTIVE_GATE.get()
+    if active is None:
+        wipe = _ACCOUNT_WIPE_GATE.get()
+        active = None if wipe is None else (wipe[0], "account_deletion", wipe[1])
+    if active is None:
+        return None
+    owner, kind, token = active
+    if owner != uid:
+        raise DestructiveOperationInProgress("journal erasure changed account")
+    return kind, token
+
+
+@contextmanager
+def account_wipe_gate(uid: str, token: str) -> Iterator[None]:
+    """Expose an acquired ``account_deletion`` gate to journal erasure for the rest of the wipe."""
+    reset = _ACCOUNT_WIPE_GATE.set((uid, token))
+    try:
+        yield
+    finally:
+        _ACCOUNT_WIPE_GATE.reset(reset)
 
 
 @contextmanager
@@ -883,7 +1217,14 @@ def bounded_destructive_unit(
     finally:
         _ACTIVE_GATE.reset(reset)
         if not authority.unresolved:
-            _release_bounded_unit(uid, kind, token, outcome, client, started + UNIT_HOLD_SECONDS)
+            release_by = started + UNIT_HOLD_SECONDS
+            if authority.remote_ran:
+                # A remote erasure may outlast the hold window; its gate already outlived the expiry
+                # through the in-flight mark, so release it now rather than leave it until expiry.
+                release_by = max(release_by, rpc_deadline.now() + UNIT_REMOTE_CLEAR_SECONDS)
+                if ceiling is not None:
+                    release_by = min(release_by, ceiling)
+            _release_bounded_unit(uid, kind, token, outcome, client, release_by)
 
 
 def _release_bounded_unit(uid: str, kind: str, token: str, outcome: str, client: Any, deadline: float) -> None:
@@ -975,15 +1316,30 @@ def external_write_fence(
             raise
         metrics.decision('external', uid=uid)
     else:
-        decide(
-            'external',
+
+        def checked() -> bool:
+            decide(
+                'external',
+                uid,
+                client,
+                'external',
+                live,
+                'legal_hold_fence_cache',
+                blocked=(DestructiveOperationInProgress,),
+                reuse_allowed=lambda: reusable,
+            )
+            return True
+
+        # Inside a live listen/pusher operation the socket lease may answer (SCA-3508 L1);
+        # anywhere else this is exactly checked().
+        live_privacy_lease.consult(
+            'external_write_fence',
             uid,
             client,
             'external',
-            live,
-            'legal_hold_fence_cache',
-            blocked=(DestructiveOperationInProgress,),
-            reuse_allowed=lambda: reusable,
+            checked,
+            reusable=lambda: reusable,
+            deny_errors=(DestructiveOperationInProgress,),
         )
     # Transactional reads hold the authorities through provider upload and
     # manifest commit. Nested storage gates reuse this exact synchronous scope;
@@ -1031,4 +1387,7 @@ __all__ = [
     "gate_busy_with_peer",
     "same_kind_gate_running",
     "place_legal_hold",
+    "read_legal_hold",
+    "validate_legal_hold_snapshot",
+    "list_legal_holds",
 ]

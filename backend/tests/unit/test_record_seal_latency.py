@@ -13,7 +13,7 @@ from database.batch_pipeline_projection import ProjectionStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import live, merge as merge_module
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkResult
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.sync import reprocess
@@ -61,10 +61,19 @@ def test_recent_record_end_has_a_bounded_trusted_clock(end, expected):
 
 
 @pytest.mark.parametrize(
-    'end_lag,enabled,expected',
-    [(700, True, True), (1800, True, True), (1801, True, False), (700, False, False), (900, None, False)],
+    'end_lag,enabled,single_unit,extended,expected',
+    [
+        (700, True, False, True, True),
+        (1800, True, False, True, True),
+        (1801, True, False, True, False),
+        (700, False, False, True, False),
+        (900, None, False, True, False),
+        (700, False, True, True, True),
+        (700, False, True, False, False),
+        (1801, False, True, True, False),
+    ],
 )
-def test_native_record_freshness_uses_record_end_for_every_sibling(monkeypatch, end_lag, enabled, expected):
+def test_native_record_freshness_uses_record_end(monkeypatch, end_lag, enabled, single_unit, extended, expected):
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_UID_ALLOWLIST', 'synthetic-owner')
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
@@ -72,21 +81,26 @@ def test_native_record_freshness_uses_record_end_for_every_sibling(monkeypatch, 
         monkeypatch.delenv('RECORD_FRESH_MERGE_ENABLED', raising=False)
     else:
         monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', str(enabled).lower())
+    monkeypatch.setenv('RECORD_INTAKE_EXTENDED_FRESH_ENABLED', str(extended).lower())
     store = MemoryStore()
     queue = Scheduler(store)
     # Old unresolved work must keep its own result and append later; it may
     # not block this recording simply because sealing took over ten minutes.
     queue.enqueue(item('older', owner='synthetic-owner', capture=1, duration=10), NOW)
     store.rows['jobs', 'older']['state'] = 'retry'
+    segments = ('first',) if single_unit else ('first', 'last')
     works = [
-        replace(item(sid, owner='synthetic-owner', capture=NOW - 5000 + i * 1000, duration=60), privacy_generation=0)
-        for i, sid in enumerate(('first', 'last'))
+        replace(
+            item(sid, owner='synthetic-owner', capture=NOW - 5000 + i * 1000, duration=60, priority=Priority.FRESH),
+            privacy_generation=0,
+        )
+        for i, sid in enumerate(segments)
     ]
     binding = ProjectionBinding(
         'synthetic-owner',
         'record-job',
         'record-content',
-        ('first', 'last'),
+        segments,
         record_origin=True,
         native_record=True,
         target_conversation_id='capture',
@@ -106,10 +120,13 @@ def test_native_record_freshness_uses_record_end_for_every_sibling(monkeypatch, 
         )
     if expected:
         merge = OrderedMerge(store)
-        assert merge.commit_next('synthetic-owner', NOW)['segment_id'] == 'first'
-        assert merge.commit_next('synthetic-owner', NOW)['segment_id'] == 'last'
+        for segment in segments:
+            assert merge.commit_next('synthetic-owner', NOW)['segment_id'] == segment
         assert store.rows['jobs', 'older']['state'] == 'retry'
         assert merge.commit_next('synthetic-owner', NOW) is None
+        # That blocked drain requeued the due retry head; it still appends later with its own result.
+        assert store.rows['jobs', 'older']['state'] == 'ready'
+        assert store.rows['jobs', 'older']['merge_pending'] is True
 
 
 @pytest.mark.parametrize('summary_seen', [False, True])
@@ -280,7 +297,7 @@ def test_image_only_process_without_fresh_merge_env_is_inert(monkeypatch, proces
     assert record_latency.record_fresh_merge_enabled() is False
 
 
-@pytest.mark.parametrize('fresh_merge', [True])
+@pytest.mark.parametrize('fresh_merge', [True, False])
 @pytest.mark.parametrize('fresh_class', [False, True])
 def test_recovering_record_sibling_does_not_block_an_independent_record(monkeypatch, fresh_merge, fresh_class):
     from dataclasses import asdict
@@ -354,7 +371,7 @@ def test_sibling_probe_advances_full_held_pages_across_merge_instances(monkeypat
 
 @pytest.mark.parametrize('switch', [None, 'false'])
 @pytest.mark.parametrize('recovery', ['running', 'failed_held', 'normal'])
-def test_fresh_merge_off_preserves_main_selection_without_sibling_reads(monkeypatch, switch, recovery):
+def test_fresh_merge_off_preserves_legacy_selection_for_late_recordings(monkeypatch, switch, recovery):
     from dataclasses import asdict
 
     if switch is None:
@@ -365,7 +382,7 @@ def test_fresh_merge_off_preserves_main_selection_without_sibling_reads(monkeypa
     queue = Scheduler(store)
     binding = ProjectionBinding('owner', 'x', 'x-content', ('x1', 'x2'), native_record=True)
     for i, sid in enumerate(('x1', 'x2', 'y')):
-        queue.enqueue(item(sid, owner='owner', capture=NOW - 100 + i), NOW)
+        queue.enqueue(item(sid, owner='owner', capture=NOW - 1000 + i), NOW)
     for sid in ('x1', 'x2'):
         store.rows['jobs', sid]['projection_binding'] = asdict(binding)
     store.rows['jobs', 'x1'].update(state='quarantined', merge_pending=False, recovery_state=recovery)

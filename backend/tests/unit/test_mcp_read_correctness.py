@@ -65,7 +65,7 @@ def test_mcp_pre_origin_projection_preserves_fetch_bounds_and_conversation_origi
     ]
     monkeypatch.setattr(conversations, 'fetch_conversation_for_detail', lambda *a, **k: stored)
     result = conversations.get_conversation_by_id(
-        OWNER, {'conversation_id': stored['id'], 'max_segments': 2, 'max_chars': 100}
+        OWNER, {'conversation_id': stored['id'], 'max_segments': 2, 'max_chars': 100, 'format': 'segments'}
     )
     projected = result['conversation']
     assert result['truncated']
@@ -168,6 +168,7 @@ def test_batch_honors_twenty_ids_under_large_unicode_payload(monkeypatch):
         'get_mcp_conversations_by_id',
         lambda *a, **k: [card(cid, '漢' * 24000) for cid in ids],
     )
+    # No format: projecting transcript_segments keeps the per-segment format it was written for.
     result = conversations.get_conversations_by_ids(
         OWNER, {'conversation_ids': ids, 'max_chars': 4000, 'fields': ['transcript_segments', 'structured.title']}
     )
@@ -336,11 +337,19 @@ def test_true_daily_count_is_an_aggregation_without_list_limit(monkeypatch):
     query = MagicMock()
     query.where.return_value = query
     query.count.return_value.get.return_value = [[SimpleNamespace(value=137)]]
+    # Hidden recordings are their own aggregation and are subtracted, never listed.
+    recordings = MagicMock()
+    recordings.count.return_value.get.return_value = [[SimpleNamespace(value=7)]]
+    query.where.side_effect = lambda *a, filter=None, **kw: (
+        recordings if getattr(filter, 'field_path', None) == 'recording' else query
+    )
     client = MagicMock()
     client.collection.return_value.document.return_value.collection.return_value = query
-    assert summary_db.get_day_recording_count(OWNER, NOW, NOW + timedelta(days=1), firestore_client=client) == 137
+    assert summary_db.get_day_recording_count(OWNER, NOW, NOW + timedelta(days=1), firestore_client=client) == 130
     query.limit.assert_not_called()
+    recordings.limit.assert_not_called()
     query.count.assert_called_once()
+    recordings.count.assert_called_once()
 
 
 def test_missing_days_have_stubs_and_day_based_continuation(monkeypatch):
@@ -357,9 +366,10 @@ def test_missing_days_have_stubs_and_day_based_continuation(monkeypatch):
         lambda *a: {'status': 'failed'} if a[-1] == '2026-10-21' else None,
     )
     monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *a: 0 if a[1].day == 20 else 120)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', lambda *args, **kwargs: [])
     args = {'start_date': '2026-10-20', 'end_date': '2026-10-22', 'limit': 2}
     first = other.get_daily_summaries(OWNER, args)
-    assert [row['status'] for row in first['daily_summaries']] == ['not_generated', 'failed']
+    assert [row['status'] for row in first['daily_summaries']] == ['pending_next_recap', 'failed']
     second = other.get_daily_summaries(OWNER, {**args, 'cursor': first['next_cursor']})
     assert second['daily_summaries'] == [
         {'date': '2026-10-20', 'status': 'no_recordings', 'generated_at': None, 'timezone': 'UTC'}
@@ -559,6 +569,98 @@ def test_large_account_default_is_bounded_and_never_materializes_all(monkeypatch
     assert first['source_window_limit'] == first['scanned_count'] == 100
     assert all(call.kwargs['limit'] == 100 for call in service.read.call_args_list)
     service.read_mcp_filtered.assert_not_called()
+
+
+def test_bounded_window_end_continues_into_the_next_older_window(monkeypatch):
+    stored = [
+        {'id': f'memory-{i}', 'content': 'Synthetic fact', 'created_at': NOW - timedelta(seconds=i)} for i in range(200)
+    ]
+    service = MagicMock()
+    service.read.side_effect = lambda uid, *, limit, offset, **kw: [
+        SimpleNamespace(model_dump=lambda row=row, **k: row) for row in stored[offset : offset + limit]
+    ]
+    monkeypatch.setattr(memories, 'MemoryService', lambda **kw: service)
+
+    seen = []
+    cursor = None
+    while True:
+        page = memories.memories_page_core(
+            OWNER, limit=50, sort='created_desc', cursor_kind='test', cursor_token=cursor
+        )
+        seen.extend(row['id'] for row in page['memories'])
+        # has_more must never advertise a continuation the response cannot mint.
+        assert page['has_more'] == bool(page.get('next_cursor'))
+        cursor = page.get('next_cursor')
+        if cursor is None:
+            break
+
+    # The first 150-row window is full, so its end continues into the older
+    # window; the short second window ends paging without a cursor.
+    assert len(seen) == len(set(seen)) == 200
+    assert page['has_more'] is False
+    assert page['scan_truncated'] is True
+    assert page['source_window_start'] == 150
+    assert 'bounded' in page['coverage']
+    assert 'sort=updated_desc' in page['coverage'] and 'no cursor' in page['coverage']
+
+
+def test_cross_sort_cursor_reuse_names_the_minted_sort(monkeypatch):
+    stored = [
+        {'id': f'memory-{i}', 'content': 'Synthetic fact', 'created_at': NOW - timedelta(seconds=i)} for i in range(10)
+    ]
+    service = MagicMock()
+    service.read.side_effect = lambda uid, *, limit, offset, **kw: [
+        SimpleNamespace(model_dump=lambda row=row, **k: row) for row in stored[offset : offset + limit]
+    ]
+    monkeypatch.setattr(memories, 'MemoryService', lambda **kw: service)
+
+    first = memories.memories_page_core(OWNER, limit=2, sort='created_desc', cursor_kind='test')
+    with pytest.raises(ToolExecutionError) as excinfo:
+        memories.memories_page_core(
+            OWNER, limit=2, sort='updated_desc', cursor_kind='test', cursor_token=first['next_cursor']
+        )
+    assert 'sort=created_desc' in str(excinfo.value)
+    assert 'sort=updated_desc' in str(excinfo.value)
+
+
+def test_updated_desc_keyset_pages_without_duplicates(monkeypatch):
+    def mem(cid):
+        return SimpleNamespace(model_dump=lambda **k: {'id': cid})
+
+    service = MagicMock()
+    service.read_page.side_effect = [
+        SimpleNamespace(memories=[mem('a'), mem('b')], next_cursor='uml-1', truncated=False),
+        SimpleNamespace(memories=[mem('c')], next_cursor=None, truncated=False),
+    ]
+    monkeypatch.setattr(memories, 'MemoryService', lambda **k: service)
+
+    first = memories.memories_page_core(OWNER, limit=2, sort='updated_desc', cursor_kind='test')
+    second = memories.memories_page_core(
+        OWNER, limit=2, sort='updated_desc', cursor_kind='test', cursor_token=first['next_cursor']
+    )
+    assert [row['id'] for row in first['memories']] == ['a', 'b']
+    assert [row['id'] for row in second['memories']] == ['c']
+    assert first['has_more'] is True and 'next_cursor' in first
+    assert second['has_more'] is False and 'next_cursor' not in second
+    service.read_mcp_filtered.assert_not_called()
+
+
+def test_keyset_scan_truncation_with_a_cursor_says_continue(monkeypatch):
+    def mem(cid):
+        return SimpleNamespace(model_dump=lambda **k: {'id': cid})
+
+    service = MagicMock()
+    service.read_page.side_effect = [
+        SimpleNamespace(memories=[mem('a')], next_cursor='uml-1', truncated=True),
+        SimpleNamespace(memories=[mem('b')], next_cursor='uml-2', truncated=False),
+    ]
+    monkeypatch.setattr(memories, 'MemoryService', lambda **k: service)
+
+    page = memories.memories_page_core(OWNER, limit=2, sort='updated_desc', cursor_kind='test')
+    assert [row['id'] for row in page['memories']] == ['a', 'b']
+    assert page['has_more'] is True and page['next_cursor']
+    assert page['scan_truncated'] is True
+    assert 'continue with next_cursor' in page['coverage']
 
 
 @pytest.mark.parametrize(

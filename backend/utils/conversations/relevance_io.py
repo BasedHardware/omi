@@ -22,7 +22,6 @@ from utils.conversations.relevance import (
     decide_relevance,
     find_neighbor,
 )
-from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.conversations.wake_word import find_wake_word_matches
 from utils.integration_telemetry import emit_posthog_event
 from utils.metrics import record_conversation_relevance
@@ -73,17 +72,14 @@ def adjacent_conversation(
 def occasion_retention(uid: str, conversation: Any, conversation_id: Optional[str] = None) -> Optional[str]:
     """Prove isolation before admitting a standalone discard; metadata only.
 
-    Another kept member must support recorded-time ownership, before or after
-    this clip attaches. A singleton created by this clip cannot prove its own
-    relevance. Lookup failure keeps content, never proves isolation.
+    A complete adjacent kept conversation retains this clip. Episodes are retired
+    (SCA-5535), so episode membership no longer counts as evidence. A singleton
+    cannot prove its own relevance. Lookup failure keeps content, never proves isolation.
     """
     from config.occasion_relevance import enabled
 
     if not enabled():
         return None
-    from database import episodes, episode_timeline
-    from utils.episodes.timeline import episode_owning_recorded_time, choose_recorded_episode
-
     cid = conversation_id or getattr(conversation, 'id', None)
     from utils.conversations.recorded_time import conversation_span
 
@@ -92,74 +88,6 @@ def occasion_retention(uid: str, conversation: Any, conversation_id: Optional[st
     if start is None or end is None:
         return None
     try:
-        member = episodes.get_episode_for_conversation(uid, cid) if cid else None
-        owner = episode_owning_recorded_time(uid, start, ended_at=end)
-        for episode in [member, owner]:
-            if not episode:
-                continue
-            for other_id in episode.get('conversation_ids') or []:
-                if other_id == cid:
-                    continue
-                other = conversations_db.get_conversation_raw_snapshot(
-                    uid,
-                    other_id,
-                    field_paths=[
-                        'started_at',
-                        'finished_at',
-                        'discarded',
-                        'deleted',
-                        'sync_merged_into',
-                        'recorded_start',
-                        'recorded_end',
-                        'last_speech_at',
-                        'status',
-                        'capture_evidence',
-                        'relevance_decision',
-                        'sync_relevance_user_kept',
-                        'has_photos',
-                        'photos',
-                        'user_title',
-                        'starred',
-                        'folder_user_set',
-                    ],
-                )
-                if (
-                    not other
-                    or is_relevance_discarded(other)
-                    or any(other.get(key) for key in ('deleted', 'sync_merged_into'))
-                ):
-                    continue
-                # Check the other member's span, not an envelope this clip may
-                # already have extended. Attachment order cannot widen proof.
-                other_span = conversation_span(other)
-                if other_span is None:
-                    continue
-                evidence = dict(episode, started_at=other_span.recorded_start, last_activity_at=other_span.recorded_end)
-                if choose_recorded_episode([evidence], start, end):
-                    from config.recorded_time import recorded_episodes_enabled
-                    from utils.episodes.client_gate import episode_work_enabled
-
-                    # Context remains useful outside episode admission, but a
-                    # keep receipt must not claim membership we cannot write.
-                    if not recorded_episodes_enabled() or not episode_work_enabled(uid):
-                        return 'occasion_context'
-                    if not cid:
-                        return 'occasion_lookup_unavailable'
-                    source = (
-                        conversation.get('source')
-                        if isinstance(conversation, dict)
-                        else getattr(conversation, 'source', None)
-                    )
-                    episode_timeline.attach_existing_recorded(
-                        uid,
-                        cid,
-                        getattr(source, 'value', source),
-                        start,
-                        end,
-                        episode_id=episode['id'],
-                        choose=choose_recorded_episode,
-                    )
-                    return 'occasion_member'
         if adjacent_conversation(uid, conversation, cid, require_complete=True):
             return 'occasion_neighbor'
     except Exception as error:

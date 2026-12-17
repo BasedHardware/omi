@@ -30,6 +30,41 @@ def test_one_holder_per_role_and_roles_are_independent():
     assert LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60, clock=clock).acquire()
 
 
+def test_release_allows_immediate_takeover():
+    store, clock = MemoryStore(), Clock()
+    first, second = pair(store, clock)
+    assert first.acquire() and not second.acquire()
+    first.release()
+    assert first.token is None and not first.is_current_holder()
+    assert second.acquire()
+
+
+@pytest.mark.parametrize('changed', ['holder', 'token'])
+def test_release_cannot_expire_another_holder_or_generation(changed):
+    store, clock = MemoryStore(), Clock()
+    first, _ = pair(store, clock)
+    assert first.acquire()
+    row = store.rows[TABLE, PUMP_RECOVERY]
+    row[changed] = 'replacement'
+    expected = row.copy()
+    first.release()
+    assert store.rows[TABLE, PUMP_RECOVERY] == expected
+    assert first.token is None and not first.is_current_holder()
+
+
+def test_failed_release_forgets_local_ownership_and_leaves_ttl_as_backstop(monkeypatch):
+    store, clock = MemoryStore(), Clock()
+    first, second = pair(store, clock)
+    assert first.acquire()
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'run', Mock(side_effect=RuntimeError('unavailable')))
+        first.release()
+    assert first.token is None and not first.is_current_holder()
+    assert not second.acquire()
+    clock.now += first.ttl_seconds
+    assert second.acquire()
+
+
 def test_renewal_writes_only_past_half_ttl():
     store, clock = MemoryStore(), Clock()
     lease = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30, clock=clock)
@@ -42,6 +77,21 @@ def test_renewal_writes_only_past_half_ttl():
     assert lease.acquire()
     renewed = store.rows[TABLE, PUMP_RECOVERY]
     assert renewed['expires_at'] == clock.now + 30 and renewed['token'] == row['token']
+
+
+def test_current_holder_check_is_local_and_expires_with_the_existing_lease(monkeypatch):
+    store, clock = MemoryStore(), Clock()
+    lease = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30, clock=clock)
+    assert not lease.is_current_holder()
+    assert lease.acquire() and lease.is_current_holder()
+    row = store.rows[TABLE, PUMP_RECOVERY].copy()
+    assert lease.is_current_holder()
+    assert store.rows[TABLE, PUMP_RECOVERY] == row
+    clock.now += 30
+    assert not lease.is_current_holder()
+
+    monkeypatch.setenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', 'false')
+    assert LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30, clock=clock).is_current_holder()
 
 
 def test_lapsed_holder_hands_over_with_a_new_token_and_old_holder_follows():

@@ -177,7 +177,6 @@ def test_queued_sync_always_resolves_omi_funding(managed, monkeypatch):
     'allowance_reason, expected',
     [
         ('plan_allowance_exhausted', 'allowance_exhausted'),
-        ('usage_budget_exhausted', 'budget_exhausted'),
         ('allowance_unavailable', 'allowance_unavailable'),
         ('usage_invalid', 'allowance_unavailable'),
         ('something_new', 'access_denied'),
@@ -202,15 +201,9 @@ def test_sync_admission_reports_entitled_allows_for_managed_owners(monkeypatch):
 
 
 @pytest.mark.parametrize('kind', ['recording', 'gated', 'managed', 'replay', 'idle-replay'])
-@pytest.mark.parametrize('ladder_packet', [False, True])
-def test_suppression_never_fabricates_provider_timeline_spans(kind, ladder_packet):
+def test_suppression_never_fabricates_provider_timeline_spans(kind):
     state = cap.LiveAdmission('synthetic')
     state.reason = 'plan_allowance_exhausted'
-    if ladder_packet:
-        state.managed = True
-        state.remaining = 1 / 32000
-        state.remaining_units = cap._units_per_second('parakeet') / 32000
-        state.reason = 'usage_budget_available'
     raw = Mock()
     guarded = cap.CapSocket(state, 'parakeet', 16000, AsyncMock(), raw)
     tracker = Mock()
@@ -308,11 +301,9 @@ async def test_paused_soniox_binds_wire_ledger_before_resumed_audio():
     raw.set_capture_axis_ledger.assert_called_once_with(ledger)
 
 
-async def test_live_minute_refresh_stops_funded_audio_after_ladder_crossing(monkeypatch):
+async def test_live_minute_refresh_stops_funded_audio_after_entitlement_expires(monkeypatch):
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
-    allowance = SimpleNamespace(
-        managed=True, remaining_seconds=None, reason='usage_budget_available', remaining_units=None, budget_units=None
-    )
+    allowance = SimpleNamespace(managed=True, remaining_seconds=None, reason='plan_unlimited')
     monkeypatch.setattr(cap, 'funded_allowance', lambda *a, **k: allowance)
 
     async def run(_executor, fn, *args, **kwargs):
@@ -325,9 +316,7 @@ async def test_live_minute_refresh_stops_funded_audio_after_ladder_crossing(monk
     # Crossing just after a flush permits at most the next minute's audio.
     for _ in range(60):
         state.send(raw, b'\0' * 32000, 'modulate', 16000)
-    allowance = SimpleNamespace(
-        managed=False, remaining_seconds=0, reason='usage_budget_exhausted', remaining_units=0, budget_units=100
-    )
+    allowance = SimpleNamespace(managed=False, remaining_seconds=0, reason='plan_allowance_exhausted')
     await state.refresh()
     for _ in range(60):
         state.send(raw, b'\0' * 32000, 'modulate', 16000)
@@ -488,18 +477,3 @@ def test_actual_receiver_active_admission_requires_identity_without_fallback(mon
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', str(ladder).lower())
     with pytest.raises(error):
         receiver.ListenReceiver(_identity_trap_host(shape, False), [], {})
-
-
-def test_actual_receiver_idle_cohort_armed_still_never_touches_identity(monkeypatch):
-    """The Soniox idle cohort resolves its uid lazily; even with the cohort
-    armed, receiver construction must not consult the listen request's identity
-    on a cap-bypass path (identity traps raise on touch)."""
-    from routers.listen import receiver
-
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
-    monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false')
-    monkeypatch.setenv('SONIOX_IDLE_COHORT_PERCENT', '100')
-    monkeypatch.setenv('SONIOX_IDLE_COHORT_CLOSE_SECONDS', '30')
-    monkeypatch.setattr(receiver, 'session_recovery_enabled', lambda host: False)
-    value = receiver.ListenReceiver(_identity_trap_host('request_raises', False), [], {})
-    assert value.soniox_idle_budget is not None

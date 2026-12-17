@@ -23,13 +23,14 @@ fresh recording fakes; the tests then assert:
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 import inspect
 import json
 import socket
 import sys
 import textwrap
 import types
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,8 @@ import pytest
 
 import database.conversations
 from scripts import firestore_query_shapes as export_mod
+from config.batch_census_selectors import EXCEPTIONS
+from tests.support.batch_census_selector_guard import requires_exception, violation as selector_violation
 from tests.support.firestore_index_rules import is_served, required_index
 from tests.support.firestore_caller_witnesses import (
     WITNESSES,
@@ -45,7 +48,7 @@ from tests.support.firestore_caller_witnesses import (
     witness_completeness_errors,
 )
 from tests.support.firestore_conversation_profiles import PROFILES, discover_conversation_callers
-from tests.support.firestore_query_driver_registry import COVERED_BY, DRIVERS, SKIPS
+from tests.support.firestore_query_driver_registry import COVERED_BY, DRIVERS, RECEIPT_PAYLOAD_BODY_DIGESTS, SKIPS
 from tests.support.firestore_outside_query_drivers import BODY_DIGEST as OUTSIDE_BODY_DIGEST
 from tests.support.firestore_serving_query_inventory import (
     discover_serving_query_functions,
@@ -92,6 +95,52 @@ def export_pair(two_captures) -> tuple[str, str]:
     first = export_mod.build_export(two_captures[0], manifest)
     second = export_mod.build_export(two_captures[1], manifest)
     return json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True)
+
+
+def test_recurring_batch_selectors_have_due_bounds_or_reviewed_exceptions(driver_results):
+    today = datetime.now(timezone.utc).date()
+    needed = set()
+    errors = set()
+    for driver in driver_results.values():
+        for shape in driver.shapes:
+            if requires_exception(shape):
+                needed.add(shape.calling_function)
+                if error := selector_violation(shape, today):
+                    errors.add(error)
+    assert not errors, '\n'.join(sorted(errors))
+    assert needed == set(EXCEPTIONS), f'Remove unused selector exceptions: {sorted(set(EXCEPTIONS) - needed)}'
+    for name, entry in EXCEPTIONS.items():
+        assert entry.owner and entry.reason and entry.cadence and entry.removal and entry.max_rows > 0
+        assert entry.body_digest == serving_function_body_digest(name.replace('.<locals>.', '.')), name
+
+
+def test_new_batch_selector_needs_a_due_bound_even_with_a_cursor():
+    state = {'field': 'state', 'operator': '==', 'value': 'ready'}
+    chronology = {'field': 'enqueued_at', 'operator': '<=', 'value': 10.0}
+    due = {'field': 'available_at', 'operator': '<=', 'value': 10.0}
+    today = date(2026, 11, 18)
+
+    def shape(filters, op='AND', **changes):
+        return QueryShape(
+            'batch_pipeline_prod_jobs',
+            calling_function=changes.pop('calling_function', 'database.sync_maintenance.new_selector'),
+            filters=tuple(QueryFilter(**item) for item in filters),
+            filter_tree={'op': op, 'filters': filters},
+            cursors=(('start_after', 'opaque'),),
+            limit=changes.pop('limit', 1),
+            **changes,
+        )
+
+    assert selector_violation(shape([state, chronology]), today)
+    assert selector_violation(shape([state, due], op='OR'), today)
+    assert selector_violation(shape([state, due]), today) is None
+
+    name = 'database.batch_pipeline_store.due'
+    reviewed = shape([state, chronology], calling_function=name, limit=1)
+    assert selector_violation(reviewed, today) is None
+    assert selector_violation(replace(reviewed, limit=None), today)
+    assert selector_violation(reviewed, EXCEPTIONS[name].expiry) is None
+    assert selector_violation(reviewed, EXCEPTIONS[name].expiry + timedelta(days=1))
 
 
 @pytest.fixture(scope='module')
@@ -286,6 +335,9 @@ def test_covered_by_helpers_observed_in_named_driver(driver_results):
 @pytest.fixture(scope='module')
 def pinned_entry_review_errors():
     bad = []
+    for key, digest in RECEIPT_PAYLOAD_BODY_DIGESTS.items():
+        if digest != function_body_digest(key):
+            bad.append(f'{key}: body changed since receipt retirement review')
     for key, entry in COVERED_BY.items():
         if entry.expect_observed:
             continue
@@ -303,7 +355,7 @@ def pinned_entry_review_errors():
 
 @pytest.mark.slow
 def test_digest_pinned_entries_unchanged(pinned_entry_review_errors):
-    """Reviewed bodies of non-observed covered-by helpers and skips are digest-pinned."""
+    """Query coverage exceptions and the payload-only retirement helper are digest-pinned."""
     assert not pinned_entry_review_errors, '; '.join(pinned_entry_review_errors)
 
 
@@ -460,6 +512,37 @@ def test_swallowed_socket_attempt_still_fails(monkeypatch):
     result = run_driver(DriverEntry('driver_fixtures_mutating.networky'))
     assert result.shapes
     assert any('network connection attempt' in error.error for error in result.errors)
+
+
+def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(driver_results):
+    # Include operator-only queries. In particular, enrichment redrive needs a job binding subfield.
+    manifest = export_mod.load_manifest(MANIFEST_PATH)
+    exempt = {
+        ('batch_pipeline_prod_jobs', 'policy'),
+        ('batch_pipeline_prod_jobs', 'policy_parts'),
+        ('batch_pipeline_prod_results', 'projection'),
+        ('transcript_parts', 'blob'),
+    }
+    for group, field in exempt:
+        assert {'collectionGroup': group, 'fieldPath': field, 'ttl': False, 'indexes': []} in manifest['fieldOverrides']
+    for index in manifest['indexes']:
+        for field in index['fields']:
+            assert (index['collectionGroup'], field['fieldPath'].split('.')[0]) not in exempt
+
+    redrive_seen = False
+    for result in driver_results.values():
+        for shape in result.shapes:
+            fields = {f.field for f in shape.filters} | {name for name, _ in shape.orders}
+            fields.update(a.field for a in shape.aggregations if a.field)
+            for field in fields:
+                assert (shape.collection_group, field.split('.')[0]) not in exempt, (shape.calling_function, field)
+            if (
+                shape.collection_group == 'batch_pipeline_prod_jobs'
+                and 'projection_binding.target_conversation_id' in fields
+            ):
+                redrive_seen = True
+                assert is_served(shape, manifest)
+    assert redrive_seen
 
 
 def test_export_has_zero_serving_debt(export_payload):

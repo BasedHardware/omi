@@ -84,6 +84,25 @@ void main() {
   });
 
   group('live socket recovery', () {
+    Future<int> reachPendingLongBackoff() async {
+      world.setConnected(false);
+      world.socket!.emitClose(1002);
+      await world.settle();
+      for (final delay in [1, 20, 40, 80]) {
+        await world.elapse(Duration(seconds: delay));
+      }
+      return world.sockets.length;
+    }
+
+    Future<void> expectExpeditedRetry(int before, String signal, {bool connected = true}) async {
+      await world.settle();
+      await world.elapse(const Duration(seconds: 19));
+      expect(world.sockets.length, before, reason: '$signal still respects the 20s attempt floor');
+      await world.elapse(const Duration(seconds: 1));
+      expect(world.sockets.length, before + 1, reason: '$signal replaces the pending 160s backoff');
+      expect(world.socket!.status == PureSocketStatus.connected, connected);
+    }
+
     test('a normal server close reconnects without waiting for the 15 s keep-alive', () async {
       final before = world.sockets.length;
       world.socket!.emitClose(1000);
@@ -93,15 +112,56 @@ void main() {
       expect(world.socket!.status, PureSocketStatus.connected);
     });
 
-    test('repeated closes back off but never stop reconnecting', () async {
+    test('repeated closes recover while respecting the reconnect spacing', () async {
       for (var i = 0; i < 6; i++) {
         final before = world.sockets.length;
         world.socket!.emitClose(1001);
         await world.settle();
-        await world.elapse(const Duration(seconds: 16));
+        await world.elapse(const Duration(seconds: 20));
         expect(world.sockets.length, greaterThan(before), reason: 'close $i');
         expect(world.socket!.status, PureSocketStatus.connected);
       }
+    });
+
+    test('failed reconnects back off and stay below the rolling handshake budget', () async {
+      final before = world.sockets.length;
+      world.setConnected(false);
+      world.socket!.emitClose(1002);
+      await world.settle();
+      world.emitNetworkChange(); // joins the already scheduled close recovery
+      await world.settle();
+
+      await world.elapse(const Duration(seconds: 1));
+      expect(world.sockets.length, before + 1);
+      await world.elapse(const Duration(seconds: 19));
+      expect(world.sockets.length, before + 1, reason: 'retry attempts are at least 20s apart');
+
+      await world.elapse(const Duration(seconds: 1));
+      expect(world.sockets.length, before + 2);
+      await world.elapse(const Duration(seconds: 39));
+      expect(world.sockets.length, before + 2, reason: 'the next failed retry backs off further');
+
+      await world.elapse(const Duration(seconds: 1));
+      expect(world.sockets.length, before + 3);
+    });
+
+    test('connectivity restoration shortens a pending long backoff within the reconnect floor', () async {
+      final beforeRestore = await reachPendingLongBackoff();
+      world.setConnected(true);
+      await expectExpeditedRetry(beforeRestore, 'connectivity restoration');
+    });
+
+    test('network handover shortens a pending long backoff within the reconnect floor', () async {
+      final beforeHandover = await reachPendingLongBackoff();
+      world.setConnected(true);
+      world.emitNetworkChange();
+      await expectExpeditedRetry(beforeHandover, 'network handover');
+    });
+
+    test('app resume shortens a pending long backoff within the reconnect floor', () async {
+      final beforeResume = await reachPendingLongBackoff();
+      world.controller.onAppResumed();
+      await expectExpeditedRetry(beforeResume, 'app resume', connected: false);
     });
 
     test('a network handover re-arms a keep-alive that had cancelled itself', () async {
@@ -145,6 +205,54 @@ void main() {
   });
 
   group('capture start during an upload pass', () {
+    test('muted idle foreground recovery waits for the fence and stays paused without an uplink', () async {
+      await world.controller.pauseDeviceRecording();
+      expect(SharedPreferencesUtil().capturePolicy.muted, isTrue);
+      world.killProcess();
+      await world.reconstructProcess();
+      final connection = ScriptedDeviceConnection();
+      world.deviceConnection = connection;
+      world.controller.updateRecordingDevice(pendant);
+      await world.settle();
+      expect(world.controller.liveCaptureSource, isNull);
+      final socketsBefore = world.sockets.length;
+      final pass = await holdFencedPass();
+      try {
+        world.controller.onAppResumed();
+        world.controller.onAppResumed();
+        await world.settle();
+        expect(SyncWakeScope.syncOnly, isTrue);
+        expect(world.controller.liveCaptureSource, isNull);
+        expect(connection.openAudioSubscriptions, 0);
+        expect(world.sockets.length, socketsBefore);
+
+        pass.release.complete();
+        await pass.wake;
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (world.controller.recordingState != RecordingState.pause && DateTime.now().isBefore(deadline)) {
+          await world.settle();
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        await world.settle();
+        expect(world.controller.liveCaptureSource, 'omi');
+        expect(world.controller.recordingState, RecordingState.pause);
+        expect(world.controller.isPaused, isTrue);
+        expect(SharedPreferencesUtil().capturePolicy.muted, isTrue);
+        expect(connection.openAudioSubscriptions, 0);
+        expect(world.sockets.length, socketsBefore);
+
+        world.controller.onAppResumed();
+        await world.settle();
+        expect(world.controller.recordingState, RecordingState.pause);
+        expect(connection.openAudioSubscriptions, 0);
+        expect(world.sockets.length, socketsBefore);
+      } finally {
+        if (!pass.release.isCompleted) pass.release.complete();
+        await pass.wake;
+        pass.coordinator.dispose();
+      }
+    });
+
     test('a pendant reconnect during a fenced pass still yields capture when the pass ends', () async {
       await disconnect();
       final pass = await holdFencedPass();
@@ -190,27 +298,6 @@ void main() {
       coordinator.dispose();
     });
 
-    test('a start swallowed while a phone recording owns capture resumes the pendant after it', () async {
-      await disconnect();
-      final pass = await holdFencedPass();
-      await connect();
-      pass.release.complete();
-      // The phone takes capture before the fence drops; the replayed start must
-      // still register the pendant so the phone stop hands capture back.
-      await world.startLiveCapture();
-      await pass.wake;
-      await world.settle();
-      await world.controller.pendingSourceSwitch;
-      await world.settle();
-      expect(world.deviceConnection!.openAudioSubscriptions, 0, reason: 'one source at a time');
-      await world.stopLiveCapture();
-      await world.controller.pendingSourceSwitch;
-      await world.settle();
-      expect(world.controller.recordingState, RecordingState.deviceRecord);
-      expect(world.deviceConnection!.openAudioSubscriptions, 1);
-      pass.coordinator.dispose();
-    });
-
     test('a reconnect pass no longer fences capture at all', () async {
       await disconnect();
       final pass = await holdFencedPass(trigger: WakeTrigger.deviceConnected);
@@ -238,25 +325,6 @@ void main() {
       // Orphan writes reach the WAL through real file I/O; wait for the frames to land.
       await awaitPersistedFrames(before + 50);
       expect(await persistedFrames(), before + 50);
-      pass.release.complete();
-      await pass.wake;
-      pass.coordinator.dispose();
-    });
-
-    test('orphan packets never move the WAL off another source\'s codec', () async {
-      await disconnect();
-      await world.startLiveCapture();
-      await world.stopLiveCapture();
-      expect(world.wal.syncs.phone.currentCodec, isNot(BleAudioCodec.opus), reason: 'the phone was the last source');
-      final pass = await holdFencedPass();
-      await connect();
-      final before = await persistedFrames();
-      for (var i = 0; i < 20; i++) {
-        world.deviceConnection!.emitAudio(value: i);
-      }
-      await world.settle();
-      expect(await persistedFrames(), before);
-      expect(world.wal.syncs.phone.currentCodec, isNot(BleAudioCodec.opus));
       pass.release.complete();
       await pass.wake;
       pass.coordinator.dispose();

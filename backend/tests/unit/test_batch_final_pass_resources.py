@@ -1,7 +1,10 @@
 """Admission, real SDK deadlines and peak decoded memory without external IO."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timezone
+from threading import Barrier, BoundedSemaphore
 from types import SimpleNamespace
 import time
 import tracemalloc
@@ -18,6 +21,7 @@ import pytest
 from config.policy import ProjectionPolicy
 from database import batch_final_pass as references, batch_pipeline_privacy as privacy
 from database.batch_pipeline_store import FirestoreStore
+from tests.unit.test_batch_pipeline_artifacts import ObjectClient
 from tests.unit.test_batch_final_pass import (  # noqa: F401
     UID,
     lane,
@@ -27,10 +31,10 @@ from tests.unit.test_batch_final_pass import (  # noqa: F401
     run_prod,
     wav,
 )
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+from utils.batch_pipeline import artifact_reads, leaf_timings
 from utils.batch_pipeline.artifact_policy import create_artifact_store
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.artifacts import ProtectionContext
-from tests.unit.test_batch_pipeline_artifacts import ObjectClient
 from utils.conversations import final_pass_batch as batch, final_pass_pyannote as final
 from utils.stt import diarization
 
@@ -247,6 +251,153 @@ def test_reference_deadline_defers_without_trying_remaining_units(prod_shaped, s
     assert not prod_shaped.gpu
 
 
+def test_full_size_pass_preserves_grouper_ownership_past_180_seconds(prod_shaped, monkeypatch, caplog):
+    lane = prod_shaped
+    clock = SimpleNamespace(now=0.0)
+    fake_time = SimpleNamespace(monotonic=lambda: clock.now)
+    monkeypatch.setattr(batch, 'time', fake_time)
+    monkeypatch.setattr(artifact_reads, 'time', fake_time)
+    template = lane.conversation.transcript_segments[0]
+    items = {
+        f'fragment-{i:03d}': replace(
+            lane.items['unit-a'], segment_id=f'fragment-{i:03d}', capture_at=1000 + i, duration_seconds=1
+        )
+        for i in range(480)
+    }
+    lane.conversation.transcript_segments = [
+        template.model_copy(
+            update={'id': str(uuid5(NAMESPACE_URL, f'batch:{unit}:0')), 'speaker_id_scope': f'final:batch:{unit}'}
+        )
+        for unit in items
+    ]
+    payload = {
+        'audio_seconds': 1,
+        'words': [{'word': 'Hello', 'timestamp': [0.1, 0.4]}, {'word': 'there.', 'timestamp': [0.4, 0.8]}],
+        'diarization': {'turns': [{'start': 0, 'end': 1, 'speaker': 'SPEAKER_00'}]},
+    }
+    audio = wav(bytes(32000))
+
+    def rpc(read_budget):
+        assert read_budget.timeout(10) >= 0.030
+        clock.now += 0.030
+
+    def reference(store, uid, unit, cid, *, read_budget, **kwargs):
+        for _ in range(8):  # Begin, job, result, two privacy reads, two artifact rows and rollback.
+            rpc(read_budget)
+        return items[unit], 'gs://fake/result#1', lane.binding, ProjectionPolicy()
+
+    def read_artifact(read_budget, size):
+        read_budget.begin()
+        rpc(read_budget)  # Object metadata.
+        read_budget.reserve(size)
+        rpc(read_budget)  # Object body.
+
+    def result(item, uri, *, read_budget):
+        read_artifact(read_budget, 1024)
+        return payload
+
+    def fetch(item, *, read_budget):
+        read_artifact(read_budget, len(audio))
+        return audio
+
+    project = batch.projection_segments
+
+    def project_with_cost(*args, **kwargs):
+        clock.now += 0.05  # Synthetic decode/projection time also counts against the wall clock.
+        return project(*args, **kwargs)
+
+    diarize = final.diarize
+
+    def check_assembled(pcm, backend, *, deadline, **kwargs):
+        assert 180 < clock.now < deadline == 600
+        return diarize(pcm, backend, deadline=deadline, **kwargs)
+
+    monkeypatch.setattr(batch, 'load_reference', reference)
+    monkeypatch.setattr(lane.artifacts, 'load_result', result)
+    monkeypatch.setattr(lane.artifacts, 'fetch_audio', fetch)
+    monkeypatch.setattr(batch, 'projection_segments', project_with_cost)
+    monkeypatch.setattr(final, 'diarize', check_assembled)
+
+    assert run_prod(lane)['outcome'] == 'success'
+    assert len(lane.conversation.transcript_segments) == len(items)
+    assert all(
+        segment.speaker_id != template.speaker_id and segment.is_user
+        for segment in lane.conversation.transcript_segments
+    )
+    assert not any('exception_type=ArtifactReadLimit' in message for message in caplog.messages)
+
+
+def test_overlapping_final_passes_log_one_correlated_artifact_deadline_each(prod_shaped, monkeypatch, caplog):
+    # Production admits one pass per process. Open two slots to exercise isolation.
+    monkeypatch.setattr(batch, '_SLOTS', BoundedSemaphore(2))
+    # One clock per pass, in its context: the pass's reference reads run on pool threads that copy it.
+    pass_clock = ContextVar('pass_clock')
+    fake_time = SimpleNamespace(monotonic=lambda: pass_clock.get().now, perf_counter=lambda: pass_clock.get().now)
+    monkeypatch.setattr(batch, 'time', fake_time)
+    monkeypatch.setattr(artifact_reads, 'time', fake_time)
+    monkeypatch.setattr(leaf_timings, 'time', fake_time)
+    both_started = Barrier(2, timeout=5)
+    caplog.set_level('INFO', logger=batch.__name__)
+    reference = batch.load_reference
+    item = prod_shaped.items['unit-a']
+    monkeypatch.setattr(
+        batch, 'load_reference', lambda store, uid, unit, cid, **kw: reference(store, uid, item.segment_id, cid, **kw)
+    )
+
+    def read_result(*args, read_budget):
+        clock = pass_clock.get()
+
+        def advance(seconds):
+            clock.now += seconds
+
+        leaf_timings.call('download_metadata', advance, clock.metadata)
+        both_started.wait()
+        for seconds in clock.download:
+            leaf_timings.call('download', advance, seconds)
+        advance(599.5 - clock.now)
+        assert read_budget.timeout(1) == 0.5
+        advance(0.5)
+        read_budget.timeout(1)
+
+    monkeypatch.setattr(prod_shaped.artifacts, 'load_result', read_result)
+
+    def run(count, metadata, download):
+        pass_clock.set(SimpleNamespace(now=0, metadata=metadata, download=download))
+        conversation = prod_shaped.conversation.model_copy(deep=True)
+        template = conversation.transcript_segments[0]
+        conversation.transcript_segments.extend(
+            template.model_copy(update={'id': str(i), 'speaker_id_scope': f'final:batch:synthetic-{i}'})
+            for i in range(count - 1)
+        )
+        return batch.run_batch_final_pass(
+            UID,
+            conversation,
+            {},
+            load_prints=lambda *a, **kw: pytest.fail('deadline pass reached diarization'),
+            apply=lambda *a, **kw: pytest.fail('deadline pass changed speakers'),
+            requeue=lambda *args: None,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        short = pool.submit(run, 1, 1, (0.5, 1.5))
+        long = pool.submit(run, 3, 4, (3, 5))
+        for future in (short, long):
+            result = future.result(timeout=10)
+            assert (result['outcome'], result['exception_type'], result['reason']) == (
+                'deferred_transient',
+                'ArtifactReadLimit',
+                'artifact read deadline',
+            )
+
+    event = 'event=batch_final_pass_artifact_deadline '
+    assert sorted(message for message in caplog.messages if message.startswith(event)) == [
+        event + 'candidate_units=1 download_ms=2000.000 download_metadata_ms=1000.000 '
+        'elapsed_ms=600000.000 phase=read_assembly',
+        event + 'candidate_units=3 download_ms=8000.000 download_metadata_ms=4000.000 '
+        'elapsed_ms=600000.000 phase=read_assembly',
+    ]
+
+
 def test_http_memoryview_upload_streams_bounded_chunks_and_restarts_retry(monkeypatch):
     monkeypatch.setenv('HOSTED_DIARIZATION_API_URL', 'https://synthetic.invalid')
     pcm = memoryview(bytearray(200000))
@@ -368,7 +519,7 @@ def test_two_hour_maximum_reconstruction_peak_below_288_mib(prod_shaped, monkeyp
         )
 
     monkeypatch.setenv('HOSTED_DIARIZATION_API_URL', 'https://synthetic.invalid')
-    monkeypatch.setattr(final, 'diarize_with_speech_compaction', diarize)
+    monkeypatch.setattr(final, 'diarize', diarize)
     monkeypatch.setattr(diarization.httpx, 'post', post)
     tracemalloc.start()
     try:

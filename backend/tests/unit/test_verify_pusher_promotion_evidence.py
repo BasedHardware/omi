@@ -787,7 +787,9 @@ def test_rejects_contradictory_deployment_receipt(
     assert any("config_sha256 contradicts" in error for error in errors)
 
 
-def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNamespace) -> None:
+def test_live_receipt_ignores_terminating_old_replica(
+    receipt_builder: SimpleNamespace, verifier: SimpleNamespace, run: dict[str, object]
+) -> None:
     old_digest = "sha256:" + "f" * 64
     deployment = {
         "metadata": {"name": "dev-omi-pusher", "uid": "deploy", "generation": 4},
@@ -811,7 +813,7 @@ def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNam
                 },
             },
             {
-                "metadata": {"name": "pusher-new", "uid": "pod-new"},
+                "metadata": {"name": "pusher-new", "uid": "pod-new", "creationTimestamp": "2026-08-30T12:00:00Z"},
                 "spec": {"containers": [{"name": "pusher", "image": f"{REPOSITORY}@{DIGEST}"}]},
                 "status": {
                     "phase": "Running",
@@ -832,6 +834,9 @@ def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNam
     )
     assert identity["replicas"] == 1
     assert [pod["name"] for pod in identity["pods"]] == ["pusher-new"]
+    receipt = _deployment_receipt()
+    receipt["live_identity"] = identity
+    assert validate(verifier, _evidence(verifier, receipt), receipt, run) == []
 
 
 def test_live_receipt_rejects_a_pod_running_another_digest(receipt_builder: SimpleNamespace) -> None:
@@ -1185,6 +1190,126 @@ def test_live_receipt_treats_helm_null_secret_ref_and_empty_pod_security_as_abse
     )
 
 
+def test_live_receipt_treats_downward_api_defaults_as_absent(receipt_builder: SimpleNamespace) -> None:
+    def template(field_ref: dict, resource_ref: dict) -> dict:
+        return {
+            "spec": {
+                "containers": [
+                    {
+                        "name": "pusher",
+                        "image": f"repo@{DIGEST}",
+                        "env": [
+                            {"name": "MEMORY_ENABLED", "value": "on"},
+                            {"name": "ROLLOUT_POD_TEMPLATE_HASH", "valueFrom": {"fieldRef": field_ref}},
+                            {"name": "CPU_LIMIT", "valueFrom": {"resourceFieldRef": resource_ref}},
+                        ],
+                    }
+                ]
+            }
+        }
+
+    path = "metadata.labels['pod-template-hash']"
+    rendered = template({"fieldPath": path}, {"resource": "limits.cpu"})
+    live = template({"apiVersion": "v1", "fieldPath": path}, {"resource": "limits.cpu", "divisor": "1"})
+    assert receipt_builder.pod_template_semantic_projection(rendered) == (
+        receipt_builder.pod_template_semantic_projection(live)
+    )
+    moved = template({"apiVersion": "v1", "fieldPath": "metadata.name"}, {"resource": "limits.cpu"})
+    assert receipt_builder.pod_template_semantic_projection(rendered) != (
+        receipt_builder.pod_template_semantic_projection(moved)
+    )
+
+
+def test_live_receipt_names_out_of_band_env_without_values(receipt_builder: SimpleNamespace) -> None:
+    # Run 47001650092: kubectl set env / patch left two entries Helm never owned.
+    def template(extra_env: list[dict]) -> dict:
+        env = [{"name": "MEMORY_ENABLED", "value": "on"}, {"name": "SHARED", "value": "a"}, *extra_env]
+        return {"spec": {"containers": [{"name": "pusher", "image": f"repo@{DIGEST}", "env": env}]}}
+
+    rendered = receipt_builder.pod_template_semantic_projection(template([]))
+    live = receipt_builder.pod_template_semantic_projection(
+        template(
+            [
+                {"name": "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "value": "false"},
+                {"name": "NOTES_SHORT_CLIP_FLOOR", "value": "true"},
+            ]
+        )
+    )
+    assert rendered != live
+    difference = receipt_builder.pod_template_semantic_difference(rendered, live)
+    assert difference == "live-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR"
+    assert "false" not in difference
+
+    shared = next(item for item in live["container"]["env"] if item["name"] == "SHARED")
+    shared["value"] = "secret-ish"
+    live["container"]["image"] = "repo@other"
+    difference = receipt_builder.pod_template_semantic_difference(live, rendered)
+    assert difference == (
+        "rendered-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR; "
+        "differing env: SHARED; differing container fields: image"
+    )
+    assert "secret-ish" not in difference
+
+
+@pytest.mark.parametrize(
+    ("isolated_canary", "live_bindings", "config_data", "error"),
+    [
+        (True, {"OUT_OF_BAND_SETTING": "on"}, {}, "live-only env: OUT_OF_BAND_SETTING"),
+        (False, {"OUT_OF_BAND_SETTING": "on"}, {}, None),
+        (False, {"PUSHER_CREATOR_FILTER_FIRST": "false"}, {}, "differing env: PUSHER_CREATOR_FILTER_FIRST"),
+        (False, {"SHARED_SETTING": "override"}, {"SHARED_SETTING": "base"}, "live-only env: SHARED_SETTING"),
+        (False, {"BATCH_READY_COUNT_CAP_ENABLED": "true"}, {}, "required to be absent: BATCH_READY_COUNT_CAP_ENABLED"),
+        (False, {}, {"DELETION_MARKER_FOUND_CACHE": "true"}, "required to be absent: DELETION_MARKER_FOUND_CACHE"),
+    ],
+)
+def test_full_helm_receipt_scopes_retained_env_without_weakening_admitted_bindings(
+    receipt_builder, monkeypatch, isolated_canary, live_bindings, config_data, error
+) -> None:
+    release = "prod-omi-pusher"
+    config_name = "prod-omi-backend-config"
+    expected_bindings = {"MEMORY_ENABLED": "on", "PUSHER_CREATOR_FILTER_FIRST": "true"}
+
+    def deployment(bindings):
+        container = {
+            "name": "pusher",
+            "image": f"{REPOSITORY}@{DIGEST}",
+            "env": [{"name": name, "value": value} for name, value in bindings.items()],
+            "envFrom": [{"configMapRef": {"name": config_name}}],
+        }
+        return {
+            "kind": "Deployment",
+            "metadata": {"name": release},
+            "spec": {"template": {"spec": {"containers": [container]}}},
+        }
+
+    payloads = {
+        "deployment": deployment(expected_bindings | live_bindings),
+        "pods": {},
+        "configmap": {"metadata": {"name": config_name}, "data": config_data},
+    }
+    record = receipt_builder.record_live_receipt
+    monkeypatch.setitem(record.__globals__, "_run_json", lambda command: payloads[command[4]])
+    monkeypatch.setitem(
+        record.__globals__, "rendered_chart_documents", lambda *a, **kw: [deployment(expected_bindings)]
+    )
+    monkeypatch.setitem(record.__globals__, "validate_live_identity", lambda *a, **kw: {"deployment_name": release})
+    options = {
+        "environment": "prod",
+        "namespace": "prod-omi-backend",
+        "repository": REPOSITORY,
+        "digest": DIGEST,
+        "source_sha": SOURCE_SHA,
+        "run_id": RUN_ID,
+        "isolated_canary": isolated_canary,
+    }
+    if error:
+        with pytest.raises(receipt_builder.ReceiptError, match=error):
+            record(**options)
+    else:
+        receipt = record(**options)
+        assert receipt["expected_pod_template_sha256"] == receipt["live_pod_template_sha256"]
+
+
 def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference(
     receipt_builder: SimpleNamespace,
 ) -> None:
@@ -1216,6 +1341,9 @@ def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference
         "RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT": config_name,
         "RECORD_TOKEN_LEASE_SECONDS": config_name,
         "RECORD_TOKEN_LEASE_DEPLOYED_AT": config_name,
+        # The conversations v3 stage moves with the canary config like every other rollout key.
+        "CONVERSATIONS_V3_STAGE": config_name,
+        "CONVERSATIONS_V3_FIRST_APP_BUILD": config_name,
     }
 
 

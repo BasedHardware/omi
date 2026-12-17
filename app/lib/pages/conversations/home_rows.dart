@@ -1,4 +1,5 @@
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
@@ -100,9 +101,18 @@ class HomeEpisodeLayout {
   }
 }
 
-/// Failed status and the server's failed projection both belong to Activity.
-bool isFailedHomeConversation(ServerConversation c) =>
-    c.status == ConversationStatus.failed || homeStepOf(c) == HomeStep.failed;
+/// The one answer to "did this conversation fail?" (X5), for Home, Activity, the bell and the
+/// conversation page. A v3 conversation's tile state wins: the server sets it for Home, and a v3
+/// conversation can be `completed` with a failed tile. Without one, failed status and the server's
+/// failed Home projection decide. A failed conversation leaves Home for Activity's Needs attention,
+/// with Try Again, and lights the bell until Activity shows it (SCA-5226); its row with Retry still
+/// draws on the day page and other conversation lists.
+bool isFailedConversation(ServerConversation c) {
+  if (c.isAdmittedForTranscription) return false;
+  final tile = c.v3?.tileState;
+  if (tile != null) return tile == ConversationTileState.failed;
+  return c.status == ConversationStatus.failed || homeStepOf(c) == HomeStep.failed;
+}
 
 List<HomeRow> buildHomeRows(List<ServerConversation> conversations, List<Episode> episodes,
     {required bool enabled,
@@ -123,7 +133,7 @@ List<HomeRow> buildHomeRows(List<ServerConversation> conversations, List<Episode
   if (!enabled && !groupAwaitingTranscript) {
     return [
       for (final c in conversations)
-        if (!activityOnlyFailures || !isFailedHomeConversation(c)) HomeRow(c)
+        if (!activityOnlyFailures || !isFailedConversation(c)) HomeRow(c)
     ];
   }
   if (neutralUnknownSteps) {
@@ -180,7 +190,7 @@ List<HomeRow> buildHomeRows(List<ServerConversation> conversations, List<Episode
         ...processingConversations,
         for (final e in episodes) ...e.members
       ])
-        if (isFailedHomeConversation(c)) c.id,
+        if (isFailedConversation(c)) c.id,
   };
   final byId = {for (final c in conversations) c.id: c, for (final c in knownConversations) c.id: c};
   final processingById = {for (final c in processingConversations) c.id: c};
@@ -514,8 +524,10 @@ DateTime _latestMemberStart(List<ServerConversation> members) =>
 /// row's status, an empty capture, or a stand-in title. A [HomeStep.failed] result is
 /// terminal and must never be folded into a processing run.
 HomeStep? homeStepOf(ServerConversation c) {
-  if (c.homeStep == 'failed') return HomeStep.failed;
+  if (c.homeStep == 'failed' && !c.isAdmittedForTranscription) return HomeStep.failed;
   if (c.isLocked || c.discarded || c.deleted || c.clientProcessing != null || c.processingDeferred) return null;
+  if (c.isTranscriptionAllowanceHeld) return null;
+  if (c.isAdmittedForTranscription) return HomeStep.transcribing;
   switch (c.homeStep) {
     case 'transcribing':
       return HomeStep.transcribing;
@@ -530,7 +542,7 @@ HomeStep? homeStepOf(ServerConversation c) {
   if (c.status == ConversationStatus.failed) return HomeStep.failed;
   if (c.status == ConversationStatus.processing || c.status == ConversationStatus.merging) {
     // A server-batch capture still waiting for speech; otherwise the notes are being written.
-    return c.structured.title == _serverTranscribingTitle || c.structured.title.trim().isEmpty
+    return c.structured.title == serverTranscribingTitle || c.structured.title.trim().isEmpty
         ? HomeStep.transcribing
         : HomeStep.writingNotes;
   }
@@ -575,7 +587,7 @@ HomeStep _episodeStepOf(ServerConversation c) {
 }
 
 /// backend `transcribing_hold.transcription_presentation`; read only when `home_step` is absent.
-const _serverTranscribingTitle = 'Transcribing…';
+const serverTranscribingTitle = 'Transcribing…';
 
 HomeRow _processingRun(List<ServerConversation> members, String title,
     {Episode? episode,

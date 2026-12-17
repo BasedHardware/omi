@@ -23,9 +23,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import InvalidArgument
 
+from database import speaker_auto_enroll
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
@@ -74,8 +77,10 @@ def _delete_client(monkeypatch) -> TestClient:
         'MemoryService',
     ):
         monkeypatch.setattr(conversations, name, MagicMock())
+    monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: False)
     monkeypatch.setattr(conversations.conversation_tombstones, 'record_deletion', MagicMock())
     monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation', lambda *args: {})
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *args, **kwargs: {})
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
@@ -96,6 +101,52 @@ def test_conversation_delete_answers_204_with_an_empty_body_over_http(monkeypatc
 
     assert response.status_code == 204
     assert response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+
+
+def test_conversation_delete_erases_oversized_source_and_retry_is_already_deleted(monkeypatch):
+    uid, cid = 'uid-delete-contract', 'conversation-1'
+    source = ('users', uid, 'conversations', cid)
+    tombstone = ('users', uid, 'deleted_conversations', cid)
+    store = StrictFirestore({source: {'id': cid}})
+    update = StrictFirestoreTransaction.update
+    rejected_writes = []
+
+    def reject_source_update(transaction, ref, fields):
+        if ref.path == source:
+            rejected_writes.append(fields)
+            raise InvalidArgument(
+                'Document cannot be written because its size (1,048,611 bytes) exceeds the maximum allowed size'
+                ' of 1,048,576 bytes.'
+            )
+        update(transaction, ref, fields)
+
+    def retract_then_delete(owner, conversation_id):
+        speaker_auto_enroll.retract_conversation(owner, conversation_id, firestore_client=store)
+        store.rows.pop(source)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', reject_source_update)
+    monkeypatch.setattr(speaker_auto_enroll, 'external_write_fence', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(speaker_auto_enroll, 'bump_conversation_epoch', lambda *a, **kw: nullcontext())
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: tombstone in store.rows)
+        conversations.conversation_tombstones.record_deletion.side_effect = (
+            lambda *args, **kwargs: store.rows.setdefault(tombstone, {'id': cid})
+        )
+        monkeypatch.setattr(
+            conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: store.rows.get(source)
+        )
+        conversations.delete_conversation_and_frame_evidence.side_effect = retract_then_delete
+        response = client.delete(f'/v1/conversations/{cid}')
+        retry = client.delete(f'/v1/conversations/{cid}')
+
+    assert response.status_code == 204
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert retry.status_code == 204
+    assert retry.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    assert rejected_writes == [{'deleted': True, speaker_auto_enroll.OWNER_INDEX: []}]
+    assert source not in store.rows and tombstone in store.rows
+    conversations.delete_conversation_and_frame_evidence.assert_called_once_with(uid, cid)
 
 
 def test_busy_delete_leaves_no_tombstone_or_cleanup_and_remains_retryable(monkeypatch):
@@ -135,7 +186,9 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
             events.append('release')
 
         monkeypatch.setattr(conversations, 'destructive_operation_gate', gate)
-        conversations.conversation_tombstones.record_deletion.side_effect = lambda *args: events.append('intent')
+        conversations.conversation_tombstones.record_deletion.side_effect = lambda *args, **kwargs: events.append(
+            'intent'
+        )
         conversations.MemoryService.return_value.retract_conversation_memories.side_effect = (
             lambda *args: events.append('retract')
         )
@@ -243,13 +296,13 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
             monkeypatch.setattr(
                 conversation_frame_evidence.conversations_db,
                 'get_conversation_raw_snapshot',
-                MagicMock(side_effect=RuntimeError('synthetic Firestore read failure')),
+                MagicMock(side_effect=[{}, RuntimeError('synthetic Firestore read failure')]),
             )
         response = client.delete(f'/v1/conversations/conversation-1?cascade={cascade}')
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     conversations.conversation_tombstones.record_deletion.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1'
+        'uid-delete-contract', 'conversation-1', expected_exists=True
     )
     deleted.assert_not_called()
 
@@ -285,14 +338,40 @@ def test_cascade_retry_preserves_canonical_audio_donors_after_partial_lake_purge
 def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     with _delete_client(monkeypatch) as client:
         monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'synthetic-canonical')
-        read = MagicMock(side_effect=RuntimeError('synthetic Firestore read failure'))
+        read = MagicMock(side_effect=[{}, RuntimeError('synthetic Firestore read failure')])
         monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', read)
         response = client.delete('/v1/conversations/conversation-1?cascade=true')
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
+    assert read.call_count == 2
     assert read.call_args.kwargs == {'field_paths': ['sync_merged_from']}
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+
+def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read_failure(monkeypatch):
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'synthetic-canonical')
+        read = MagicMock(side_effect=[{}, RuntimeError('synthetic Firestore read failure')])
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+        failed = client.delete('/v1/conversations/conversation-1?cascade=false')
+        assert failed.status_code == 503
+        conversations.delete_privacy_conversation_audio.assert_not_called()
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+        monkeypatch.setattr(
+            conversations.conversations_db,
+            'get_conversation_raw_snapshot',
+            lambda *args, **kwargs: {'sync_merged_from': ['donor-a', 'donor-b']},
+        )
+        ok = client.delete('/v1/conversations/conversation-1?cascade=false')
+    assert ok.status_code == 204 and ok.content == b''
+    conversations.delete_privacy_conversation_audio.assert_called_once_with(
+        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+    )
+    conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
+        'uid-delete-contract', 'conversation-1'
+    )
 
 
 def _real_lake_delete(monkeypatch, tmp_path):
@@ -388,3 +467,36 @@ def test_upload_finishing_after_http_delete_final_listing_leaves_no_object(monke
         assert statuses == [204]
         assert not doc.get().exists and not list(bucket.list_blobs())
         deleted.assert_called_once()
+
+
+@pytest.mark.parametrize('cascade', ['false', 'true'])
+def test_already_deleted_skips_gate_and_obligation_rearm(monkeypatch, cascade):
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: True)
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: None)
+        gate = MagicMock(side_effect=AssertionError('must not acquire gate'))
+        deferred = MagicMock(side_effect=AssertionError('must not arm deferred purge'))
+        accept = MagicMock(side_effect=AssertionError('must not accept again'))
+        monkeypatch.setattr(conversations, 'destructive_operation_gate', gate)
+        monkeypatch.setattr(conversations, 'deferred_batch_purges', deferred)
+        monkeypatch.setattr(conversations.conversation_tombstones, 'accept_deletion', accept)
+        response = client.delete(f'/v1/conversations/gone?cascade={cascade}')
+
+    assert response.status_code == 204
+    assert response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    gate.assert_not_called()
+    deferred.assert_not_called()
+    accept.assert_not_called()
+    conversations.conversation_tombstones.record_deletion.assert_not_called()
+    conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+
+def test_tombstone_with_remaining_live_row_still_runs_cleanup(monkeypatch):
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: True)
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
+        response = client.delete('/v1/conversations/remaining?cascade=false')
+    assert response.status_code == 204
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    conversations.conversation_tombstones.record_deletion.assert_called_once()

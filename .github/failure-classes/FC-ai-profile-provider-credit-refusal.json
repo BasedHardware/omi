@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "FC-ai-profile-provider-credit-refusal",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A request on Omi's paid LLM lane that exceeds the provider account allowance is a provider credit refusal, not a malformed request or a successful partial synthesis. Profile refresh must record the refusal and must not overwrite a stored profile with a stage-one-only result.",
+  "canonical_prevention": "Bound prompt and completion tokens before dispatch. Preserve a bounded gateway-owned failure_class for upstream 402 and managed 429 outcomes, classify those codes at profile synthesis independent of normalized HTTP status, and record the typed refusal with a metric and log outcome. Propagate the typed failure through refresh before writing; test both gateway classification and preservation of stored and user-edited profiles.",
+  "canonical_prevention_artifact": [
+    "backend/llm_gateway/gateway/providers.py",
+    "backend/utils/llm/ai_user_profile.py",
+    "backend/tests/unit/test_ai_user_profile_helper.py",
+    "backend/tests/unit/test_ai_profile_refresh.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/llm_gateway/gateway/providers.py",
+    "backend/utils/llm/ai_user_profile.py",
+    "backend/utils/llm/byok_errors.py",
+    "backend/utils/ai_profile_refresh.py",
+    "backend/tests/unit/test_ai_user_profile_helper.py",
+    "backend/tests/unit/test_ai_profile_refresh.py"
+  ],
+  "status": "open"
+}

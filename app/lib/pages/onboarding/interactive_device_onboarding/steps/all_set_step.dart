@@ -102,7 +102,7 @@ class AllSetStep extends StatelessWidget {
       };
 
   String _doubleTapLabel(BuildContext context, int action) => switch (action) {
-        1 => context.l10n.deviceOnboardingMuteUnmute,
+        1 => context.l10n.deviceOnboardingDoubleTapMute,
         2 => context.l10n.deviceOnboardingStarConversation,
         _ => context.l10n.deviceOnboardingEndConversation,
       };

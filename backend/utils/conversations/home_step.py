@@ -31,7 +31,7 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from config.episodes import (
+from config.home import (
     DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS,
     home_empty_output_noise_enabled,
     home_processing_max_age_seconds,
@@ -42,9 +42,9 @@ from config.episodes import (
 from utils.conversations import transcribing_hold
 from utils.conversations import home_latency, legacy_empty_wire
 from utils.conversations import empty_capture
-from utils.conversations.fragment_visibility import is_completed_below_floor, is_user_curated
-from utils.conversations.home_titles import summary_owed
-from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS, present
+from utils.conversations.fragment_visibility import held_for_notes, is_completed_below_floor, is_user_curated
+from utils.conversations.home_titles import summary_owed, untitled_pending
+from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS, present, repair_window_closed
 
 READY = 'ready'
 TRANSCRIBING = 'transcribing'
@@ -61,6 +61,7 @@ class HomeProcessingAgeReason(StrEnum):
     INVALID_CONFIG = 'invalid_config'
     MISSING_TIMESTAMP = 'missing_timestamp'
     EXPIRED = 'expired'
+    AGED_UNRESOLVED = 'aged_unresolved'
 
 
 PROCESSING_AGE_TOTAL = Counter(
@@ -74,11 +75,12 @@ def _value(value: Any) -> Any:
     return getattr(value, 'value', value)
 
 
-def classify(row: Mapping[str, Any]) -> str | None:
+def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
     """The row's Home step, or None for live rows and when the projection is off.
 
     Call on the stored read copy, before ``transcribing_hold.project`` rewrites
-    status and title for the wire.
+    status and title for the wire. ``show_held`` is the legacy Home list's
+    opt-in for sync pieces held for notes (``held_for_notes``).
     """
     if not home_step_projection_enabled():
         return None
@@ -96,14 +98,19 @@ def classify(row: Mapping[str, Any]) -> str | None:
         # There is no stored processing_started. Capture end is the best stable
         # fallback; created_at covers legacy rows. Never use updated_at or the
         # recording start (started_at) to measure a processing wait.
-        anchor = next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+        anchor = capture_anchor(row)
         if anchor is None:
             PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
         elif _older_than(anchor, seconds):
             PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.EXPIRED).inc()
             return FAILED
-        return TRANSCRIBING if not title else WRITING_NOTES
-    if status == 'failed':
+        # A derived preview outside the live slot still shows its outline.
+        # Keep the normal age bound if its source stops reaching the builder.
+        if status == 'processing' and row.get('v3_derived') and row.get('tile_state') == 'live' and title:
+            return READY
+        # A placeholder stamped on a capture stub is not evidence of a transcript.
+        return TRANSCRIBING if untitled_pending(structured) else WRITING_NOTES
+    if status == 'failed' or row.get('tile_state') == 'failed':
         return FAILED
     if status != 'completed':
         return None
@@ -141,10 +148,19 @@ def classify(row: Mapping[str, Any]) -> str | None:
     if is_completed_below_floor(row) or empty_output or legacy_empty_wire.terminal_noise(row):
         return NOISE
     if provisional:
-        if summary_owed(row):
+        # Debt past the repair age gate has no worker coming, so it is not a wait:
+        # fall through to the row's settled disposition instead of Writing notes
+        # forever (2026-11-30: 115,127 such rows across 3,511 accounts).
+        if (summary_owed(row) and not repair_window_closed(row)) or (show_held and held_for_notes(row)):
             return WRITING_NOTES
         if row.get('summary_output_present') or row.get('summary_completed_at'):
             # A real summary landed; read projections may still re-stamp an echo title.
+            return READY
+        if structured.get('title_provenance') != 'server_minimum' and not row.get('summary_blocked_reason'):
+            # Only the batch projection marks the row alone, and only when its
+            # transcript text landed. Past the repair age gate it carries no debt
+            # and no notes will come, but the speech stays on Home. A blocked row
+            # (local-only, BYOK, empty output) keeps its terminal disposition.
             return READY
         # The stand-in title is final: nothing will ever summarize this row.
         return NOISE
@@ -161,6 +177,11 @@ def classify(row: Mapping[str, Any]) -> str | None:
     return READY
 
 
+def capture_anchor(row: Mapping[str, Any]) -> datetime | None:
+    """Capture end, else creation: the stable clock for Home ages (there is no stored failure time)."""
+    return next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+
+
 def _older_than(moment: Any, seconds: float) -> bool:
     if not isinstance(moment, datetime):
         return False
@@ -169,9 +190,9 @@ def _older_than(moment: Any, seconds: float) -> bool:
     return (datetime.now(timezone.utc) - moment).total_seconds() >= seconds
 
 
-def project(row: dict[str, Any]) -> dict[str, Any]:
+def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:
     """Return a wire copy carrying ``home_step`` (unchanged when there is none)."""
-    step = classify(row)
+    step = classify(row, show_held=True) if show_held else classify(row)
     if step == READY:
         home_latency.observe(row)
     wire = row if step is None else {**row, 'home_step': step}

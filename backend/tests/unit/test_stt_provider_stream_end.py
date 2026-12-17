@@ -89,8 +89,8 @@ def test_close_code_class_is_bucketed(code, expected):
     assert expected in CODE_CLASSES
 
 
-def test_closer_vocabulary_is_the_five_named_closers():
-    assert set(CLOSERS) == {'vendor', 'us_client_gone', 'us_drain', 'us_failover', 'us_timeout'}
+def test_closer_vocabulary_is_bounded():
+    assert set(CLOSERS) == {'vendor', 'us_client_gone', 'us_drain', 'us_failover', 'us_timeout', 'us_background'}
     assert bounded_closer('pod_restart') == US_CLIENT_GONE
     assert bounded_closer(US_FAILOVER) == US_FAILOVER
 
@@ -375,8 +375,7 @@ def test_modulate_connect_latency_and_rejection_request_id(monkeypatch, caplog):
 # --- real Soniox socket against a real websockets server ---------------------------------------------
 
 
-def test_soniox_vendor_close_frame_and_handshake_request_id_over_a_real_websocket(caplog, monkeypatch):
-    monkeypatch.setattr(soniox, 'resilient_reconnect_enabled', lambda: True)
+def test_soniox_vendor_close_frame_and_handshake_request_id_over_a_real_websocket(caplog):
     caplog.set_level(logging.INFO)
 
     async def run():

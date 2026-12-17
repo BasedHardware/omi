@@ -1,0 +1,98 @@
+{
+  "name": "late_sync_joins_published_card",
+  "description": "Owner-account shape (SCA-4537), synthetic. Recording B (600-1200 s) closes on silence and is published as a finished card. Forty minutes later a device sync delivers F (300-595 s): continuous speech that ends 5 s before B starts. The outline plans F and B as one conversation, so F joins B's card instead of becoming a second card (CONVERSATIONS_V3_ABSORB_LATE_SPEECH).",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        600,
+        1200
+      ],
+      "transcript_at": 1260,
+      "speech": [
+        {
+          "fill": [
+            600.5,
+            1195
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [
+        300,
+        595
+      ],
+      "arrives_at": 3600,
+      "speech": [
+        {
+          "fill": [
+            300.5,
+            594
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "at": 3000,
+      "label": "published_before_sync",
+      "conversation_of": "B",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "has_notes": true
+    },
+    {
+      "label": "sync_joined",
+      "conversation_of": "F",
+      "recordings": [
+        "B",
+        "F"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "no_hidden_with": "F"
+    }
+  ],
+  "budget": {
+    "reads": 340,
+    "writes": 87,
+    "deletes": 2,
+    "noop_writes": 8,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 13
+    },
+    "note": "Measured 2026-11-29 at the head that added it (309 reads, 79 writes, 2 deletes, 7 no-op, 0 STT, 12 LLM; caps about +10%). Absorption off splits F into its own card: 323 reads, 85 writes, 13 LLM."
+  }
+}

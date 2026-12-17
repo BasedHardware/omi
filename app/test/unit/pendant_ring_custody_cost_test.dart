@@ -170,6 +170,8 @@ void main() {
         240,
         const CustodyWalRef(fileName: 'live.bin', bytes: 10, frames: 240, liveRingId: 42),
       );
+      // Settle the live-mark advance checks before counting this read's own work.
+      await c.flush();
       indexLoads = 0;
       fileChecks = 0;
       return c;

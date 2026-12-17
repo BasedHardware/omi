@@ -38,7 +38,7 @@ def schema(registry):
             for name, spec in registry['histograms'].items()
         ]
     )
-    return {
+    result = {
         '$schema': 'https://json-schema.org/draft/2020-12/schema',
         'title': 'Omi fleet telemetry v1',
         'allOf': [
@@ -61,6 +61,48 @@ def schema(registry):
             }
         ),
     }
+    snapshot = registry['sync_backlog']
+    ring = snapshot['ring']
+    ratio = dict(type='number', minimum=0, maximum=1)
+    nonnegative = dict(type='number', minimum=0)
+    amounts = dict.fromkeys(snapshot['amounts'], nonnegative)
+    amounts['on_device_bytes'] = dict(type='integer', minimum=0)
+    ring_fields = {
+        'drain_cohort': {'enum': ring['drain_cohorts']},
+        'fw_band': {'enum': ring['firmware_bands']},
+        'fill_ratio': ratio,
+        'read_share_ratio': ratio,
+        'net_drain_packets_per_second': {'type': 'number'},
+        'fg_backlog_drain_packets_per_second': {'type': 'number'},
+        'dropped_increased': {'enum': [0, 1]},
+        'full_observed': {'enum': [0, 1]},
+        'passes': {
+            **obj(dict.fromkeys(ring['pass_outcomes'], dict(count, maximum=10_000))),
+            'required': [],
+        },
+    }
+    result['properties']['sync_backlog'] = {
+        **obj(
+            {
+                **amounts,
+                'ring': {**obj(ring_fields), 'required': ['drain_cohort', 'fw_band', 'fill_ratio', 'full_observed']},
+            }
+        ),
+        'required': [],
+        'dependentRequired': {'on_device_audio_seconds': ['ring'], 'on_device_bytes': ['ring']},
+    }
+    result['allOf'].append(
+        {
+            'if': {'required': ['sync_backlog']},
+            'then': {
+                'properties': {
+                    'platform': {'enum': snapshot['platforms']},
+                    'build_channel': {'enum': snapshot['build_channels']},
+                }
+            },
+        }
+    )
+    return result
 
 
 def inventory_client_events(source):

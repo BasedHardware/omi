@@ -100,7 +100,7 @@ def held_recovery(h, monkeypatch, *, speech=1.0):
     monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', lambda _: spans)
     artifacts = Mock()
     artifacts.fetch_audio.return_value = synthetic_wav()
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.persist_recovery_result.return_value = 'gs://synthetic/result#18'
     provider = Mock(side_effect=MultilingualEmpty(DURATION, spans))
     # An uncertain second-chance call (a866d27: one Soniox second chance for Modulate-empty held units).
@@ -134,7 +134,7 @@ def test_pl049_positive_speech_empty_recovery_keeps_custody_and_spends_once(h, m
     assert job(h)['recovery'] == intent
     assert provider.call_count == artifacts.fetch_audio.call_count == 1
     artifacts.persist_recovery_result.assert_not_called()
-    assert artifacts.method_calls == [call.fetch_audio(ANY)]
+    assert artifacts.method_calls == [call.fetch_audio(ANY, confirm_retained_digest=True)]
     # Positive speech earns at most one independent second chance; an uncertain call keeps custody held and
     # is never repeated by later sweeps.
     assert second.call_count == 1

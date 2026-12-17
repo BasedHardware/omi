@@ -79,6 +79,7 @@ def conv():
 
     conversations_db_stub = AutoMockModule("database.conversations")
     conversations_db_stub.get_conversation = MagicMock(return_value={"id": "c1", "status": "completed"})
+    conversations_db_stub.is_soft_deleted = lambda row: bool(row.get('deleted'))
 
     # Deletion's typed lake error is a lazy collaborator of this isolated router.
     object_lake_stub = ModuleType("utils.other.object_lake")
@@ -116,9 +117,11 @@ def conv():
         "utils.conversations.calendar_utils": AutoMockModule("utils.conversations.calendar_utils"),
         "utils.conversations.location": AutoMockModule("utils.conversations.location"),
         "utils.conversations.analytics": AutoMockModule("utils.conversations.analytics"),
+        "utils.conversations.v3.service": AutoMockModule("utils.conversations.v3.service"),
         "utils.llm.conversation_processing": AutoMockModule("utils.llm.conversation_processing"),
         "utils.speaker_identification": AutoMockModule("utils.speaker_identification"),
         "utils.app_integrations": AutoMockModule("utils.app_integrations"),
+        "utils.review_projection": AutoMockModule("utils.review_projection"),
         "utils.retrieval.tools.calendar_tools": AutoMockModule("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": AutoMockModule("utils.retrieval.tools.google_utils"),
         "utils.memory": memory_pkg,
@@ -175,7 +178,9 @@ def test_merge_atomic_admission_loss_schedules_nothing(conv, monkeypatch):
     from starlette.background import BackgroundTasks
     from unittest.mock import Mock
 
-    monkeypatch.setattr(conv.conversations_db, 'get_conversation', lambda _uid, cid: {'id': cid, 'status': 'completed'})
+    monkeypatch.setattr(
+        conv.conversations_db, 'get_conversation', lambda _uid, cid, **kwargs: {'id': cid, 'status': 'completed'}
+    )
     monkeypatch.setattr(conv.lifecycle_service.merge_jobs, 'admit', Mock(return_value=None))
     legacy_claim = Mock(side_effect=AssertionError('manual admission must be atomic'))
     monkeypatch.setattr(conv.lifecycle_service, 'begin_merge', legacy_claim)
@@ -197,7 +202,9 @@ def test_merge_endpoint_always_uses_durable_admission_and_returns_exact_target(c
     import utils.conversations.merge_conversations as worker
 
     monkeypatch.setenv('LIFECYCLE_V2_MODE', mode)
-    monkeypatch.setattr(conv.conversations_db, 'get_conversation', lambda _uid, cid: {'id': cid, 'status': 'completed'})
+    monkeypatch.setattr(
+        conv.conversations_db, 'get_conversation', lambda _uid, cid, **kwargs: {'id': cid, 'status': 'completed'}
+    )
     monkeypatch.setattr(worker, 'validate_merge_compatibility', lambda _rows: (True, None, None))
     monkeypatch.setattr(
         conv.lifecycle_service, 'begin_merge', lambda *_args: pytest.fail('nonrecoverable admission must not run')

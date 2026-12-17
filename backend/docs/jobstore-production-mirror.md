@@ -187,8 +187,9 @@ Existing deletion seams to preserve and exercise are:
   driver or PG failure raises into retry. Keep target configuration and PG
   reachability in every deletion executor until all retained copies retire.
 - `DualStore.purge_owner_now`: reconciles owner-linked and owner-keyed rows
-  plus shared scheduler/pull-claim/GPU state under the purge barrier. Its
-  second scan covers only an old copier that finishes within its bounded
+  plus shared scheduler and pull-claim state under the purge barrier. It
+  deletes retained GPU reservations from PostgreSQL in bounded chunks, leaving
+  the legacy Firestore rows untouched. Its second scan covers only an old copier that finishes within its bounded
   settle window. It does not prove arbitrary old binaries cannot recreate data.
 
 `tests/integration/test_jobstore_purge_postgres.py` exercises account and
@@ -221,10 +222,20 @@ obligations still apply.
    ready to deploy, under David's recorded startup ruling. Do not infer the
    database name or privileges from this source document. IAM or credentials
    changes require their own specific approval.
-3. Against that exact `JOBSTORE_PG_*` target, apply the released build's
-   `python -m database.jobstore migrate`, then `status`. The current source
-   requires all contiguous migrations `0001_doc_mode_store.sql` through
-   `0008_allowance_holds.sql`, with matching recorded checksums. No fence,
+3. Before any separately approved schema action, record the exact released
+   build's contiguous migration version/name/checksum vector and compare it
+   with the intended target. Do not run `migrate` as a readiness probe or
+   repeat completed initialization. The frozen operator source `97074e78`
+   expects `0001_doc_mode_store.sql` through `0008_allowance_holds.sql`.
+   For a fresh target, the release executor must first complete a separately
+   approved schema-initialization action using the pinned build's migration
+   command and retain its apply/status receipt; readiness cannot initialize it.
+   If initialization is already complete, verify that receipt and the current
+   catalog instead of applying it again. Never use this sequence to authorize
+   another startup, IAM change or schema application implicitly.
+   This source tree additionally contains expand-only `0009_protected_share.sql`
+   for a separately reviewed PostgreSQL-primary worker roll; its presence is
+   not permission to apply it during operator readiness. No fence,
    journal or authoritative-store migrations from frozen PR #25215 are
    admitted by this packet. The only production mirror namespace is
    `batch_pipeline_prod`; database migrations themselves are schema-wide.

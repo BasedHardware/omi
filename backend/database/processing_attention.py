@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import os
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from typing import Any, Callable
 
-from config.episodes import home_step_projection_enabled
+from config.home import home_failure_age_cutoff_enabled, home_failure_age_cutoff_seconds, home_step_projection_enabled
 from utils.conversations import home_step
+from utils.conversations.home_step import HomeProcessingAgeReason
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -16,8 +18,10 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from utils.conversations import phase_shadow
 
 from database._client import db, get_firestore_client, run_transactional
+from database import summary_auto_retry_arm
 
 LIMIT = 100
+SIZE_QUARANTINE = 'v3_size_quarantine'
 # Expiry cleanup runs inside the read path, so each query is bounded to
 # SCAN_LIMIT rows. A full read pages internally on the last scanned document,
 # not the last returned one, so filtering cannot truncate the active set.
@@ -30,18 +34,21 @@ def non_retryable_expiry_enabled() -> bool:
     return os.getenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', 'true').strip().lower() != 'false'
 
 
-def expired_non_retryable(item: dict[str, Any], now: datetime) -> bool:
-    created_at = item.get('created_at')
-    if isinstance(created_at, str):
+def _utc(value: Any) -> datetime | None:
+    if isinstance(value, str):
         try:
-            created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
         except ValueError:
-            return False
-    if not isinstance(created_at, datetime):
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def expired_non_retryable(item: dict[str, Any], now: datetime) -> bool:
+    created_at = _utc(item.get('created_at'))
+    if created_at is None:
         return False
-    created_at = (
-        created_at.replace(tzinfo=timezone.utc) if created_at.tzinfo is None else created_at.astimezone(timezone.utc)
-    )
     return (
         item.get('failure_code') in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES
         and not item.get('retryable')
@@ -117,6 +124,16 @@ def create_in_transaction(
     snapshot = ref.get(transaction=transaction)
     if snapshot.exists:
         return
+    retryable = bool(updates.get('summary_retryable'))
+    if retryable and failure_code not in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES:
+        summary_auto_retry_arm.arm_in_transaction(
+            transaction,
+            conversation_ref.parent.parent,
+            conversation_ref.id,
+            source=summary_auto_retry_arm.SOURCE_DEAD_LETTER,
+            now=now,
+            attention_item_id=ref.id,
+        )
     transaction.set(
         ref,
         {
@@ -127,13 +144,44 @@ def create_in_transaction(
             'title': None,
             **timing(row),
             'failure_code': failure_code,
-            'retryable': bool(updates.get('summary_retryable')),
+            'retryable': retryable,
             'created_at': now,
             'seen': False,
             'active': True,
             'retry': {'state': 'none', 'operation_id': None},
         },
     )
+
+
+def record_size_quarantine(transaction, owner_ref, recording_ids, now):
+    """One owner-only disposition per source. A repeat park preserves seen and dismissed items."""
+    items = owner_ref.collection('processing_attention_items')
+    pending = []
+    for rid in recording_ids:
+        ref = items.document('v3-size:' + hashlib.sha256(rid.encode()).hexdigest())
+        prior = ref.get(transaction=transaction).to_dict() or {}
+        if not prior.get('active') and not prior.get('dismissed'):
+            pending.append((rid, ref))
+    for rid, ref in pending:
+        transaction.set(
+            ref,
+            {
+                'id': ref.id,
+                'kind': 'conversation_summary_failed',
+                'conversation_id': rid,
+                # Older readers require these fields. This generation can never match a summary claim.
+                'generation': SIZE_QUARANTINE,
+                'title': None,
+                'started_at': None,
+                'duration_seconds': 0,
+                'failure_code': SIZE_QUARANTINE,
+                'retryable': False,
+                'created_at': now,
+                'seen': False,
+                'active': True,
+                'retry': {'state': 'none', 'operation_id': None},
+            },
+        )
 
 
 def unresolved(row: dict[str, Any] | None) -> bool:
@@ -165,18 +213,35 @@ def list_items(
     start_after: Any | None = None,
     *,
     firestore_client: Any | None = None,
+    scan_limit: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Active items. Badge reads bound scanned candidates separately from returned items."""
     if limit is not None and limit <= 0:
         return []
     client = firestore_client or get_firestore_client()
     result: list[dict[str, Any]] = []
     expiry_enabled = non_retryable_expiry_enabled()
     now = now_utc()
-    for snapshot in _scan_pages(uid, start_after, firestore_client=client):
+    cutoff = home_failure_age_cutoff_seconds() if home_failure_age_cutoff_enabled() else None
+    candidates = _scan_pages(uid, start_after, firestore_client=client)
+    for snapshot in islice(candidates, scan_limit):
         item = snapshot.to_dict() or {}
         conv_ref = (
             client.collection('users').document(uid).collection('conversations').document(item['conversation_id'])
         )
+        if item.get('failure_code') == SIZE_QUARANTINE:
+            # Raw recordings are private sources. Only read timing and the outstanding obligation.
+            fields = ['v3_pending', 'deleted', 'is_deleted', 'started_at', 'finished_at', 'created_at']
+            source = conv_ref.get(field_paths=fields).to_dict() or {}
+            if not source.get('v3_pending') or source.get('deleted') or source.get('is_deleted'):
+                snapshot.reference.update({'active': False, 'resolved_at': now})
+                continue
+            item.pop('generation', None)
+            item.pop('active', None)
+            result.append({**item, **timing(source), 'title': None})
+            if limit is not None and len(result) >= limit:
+                return result
+            continue
         conv = conv_ref.get()
         row = conv.to_dict() if conv.exists else None
         if not unresolved(row):
@@ -186,14 +251,23 @@ def list_items(
             claim_id(item['conversation_id'], item['generation'])
         )
         claim_snapshot = claim_ref.get()
-        if claim_snapshot.exists:
-            operation = claim_snapshot.to_dict() or {}
+        operation = (claim_snapshot.to_dict() or {}) if claim_snapshot.exists else {}
+        if operation:
             if operation['state'] == 'failed' and item.get('retry', {}).get('state') == 'failed':
                 item['retryable'] = True  # Repair items made permanently non-retryable by the old ledger.
             item['retry'] = {'state': operation['state'], 'operation_id': operation['operation_id']}
         if expiry_enabled and expired_non_retryable(item, now):
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
                 continue
+        if cutoff and (item.get('retry') or {}).get('state') != 'in_progress':
+            moments = (
+                _utc(item.get('created_at')),
+                _utc(operation.get('completed_at')),
+                _utc(operation.get('created_at')),
+            )
+            last_failure = max((moment for moment in moments if moment is not None), default=None)
+            if last_failure and (now - last_failure).total_seconds() >= cutoff:
+                home_step.PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)

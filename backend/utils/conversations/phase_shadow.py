@@ -15,19 +15,17 @@ from typing import Any, Callable, TypeVar, cast
 
 from prometheus_client import Counter, Histogram
 
-from utils.conversations.phase import ConversationPhase as C, EpisodePhase as E
-from utils.conversations.phase import derive_conversation_phase, derive_episode_phase
-from utils.episodes.metrics import reuse_or_create
+from utils.conversations.phase import ConversationPhase as C
+from utils.conversations.phase import derive_conversation_phase
+from utils.metric_collectors import reuse_or_create
 
 READERS = frozenset(
     {
         'home_visibility',
         'settling_hold',
-        'episode_member',
         'processing_attention',
         'summary_repair',
         'batch_admission',
-        'episode_composer',
     }
 )
 VISIBLE = frozenset({C.COMPLETE, C.SETTLED, C.DEAD_LETTER, C.FAILED})
@@ -63,7 +61,7 @@ def _timestamp(value: Any) -> float | None:
     )
 
 
-def phase_entered_at(row: Mapping[str, Any], phase: C | E) -> float | None:
+def phase_entered_at(row: Mapping[str, Any], phase: C) -> float | None:
     """Use existing event timestamps only; never created_at as a guessed seal clock.
 
     No seal timestamp is persisted today, so sealed dwell is unavailable. For
@@ -78,10 +76,6 @@ def phase_entered_at(row: Mapping[str, Any], phase: C | E) -> float | None:
         C.TRANSCRIBED: ('summary_first_pending_at',),
         C.COMPLETE: ('summary_completed_at',),
         C.SETTLED: ('summary_completed_at',),
-        E.LIVE: ('started_at',),
-        E.CLOSING: ('wrap_up_requested_at',),
-        E.CLOSED: ('closed_at',),
-        E.COMPOSED: ('composed_at',),
     }
     for field in fields.get(phase, ()):
         stamp = _timestamp(row.get(field))
@@ -95,7 +89,6 @@ def observe(
     doc: Mapping[str, Any] | None,
     verdict: bool,
     *,
-    episode: Mapping[str, Any] | None = None,
     now: float | None = None,
 ) -> None:
     """All shadow work, including the kill switch and metric errors, is fenced here."""
@@ -103,20 +96,16 @@ def observe(
     try:
         if os.getenv('PHASE_SHADOW_ENABLED', 'true').strip().lower() in {'false', '0', 'off', 'no'}:
             return
-        phase = derive_episode_phase(doc) if reader == 'episode_composer' else derive_conversation_phase(doc, episode)
+        phase = derive_conversation_phase(doc)
         expected = {
             'home_visibility': phase in VISIBLE,
-            'episode_member': phase in VISIBLE,
             'settling_hold': phase in WAITING,
             'processing_attention': phase in WAITING,
             'summary_repair': phase == C.TRANSCRIBED,
             'batch_admission': phase == C.SEALED,
-            'episode_composer': phase == E.CLOSED,
         }.get(reader, False)
         SHADOW.labels(label, phase.value, 'true' if bool(verdict) == expected else 'false').inc()
         entered = phase_entered_at(doc, phase) if isinstance(doc, Mapping) else None
-        if phase == C.SETTLED and episode is not None:
-            entered = _timestamp(episode.get('composed_at'))
         if entered is not None:
             current = time.time() if now is None else now
             AGE.labels(phase.value).observe(max(0.0, current - entered))

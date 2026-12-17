@@ -19,10 +19,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 117.77,
+      "retained": 117.77,
+      "speech": 117.77
+     },
      "measured_vad_speech_seconds": 117.77,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -95,10 +101,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 217.61,
+      "retained": 217.61,
+      "speech": 217.61
+     },
      "measured_vad_speech_seconds": 217.61,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -171,10 +183,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 329.81,
+      "retained": 329.81,
+      "speech": 329.81
+     },
      "measured_vad_speech_seconds": 329.81,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -247,10 +265,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 559.77,
+      "retained": 559.77,
+      "speech": 559.77
+     },
      "measured_vad_speech_seconds": 559.77,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -323,10 +347,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 552.98,
+      "retained": 552.98,
+      "speech": 552.98
+     },
      "measured_vad_speech_seconds": 552.98,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -399,10 +429,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 447.66,
+      "retained": 447.66,
+      "speech": 447.66
+     },
      "measured_vad_speech_seconds": 447.66,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -475,10 +511,16 @@
     "privacy_generation": 0,
     "protocol_version": 1,
     "provider_intent": {
+     "attempt_vad": {
+      "audio": 525.29,
+      "retained": 525.29,
+      "speech": 525.29
+     },
      "measured_vad_speech_seconds": 525.29,
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"

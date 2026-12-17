@@ -343,38 +343,42 @@ def _module_bool_constant(path: Path, name: str) -> bool:
     raise AssertionError(f"{name} not found in {path}")
 
 
+def _module_str_constant(path: Path, name: str) -> str:
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            assert isinstance(node.value, ast.Constant) and isinstance(node.value.value, str), name
+            return node.value.value
+    raise AssertionError(f"{name} not found in {path}")
+
+
 def test_play_held_changes_flags_agree():
-    # 2026-10-28 -> 11-01: the Play commit flag and both Codemagic blocks were
-    # held, but the dispatcher's ANDROID_HELD_CHANGES_MODE stayed False, so the
-    # held Android distribution stalled with no reminder. All four move together.
+    # The Play commit flag and the tag lane's upload move together (its alpha
+    # promotion commits through the flag). android-internal-auto has no static
+    # flag: Play flipped five times by 2026-11-21, so its script step follows
+    # Play's answer and records the mode the dispatcher reports on.
     promote = _module_bool_constant(REPO_ROOT / "app/scripts/mobile_store_promote.py", "CHANGES_NOT_SENT_FOR_REVIEW")
-    dispatcher = _module_bool_constant(
-        REPO_ROOT / ".github/scripts/mobile_distribution.py", "ANDROID_HELD_CHANGES_MODE"
-    )
     workflows = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text(encoding="utf-8"))["workflows"]
-    codemagic = {
-        name: bool(workflows[name]["publishing"]["google_play"].get("changes_not_sent_for_review", False))
-        for name in ("android-internal-auto", "android-prod-internal")
-    }
-    assert dispatcher == promote, (dispatcher, promote)
-    assert set(codemagic.values()) == {promote}, (codemagic, promote)
+    prod_internal = workflows["android-prod-internal"]["scripts"][-1]["script"]
+    assert ("--changes-not-sent-for-review" in prod_internal) == promote
+
+    auto = workflows["android-internal-auto"]
+    assert "google_play" not in auto["publishing"]
+    step_name = _module_str_constant(REPO_ROOT / ".github/scripts/mobile_distribution.py", "PLAY_INTERNAL_PUBLISH_STEP")
+    steps = [step for step in auto["scripts"] if isinstance(step, dict) and step.get("name") == step_name]
+    assert len(steps) == 1, step_name
+    assert auto["scripts"][-1] is steps[0], "Play publish must run after the AAB build"
+    assert "python3 scripts/play_internal_publish.py" in steps[0]["script"]
+    assert "--changes-not-sent-for-review" not in steps[0]["script"]
+    assert "--out-dir build/play-internal-publish" in steps[0]["script"]
+    assert "build/play-internal-publish/*.json" in auto["artifacts"]
 
 
-def test_android_internal_publishers_hold_changes_for_console_review():
+def test_android_prod_internal_publisher_holds_changes_for_console_review():
     document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text(encoding="utf-8"))
-    auto_publisher = document["workflows"]["android-internal-auto"]["publishing"]["google_play"]
     workflow = document["workflows"]["android-prod-internal"]
     publisher = workflow["publishing"]
 
-    # The 2026-10-28 android-internal-auto uploads failed at Publishing:
-    # "Changes cannot be sent for review automatically." Keep both Play
-    # publishing blocks held until the Console review submission.
-    assert auto_publisher["changes_not_sent_for_review"] is True
-    assert publisher["google_play"]["track"] == "internal"
-    assert publisher["google_play"]["changes_not_sent_for_review"] is True
-    assert publisher["google_play"]["release_name"] == "$CM_TAG [$CM_BUILD_ID]"
-    assert "release_promotion" not in publisher["google_play"]
-
+    assert "google_play" not in publisher
     build_script = workflow["scripts"][-1]["script"]
     assert build_script.index("flutter build appbundle") < build_script.index(
         ".omi-android-prod-internal-build-identity"
@@ -398,6 +402,43 @@ def test_android_internal_publishers_hold_changes_for_console_review():
     assert "--android-build \"${PROMOTE_BUILD_NUMBER:?missing Android build number}\"" in promotion_script
     assert "--build-tag \"${PROMOTE_BUILD_TAG:?missing Android release tag}\"" in promotion_script
     assert "--build-id \"${PROMOTE_BUILD_ID:?missing Codemagic build ID}\"" in promotion_script
+
+
+@pytest.mark.parametrize("bundles,upload_status", [(0, 0), (2, 0), (1, 1), (1, 0)])
+def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bundles, upload_status):
+    workflow = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())["workflows"]["android-prod-internal"]
+    script = workflow["scripts"][-1]["script"]
+    start = script.index("bundles=(")
+    assert script.index("flutter build appbundle") < start
+    assert script.index("bash scripts/shorebird_release.sh android") < start
+    folder = Path("build/app/outputs/bundle/prodRelease")
+    (tmp_path / folder).mkdir(parents=True)
+    for i in range(bundles):
+        (tmp_path / folder / f"app-{i}.aab").touch()
+    stub = tmp_path / "google-play"
+    stub.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> args\nexit {upload_status}\n")
+    stub.chmod(0o700)
+    tag, run = "v1.0.612+1789-r1-android-cm", "a" * 24
+    result = subprocess.run(
+        ["/bin/bash", "-c", script[:script.index("\n")] + "\n" + script[start:]],
+        cwd=tmp_path,
+        env=dict(HOME=str(tmp_path), PATH=str(tmp_path), CM_TAG=tag, CM_BUILD_ID=run,
+                 BUILD_NAME="1.0.612", BUILD_NUMBER="1791"),
+    )
+    receipt = tmp_path / ".omi-android-prod-internal-build-identity"
+    success = bundles == 1 and upload_status == 0
+    assert (result.returncode == 0) == success
+    assert receipt.exists() == success
+    if success:
+        assert receipt.read_text().splitlines() == ["1.0.612", "1791", tag, run]
+    if bundles != 1:
+        assert not (tmp_path / "args").exists()
+    else:
+        assert (tmp_path / "args").read_text().splitlines() == [
+            "bundles", "publish", "--credentials", "@env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS",
+            "--bundle", str(folder / "app-0.aab"), "--track", "internal", "--changes-not-sent-for-review",
+            "--release-name", f"{tag} [{run}]",
+        ]
 
 
 def _mobile_trigger_errors_after(tmp_path: Path, monkeypatch, old: str, new: str) -> list[str]:
@@ -426,6 +467,25 @@ def test_mobile_codemagic_dispatcher_is_production_safe(tmp_path, monkeypatch):
     monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
 
     assert GUARDS.check_mobile_codemagic_release_triggers() == []
+
+
+@pytest.mark.parametrize("workflow_id", ["ios-internal-auto", "android-internal-auto"])
+@pytest.mark.parametrize("regression", ["when", "triggering", "first script"])
+def test_mobile_dispatcher_owns_selection_before_source_checkout(tmp_path, monkeypatch, workflow_id, regression):
+    # A backend-only tip can follow an app change before Codemagic clones main.
+    # A workflow-level changeset skips the build before the dispatcher pin runs.
+    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())
+    workflow = document["workflows"][workflow_id]
+    if regression == "when":
+        workflow["when"] = {"changeset": {"includes": ["app/**"]}}
+    elif regression == "triggering":
+        workflow["triggering"] = {"events": ["push"]}
+    else:
+        workflow["scripts"].insert(0, {"script": "echo building branch tip"})
+    (tmp_path / "codemagic.yaml").write_text(yaml.safe_dump(document))
+    monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
+    errors = GUARDS.check_mobile_codemagic_release_triggers()
+    assert any(workflow_id in error and regression in error for error in errors), errors
 
 
 def test_mobile_codemagic_trigger_guard_rejects_legacy_github_dispatcher(tmp_path, monkeypatch):
