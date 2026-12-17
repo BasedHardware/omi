@@ -216,6 +216,26 @@ or one being deleted (final: Python stops retrying) and 503 for a store error. `
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
 
+## Compute route metrics
+
+Set `GO_BATCH_ROUTE_METRICS_ENABLED=true` on both workerd and apid to measure
+arrivals. Unset disables the metrics and the extra SQL query. Sum rates of
+`omi_go_batch_route_chunks_total` by route and outcome across both services.
+`admitted` counts newly committed non-silent chunks, `settled` counts successful
+compute settlements including recovered receipts, and `failed` counts terminal
+compute reports. Expiry and privacy fences can also reduce depth.
+
+Use **max** across workerd replicas for the database-wide gauges under
+`omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
+settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`
+measures time since intake of the oldest eligible chunk. `active_leases`
+counts unexpired reservations, including external GPU leases.
+
+Sum local Soniox and Modulate `slots_in_use`, and use the rate of
+`slot_seconds_total` for average busy slots over a window. Both include claim
+time. `http_429_total` includes retries and polling. GPU workers pull leases
+externally, so workerd cannot observe their physical slots or HTTP responses.
+
 ## Native recording sessions
 
 `GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.

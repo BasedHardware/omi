@@ -62,7 +62,8 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
     seen, previous = set(), set()
     for w in wave_plan.CONTRACT["waves"]:
         paths = set(wave_plan.paths(w))
-        assert not paths & seen and canary.PATH not in paths
+        assert paths & seen == (set(wave_plan.paths(wave_plan.wave("P2"))) if w["name"] == "D1" else set())
+        assert canary.PATH not in paths
         seen |= paths
         allow = w["allowlist"]
         assert allow[:2] == ["desktop", "updates"] and len(set(allow)) == len(allow)
@@ -102,7 +103,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-1] == "2E"  # appended: every earlier wave keeps its route-rule priority
+    assert NAMES[-2:] == ["2E", "D1"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -533,7 +534,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -1207,3 +1208,16 @@ def test_status_poll_sample_gate(minutes, requests, expected):
     assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
     obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
     assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected
+
+
+def test_plain_detail_uses_poll_transfer_cap_and_requires_paid_lock_evidence():
+    assert wave_plan.slo(wave_plan.wave("D1"))["maxP99Ms"] == wave_plan.slo(wave_plan.wave("P2"))["maxP99Ms"] == 10000
+    key = "detail paid_lock_heal"
+    obs = observation("D1", window_minutes=15, canary__p99_ms=9100, incumbent__p99_ms=9000,
+                      refusals=seen({key: 0}))
+    assert wave_plan.gate(obs, "D1", REVISION, 10)["decision"] == "ADVANCE"
+    for counts in ({}, {key: 1}):
+        result = wave_plan.gate({**obs, "refusals": seen(counts)}, "D1", REVISION, 10)
+        assert result["decision"] == "HOLD" and key in result["reasons"][0]
+    obs["canary"]["p99_ms"] = 10001
+    assert wave_plan.gate(obs, "D1", REVISION, 10)["reasons"] == ["p99"]
