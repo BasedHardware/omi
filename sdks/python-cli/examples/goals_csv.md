@@ -1,6 +1,6 @@
-# Export Omi Goals and Milestone Progress to CSV
+# Export Omi Goals and Progress to CSV
 
-Use this recipe to analyze and report on your tracked goals and habit milestones in a spreadsheet: it converts
+Use this recipe to analyze and report on your tracked goals and progress in a spreadsheet: it converts
 one or more `goal list` JSON exports into a spreadsheet-safe CSV file suitable for **Microsoft Excel**,
 **Google Sheets**, **Apple Numbers**, or **pandas** data pipelines. It operates completely offline, makes zero
 external network requests, and protects against CSV formula injection.
@@ -55,7 +55,7 @@ python goals_to_csv.py goals.json -o goals.csv --excel-bom
 
 ### 4. Filter by Goal Status
 
-Export only currently active goals, or filter to completed/achieved milestones:
+Export only currently active goals, or filter to completed goals:
 
 ```sh
 python goals_to_csv.py goals.json --status active -o active_goals.csv
@@ -63,7 +63,7 @@ python goals_to_csv.py goals.json --status active -o active_goals.csv
 
 ### 5. Filter by Goal Type
 
-Filter by metric category (`numeric`, `scale`, `boolean`, or `qualitative`):
+Filter by metric category (`numeric`, `scale`, `boolean`, or `qualitative`). The API never emits `goal_type: qualitative`; a metric-less goal (`metric: null`, usually `goal_type: scale` with target 0) is exported as `qualitative`, so `--type qualitative` matches a real `goal list` export:
 
 ```sh
 python goals_to_csv.py goals.json --type numeric -o numeric_goals.csv
@@ -112,6 +112,6 @@ execution while leaving pure numeric data intact.
 
 - **Zero Third-Party Dependencies**: Pure Python 3.10+ standard library (`csv`, `io`, `json`, `datetime`, `pathlib`).
 - **Spreadsheet Security**: Strict formula injection neutralization across all user-generated text fields.
-- **Safe POSIX File Permissions**: Creates destination files using standard umask modes (`0644`).
+- **Safe POSIX File Permissions**: Creates destination files with `open` mode `0o666` masked by the process umask. A `077` umask produces a `0600` export file.
 - **Atomic File Operations**: Uses temporary file replacement when `--overwrite` is specified.
 - **Piped Stream Hygiene**: Native `BrokenPipeError` signal handling for commands like `| head`.

@@ -96,8 +96,54 @@ def iso_utc(dt: Optional[datetime]) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def is_metricless(goal: Dict[str, Any]) -> bool:
+    """True for a qualitative export: metric is explicitly null.
+
+    The API never emits goal_type qualitative. A metric-less goal comes back as
+    goal_type scale with target/current/min 0 and max 10.
+    """
+    return "metric" in goal and goal.get("metric") is None
+
+
+def exported_goal_type(goal: Dict[str, Any]) -> str:
+    """Type used for the CSV column and --type filter."""
+    if is_metricless(goal):
+        return "qualitative"
+    raw = str(goal.get("goal_type") or "qualitative").strip().lower()
+    return raw or "qualitative"
+
+
+def _active_flag(goal: Dict[str, Any]) -> bool:
+    flag = goal.get("is_active", True)
+    if isinstance(flag, bool):
+        return flag
+    if isinstance(flag, (int, float)):
+        return flag != 0
+    return str(flag).strip().lower() not in ("false", "0", "no")
+
+
+def derive_row_status(goal: Dict[str, Any], progress: Optional[float]) -> str:
+    """Status bucket from goal['status'], then is_active, then progress.
+
+    achieved is completed even when is_active is false. paused and abandoned
+    are inactive. A scale goal at its target is completed.
+    """
+    raw = str(goal.get("status") or "").strip().lower()
+    if raw in ("achieved", "completed", "done"):
+        return "completed"
+    if raw in ("paused", "abandoned", "inactive", "archived"):
+        return "inactive"
+    if not _active_flag(goal):
+        return "inactive"
+    if progress is not None and progress >= 100.0:
+        return "completed"
+    return "active"
+
+
 def calculate_progress(goal: Dict[str, Any]) -> Optional[float]:
-    """Calculate progress percentage (0.0 to 100.0+) based on goal type and values."""
+    """Progress toward target_value (the 100% point), falling back to max_value."""
+    if is_metricless(goal):
+        return None
     goal_type = str(goal.get("goal_type") or "").strip().lower()
     current = parse_float(goal.get("current_value"))
     target = parse_float(goal.get("target_value"))
@@ -107,15 +153,19 @@ def calculate_progress(goal: Dict[str, Any]) -> Optional[float]:
     if goal_type == "boolean":
         if current is not None:
             return 100.0 if current >= 1.0 else 0.0
-        return 100.0 if not goal.get("is_active", True) else 0.0
+        return 100.0 if not _active_flag(goal) else 0.0
 
-    if goal_type == "scale":
-        if current is not None and min_val is not None and max_val is not None and max_val > min_val:
-            span = max_val - min_val
-            pct = ((current - min_val) / span) * 100.0
-            return round(max(0.0, pct), 1)
-        if current is not None and target is not None and target > 0:
-            return round(max(0.0, (current / target) * 100.0), 1)
+    base = min_val if min_val is not None else 0.0
+    if current is not None and target is not None and target != base:
+        if target > base:
+            pct = ((current - base) / (target - base)) * 100.0
+        else:
+            pct = ((base - current) / (base - target)) * 100.0
+        return round(max(0.0, pct), 1)
+
+    if goal_type == "scale" and current is not None and max_val is not None and max_val > base:
+        pct = ((current - base) / (max_val - base)) * 100.0
+        return round(max(0.0, pct), 1)
 
     if current is not None and target is not None and target > 0:
         return round(max(0.0, (current / target) * 100.0), 1)
@@ -179,17 +229,10 @@ def build_rows(
 
     rows: List[Dict[str, Any]] = []
     for item_id, item in goals_by_id.items():
-        is_active = bool(item.get("is_active", True))
-        goal_type = str(item.get("goal_type") or "qualitative").strip().lower()
+        is_active = _active_flag(item)
+        goal_type = exported_goal_type(item)
         progress = calculate_progress(item)
-        is_achieved = progress is not None and progress >= 100.0
-
-        if not is_active:
-            status = "inactive"
-        elif is_achieved:
-            status = "completed"
-        else:
-            status = "active"
+        status = derive_row_status(item, progress)
 
         if norm_status == "active" and status != "active":
             continue
@@ -270,7 +313,6 @@ def convert(
                 f"Refusing to overwrite existing {output_path} (use --overwrite to replace)"
             ) from None
         try:
-            os.chmod(output_path, 0o644)
             with output:
                 output.write(payload)
         except OSError:
@@ -281,11 +323,9 @@ def convert(
         tmp_path = parent_dir / tmp_name
         try:
             with tmp_path.open("xb") as tmp_file:
-                os.chmod(tmp_path, 0o644)
                 tmp_file.write(payload)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
-            os.chmod(tmp_path, 0o644)
             tmp_path.replace(output_path)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
