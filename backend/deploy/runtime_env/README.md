@@ -237,7 +237,9 @@ The margin lead's stage-2 order and Release's completed 5xx qualification/apply
 admit owner-memo enforcement only on prod Cloud Run `backend`, `backend-sync`
 and `backend-integration`. Their canonical `prod.overlay.yaml` maps now carry
 `bpp_owner_memo_enforce:100`, `privacy_checks_shadow:0`, `bpp_decision_cache:0`,
-`privacy_negative_lookup_cache:0` and `privacy_ttl60:0`. All unrelated entries
+`privacy_negative_lookup_cache:0` and `privacy_ttl60:0` (integration's cache and
+shadow are 100 during the SCA-3508 D5 window below; any inverse there must also zero
+the cache, since cache 100 with shadow 10 enforces). All unrelated entries
 are preserved. The restored integration200/10/class16 values are pinned in both ops and
 prod/staging runtime overlays so full deploys cannot reintroduce the inverse;
 Release still owns application and separate runtime admission.
