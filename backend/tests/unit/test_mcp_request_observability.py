@@ -199,18 +199,19 @@ class TestRequestObservability:
         assert record["auth_queue_ms"] == record["auth_ms"]
         assert record["admission_ms"] == record["dispatch_ms"] == 0
 
-    def test_auth_queue_time_ends_at_worker_start(self, client, capsys):
+    @pytest.mark.parametrize(("worker_start", "expected_queue_ms"), [(1.0, 0), (1.125, 125)])
+    def test_auth_queue_time_ends_at_worker_start(self, client, capsys, worker_start, expected_queue_ms):
         with (
             patch.object(mcp_transport, "time") as clock,
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=None),
             patch.object(mcp_transport, "schedule_mcp_active"),
         ):
             # Request start, auth worker start, auth completion, request completion.
-            clock.monotonic.side_effect = [1.0, 1.125, 1.5, 1.5]
+            clock.monotonic.side_effect = [1.0, worker_start, 1.5, 1.5]
             response = _post(client, "/v1/mcp/sse", _msg("ping"))
         assert response.status_code == 401
         record = self._read_log_line(capsys)
-        assert record["auth_queue_ms"] == 125
+        assert record["auth_queue_ms"] == expected_queue_ms
         assert record["auth_ms"] == 500
 
     def test_2026_notification_logs_accepted(self, client, authed):

@@ -1016,9 +1016,6 @@ async def handle_post_request(
             raise mcp_auth_store_unavailable_exception() from error
         finally:
             auth_ms = (time.monotonic() - started_at) * 1_000
-            # A preflight that expired before a worker started spent all its time waiting.
-            if auth_queue_ms is None:
-                auth_queue_ms = auth_ms
         if not auth_context:
             raise invalid_mcp_auth_exception(path_kind=path_kind)
         uid = auth_context.uid
@@ -1137,7 +1134,8 @@ async def handle_post_request(
             tool_name=tool_name,
             duration_ms=duration_ms,
             auth_ms=auth_ms,
-            auth_queue_ms=auth_queue_ms,
+            # If no worker started, the entire auth interval was spent waiting.
+            auth_queue_ms=auth_ms if auth_queue_ms is None else auth_queue_ms,
             admission_ms=admission_ms,
             dispatch_ms=dispatch_ms,
         )
