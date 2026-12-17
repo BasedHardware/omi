@@ -962,7 +962,8 @@ def metric_labels(source: str):
             constructors.update({a.asname or a.name: a.name for a in node.names if a.name in METRICS})
         elif isinstance(node, ast.Import):
             modules.update(a.asname or a.name for a in node.names if a.name == 'prometheus_client')
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node in tree.body:
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             constants.update({t.id: node.value for t in targets if isinstance(t, ast.Name)})
 
@@ -996,22 +997,56 @@ def metric_labels(source: str):
             yield (kind, ast.unparse(name) if name else '?', label), call.lineno
 
 
-def metric_findings(root: Path, revision: str) -> list[str]:
-    # Batch-read just the old blobs in this diff. A moved definition keeps its allowance.
-    changes = _git(root, 'diff', '--raw', '--no-abbrev', '--no-renames', '-z', revision, '--', '*.py').split(b'\0')
-    files = {}
-    for metadata, filename in zip(changes[::2], changes[1::2]):
-        path = os.fsdecode(filename)
-        if not _excluded(path):
-            files[path] = metadata.split()[2].decode()
-    old = [(path, sha) for path, sha in files.items() if sha.strip('0')]
-    previous = Counter(key for _, source in _blobs(root, old) for key, _ in metric_labels(source))
+def changed_sources(root: Path, revision: str):
+    # Batch-read just the old blobs in this diff. Include untracked product
+    # sources for local invocations before staging, as scan_tree does.
+    patterns = ('*.py', 'web')
+    changes = _git(root, 'diff', '--raw', '--no-abbrev', '--no-renames', '-z', revision, '--', *patterns).split(b'\0')
+    files = {os.fsdecode(name): meta.split()[2].decode() for meta, name in zip(changes[::2], changes[1::2])}
+    for name in _git(root, 'ls-files', '--others', '--exclude-standard', '-z', '--', *patterns).split(b'\0'):
+        if name:
+            files[os.fsdecode(name)] = ''
+    paths = [path for path in files if not _excluded(path) and path.endswith(('.py', *WEB_SUFFIXES))]
+    old = dict(_blobs(root, [(path, files[path]) for path in paths if files[path].strip('0')]))
+    new = {path: (root / path).read_text(encoding='utf-8', errors='replace') for path in paths
+           if (root / path).is_file() and not (root / path).is_symlink()}
+    return old, new
+
+
+def firestore_inputs_changed(old: dict, new: dict) -> bool:
+    # Import resolution is repository-wide. Only avoid both full inventories
+    # when literal sites AND potential exported values are provably unchanged.
+    if any(path.startswith('web/') for path in old.keys() | new.keys()):
+        return True
+
+    def inputs(sources):
+        python = [(path, text) for path, text in sources.items() if path.startswith('backend/')]
+        constants = {(m[1], m[2] or m[3]) for _, text in python for m in PYTHON_CONSTANT.finditer(text)
+                     if _path_names(m[2] or m[3])}
+        sequences = {m.groups() for _, text in python for m in PYTHON_SEQUENCE.finditer(text)
+                     if _sequence_values(m[2] if m[2] is not None else m[3])}
+        sites = set()
+        for path, tree in _parse([(path, text) for path, text in python if 'collection' in text]):
+            for call in ast.walk(tree):
+                if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                        and call.func.attr in ('collection', 'collection_group')):
+                    arg = _python_call_argument(call)
+                    if not isinstance(arg, ast.Constant):
+                        return None  # An imported name or a computed family needs full resolution.
+                    sites.add((path, ast.dump(call)))
+        return constants, sequences, sites
+
+    before = inputs(old)
+    return before is None or before != inputs(new)
+
+
+def metric_findings(old: dict, new: dict) -> list[str]:
+    previous = Counter(key for path, text in old.items() if path.endswith('.py') for key, _ in metric_labels(text))
     errors = []
-    for path in files:
-        source = root / path
-        if not source.is_file() or source.is_symlink():
+    for path, text in new.items():
+        if not path.endswith('.py'):
             continue
-        for key, line in metric_labels(source.read_text(encoding='utf-8')):
+        for key, line in metric_labels(text):
             if previous[key]:
                 previous[key] -= 1
             else:
@@ -1062,8 +1097,8 @@ def main() -> int:
         return 0
 
     root = args.root.resolve()
-    head = scan_tree(root)
     if args.print_inventory:
+        head = scan_tree(root)
         print(
             json.dumps(
                 {
@@ -1085,16 +1120,17 @@ def main() -> int:
         return 1
 
     try:
-        base = scan_git_tree(root, args.base)
         previous = json.loads(_git(root, 'show', f'{args.base}:{REGISTRY}'))
         errors.extend(retention_findings(previous, budgets, dynamic))
-        errors.extend(metric_findings(root, args.base))
-    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        old, new = changed_sources(root, args.base)
+        errors.extend(metric_findings(old, new))
+        if firestore_inputs_changed(old, new):
+            errors.extend(findings(scan_tree(root), scan_git_tree(root, args.base), budgets, exempt, dynamic))
+    except (OSError, subprocess.CalledProcessError, SyntaxError, ValueError) as exc:
         print(f'FAIL: cannot read the base revision {args.base!r}: {exc}')
         print('The guard compares against the merge base; fetch it (git fetch origin main) and rerun.')
         return 1
 
-    errors.extend(findings(head, base, budgets, exempt, dynamic))
     if not errors:
         return 0
     print('FAIL: new Firestore budget or Prometheus label violation.')

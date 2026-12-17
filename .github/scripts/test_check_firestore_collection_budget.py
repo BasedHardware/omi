@@ -23,6 +23,8 @@ from unittest.mock import patch
 
 from check_firestore_collection_budget import (
     _excluded,
+    changed_sources,
+    firestore_inputs_changed,
     ENABLED_ENV,
     REASON_ENV,
     findings,
@@ -238,6 +240,16 @@ class GuardFixture(unittest.TestCase):
 
 
 class CostGuardTests(GuardFixture):
+    def test_fast_path_preserves_cross_file_constants_and_family_growth(self):
+        def changed(before, after):
+            return firestore_inputs_changed({'backend/site.py': before}, {'backend/site.py': after})
+
+        self.assertFalse(changed(BASE_PYTHON, BASE_PYTHON + '\n# unrelated'))
+        self.assertTrue(changed(BASE_PYTHON, NEW_QUEUE_PYTHON))
+        self.assertTrue(changed('', "JOBS = 'new_jobs'"))
+        self.assertTrue(changed("NAMES = ('aa',)", "NAMES = ('aa', 'bb')"))
+        self.assertTrue(changed(NAMESPACE_TUPLE_PYTHON, EXPANDED_NAMESPACE_TUPLE_PYTHON))
+
     def test_only_new_declarations_need_retention(self):
         previous = {'budgets': [BUDGET], 'dynamic': [DYNAMIC]}
         known = {BUDGET['collection']: BUDGET}
@@ -263,7 +275,7 @@ prom.Gauge(name='depth', documentation='doc', labelnames=('pod',))
 C('safe', 'doc', ['state'])
 C('added', 'doc', ['conversation_id'])
 """)
-        errors = metric_findings(self.root, 'HEAD')
+        errors = metric_findings(*changed_sources(self.root, 'HEAD'))
         self.assertEqual(len(errors), 4, errors)
         for label in ('job_id', 'trace_id', 'pod', 'conversation_id'):
             self.assertIn(repr(label), str(errors).replace('"', "'"))
@@ -271,10 +283,10 @@ C('added', 'doc', ['conversation_id'])
     def test_staged_new_file_and_unchanged_legacy_definition(self):
         self.write_python("from prometheus_client import Gauge\nGauge('size', 'doc', ['from_mode', 'to_mode'])")
         self.git('add', '-A')
-        self.assertEqual(len(metric_findings(self.root, 'HEAD')), 2)
+        self.assertEqual(len(metric_findings(*changed_sources(self.root, 'HEAD'))), 2)
         self.git('commit', '-m', 'baseline')
         self.write_python(self.python_file.read_text() + '\n# comment')
-        self.assertEqual(metric_findings(self.root, 'HEAD'), [])
+        self.assertEqual(metric_findings(*changed_sources(self.root, 'HEAD')), [])
 
 
 class VirtualenvExclusionTests(unittest.TestCase):

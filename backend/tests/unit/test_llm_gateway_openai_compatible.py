@@ -71,8 +71,10 @@ def test_cap_scope_survives_outline_edits_and_notes_route_changes(monkeypatch):
     first = budget('a', lane, None, messages)
     assert first and first[1] == 6
     assert budget('b', lane, None, messages) != first
-    messages[0]['content'] += ' world'
+    messages[0]['content'] += '\n[L2 11:16] A: world'
     assert budget('a', lane, None, messages) == first
+    messages[0]['content'] = 'Transcript:\n[L1 11:15] A: another recording'
+    assert budget('a', lane, None, messages) != first
     messages[0]['content'] = 'Transcript:\n[L1 11:16] A: hello'
     assert budget('a', lane, None, messages) != first
     summary = 'omi:auto:conversation-v3-summary'

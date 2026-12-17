@@ -31,10 +31,15 @@ def budget_for(uid: str | None, lane: str, conversation: str | None, messages: l
         # Both outline formats include this same first recording-clock anchor.
         # Revisions change the tail, background context, speakers and cache prefix.
         text = next((m.get('content') for m in messages if m.get('role') == 'user'), None)
-        match = re.search(r'(?:^|\n)Transcript:\n\[L1 (\d\d:\d\d)\]', text) if isinstance(text, str) else None
+        match = (
+            re.search(r'(?:^|\n)Transcript:\n\[L1 (\d\d:\d\d)\] [^\n]*?: ([^\n]+)', text)
+            if isinstance(text, str)
+            else None
+        )
         if not match:
             return None
-        scope, limit = 'stretch:' + match[1], 6
+        # A backfill can cover multiple days with the same local clock.
+        scope, limit = f'stretch:{match[1]}:{match[2].strip()}', 6
     elif conversation and re.fullmatch('[0-9a-f]{64}', conversation):
         scope, limit = 'notes:' + conversation, 24
     else:
