@@ -16,6 +16,19 @@ allprojects {
     }
 }
 
+// flutter_sound 9.30.0 records on the main looper: FlautoRecorderEngine re-posts
+// its AudioRecord poll to main once per buffer, so main never idles and Android
+// reports ANRs (writeData, FlautoRecorderEngine.java:530). Upstream master still
+// has it. Build the engine from flutter_sound_core/, whose only change from tag
+// 9.30.0 is reading on its own thread (flutter_sound_core/README.md).
+allprojects {
+    configurations.all {
+        resolutionStrategy.dependencySubstitution {
+            substitute module('com.github.canardoux:flutter_sound_core') using project(':flutter_sound_core')
+        }
+    }
+}
+
 allprojects {
     repositories {
         google()

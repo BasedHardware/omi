@@ -47,16 +47,16 @@ public class FlautoRecorderEngine
 	implements FlautoRecorderInterface
 {
 		private AudioRecord recorder = null;
-		//private Thread recordingThread = null;
-		private boolean isRecording = false;
-		private double maxAmplitude = 0;
+		// Omi patch: AudioRecord is read on this thread, not on the main looper.
+		private Thread recordingThread = null;
+		private volatile boolean isRecording = false;
+		private volatile double maxAmplitude = 0;
 		private double previousAmplitude = 0;
 		private int nbrSamples;
 
 	String filePath;
 		int totalBytes = 0;
 		t_CODEC codec;
-		Runnable p;
 		FlautoRecorder session = null;
 		FileOutputStream outputStream = null;
 		final private Handler mainHandler = new Handler (Looper.getMainLooper ());
@@ -358,7 +358,7 @@ public class FlautoRecorderEngine
 			int bufferSize) throws Exception {
 		FloatBuffer floatBuffer = FloatBuffer.allocate(bufferSize / 4);
 
-		int n = recorder.read(floatBuffer.array(), 0, bufferSize / 4, AudioRecord.READ_NON_BLOCKING);
+		int n = recorder.read(floatBuffer.array(), 0, bufferSize / 4, AudioRecord.READ_BLOCKING);
 
 		if (n > 0) {
 			totalBytes += n;
@@ -397,7 +397,7 @@ public class FlautoRecorderEngine
 	{
 			FloatBuffer floatBuffer = FloatBuffer.allocate(bufferSize/4);
 
-			int n = recorder.read(floatBuffer.array(), 0, bufferSize / 4, AudioRecord.READ_NON_BLOCKING);
+			int n = recorder.read(floatBuffer.array(), 0, bufferSize / 4, AudioRecord.READ_BLOCKING);
 			n *= 4;
 
 			if (n > 0)
@@ -460,9 +460,9 @@ public class FlautoRecorderEngine
 				ByteBuffer byteBuffer = ByteBuffer.allocate(bufferSize);
 
 
-				n = recorder.read(byteBuffer.array(), 0, bufferSize, AudioRecord.READ_NON_BLOCKING);
-				if (n == 0)
-					return 0;
+				n = recorder.read(byteBuffer.array(), 0, bufferSize, AudioRecord.READ_BLOCKING);
+				if (n <= 0)
+					return n;
 				final int elementCount = n;
 				totalBytes += n;
 
@@ -526,10 +526,13 @@ public class FlautoRecorderEngine
 							, bufferSize);
 				}
 
-				if (isRecording)
-					mainHandler.post(p);
-				if (n == 0)
+				// Omi patch: upstream re-posted this loop to the main looper once per
+				// buffer, so main never went idle and Android reported ANRs. Now the
+				// blocking read paces this thread; only the data goes to main.
+				if (n < 0)
 					break;
+				if (n == 0)
+					Thread.sleep(10); // paused: read returns 0 at once
 			} catch (Exception e) {
 				System.out.println(e);
 				break;
@@ -596,17 +599,17 @@ public class FlautoRecorderEngine
 			} catch (Exception e) {
 				e.printStackTrace();
 			}
-			p = new Runnable() {
+			// Omi patch: read at most 100 ms per call so chunks keep a live cadence.
+			int bytesPerFrame = numChannels * (audioFormat == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2);
+			final int readLn = Math.min(bufLn, Math.max(1, sampleRate / 10) * bytesPerFrame);
+			recordingThread = new Thread(new Runnable() {
 				@Override
 				public void run() {
-
-					if (isRecording) {
-						int n = writeData( codec, numChannels, interleaved, bufLn);
-
-					}
+					android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+					writeData(codec, numChannels, interleaved, readLn);
 				}
-			};
-			mainHandler.post(p);
+			}, "FlautoRecorderEngine");
+			recordingThread.start();
 		} else
 		{
 			throw new Exception("Cannot initialize the AudioRecord");
@@ -618,16 +621,23 @@ public class FlautoRecorderEngine
 	{
 		if (null != recorder)
 		{
+			isRecording = false;
 			try
 			{
 				recorder.stop();
 			} catch ( Exception e )
 			{
 			}
+			// Omi patch: stop() ends the blocking read; let the thread finish
+			// before the recorder and output file are released.
+			if (recordingThread != null)
+			{
+				recordingThread.join(1000);
+				recordingThread = null;
+			}
 
 			try
 			{
-				isRecording = false;
 				recorder.release();
 			} catch ( Exception e )
 			{
