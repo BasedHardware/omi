@@ -161,6 +161,23 @@ func TestTLSHandshakeWithAnInlinePEM(t *testing.T) {
 	}
 }
 
+func TestTLSRejectsPartialOrTruncatedCABundle(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	_, caFile := selfSigned(t, dir, "server")
+	valid := readFile(t, caFile)
+	partial := valid + "\n-----BEGIN CERTIFICATE-----\ntruncated"
+	partialFile := filepath.Join(dir, "partial.pem")
+	if err := os.WriteFile(partialFile, []byte(partial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, ca := range map[string]string{"inline": partial, "file": partialFile} {
+		if _, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6378", TLS: true, TLSCA: ca}); err == nil {
+			t.Fatalf("%s: accepted partial/truncated CA bundle", name)
+		}
+	}
+}
+
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)

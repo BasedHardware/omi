@@ -181,10 +181,15 @@ describe('buildRedisOptions', () => {
   it('fails closed on an unreadable file or a bad PEM', () => {
     const notPem = join(dir, 'not.pem');
     writeFileSync(notPem, 'not a certificate');
+    const partialInline = `${server.cert}\n-----BEGIN CERTIFICATE-----\ntruncated`;
+    const partialFile = join(dir, 'partial.pem');
+    writeFileSync(partialFile, partialInline);
     for (const ca of [
       join(dir, 'missing.pem'),
       notPem,
       '-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----',
+      partialInline,
+      partialFile,
     ]) {
       assert.throws(
         () => buildRedisOptions({ ...BASE, REDIS_TLS: 'true', REDIS_TLS_CA_CERT: ca }),

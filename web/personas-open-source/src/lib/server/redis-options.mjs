@@ -35,6 +35,9 @@ export function readRedisCa(env, name, readFile = readFileSync) {
   const blocks = pem.match(PEM_BLOCK) ?? [];
   try {
     if (blocks.length === 0) throw new Error('no PEM certificate');
+    if (pem.replace(PEM_BLOCK, '').trim() !== '') {
+      throw new Error('trailing or truncated PEM data');
+    }
     for (const block of blocks) new X509Certificate(block);
   } catch (error) {
     throw new Error(`${name} is not a PEM certificate: ${error.message}`);
@@ -46,6 +49,16 @@ export function readRedisCa(env, name, readFile = readFileSync) {
  * ioredis connection options from the REDIS_* env. REDIS_TLS on adds verified TLS 1.2+;
  * off leaves `tls` out (plain TCP); any other value throws. REDIS_TLS_CA_CERT (inline
  * PEM or file path) replaces Node's default roots.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @param {typeof readFileSync} [readFile]
+ * @returns {{
+ *   host: string | undefined;
+ *   port: number;
+ *   username: string | undefined;
+ *   password: string | undefined;
+ *   tls?: { minVersion: 'TLSv1.2'; rejectUnauthorized: true; ca?: string };
+ * }}
  */
 export function buildRedisOptions(env = process.env, readFile = readFileSync) {
   const options = {

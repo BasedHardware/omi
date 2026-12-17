@@ -9,9 +9,11 @@ package redisx
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -156,16 +158,43 @@ func clientTLS(cfg Config, host string) (*tls.Config, error) {
 	}
 	tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
 	if cfg.TLSCA != "" {
-		pem, err := readCA(cfg.TLSCA)
+		raw, err := readCA(cfg.TLSCA)
 		if err != nil {
 			return nil, fmt.Errorf("redisx: read TLS CA file: %w", err)
 		}
-		tc.RootCAs = x509.NewCertPool()
-		if !tc.RootCAs.AppendCertsFromPEM(pem) {
-			return nil, errors.New("redisx: TLS CA holds no PEM certificate")
+		pool, err := parseCAPool(raw)
+		if err != nil {
+			return nil, err
 		}
+		tc.RootCAs = pool
 	}
 	return tc, nil
+}
+
+// parseCAPool parses every PEM certificate in data and rejects any truncated or
+// malformed block rather than silently accepting a partial bundle.
+func parseCAPool(data []byte) (*x509.CertPool, error) {
+	rest := bytes.TrimSpace(data)
+	if len(rest) == 0 {
+		return nil, errors.New("redisx: TLS CA holds no PEM certificate")
+	}
+	pool := x509.NewCertPool()
+	for len(rest) > 0 {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			return nil, errors.New("redisx: TLS CA contains malformed or truncated PEM data")
+		}
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("redisx: TLS CA contains unexpected PEM block %q", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("redisx: parse TLS CA certificate: %w", err)
+		}
+		pool.AddCert(cert)
+		rest = bytes.TrimSpace(next)
+	}
+	return pool, nil
 }
 
 // readCA returns an inline PEM as is, or reads the file it names. A single-line env var
