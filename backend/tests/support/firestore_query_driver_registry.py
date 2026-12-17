@@ -297,7 +297,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
+    # Closed batch recovery checks the existing recording lease and stamps the close marker.
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '0ba2af31bbb8b9b7ff6985e10dfda9c807d50c87ceb04b14c1bb1015379d54de',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
