@@ -2109,6 +2109,38 @@ def test_purge_derived_user_data_continues_after_each_failure(monkeypatch):
     assert result['best_effort_failures'] == []
 
 
+def test_purge_derived_user_data_skips_vectors_when_pinecone_exit_switch_is_off(monkeypatch):
+    """OMI_PINECONE_ENABLED=false: no ID enumeration, no provider delete, no required vector failure."""
+    monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
+    monkeypatch.setattr(account_deletion.vector_db, 'index', None)
+    for name in (
+        'get_action_item_ids',
+        'get_screen_activity_ids',
+        '_historical_memory_ids',
+        'delete_conversation_vectors_batch',
+        'delete_transcript_chunk_vectors_batch',
+        'delete_memory_vectors_batch',
+        'delete_action_item_vectors_batch',
+        'delete_screen_activity_vectors',
+    ):
+        monkeypatch.setattr(account_deletion, name, MagicMock(side_effect=AssertionError(name)))
+    monkeypatch.setattr(
+        account_deletion.vector_db,
+        'delete_all_user_vector_copies',
+        MagicMock(side_effect=AssertionError('delete_all_user_vector_copies')),
+    )
+    # The only remaining conversation-id read is the frame-pixel inventory.
+    monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=[]))
+    monkeypatch.setattr(account_deletion, 'delete_all_conversation_recordings', MagicMock(return_value=0))
+    monkeypatch.setattr(account_deletion, 'purge_canonical_derived_user_data', MagicMock(return_value={}))
+
+    result = account_deletion.purge_derived_user_data('uid1')
+
+    assert result['required_failures'] == []
+    assert result['vectors_deleted'] == 0
+    assert account_deletion.get_conversation_ids.call_count == 1
+
+
 def test_purge_derived_user_data_fails_required_vectors_when_index_missing(monkeypatch):
     monkeypatch.setattr(account_deletion.vector_db, 'index', None)
     monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=['c1']))

@@ -53,6 +53,7 @@ from database.memory_vector_metadata import (
     parse_memory_search_vector_hit,
     strip_null_metadata_values,
 )
+from config.llm_spend import pinecone_enabled
 from models.conversation_metadata import ConversationMetadataKeys, metadata_list
 from models.product_memory import MemoryItem
 from models.memory_search_gateway import SearchMode, SearchVectorHit
@@ -71,6 +72,35 @@ def embed_query_once(text: str, *, deadline_monotonic: float) -> List[float]:
 
 
 R = TypeVar("R")
+
+
+def vector_index_available() -> bool:
+    """True only when an index is configured and the Pinecone Exit switch is on."""
+    return index is not None and pinecone_enabled()
+
+
+def _off_when_pinecone_disabled(result: Callable[[], Any]) -> Callable[[Callable[..., R]], Callable[..., R]]:
+    """Pinecone Exit: with OMI_PINECONE_ENABLED off, return ``result()`` before any
+    embedding, partition-route read, write fence or provider RPC. This is a clean
+    no-op, not the unconfigured-index failure: privacy deletes report success and
+    budgeted readers get no candidates instead of a provider-unavailable error."""
+
+    def decorate(func: Callable[..., R]) -> Callable[..., R]:
+        @wraps(func)
+        def wrapped(*args: Any, **kwargs: Any) -> R:
+            if not pinecone_enabled():
+                return cast(R, result())
+            return func(*args, **kwargs)
+
+        return wrapped
+
+    return decorate
+
+
+_none: Callable[[], Any] = lambda: None
+_false: Callable[[], Any] = lambda: False
+_true: Callable[[], Any] = lambda: True
+_zero: Callable[[], Any] = lambda: 0
 
 
 def _account_external_data_write(func: Callable[..., R]) -> Callable[..., R]:
@@ -161,7 +191,8 @@ _pinecone_index_name: Optional[str] = os.getenv('PINECONE_INDEX_NAME')
 # warning-clean without per-call ignores.
 pc: Any = None
 index: Any = None
-if _pinecone_api_key and _pinecone_index_name:
+# Pinecone Exit: with the switch off at startup the SDK never resolves the index host.
+if _pinecone_api_key and _pinecone_index_name and pinecone_enabled():
     pc = pinecone.Pinecone(api_key=_pinecone_api_key)
     index = pc.Index(_pinecone_index_name)
 
@@ -179,6 +210,7 @@ def _get_data(uid: str, conversation_id: str, vector: List[float]) -> VectorReco
     }
 
 
+@_off_when_pinecone_disabled(_false)
 @_account_external_data_write
 def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata: Dict[str, Any]) -> bool:
     if index is None:
@@ -196,6 +228,7 @@ def upsert_vector2(uid: str, conversation_id: str, vector: List[float], metadata
     return True
 
 
+@_off_when_pinecone_disabled(dict)
 @_account_external_data_write
 def update_vector_metadata(uid: str, conversation_id: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
     if index is None:
@@ -222,6 +255,7 @@ def _created_at_filter(starts_at: Optional[int] = None, ends_at: Optional[int] =
     return created_at
 
 
+@_off_when_pinecone_disabled(list)
 def query_vectors(
     query: str,
     uid: str,
@@ -249,6 +283,7 @@ def query_vectors(
     return [item['id'].replace(f'{uid}-', '') for item in matches]
 
 
+@_off_when_pinecone_disabled(list)
 def query_vectors_by_metadata(
     uid: str,
     vector: List[float],
@@ -330,6 +365,7 @@ def query_vectors_by_metadata(
     return conversations_id[:limit] if len(conversations_id) > limit else conversations_id
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_vector(uid: str, conversation_id: str) -> None:
     """
     Delete a conversation vector from Pinecone.
@@ -354,6 +390,7 @@ WORKSTREAM_ASSOCIATION_NAMESPACE = "workstream-association-v1"
 WORKSTREAM_ASSOCIATION_SCHEMA_VERSION = 1
 
 
+@_off_when_pinecone_disabled(_false)
 @_account_external_data_write
 def upsert_workstream_association_vector(
     uid: str,
@@ -386,6 +423,7 @@ def upsert_workstream_association_vector(
     return True
 
 
+@_off_when_pinecone_disabled(list)
 def query_workstream_association_candidates(
     uid: str, summary: str, *, account_generation: int = 0, limit: int = 5
 ) -> List[str]:
@@ -415,6 +453,7 @@ def query_workstream_association_candidates(
     return result
 
 
+@_off_when_pinecone_disabled(_false)
 def delete_workstream_association_vector(uid: str, workstream_id: str, *, account_generation: int = 0) -> bool:
     if index is None:
         return False
@@ -425,6 +464,7 @@ def delete_workstream_association_vector(uid: str, workstream_id: str, *, accoun
     return True
 
 
+@_off_when_pinecone_disabled(_false)
 def reset_workstream_association_vectors(uid: str, *, account_generation: int = 0) -> bool:
     if index is None:
         return False
@@ -465,6 +505,7 @@ class VectorCandidateQueryResult:
     rejected_count: int = 0
 
 
+@_off_when_pinecone_disabled(_none)
 @_account_external_data_write
 def upsert_memory_vector(
     uid: str,
@@ -508,6 +549,7 @@ def upsert_memory_vector(
     return vector
 
 
+@_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_memory_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
     """
@@ -564,6 +606,7 @@ def upsert_memory_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
     return len(payload)
 
 
+@_off_when_pinecone_disabled(list)
 def find_similar_memories(
     uid: str,
     content: str,
@@ -629,6 +672,7 @@ def find_similar_memories(
     return results
 
 
+@_off_when_pinecone_disabled(_none)
 @_account_external_data_write
 def upsert_canonical_memory_vector(
     item: MemoryItem,
@@ -678,6 +722,7 @@ def upsert_canonical_memory_vector(
     return vector
 
 
+@_off_when_pinecone_disabled(_true)
 def delete_canonical_memory_vectors(uid: str, memory_id: str | None = None) -> bool:
     """Delete canonical vectors by authoritative UID metadata, including legacy bare-ID rows."""
     if index is None:
@@ -723,6 +768,7 @@ def _retry_stale_vector_gate_finish(uid: str, token: str, outcome: str) -> None:
         logger.warning('canonical memory vector delete gate finalization retry failed')
 
 
+@_off_when_pinecone_disabled(_zero)
 def delete_canonical_memory_vectors_by_ids(uid: str, observed: List[tuple]) -> int:
     """Delete one user's canonical vectors for these observed commits in one call.
 
@@ -805,6 +851,7 @@ def delete_canonical_memory_vectors_by_ids(uid: str, observed: List[tuple]) -> i
     return len(clauses)
 
 
+@_off_when_pinecone_disabled(VectorCandidateQueryResult)
 def query_memory_vector_candidates(
     uid: str,
     query: str,
@@ -879,6 +926,7 @@ def query_memory_vector_candidates(
     return VectorCandidateQueryResult(hits=hits, rejected_count=rejected_count)
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_memory_vector(uid: str, memory_id: str) -> None:
     """
     Delete a memory vector from Pinecone.
@@ -902,6 +950,7 @@ def delete_memory_vector(uid: str, memory_id: str) -> None:
 X_POSTS_NAMESPACE = "ns_x"
 
 
+@_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_x_post_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
     """Upsert X post embeddings in one request. Each item: {'post_id', 'content', 'kind'}.
@@ -933,6 +982,7 @@ def upsert_x_post_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
     return len(payload)
 
 
+@_off_when_pinecone_disabled(list)
 def find_similar_x_posts(uid: str, content: str, limit: int = 10) -> List[Dict[str, Any]]:
     """Semantic search over the user's X posts. Returns [{post_id, kind, score}]."""
     if index is None:
@@ -966,6 +1016,7 @@ def find_similar_x_posts(uid: str, content: str, limit: int = 10) -> List[Dict[s
 SCREEN_ACTIVITY_NAMESPACE = "ns3"
 
 
+@_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_screen_activity_vectors(uid: str, rows: List[Dict[str, Any]]) -> int:
     """Batch upsert screenshot embeddings to Pinecone ns3."""
@@ -1016,6 +1067,7 @@ def upsert_screen_activity_vectors(uid: str, rows: List[Dict[str, Any]]) -> int:
     return upserted
 
 
+@_off_when_pinecone_disabled(list)
 def search_screen_activity_vectors(
     uid: str,
     query_vector: List[float],
@@ -1060,6 +1112,7 @@ def search_screen_activity_vectors(
     ]
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_screen_activity_vectors(uid: str, ids: List[str]) -> None:
     """Delete screen activity vectors by screenshot IDs."""
     if index is None:
@@ -1079,6 +1132,7 @@ def delete_screen_activity_vectors(uid: str, ids: List[str]) -> None:
 ACTION_ITEMS_NAMESPACE = "ns4"
 
 
+@_off_when_pinecone_disabled(_none)
 @_account_external_data_write
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
     """Index one action item for semantic search.
@@ -1117,6 +1171,7 @@ def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -
         return None
 
 
+@_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
     """Index a batch of action items. Best-effort, for the same reason as
@@ -1173,6 +1228,7 @@ def _prepare_action_item_query(query: str) -> Optional[str]:
     return prepared[:_ACTION_ITEM_QUERY_MAX_CHARS]
 
 
+@_off_when_pinecone_disabled(list)
 def search_action_items_by_vector(uid: str, query: str, limit: int = 10, min_score: float = 0.3) -> List[str]:
     prepared_query = _prepare_action_item_query(query)
     if index is None or prepared_query is None:
@@ -1215,6 +1271,7 @@ def search_action_items_by_vector(uid: str, query: str, limit: int = 10, min_sco
         return []
 
 
+@_off_when_pinecone_disabled(list)
 def find_similar_action_items(uid: str, query: str, threshold: float = 0.6, limit: int = 10) -> List[Dict[str, Any]]:
     """Return task IDs and scores in relevance order for notes deduplication.
     Raise ActionItemQueryThrottled on query 429. Other failures return [].
@@ -1263,6 +1320,7 @@ def find_similar_action_items(uid: str, query: str, threshold: float = 0.6, limi
         return []
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_action_item_vector(uid: str, action_item_id: str) -> None:
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector delete')
@@ -1275,6 +1333,7 @@ def delete_action_item_vector(uid: str, action_item_id: str) -> None:
     logger.info(f'delete_action_item_vector {vector_id} {result}')
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_action_item_vectors_batch(uid: str, action_item_ids: List[str]) -> None:
     if index is None:
         return
@@ -1289,6 +1348,7 @@ def delete_action_item_vectors_batch(uid: str, action_item_ids: List[str]) -> No
     logger.info(f'delete_action_item_vectors_batch count={len(vector_ids)}')
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_conversation_vectors_batch(uid: str, conversation_ids: List[str]) -> None:
     """Delete a user's conversation vectors (ns1) in one batched, chunked call.
 
@@ -1306,6 +1366,7 @@ def delete_conversation_vectors_batch(uid: str, conversation_ids: List[str]) -> 
     logger.info(f'delete_conversation_vectors_batch count={len(vector_ids)}')
 
 
+@_off_when_pinecone_disabled(_zero)
 def delete_memory_vectors_batch(uid: str, memory_ids: List[str]) -> int:
     """Delete a user's memory vectors (ns2) in batched, chunked calls.
 
@@ -1344,6 +1405,7 @@ def delete_memory_vectors_batch(uid: str, memory_ids: List[str]) -> int:
 TRANSCRIPT_CHUNKS_NAMESPACE = "ns_tchunks"
 
 
+@_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_transcript_chunk_vectors(uid: str, conversation_id: str, chunks: List[Dict[str, Any]]) -> int:
     """chunks: [{'text': str, 'created_at': int unix ts, 'chunk_index': int}]"""
@@ -1381,6 +1443,7 @@ def upsert_transcript_chunk_vectors(uid: str, conversation_id: str, chunks: List
     return upserted
 
 
+@_off_when_pinecone_disabled(list)
 def search_transcript_chunks(
     uid: str,
     query: str,
@@ -1432,6 +1495,7 @@ def search_transcript_chunks(
     return results
 
 
+@_off_when_pinecone_disabled(_none)
 @_account_external_data_write
 def delete_transcript_chunk_vectors(uid: str, conversation_id: str) -> None:
     """Delete all chunk vectors for one conversation (id-prefix listing on serverless)."""
@@ -1454,6 +1518,7 @@ def delete_transcript_chunk_vectors(uid: str, conversation_id: str) -> None:
         logger.warning(f'delete_transcript_chunk_vectors failed uid={uid} conversation={conversation_id}')
 
 
+@_off_when_pinecone_disabled(_zero)
 def delete_transcript_chunk_vectors_batch(
     uid: str, conversation_ids: List[str], *, raise_on_failure: bool = False
 ) -> int:
@@ -1488,6 +1553,7 @@ def delete_transcript_chunk_vectors_batch(
     return deleted
 
 
+@_off_when_pinecone_disabled(_none)
 def delete_all_user_vector_copies(uid: str) -> None:
     """Purge every feature and retained migration copy for an account wipe."""
     if index is None:

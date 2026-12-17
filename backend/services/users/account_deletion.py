@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from config import directory_routing
+from config.llm_spend import pinecone_enabled
 from database.directory.wipe import purge_owner_planes
 
 from database.messaging import MessagingStore
@@ -150,8 +151,15 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         if vector_db.index is None:
             raise RuntimeError(f'Pinecone index not initialized for {operation}')
 
+    # Pinecone Exit: with OMI_PINECONE_ENABLED off no vector is written, read or
+    # deleted, so the wipe neither enumerates IDs for nor waits on the provider.
+    # Vectors written before the switch stay in the index until it is dropped.
+    purge_vectors = pinecone_enabled()
+    if not purge_vectors:
+        logger.warning('delete_account vector purge skipped: OMI_PINECONE_ENABLED is off')
+
     try:
-        conversation_ids = get_conversation_ids(uid)
+        conversation_ids = get_conversation_ids(uid) if purge_vectors else []
         if conversation_ids:
             require_vector_index('conversation_vectors')
             delete_conversation_vectors_batch(uid, conversation_ids)
@@ -161,7 +169,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge conversation vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        conversation_ids = get_conversation_ids(uid)
+        conversation_ids = get_conversation_ids(uid) if purge_vectors else []
         if conversation_ids:
             require_vector_index('transcript_chunk_vectors')
             result['vectors_deleted'] += (
@@ -176,7 +184,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         # provider identities are purged by the canonical derived-data closure
         # below, while the recursive Firestore wipe removes items, overrides,
         # evidence, journals, and task sidecars under users/{uid}.
-        memory_ids = _historical_memory_ids(uid)
+        memory_ids = _historical_memory_ids(uid) if purge_vectors else []
         if memory_ids:
             require_vector_index('memory_vectors')
             deleted = delete_memory_vectors_batch(uid, memory_ids)
@@ -187,7 +195,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge memory vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        action_item_ids = get_action_item_ids(uid)
+        action_item_ids = get_action_item_ids(uid) if purge_vectors else []
         if action_item_ids:
             require_vector_index('action_item_vectors')
             delete_action_item_vectors_batch(uid, action_item_ids)
@@ -197,7 +205,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge action item vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        screen_activity_ids = get_screen_activity_ids(uid)
+        screen_activity_ids = get_screen_activity_ids(uid) if purge_vectors else []
         if screen_activity_ids:
             require_vector_index('screen_activity_vectors')
             delete_screen_activity_vectors(uid, screen_activity_ids)
@@ -207,7 +215,8 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge screen activity vectors failed for {uid}: {sanitize(str(e))}')
 
     try:
-        vector_db.delete_all_user_vector_copies(uid)
+        if purge_vectors:
+            vector_db.delete_all_user_vector_copies(uid)
     except Exception as e:
         record_failure('required_failures', 'all_vector_copies', e)
         logger.error(f'delete_account purge all vector copies failed for {uid}: {sanitize(str(e))}')

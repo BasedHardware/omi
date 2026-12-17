@@ -3456,7 +3456,7 @@ async def _search_conversation_page(
     try:
         async with asyncio.TaskGroup() as tg:
             tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
-            if effective_page == 1 and (search_request.query or '').strip() and vector_db.index is not None:
+            if effective_page == 1 and (search_request.query or '').strip() and vector_db.vector_index_available():
                 tasks.append(
                     tg.create_task(
                         search_transcript_conversation_ids(
