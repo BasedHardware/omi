@@ -105,6 +105,8 @@ Physical iOS/Android power and noisy-speech recall qualification must precede ra
 
 ## Release and rollback
 
+The [Listen admission change](../../backend/docs/listen_pusher_pipeline/changes/2026-12-17-preview-journal.md)
+retires the separate cohort. Older builds can still have files from that rollout.
 Deploy backend-sync archive acceptance before Listen advertises permission.
 Verify original silence and speech bytes and retry after a failed archive.
 Listen renews the socket grant via client state every 60 seconds. The lease
