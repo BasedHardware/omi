@@ -133,6 +133,10 @@ outline cache, retains the conversation ID and projected title, and rearms
 notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
 
+`OMI_V3_SUMMARY_FIRST_OPEN_GATING` is retired (2026-12-17): the backend no longer
+reads it, and setting it has no effect. `OMI_V3_UNOPENED_DELAY` (SCA-3655) replaces
+it. Ignore any later instruction in this runbook to enable it.
+
 The summary timeout cases spend the Standard reserve after the timed-out Flex
 attempt and publish the Standard answer. The timed-out Flex attempt stays in the
 record with indeterminate usage.
