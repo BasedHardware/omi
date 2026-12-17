@@ -141,7 +141,7 @@ void main() {
       await tester.pump();
       final announcement = [_l10n.findDeviceNoneTitle, _l10n.pairingPickerClosed, ..._closedChecklistLines].join('\n');
       final region = tester.getSemantics(find.bySemanticsLabel(announcement));
-      expect(region.getSemanticsData().hasFlag(SemanticsFlag.isLiveRegion), isTrue);
+      expect(region.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
       handle.dispose();
     });
 
@@ -549,10 +549,10 @@ void main() {
       await tester.pump();
       await tester.pump();
       final title = tester.getSemantics(find.bySemanticsLabel(_l10n.findDeviceNoneTitle));
-      expect(title.getSemanticsData().hasFlag(SemanticsFlag.isHeader), isTrue);
+      expect(title.getSemanticsData().flagsCollection.isHeader, isTrue);
       final region =
           tester.getSemantics(find.bySemanticsLabel([_l10n.findDeviceNoneTitle, ..._closedChecklistLines].join('\n')));
-      expect(region.getSemanticsData().hasFlag(SemanticsFlag.isLiveRegion), isTrue);
+      expect(region.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
       handle.dispose();
     });
 
