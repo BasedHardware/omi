@@ -8,6 +8,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:omi/utils/hot_path.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
 
@@ -259,6 +260,7 @@ class WalCoverageWaits {
     return _isPacedIn(index, name);
   }
 
+  @hotPath
   bool isPacedFilePath(String owner, String? filePath) {
     if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
     final index = _load(owner);
@@ -269,6 +271,7 @@ class WalCoverageWaits {
     return _isPacedIn(index, basename(filePath));
   }
 
+  @hotPath
   bool _isPacedIn(_CoverageIndex index, String name) => _isPacedAt(index, name, _nowMs);
 
   static bool _isPacedAt(_CoverageIndex index, String name, int now) {
@@ -895,6 +898,7 @@ class _CoverageIndex {
 
   static const _forever = 0x7fffffffffffffff;
 
+  @hotPath
   ({CoverageWait wait, int recoveryAtMs})? lookup(String name) {
     var key = _keyByName[name];
     if (key == null) {

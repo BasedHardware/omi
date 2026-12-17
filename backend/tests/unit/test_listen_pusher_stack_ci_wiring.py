@@ -165,7 +165,8 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert (
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
     )
-    assert "  merge_group:\n    types: [checks_requested]\n" in trigger
+    # Not a required check, so it holds no merge-queue runners (2026-12-16).
+    assert "\n  merge_group:" not in trigger
     assert 'paths:' not in trigger
 
     assert '  scope:\n' in workflow

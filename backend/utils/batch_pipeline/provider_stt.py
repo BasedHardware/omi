@@ -56,6 +56,7 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.outbox import Claim, OutboxKind, Outcome
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
+from utils.batch_pipeline import vendor_vad
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as vendor_metrics
 from utils.batch_pipeline.contracts import (
@@ -363,7 +364,7 @@ class ProviderSttStore:
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
             if attempt_vad is not None:
-                # Unlike custody evidence (max across attempts), these three values
+                # Unlike custody evidence (max across attempts), these values
                 # describe only the current inspection and must stay paired.
                 job['provider_intent']['attempt_vad'] = attempt_vad
             if vendor_skipped:
@@ -618,38 +619,12 @@ def _speech_seconds(inspected: tuple | None) -> float | None:
         return None
 
 
-def _attempt_vad(inspected: tuple | None) -> dict | None:
-    """Estimate an offline trim without changing the PCM, VAD proof or vendor clock.
-
-    Strict VAD returns ordered, disjoint spans on the 16 kHz capture clock.
-    Union 250 ms of context on both sides, counting each sample at most once.
-    """
-    if not inspected:
-        return None
-    try:
-        _, duration, spans = inspected
-        samples = round(duration * 16000)
-        speech = retained = right = 0
-        for span in spans:
-            # Valid strict VAD may extend slightly past EOF (see projection_speech_spans).
-            start = round(span['start'] * 16000)
-            end = min(samples, round(span['end'] * 16000))
-            speech += end - start
-            left = max(right, start - 4000)
-            right = min(samples, end + 4000)
-            retained += right - left
-        return {'audio': samples / 16000, 'speech': speech / 16000, 'retained': retained / 16000}
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
-
-
 def _skips_vendor(inspected: tuple | None) -> bool:
     """True when this inspected unit is answered as local silence without a vendor call.
 
     Strict VAD found no speech spans, or found less speech than ``min_speech_seconds()``
-    (``BATCH_VENDOR_MIN_SPEECH_SECONDS``, default 2 s; 0 restores the no-spans-only rule). A unit is
-    billed for its whole ~31 s span, so a sub-2 s fragment costs as much as a full one for a word
-    or two. The intent records ``vendor_skipped`` with the measured speech, so a short-speech skip
+    (``BATCH_VENDOR_MIN_SPEECH_SECONDS``, default 2 s; 0 restores the no-spans-only rule). This rule precedes
+    optional vendor slicing. The intent records ``vendor_skipped`` so a short-speech skip
     stays distinguishable from true silence (speech > 0).
     """
     if not inspected:
@@ -669,13 +644,17 @@ def _wav(pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None, terms=None) -> Any:
+async def _vendor_words(
+    service: str, wav: bytes, duration: float, language: str | None, terms=None, *, language_hint: str | None = None
+) -> Any:
     """One vendor call; failures become ``VendorCallFailure``. ``terms`` reach Modulate only (no fee)."""
     if service == 'modulate':
         from utils.stt.modulate_batch import ModulateBatchError, modulate_batch_async
 
         try:
-            return await modulate_batch_async(wav, language=language, mark_fallback=True, custom_terms=terms)
+            return await modulate_batch_async(
+                wav, language=language, language_hint=language_hint, mark_fallback=True, custom_terms=terms
+            )
         except ModulateBatchError as error:
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
@@ -743,6 +722,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     from utils.batch_pipeline.word_validation import validate_words
     from utils.dream_vocabulary import batch_custom_terms
     from utils.stt.allowance_session import Operation, current, track
+    from utils.stt.modulate_batch import single_language_hint_for_user_async
 
     pcm, duration, spans = inspected
     if service not in _CALLABLE_SERVICES:
@@ -751,10 +731,15 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
     terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
+    hint = (
+        await single_language_hint_for_user_async(item.owner_id, language, component='stt_prerecorded')
+        if service == 'modulate'
+        else None
+    )
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
+            response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -828,6 +813,11 @@ class _Call:
     allowance_period: str | None = None
     # Decided once in ``_prepare`` and recorded on the intent as ``vendor_skipped``.
     skip_vendor: bool = False
+    sliced: vendor_vad.VendorSlice | None = None
+
+    @property
+    def vendor_input(self):
+        return self.sliced.inspected if self.sliced else self.inspected
 
 
 async def _drain_slot_task(task: asyncio.Future) -> Any:
@@ -1049,7 +1039,7 @@ class ProviderSttStage:
         scope_token = current.set(scope)
         try:
             with permit:
-                return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
+                return self.stt(plan.item, plan.route.language, plan.vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
@@ -1063,10 +1053,12 @@ class ProviderSttStage:
             current.reset(scope_token)
 
     async def _call_async(self, plan: _Call) -> dict | RecoveryFailure:
+        vendor_input = plan.vendor_input
         if (
             self.stt_async is None
             or plan.failure is not None
             or not plan.inspected
+            or vendor_input is None
             or plan.skip_vendor
             or not plan.inspected[2]
         ):
@@ -1089,7 +1081,7 @@ class ProviderSttStage:
             # The vendor call runs on this event loop (no executor thread), so the
             # permit's drain count ends only when the call itself has ended.
             with permit:
-                return await self.stt_async(plan.item, plan.route.language, plan.inspected, service=plan.service)
+                return await self.stt_async(plan.item, plan.route.language, vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
         except RecoveryFailure as error:
@@ -1166,9 +1158,9 @@ class ProviderSttStage:
             # a slot wait costs no download, decode or inspection.
             return self._slot_wait(open_services[0])
         audio = self.artifacts.fetch_audio(item)
-        inspected, failure = None, None
+        inspected, failure, slice_allowed = None, None, False
         try:
-            inspected = self.inspect(item, audio)
+            inspected, slice_allowed = vendor_vad.inspect_for_attempt(self.inspect, item, audio, route, job)
         except RecoveryFailure as error:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
@@ -1195,6 +1187,11 @@ class ProviderSttStage:
                 self._log('failed_held', reason['reason'])
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
         skip_vendor = failure is None and _skips_vendor(inspected)
+        measurement, candidate_sliced = (
+            vendor_vad.plan(inspected, active=slice_allowed and any(s in ('soniox', 'modulate') for s in open_services))
+            if inspected is not None and not skip_vendor
+            else (None, None)
+        )
         if failure is not None or inspected is None or skip_vendor or not self._armed():
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
             # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
@@ -1206,9 +1203,10 @@ class ProviderSttStage:
             # the immediate failover delivery: another vendor, or vendor_held until the redrive.
             last = attempts[-1] if attempts else None
             refused = last if last and last.outcome in contracts.UNBILLED_OUTCOMES and not redriven else None
-            service = self._healthy(segment_id, job, open_services, slots, refused)
+            service = self._healthy(segment_id, job, open_services, slots, refused, sliced=candidate_sliced)
             if isinstance(service, UnitOutcome):
                 return service
+        measurement, sliced = vendor_vad.apply_service(service, measurement, candidate_sliced)
         token = uuid4().hex
         try:
             started = self.protocol.start(
@@ -1218,7 +1216,7 @@ class ProviderSttStage:
                 service,
                 measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None else None,
                 # Same condition _call_sync uses to answer silence without a vendor call.
-                attempt_vad=_attempt_vad(inspected) if failure is None and not skip_vendor else None,
+                attempt_vad=measurement,
                 vendor_skipped=skip_vendor,
                 legacy_usage_period=legacy,
             )
@@ -1251,14 +1249,22 @@ class ProviderSttStage:
             slots.get(service),
             allowance_period=legacy or stamped_period(started) or intake.get('usage_period'),
             skip_vendor=skip_vendor,
+            sliced=sliced,
         )
 
     def _finish(self, plan: _Call, response: dict | RecoveryFailure, latency: float | None = None) -> UnitOutcome:
         segment_id, item, route, token = plan.segment_id, plan.item, plan.route, plan.token
-        duration = item.duration_seconds
+        duration = vendor_vad.sent_seconds(plan.intent, item.duration_seconds)
         if isinstance(response, dict):
             try:
                 result_outcome(response)
+                if plan.sliced is not None:
+                    payload = response
+                    response = at_stage(
+                        'response_validation',
+                        'invalid_response',
+                        lambda: vendor_vad.restore_if_sliced(plan.sliced, payload, plan.inspected),
+                    )
             except RecoveryFailure as error:
                 response = error
         if not isinstance(response, dict):
@@ -1351,6 +1357,8 @@ class ProviderSttStage:
         services: list[str],
         slots: dict[str, float],
         just_refused: VendorAttempt | None = None,
+        *,
+        sliced: vendor_vad.VendorSlice | None = None,
     ) -> str | UnitOutcome:
         """The first healthy service with a free in-flight slot; else wait for a slot, or park the
         unit in vendor_held waiting for the refused ones."""
@@ -1373,7 +1381,7 @@ class ProviderSttStage:
                         # before the mint (never inside a retried transaction body). A cap is
                         # unhealthy, not an error: try the next vendor, else hold. The slot is
                         # taken first, so a unit waiting for a slot never spends the cap.
-                        allowed, reason = reserve(service, float(job.get('duration_seconds') or 0.0))
+                        allowed, reason = reserve(service, vendor_vad.reserve_seconds(service, sliced, job))
                 except Exception:
                     allowed, reason = False, VendorHealthReason.STATE_UNAVAILABLE
             if allowed:
@@ -1479,6 +1487,7 @@ class ProviderSttStage:
 
     def _reconcile(self, segment_id: str, job: dict, item: WorkItem, route: SttRoute) -> UnitOutcome:
         intent = job['provider_intent']
+        sent = vendor_vad.sent_seconds(intent, item.duration_seconds)
         recovered = self.artifacts.recover_result(item, intent['token'])
         if recovered is not None:
             uri, payload = recovered
@@ -1492,7 +1501,7 @@ class ProviderSttStage:
                     uri,
                     outcome=outcome,
                     attempt_outcome=VendorAttemptOutcome.SILENCE if silence else VendorAttemptOutcome.OK,
-                    audio_seconds=0.0 if silence else item.duration_seconds,
+                    audio_seconds=0.0 if silence else sent,
                 )
             except ResultReservationUnavailable:
                 pass  # Continue through missing-result reconciliation.
@@ -1502,7 +1511,7 @@ class ProviderSttStage:
                     if not silence:
                         vendor_metrics.paid_vad(intent['service'], intent, route.language)
                     # A billed result saved before a failed settle is still overflow spend.
-                    vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
+                    vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else sent)
                     if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
                         # A short-speech skip whose silence result was saved before its settle failed:
                         # count the unbilled audio once, as the direct and abandoned-intent paths do.
@@ -1515,7 +1524,7 @@ class ProviderSttStage:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).
-            sent = 0.0 if intent.get('measured_vad_speech_seconds') == 0 else item.duration_seconds
+            sent = 0.0 if intent.get('measured_vad_speech_seconds') == 0 else sent
             now, staged_at = self.clock(), staged_enqueue(job)
             # A paid failover needs the original input: kept (#27930), or inside its lifecycle after job-side repair.
             kept = staged_at is not None and not age_deleted(job)

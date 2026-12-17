@@ -18,6 +18,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
+import '../support/live_preview_fakes.dart';
 import '../support/capture/scripted_device_connection.dart';
 
 class _Vad implements MobileBatchVad {
@@ -28,7 +29,7 @@ class _Vad implements MobileBatchVad {
   Future<void> close() async {}
 }
 
-const _batchOnly = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
+const _previewGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}';
 
 /// The fill byte of every frame in a batch file (each test frame is one repeated byte).
 Set<int> _fills(File file) {
@@ -118,6 +119,7 @@ void main() {
     );
     PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
     world.controller.installMobileStandardBatch(lane);
+    world.controller.installLivePreview(fakeLocalPreview());
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
   });
@@ -128,7 +130,8 @@ void main() {
       emit(20, 0);
       await world.settle();
     }
-    world.socket!.emitServerMessage(_batchOnly);
+    expect(world.localPreviewRequests.last, isTrue);
+    world.socket!.emitServerMessage(_previewGrant);
     await world.settle();
     await lane.pendingInitialization;
   }

@@ -5,7 +5,7 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ## Pusher playback inventory manifest reuse
 
 The 8 MiB per-process inventory cache expires after 120 seconds, or 900 with
-`PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true` (default false). Other switches below default on.
+`PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true` (enabled in prod). Other switches below default on.
 Reuse requires `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` and
 `PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED`. With `PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED`,
 fresh, strict and deadline-bound inventory can reuse verified bodies after a unique current LIST
@@ -16,8 +16,11 @@ conditional metadata GET and bypasses reuse for fresh, strict and deadline-bound
 encrypted and allows retained decode to reuse a body after its own unique per-pack LIST.
 
 `BATCH_COLDLINE_DECODE_REUSE_ENABLED` reuses verified lengths and hashes after fresh versioned
-listing in a 4 MiB per-process memo without audio. Overlaps, fragments and seal tail prechecks
-still decode. `BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED` also allows 4 MiB of pinned object bytes
+listing in a 4 MiB per-process memo without audio. Overlaps and seal tail prechecks still decode.
+`PRIVATE_SYNC_ADMISSION_REUSE_ENABLED` checks a unique manifest by version instead of listing per fragment.
+Framed and receipt reads reuse encoded bodies after metadata reload. Coldline fragments over
+30 days old reuse verified length and digest only with matching media and manifest versions.
+`BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED` also allows 4 MiB of pinned object bytes
 per walk for repeated fragments. Each still resolves frame evidence and compares actual overlaps.
 Disabling either Coldline switch restores independent fragment downloads.
 `BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED=false` also restores metadata reloads.

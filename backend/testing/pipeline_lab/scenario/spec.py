@@ -133,7 +133,7 @@ memory extraction and returns without memories, so ``llm.fail`` cannot fail that
 
 ``account`` is the lab account's settings. ``private_cloud_sync_enabled`` (default true) is written through
 the product's settings writer before the first event and stamped on every recording row. Off, Listen takes
-the live lane (``routers/listen/runtime.py`` ``refresh_mobile_batch_admission``): the recording rows carry no
+the live lane: the recording rows carry no
 batch-lane fields, no batch record admission runs (so no manual-finish hook and no fast finish), and
 ``transcript_at`` is when the live transcript lands. ``sync_off_at`` turns sync off at that instant through
 the same writer (an ``account`` event); the lab's fast-finish privacy check reads the setting then.

@@ -289,6 +289,19 @@ def late_follow_up_presence_skip_enabled() -> bool:
     return default_off(LATE_FOLLOW_UP_PRESENCE_SKIP_ENV)
 
 
+# Margin 50 W2D. The instant_live_text follow-up is due at the end of a 15 s slot (triggers.FOLLOW_UP_SLOT_SECONDS),
+# so sustained speech buys up to four extra builder passes a minute. When every live listen session of the owner
+# reports its transcript hidden (the presence read above answers ``hidden``) nobody can see that text sooner, and
+# the follow-up is due at the end of a 60 s slot instead: one per minute, never skipped. Every other answer (visible,
+# unknown, stale, no_entry, error, unconfigured, measurement off) keeps the 15 s slot. Kill switch: on unless off;
+# read per call. Off restores the 15 s slot for every owner.
+LATE_CADENCE_RELAX_ENV = 'CONVERSATIONS_V3_LATE_CADENCE_RELAX'
+
+
+def late_cadence_relax_enabled() -> bool:
+    return default_on(LATE_CADENCE_RELAX_ENV)
+
+
 def daily_synthesis_enabled() -> bool:
     """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
     return default_on(DAILY_SYNTHESIS_ENV)

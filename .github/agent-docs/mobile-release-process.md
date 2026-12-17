@@ -253,7 +253,10 @@ platform-matched distribution evidence. Upload/build completion alone is not a
 distribution receipt. The current destination policy remains TestFlight
 internal for iOS and Play internal with alpha promotion for Android.
 For a pinned main build, the dispatcher uses the verified checkout SHA.
-The clone can include later changes that still need a build.
+The clone can include later changes that still need a build. Keep the
+`app/**` push filter and scheduled comparison in GitHub. A Codemagic
+`when.changeset` filter can skip the whole batch before the source checkout
+script runs if the latest commit only changed the backend.
 
 Play held changes (2026-10-26 → 10-27, 2026-10-28 → 11-21, again since
 2026-11-21 16:53Z): Play's requirement for the `changesNotSentForReview`

@@ -50,7 +50,9 @@ from config.batch_pipeline_empty_asr import (
 )
 from config.stt_provider_policy import HELD_RECOVERY_SECOND_PROVIDER
 from config.batch_language_recovery import (
+    ALL_OWNERS,
     MAX_AUDIO_SECONDS,
+    parked_recovery_scope,
     allowed as independent_allowed,
     long_recovery_allowed,
     enabled as independent_enabled,
@@ -74,6 +76,8 @@ from database.batch_pipeline_quarantine_recovery import (
     cancel_fenced_recovery,
     has_words_receipt,
     has_speech_floor_intent,
+    language_recovery_unattempted,
+    parked_language_candidates,
     MISSING_RESULT_DWELL_SECONDS,
 )
 from utils.batch_pipeline.contracts import (
@@ -176,6 +180,22 @@ REFUSED_TO_DISPATCH = Histogram(
     ['fresh'],
     buckets=(5, 15, 30, 60, 120, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400),
 )
+
+
+PARKED_LANGUAGE_RECOVERY = Counter(
+    'omi_batch_pipeline_parked_language_recovery_total',
+    'Never-attempted language holds sent to recovery instead of parked (walk) or taken back from parking (parked)',
+    ['lane', 'outcome'],
+)
+PARKED_LANGUAGE_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused'}
+
+
+def count_parked_language(lane, outcome) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        PARKED_LANGUAGE_RECOVERY.labels(lane, outcome if outcome in PARKED_LANGUAGE_OUTCOMES else 'other').inc()
+    except Exception:
+        pass
 
 
 WINDOW_OLDEST_WAIT = Gauge(
@@ -306,6 +326,9 @@ class QuarantineRecovery:
         self._empty_asr_hour_bucket: int | None = None
         self._empty_asr_hour_count = 0
         self._empty_asr_hour_exhausted: tuple[int, int] | None = None
+        # Parked language pass (#28410): owner page cursor and unit-list offset, per instance.
+        self._parked_cursor: tuple[int, str | None] = (0, None)
+        self._parked_unit_offset = 0
         self._fresh_skip: dict[str, float] = {}
         # Candidates of one window pass are handed over side by side (Serving.dispatch_fresh_recovery).
         self._fresh_lock = threading.Lock()
@@ -1035,14 +1058,19 @@ class QuarantineRecovery:
                     and math.isfinite(unparked_at)
                     and unparked_at >= cutoff
                 )
-                if (
+                aged = (
                     cutoff is not None
                     and not recently_unparked
                     and isinstance(quarantined_at, (int, float))
                     and not isinstance(quarantined_at, bool)
                     and 0 < quarantined_at < cutoff
                     and job.get('recovery_state') == 'held'
-                ):
+                )
+                if aged and policy and policy.recovery_enabled and language_recovery_unattempted(job, now):
+                    # Parking would strand it (#28410): language recovery is still its path.
+                    outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+                    count_parked_language('walk', outcome)
+                elif aged:
                     outcome = 'parked' if self.protocol.park_quarantined(segment_id, now, before=cutoff) else 'held'
                 else:
                     outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
@@ -1070,6 +1098,14 @@ class QuarantineRecovery:
         except Exception as error:
             logger.warning(
                 'event=batch_quarantine_recovery action=parked_empty_asr outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+        try:
+            self._recover_parked_language(now, budget)
+        except Exception as error:
+            self._parked_cursor = (0, None)
+            logger.warning(
+                'event=batch_quarantine_recovery action=parked_language outcome=retry exception_type=%s',
                 type(error).__name__,
             )
         return counts
@@ -1277,6 +1313,86 @@ class QuarantineRecovery:
                 type(error).__name__,
             )
             return unparked, 'held'
+
+    def _recover_parked_language(self, now, budget):
+        """Return scoped parked, never-attempted language holds to ordinary recovery (#28410).
+
+        Off unless BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED and an owner or unit scope are set.
+        Takes an eighth of a dispatch pass, like the catch-up page. Each unit then goes through the same
+        prepare, funding, privacy and one-attempt fences as any other recovery dispatch.
+        """
+        scope = parked_recovery_scope()
+        if scope is None:
+            return {}
+        owners, units = scope
+        limit = max(1, budget // CATCHUP_SHARE_DIVISOR)
+        candidates = self._parked_units(units, limit)
+        if owners and len(candidates) < limit:
+            candidates += self._parked_owner_page(owners, limit - len(candidates))
+        outcomes = []
+        for segment_id, owner_id in candidates:
+            outcome = self._recover_parked(segment_id, owner_id, now)
+            count_parked_language('parked', outcome)
+            outcomes.append(outcome)
+        return self.tally(outcomes)
+
+    def _parked_units(self, units, limit):
+        """The next listed unit ids, rotating; a unit already back in recovery reads as ineligible."""
+        if not units:
+            return []
+        start = self._parked_unit_offset % len(units)
+        taken = [units[(start + step) % len(units)] for step in range(min(limit, len(units)))]
+        self._parked_unit_offset = (start + len(taken)) % len(units)
+        return [(segment_id, None) for segment_id in taken]
+
+    def _parked_owner_page(self, owners, limit):
+        """Up to ``limit`` parked rows of the scoped owners, continuing after this instance's last page."""
+        scope = [None] if ALL_OWNERS in owners else list(owners)
+        index, after = self._parked_cursor
+        if index >= len(scope):
+            index, after = 0, None
+        rows = []
+        for _ in range(min(len(scope), WINDOW_PAGES_PER_PASS)):
+            want = limit - len(rows)
+            page = parked_language_candidates(
+                self.store.client, self.store.namespace, scope[index], limit=want, after_id=after
+            )
+            rows.extend(page)
+            if len(page) >= want:
+                after = page[-1][0]
+                break
+            index, after = (index + 1) % len(scope), None
+        self._parked_cursor = (index, after)
+        return rows
+
+    def _recover_parked(self, segment_id, owner_id, now):
+        """Unpark one never-attempted language hold and dispatch it as the sweep would. Never raises."""
+        try:
+            # A plain read first: a row this pass does not take is never written, not even its policy.
+            job = self.store.run(lambda tx: tx.get('jobs', segment_id))
+            owner_id = owner_id or (job or {}).get('owner_id')
+            if (
+                not job
+                or not owner_id
+                or job.get('owner_id') != owner_id
+                or job.get('state') != 'quarantine_parked'
+                or job.get('recovery_state') != 'parked'
+                or not language_recovery_unattempted(job, now)
+            ):
+                return 'ineligible'
+            _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+            if not policy or not policy.recovery_enabled:
+                return 'disabled'
+            if not self.protocol.unpark_language(segment_id, owner_id, now):
+                return 'refused'
+            task = kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id)
+            return (self.dispatch if task else self.recover)(segment_id, owner_id)
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=unpark_language outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+            return 'held'
 
     # -- Window pass: lately refused units first. Runs beside the sweep above, never inside it. --
 

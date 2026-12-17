@@ -605,7 +605,7 @@ class WalFileManager {
   /// It survives sign-out and restarts: until the next load's stamp with it commits,
   /// loads stamp with it (never the signed-in uid), no account admits an ownerless
   /// row and cold reads list none.
-  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+  static const ownerStampPendingKey = SharedPreferencesUtil.ownerStampPendingKey;
   static String get pendingOwnerStamp => SharedPreferencesUtil().getString(ownerStampPendingKey);
 
   /// Fails the next owner stamps (tests: a stamp that cannot commit).

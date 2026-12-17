@@ -127,87 +127,102 @@ void main() {
             ));
   }
 
-  for (final arm in ['control', 'test']) {
-    for (final replaced in [false, true]) {
-      _testHome('Mac $arm waits for the same visible slot, replaced before return: $replaced', (tester) async {
-        await seed(elapsed: 2);
-        final flags = Completer<HomeDiscoveryFlags?>();
+  for (final prompt in [HomeDiscoveryPrompt.mac, HomeDiscoveryPrompt.tasks]) {
+    final label = prompt == HomeDiscoveryPrompt.mac ? 'Get Omi for Mac' : 'You have 6 unresolved tasks';
+    for (final arm in ['control', 'test']) {
+      for (final replaced in [false, true]) {
+        _testHome('${prompt.name} $arm waits for the same visible slot, replaced before return: $replaced',
+            (tester) async {
+          await seed(elapsed: prompt == HomeDiscoveryPrompt.tasks ? 3 : 2);
+          final tasks = _tasks();
+          addTearDown(tasks.dispose);
+          await tasks.ensureLoaded();
+          final flags = Completer<HomeDiscoveryFlags?>();
+          final scroll = ScrollController();
+          final priority = ValueNotifier(false);
+          addTearDown(scroll.dispose);
+          addTearDown(priority.dispose);
+          final decisions = <String>[];
+          final exposures = <String>[];
+          await mount(tester,
+              arm: arm,
+              tasks: tasks,
+              readFlags: () => flags.future,
+              onAssign: () => decisions.add(arm),
+              recordExposure: (actual, value) {
+                expect(actual, prompt);
+                exposures.add(value);
+              },
+              wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
+                    SliverToBoxAdapter(
+                        child: ValueListenableBuilder<bool>(
+                      valueListenable: priority,
+                      builder: (_, busy, child) => busy ? const Text('Voice') : child!,
+                      child: slot,
+                    )),
+                    const SliverToBoxAdapter(child: SizedBox(height: 2400)),
+                  ]));
+          scroll.jumpTo(510);
+          flags.complete((agent: true, mac: true, tasks: true));
+          await tester.pumpAndSettle();
+          expect(exposures, isEmpty);
+          expect(decisions, isEmpty);
+          expect(scroll.offset, 510);
+          if (replaced) {
+            priority.value = true;
+            await tester.pumpAndSettle();
+          }
+          scroll.jumpTo(0);
+          await tester.pumpAndSettle();
+          expect(exposures, replaced ? isEmpty : equals([arm]));
+          expect(decisions, replaced ? isEmpty : equals([arm]));
+          expect(find.text(label), !replaced && arm == 'test' ? findsOneWidget : findsNothing);
+          expect(
+              find.text(replaced ? 'Voice' : 'fallback'), replaced || arm == 'control' ? findsOneWidget : findsNothing);
+          expect(SharedPreferencesUtil().getInt('homeDiscovery/${prompt.name}/shownDay/$_uid'),
+              !replaced && arm == 'test' ? homeDiscoveryLocalDay(_today) : 0);
+          await tester.pumpWidget(const SizedBox.shrink());
+        });
+      }
+    }
+
+    for (final arm in ['control', 'test']) {
+      _testHome('${prompt.name} $arm uses the same lower edge even with an empty fallback', (tester) async {
+        await seed(elapsed: prompt == HomeDiscoveryPrompt.tasks ? 3 : 2);
+        final tasks = _tasks();
+        addTearDown(tasks.dispose);
+        await tasks.ensureLoaded();
         final scroll = ScrollController();
-        final priority = ValueNotifier(false);
         addTearDown(scroll.dispose);
-        addTearDown(priority.dispose);
-        final decisions = <String>[];
         final exposures = <String>[];
         await mount(tester,
             arm: arm,
-            readFlags: () => flags.future,
-            onAssign: () => decisions.add(arm),
-            recordExposure: (prompt, value) => exposures.add(value),
+            tasks: tasks,
+            fallback: const SizedBox.shrink(),
+            recordExposure: (_, value) => exposures.add(value),
             wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
-                  SliverToBoxAdapter(
-                      child: ValueListenableBuilder<bool>(
-                    valueListenable: priority,
-                    builder: (_, busy, child) => busy ? const Text('Voice') : child!,
-                    child: slot,
-                  )),
+                  SliverToBoxAdapter(child: SizedBox(height: defaultRenderViewport.height + 10)),
+                  SliverToBoxAdapter(child: slot),
                   const SliverToBoxAdapter(child: SizedBox(height: 2400)),
                 ]));
-        scroll.jumpTo(510);
-        flags.complete((agent: true, mac: true, tasks: true));
+        expect(exposures, isEmpty);
+        scroll.jumpTo(10);
         await tester.pumpAndSettle();
         expect(exposures, isEmpty);
-        expect(decisions, isEmpty);
-        expect(scroll.offset, 510);
-        if (replaced) {
-          priority.value = true;
-          await tester.pumpAndSettle();
+        scroll.jumpTo(110);
+        await tester.pumpAndSettle();
+        expect(exposures, [arm]);
+        if (arm == 'control') {
+          expect(tester.getSize(find.byType(HomeDiscoveryPrompts, skipOffstage: false)).height, 0);
         }
         scroll.jumpTo(0);
         await tester.pumpAndSettle();
-        expect(exposures, replaced ? isEmpty : equals([arm]));
-        expect(decisions, replaced ? isEmpty : equals([arm]));
-        expect(find.text('Get Omi for Mac'), !replaced && arm == 'test' ? findsOneWidget : findsNothing);
-        expect(
-            find.text(replaced ? 'Voice' : 'fallback'), replaced || arm == 'control' ? findsOneWidget : findsNothing);
-        expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/shownDay/$_uid'),
-            !replaced && arm == 'test' ? homeDiscoveryLocalDay(_today) : 0);
+        scroll.jumpTo(110);
+        await tester.pumpAndSettle();
+        expect(exposures, [arm]);
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
-  }
-
-  for (final arm in ['control', 'test']) {
-    _testHome('Mac $arm uses the same lower edge even with an empty fallback', (tester) async {
-      await seed(elapsed: 2);
-      final scroll = ScrollController();
-      addTearDown(scroll.dispose);
-      final exposures = <String>[];
-      await mount(tester,
-          arm: arm,
-          fallback: const SizedBox.shrink(),
-          recordExposure: (_, value) => exposures.add(value),
-          wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
-                SliverToBoxAdapter(child: SizedBox(height: defaultRenderViewport.height + 10)),
-                SliverToBoxAdapter(child: slot),
-                const SliverToBoxAdapter(child: SizedBox(height: 2400)),
-              ]));
-      expect(exposures, isEmpty);
-      scroll.jumpTo(10);
-      await tester.pumpAndSettle();
-      expect(exposures, isEmpty);
-      scroll.jumpTo(110);
-      await tester.pumpAndSettle();
-      expect(exposures, [arm]);
-      if (arm == 'control') {
-        expect(tester.getSize(find.byType(HomeDiscoveryPrompts, skipOffstage: false)).height, 0);
-      }
-      scroll.jumpTo(0);
-      await tester.pumpAndSettle();
-      scroll.jumpTo(110);
-      await tester.pumpAndSettle();
-      expect(exposures, [arm]);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
   }
 
   _testHome('Mac off leaves its days quiet without shifting Tasks or Agent', (tester) async {

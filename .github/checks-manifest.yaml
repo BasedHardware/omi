@@ -96,6 +96,11 @@ checks:
     triggers: [".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/test_listen_control_pin.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "prove the listen Helm deploy pins its control chart values; registered after the test sat unwired since it was added"
+  - id: listen-probe-reconcile-tests
+    command: ["python3", ".github/scripts/test_reconcile_listen_probe.py"]
+    triggers: [".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/reconcile_listen_probe.py", ".github/scripts/test_reconcile_listen_probe.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9559: a probe handler left on the live Deployment outside the release makes every listen upgrade invalid (redeploy stuck 2026-12-17); prove the pre-upgrade reconcile reads the deploy argv, matches the container by name, and patches only a drifted probe in one atomic patch"
   - id: listend-dark-release-tests
     command: ["python3", ".github/scripts/test_listend_dark_release.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/admit-listend-dark.sh", ".github/scripts/run-listend-dark-helm.sh", ".github/scripts/verify-listend-image.sh", ".github/scripts/test_listend_dark_release.py", ".github/checks-manifest.yaml"]
@@ -986,6 +991,16 @@ checks:
     triggers: ["app/lib/**/*.dart", ".github/scripts/check_mobile_ui_isolate.py", ".github/scripts/test_check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "INV-PERF-1: extend #21517's shared ratchet with scoped input/provider listeners, build-time JSON/sorts and list-item layers; #23400's forced semantics must fail even in an existing file. #21323/#23018/#23278 supply harness and rebuild/paint context (app/docs/performance.md), not proof that every lexical pattern caused their regressions"
+  - id: mobile-battery-lint-tests
+    command: ["python3", ".github/scripts/test_check_mobile_battery.py"]
+    triggers: [".github/scripts/check_mobile_battery.py", ".github/scripts/test_check_mobile_battery.py", ".github/scripts/check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9455: each battery rule fires on the 2026-12-16 defect shape (closure in a worker message, sync Documents scan in UI code, unstoppable poll, jsonEncode/hash in a hot path) and the allowlist can only shrink"
+  - id: mobile-battery-lint
+    command: ["python3", ".github/scripts/check_mobile_battery.py"]
+    triggers: ["app/lib/**/*.dart", "app/contracts/battery/**", ".github/scripts/check_mobile_battery.py", ".github/scripts/check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9455: #28814/#28876 closure copies (33% of locked CPU), a SHA-256 plus jsonEncode per coverage lookup (11-17%), a 1.8 s synchronous Documents scan and hidden 2-15 s polls while locked were all lexically visible; whole-tree scan with a reviewed, shrinking allowlist"
   - id: mobile-l10n-arb-contract
     command: ["python3", "app/scripts/l10n.py", "check"]
     triggers: ["app/lib/l10n/*.arb", "app/scripts/l10n.py", ".github/checks-manifest.yaml"]
@@ -1224,9 +1239,9 @@ checks:
     reason: "the merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout; the guard runs as a stdlib+pyyaml unittest because the main-push manifest job installs only pyyaml, so the backend pytest node it used to name failed `No module named pytest` on main a09850cd62d before asserting anything"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
-    triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/merge_group_fast_lane.py", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "one plan per run: nightly and ci:full run everything, merge groups select from base-to-head paths and queued PR labels, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
+    reason: "one plan per run: nightly and ci:full run everything, merge groups run the full suite unless they edit no Python, shell, lock or CI file (then they select from the group's diff against main), with queued PR labels deciding guardrails, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
   - id: ci-tier-contract
     command: ["python3", ".github/actions/ci-tier/test_resolve.py"]
     triggers: [".github/actions/ci-tier/**", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/checks-manifest.yaml"]
@@ -1294,14 +1309,14 @@ checks:
     reason: "web/app shipped with no typecheck or test lane at all, so desktop-parity work there had no runnable Definition-of-Done gate"
   - id: admin-deploy-scope
     command: ["python3", ".github/scripts/check_admin_deploy_scope_admission.py"]
-    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/check_admin_deploy_authorization.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "admin Cloud Run deploys must decide scope before taking the shared prod environment slot"
+    reason: "admin Cloud Run deploys must decide scope and verify production dispatch authorization before opening the prod environment"
   - id: admin-deploy-scope-fixtures
     command: ["python3", ".github/scripts/test_check_admin_deploy_scope.py"]
-    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/check_admin_deploy_authorization.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "generated-client-only diffs must skip admin deploy; real admin runtime diffs and workflow_dispatch must still deploy"
+    reason: "cover generated-client scope, development dispatch, and rejection of missing or wrong-candidate production authorization"
   - id: grafana-dashboard-build
     command: ["python3", "web/admin/grafana/test_build_wall_dashboard.py"]
     triggers: ["web/admin/grafana/**", ".github/checks-manifest.yaml"]
@@ -2350,6 +2365,8 @@ exempt:
     reason: "deployment concurrency policy full-tree check, not diff-scoped"
   - path: ".github/scripts/check_admin_deploy_scope.py"
     reason: "runtime classifier invoked by gcp_admin.yml; contract and fixtures are admin-deploy-scope*"
+  - path: ".github/scripts/check_admin_deploy_authorization.py"
+    reason: "runtime production authorization invoked by gcp_admin.yml; contract and fixtures are admin-deploy-scope*"
   - path: ".github/scripts/check_desktop_backend_traffic_regression.py"
     reason: "runtime promotion gate invoked by desktop_backend_auto_dev.yml; contract and fixtures are desktop-backend-traffic-lineage-fixtures"
   - path: ".github/scripts/check_desktop_backend_drift.py"

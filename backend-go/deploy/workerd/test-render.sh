@@ -84,8 +84,28 @@ fi
 
 transition="$chart/check-intake-transition.sh"
 off='{}'
-on='{"intake":{"enabled":true,"loadBalancerIP":"172.16.160.90","computeSubject":"123456"}}'
-changed='{"intake":{"enabled":true,"loadBalancerIP":"172.16.160.90","computeSubject":"654321"}}'
+# Release values supply the listener fields. Helm get values --all also includes chart defaults.
+on='{"intake":{
+  "enabled":true, "loadBalancerIP":"172.16.160.90",
+  "tlsSecret":"prod-omi-workerd-intake-tls", "edgeSecret":"prod-omi-workerd-batch-edge",
+  "bucket":"based-hardware-batch-pipeline-staging", "namespace":"batch_pipeline_prod",
+  "computeAudience":"https://workerd-intake.internal.omi.me", "computeSubject":"123456", "privacySubject":"654321",
+  "summaryQueue":"projects/based-hardware/locations/us-central1/queues/enrichment",
+  "summaryHandler":"https://fixture.run.app/v2/enrichment/run", "summaryInvoker":"fixture@based-hardware.iam.gserviceaccount.com"
+}}'
+live="$(jq '.intake.vendorConcurrency = ""' <<<"$on")"
+bash "$transition" install "" "$live" "$on"
+bash "$transition" rollback "" "$live" "$on"
+bash "$transition" restore "" "$on" "$live"
+for field in $(jq -r '.intake | keys[]' <<<"$on"); do
+  changed="$(jq --arg field "$field" '.intake[$field] |= if $field == "enabled" then false else . + "-changed" end' <<<"$on")"
+  if bash "$transition" install "" "$live" "$changed" >/dev/null 2>&1 ||
+     bash "$transition" rollback "" "$live" "$changed" >/dev/null 2>&1; then
+    echo "intake transition allowed a change to $field" >&2
+    exit 1
+  fi
+done
+changed="$(jq '.intake.computeSubject = "789012"' <<<"$on")"
 bash "$transition" install "" "$off" "$on"
 bash "$transition" install "" "$on" "$on"
 bash "$transition" rollback "" "$on" "$on"
@@ -93,7 +113,6 @@ bash "$transition" rollback true "$on" "$off"
 bash "$transition" restore "" "$on" "$on"
 bash "$transition" restore "" "$on" "$off"
 if bash "$transition" install "" "$on" "$off" >/dev/null 2>&1 ||
-   bash "$transition" install "" "$on" "$changed" >/dev/null 2>&1 ||
    bash "$transition" rollback "" "$on" "$off" >/dev/null 2>&1 ||
    bash "$transition" rollback true "$off" "$on" >/dev/null 2>&1 ||
    bash "$transition" restore "" "$on" "$changed" >/dev/null 2>&1; then

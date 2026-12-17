@@ -18,6 +18,7 @@ admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 # takes precedence over dispatch receipts. Rollback: the same writer to unset.
 dispatchGrantMaxAgeSeconds: "60"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
+audioCanonicalRegionalRawLiveEnabled: true
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"

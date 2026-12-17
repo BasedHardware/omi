@@ -682,9 +682,14 @@ class TranscriptProcessor:
         if update_finished_at and not (segments and serving_for('LIFECYCLE_V2_MODE', self.host.request.uid)):
             if segments:
                 # The segment transaction already wrote the clocks and invalidated people stats.
-                await self.host.persistence.call(
-                    conversations_db.sync_conversation_search_index_public, self.host.request.uid, conversation.id
-                )
+                # A v3 recording row is a hidden source the search projection never upserts
+                # (build_conversation_index_document drops recording=True); its derived rows and
+                # finalization paths converge the index. A per-flush sync there only re-read the
+                # user and the row and sent one Typesense delete per segment flush.
+                if getattr(conversation, 'recording', None) is not True:
+                    await self.host.persistence.call(
+                        conversations_db.sync_conversation_search_index_public, self.host.request.uid, conversation.id
+                    )
             else:
                 await self.host.persistence.call(
                     conversations_db.update_conversation_finished_at,

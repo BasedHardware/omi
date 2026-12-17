@@ -18,7 +18,11 @@ import pytest
 from unittest.mock import MagicMock
 
 from config import reliability_experiments
-from config.conversations_v3 import LATE_FOLLOW_UP_PRESENCE_READ_ENV, LATE_FOLLOW_UP_PRESENCE_SKIP_ENV
+from config.conversations_v3 import (
+    LATE_CADENCE_RELAX_ENV,
+    LATE_FOLLOW_UP_PRESENCE_READ_ENV,
+    LATE_FOLLOW_UP_PRESENCE_SKIP_ENV,
+)
 from redis import exceptions as redis_exceptions
 from models.conversation import ConversationsLiveResponse
 from routers import conversations as routes
@@ -33,6 +37,8 @@ PHONE = 'ios_06b76a44'
 NOW = datetime(2026, 11, 25, 12, 0, 20, tzinfo=timezone.utc)
 MINUTE = int(NOW.timestamp()) // 60
 SLOT_END = int(NOW.timestamp()) + 10
+# Margin 50 W2D: a hidden owner's follow-up waits for the end of the minute (12:01:00).
+MINUTE_END = (MINUTE + 1) * 60
 
 
 @pytest.fixture
@@ -223,7 +229,8 @@ def test_on_by_default_a_hidden_owner_is_measured_and_still_followed_up(on, queu
     presence.seat('tablet', 'hidden')
     before, attempts = decisions(), follow_ups()
     refused_wake()
-    assert late_names(queue) == [f'{minute_name()}-late-{SLOT_END}']
+    # Followed up at the minute's end (Margin 50 W2D relaxed cadence), never skipped.
+    assert late_names(queue) == [f'{minute_name()}-late-{MINUTE_END}']
     assert counted(before) == {'would_skip': 1}
     # The create attempt is counted as before: measuring changes nothing on the wakes counter.
     assert follow_ups()['created'] - attempts['created'] == 1
@@ -470,3 +477,84 @@ def test_on_the_live_read_serves_the_device(on, monkeypatch):
 
 def test_off_the_live_read_serves_no_device(off, monkeypatch):
     assert capture_device.FIELD not in serve(monkeypatch, **{capture_device.FIELD: PHONE})
+
+
+# ---- Margin 50 W2D: a hidden owner's follow-up is due at the minute's end, not the 15 s slot's -------------
+
+
+def at(when):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return when
+
+    return Clock
+
+
+def speak_for_a_minute(monkeypatch, *, every=5):
+    """Continuous speech from 12:00:00 to 12:00:55: the minute's task, then a refused write every ``every`` s."""
+    start = NOW.replace(second=0)
+    for second in range(0, 60, every):
+        monkeypatch.setattr(triggers, 'datetime', at(start + timedelta(seconds=second)))
+        triggers.enqueue('u', source='speech_write')
+
+
+def late_due(queue):
+    return [at for name, at, *_ in queue.created if '-late-' in name]
+
+
+def test_relaxed_cadence_cuts_a_hidden_minute_of_follow_ups_by_at_least_half(on, queue, presence, monkeypatch):
+    presence.seat('phone', 'hidden')
+    speak_for_a_minute(monkeypatch)
+    relaxed = late_due(queue)
+    assert relaxed == [MINUTE_END]  # one follow-up for the whole minute, due when it ends
+
+    monkeypatch.setenv(LATE_CADENCE_RELAX_ENV, 'off')  # the kill switch restores the 15 s slots
+    fast = Queue()
+    monkeypatch.setattr(triggers, 'enqueue_named_task', fast.enqueue)
+    speak_for_a_minute(monkeypatch)
+    assert late_due(fast) == [MINUTE * 60 + 15, MINUTE * 60 + 30, MINUTE * 60 + 45, MINUTE_END]
+    assert len(relaxed) <= len(late_due(fast)) / 2
+
+
+@pytest.mark.parametrize('arrange,decision', ARRANGEMENTS)
+def test_relaxed_cadence_keeps_the_15_s_slot_unless_every_live_session_is_hidden(
+    on, queue, presence, arrange, decision
+):
+    arrange(presence)
+    refused_wake()
+    assert late_names(queue) == [f'{minute_name()}-late-{SLOT_END}']
+
+
+@pytest.mark.parametrize('relax', ['on', 'off'])
+def test_relaxed_cadence_never_delays_ends_finishes_or_native_ready(on, queue, presence, monkeypatch, relax):
+    monkeypatch.setenv(LATE_CADENCE_RELAX_ENV, relax)
+    presence.seat('phone', 'hidden')
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('u', source='manual_end', manual_end_id='rec')
+    triggers.enqueue('u', source='finish_landed', finish_wake=('cut', NOW))
+    triggers.enqueue('u', source='native_ready', native_manual_ready=('rec', 1))
+    assert all(at == int(NOW.timestamp()) for _, at, *_ in queue.created)
+    assert len(queue.created) == 4 and not late_names(queue)
+
+
+def test_relaxed_cadence_needs_the_presence_read(on, queue, presence, monkeypatch):
+    presence.seat('phone', 'hidden')
+    monkeypatch.setenv(LATE_FOLLOW_UP_PRESENCE_READ_ENV, 'off')
+    refused_wake()
+    assert late_names(queue) == [f'{minute_name()}-late-{SLOT_END}'] and presence.reads == 0
+
+
+def test_relaxed_cadence_names_stay_in_the_late_delivery_class(on, queue, presence):
+    presence.seat('phone', 'hidden')
+    refused_wake()
+    assert [wake_attribution.name_class(name) for name in late_names(queue)] == ['late']
+
+
+def test_a_hidden_write_after_the_minute_turns_gets_the_next_minute_s_follow_up(on, queue, presence, monkeypatch):
+    presence.seat('phone', 'hidden')
+    refused_wake()
+    monkeypatch.setattr(triggers, 'datetime', at(NOW + timedelta(seconds=45)))  # 12:01:05
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('u', source='speech_write')
+    assert late_due(queue) == [MINUTE_END, MINUTE_END + 60]

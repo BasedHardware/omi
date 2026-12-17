@@ -444,6 +444,10 @@ env:
     value: "http://dev-omi-llm-gateway.dev-omi-backend.svc.cluster.local:8080"
   - name: OMI_ENV_STAGE
     value: "dev"
+  # Zero-baseline omi_fallback_total STT matrix for the listen alerts; only listen
+  # builds it (utils/observability/fallback.py). Remove to drop it here too.
+  - name: OMI_FALLBACK_STT_ZERO_BASELINE
+    value: "1"
   # Development-only dogfood capture. The capture runtime compares this exact
   # Firebase UID; do not replace it with an email or a broad user allowlist.
   - name: OMI_PARITY_PACK_CAPTURE
@@ -569,6 +573,9 @@ env:
         key: PINECONE_API_KEY
   - name: PINECONE_INDEX_NAME
     value: "memories-backend-dev"
+  # SCA-8262: "off" registers every new owner legacy; opt in with "ns2,ns4".
+  - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
+    value: "off"
   - name: REDIS_DB_PORT
     value: "13151"
   - name: REDIS_DB_PASSWORD

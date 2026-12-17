@@ -1,0 +1,336 @@
+{
+  "comment": "SCA-9455 locked-minute battery budget, checked by test/perf/locked_minute_budget_test.dart. Counts are work done in 10 locked minutes with the pendant streaming at 50 packets/s, 250 recordings waiting to upload and the live conversation route open, at 6,800 uploaded recordings; every count must also be the same at 10 recordings (max_growth). Counts are exact and deterministic: budget = measured + 10% (at least 1); a zero budget means the work must not happen while locked.",
+  "how_to_update": "Run: flutter test test/perf/locked_minute_budget_test.dart --dart-define=OMI_LOCKED_MINUTE_REPORT=/tmp/counts.json. If the change is meant to do more locked work, raise that line's budget and measured value in test/perf/locked_minute_budget.json and say why in its comment and in the PR body; a reviewer has to agree. Lower budgets when work goes away. Never raise a zero budget without a battery-owner review (app/AGENTS.md, Battery).",
+  "counters": {
+    "isolate_messages": {
+      "budget": 201,
+      "measured": 182,
+      "comment": "Requests to the WAL SQLite workers (commits, reads). Before #28876/#28889 every save spawned a worker or sent a closure: 33% of locked CPU."
+    },
+    "isolate_message_bytes": {
+      "budget": 12476874,
+      "measured": 11342612,
+      "comment": "Plain-data bytes those requests copy to the worker. Each backlog upload batch commits about 186 changed backlog rows (~310 KB); a one-row capture commit is small."
+    },
+    "isolate_function_values": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Closures or non-plain objects inside a worker request. Must stay 0: a function value deep-copies everything it captures (the #28814 regression)."
+    },
+    "isolate_spawns": {
+      "budget": 46,
+      "measured": 41,
+      "comment": "Isolates started while locked: SQLite worker respawns plus offUiIsolate runs (each spawns a whole isolate)."
+    },
+    "isolate_closure_fallbacks": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "offUiIsolate work that could not cross isolates and ran on the UI isolate instead. Must stay 0."
+    },
+    "sqlite_commits": {
+      "budget": 201,
+      "measured": 182,
+      "comment": "WAL index transactions (synchronous=FULL) while locked: about one per flush of pendant audio plus upload state changes."
+    },
+    "sqlite_reads": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Cold-history reads while locked. Must stay 0: the background-entry history read was 30% of locked CPU in M7."
+    },
+    "sqlite_other": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Other worker jobs (projections, retention fences, reference counts) while locked."
+    },
+    "directory_listings": {
+      "budget": 20,
+      "measured": 20,
+      "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: LiveWalReceipt.retireCommitted lists the receipts pending/ directory once per retirement; retire by name instead. Directory listings on the UI isolate while locked, sync or async. Must stay 0: a synchronous Documents scan froze the app for 1.8 s in M7. Measured 20 at #28889 17ae854c: LiveWalReceipt.retireCommitted lists the receipts pending/ directory once per retirement (the failure names each site)."
+    },
+    "sync_fs_calls": {
+      "budget": 592,
+      "measured": 538,
+      "comment": "Synchronous file calls on the UI isolate (existsSync, lengthSync, writeAsBytesSync, ...): mostly WAL appends and receipt writes, about one per second of audio."
+    },
+    "coverage_key_hashes": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "SHA-256 coverage keys hashed while locked (WalCoverageWaits.keyHashesForTesting). Must stay 0: a hash plus jsonEncode per lookup was 11-17% of locked CPU in M6B."
+    },
+    "row_key_json_encodes": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "WalSqliteStore.rowKey calls on the UI isolate (one jsonEncode each). Must stay 0 while locked: per-row keys were 35% of the main thread in M7."
+    },
+    "preference_writes": {
+      "budget": 305,
+      "measured": 277,
+      "comment": "SharedPreferences writes (each one encodes and persists a value): ring custody progress, coverage waits, telemetry checkpoints."
+    },
+    "preference_write_bytes": {
+      "budget": 6401,
+      "measured": 5819,
+      "comment": "Bytes of those preference writes."
+    },
+    "timer_fires": {
+      "budget": 197,
+      "measured": 179,
+      "comment": "All timer callbacks while locked; timer_sites splits them by the code that created each timer."
+    },
+    "http_requests": {
+      "budget": 141,
+      "measured": 128,
+      "comment": "Upload attempts, job polls, process calls and any other HTTP while locked: the 250-recording backlog drains in the parked 150 s bursts."
+    },
+    "socket_connects": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Live socket (re)connects while locked. Must stay 0: a parked uplink never reconnects."
+    },
+    "socket_sends": {
+      "budget": 3301,
+      "measured": 3000,
+      "comment": "Live socket sends while locked: 100/s during the 30 s park debounce, then none. Each extra second of live audio is about 100 sends. Budget allows one extra second."
+    },
+    "analytics_events": {
+      "budget": 39,
+      "measured": 35,
+      "comment": "Analytics events queued while locked."
+    },
+    "park_bursts": {
+      "budget": 4,
+      "measured": 3,
+      "comment": "Parked upload bursts (one per 150 s once parked)."
+    },
+    "park_entry_seconds": {
+      "budget": 31,
+      "measured": 30,
+      "comment": "Seconds from lock until the live uplink parks; the debounce is 30 s. Never parking (M6B) or parking late (M7: 105 s) keeps the radio on."
+    }
+  },
+  "timer_sites": {
+    "services/wals/local_wal_sync.dart LocalWalSyncImpl.start": {
+      "budget": 81,
+      "measured": 73,
+      "comment": "WAL flush, drain and chunk timers that keep pendant audio durable while locked."
+    },
+    "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
+      "budget": 44,
+      "measured": 40,
+      "comment": "15 s capture continuity checkpoint (audit 2026-12-16 section 9: coalesce candidate)."
+    },
+    "providers/sync_provider.dart SyncProvider._scheduleWalUpdate": {
+      "budget": 24,
+      "measured": 21,
+      "comment": "Debounced Offline Sync refresh; the background interval coalesces WAL updates (was every 10 s in M7)."
+    },
+    "services/wals/pendant_ring_custody.dart PendantRingCustody._persistSoon": {
+      "budget": 22,
+      "measured": 20,
+      "comment": "Coalesced ring custody progress saves (3 s coalescing, audit section 9)."
+    },
+    "utils/wal_file_manager.dart WalFileManager._armLiveWalReceiptRetirement": {
+      "budget": 22,
+      "measured": 20,
+      "comment": "Live WAL receipt retirement pages after commits."
+    },
+    "services/capture/capture_wedge_monitor.dart CaptureWedgeMonitor.onCaptureSessionConnected": {
+      "budget": 2,
+      "measured": 1,
+      "comment": "Connected-session watchdog; ends when park closes the socket."
+    },
+    "services/capture/locked_uplink_park.dart LockedUplinkPark._armRecheck": {
+      "budget": 2,
+      "measured": 1,
+      "comment": "Park debounce recheck after the lock."
+    },
+    "services/capture/locked_uplink_park.dart LockedUplinkPark._park": {
+      "budget": 4,
+      "measured": 3,
+      "comment": "Parked 150 s upload burst timer."
+    }
+  },
+  "standard_batch": {
+    "comment": "The same locked 10 minutes with Standard batch granted (locked_minute_budget_test.dart, second test): the server grants on connect and answers each client lease renewal; the buffer is wired as capture_composition.dart wires it. Two variants, each at 10 and 6,800 recordings: production_budget (256 MiB) and at_budget (256 KiB, so the batch audio waiting for upload while parked reaches the budget and frames are refused). Every line holds for both variants; budget = measured + 10% unless a zero line.",
+    "counters": {
+      "isolate_messages": {
+        "budget": 202,
+        "measured": 183,
+        "comment": "As counters.isolate_messages."
+      },
+      "isolate_message_bytes": {
+        "budget": 12821606,
+        "measured": 11656005,
+        "comment": "As counters.isolate_message_bytes. Varies by a few bytes run to run (timestamps in batch rows).",
+        "max_growth": 256
+      },
+      "isolate_function_values": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.isolate_function_values."
+      },
+      "isolate_spawns": {
+        "budget": 44,
+        "measured": 40,
+        "comment": "As counters.isolate_spawns. One more off-UI worker run at 6,800 recordings than at 10 (measured).",
+        "max_growth": 1
+      },
+      "isolate_closure_fallbacks": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.isolate_closure_fallbacks."
+      },
+      "sqlite_commits": {
+        "budget": 202,
+        "measured": 183,
+        "comment": "As counters.sqlite_commits."
+      },
+      "sqlite_reads": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.sqlite_reads."
+      },
+      "sqlite_other": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.sqlite_other."
+      },
+      "directory_listings": {
+        "budget": 19,
+        "measured": 19,
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: as counters.directory_listings (LiveWalReceipt.retireCommitted, 17 at the production budget, 19 at budget). Zero: no Documents listing on the UI isolate while locked, Standard batch granted or not."
+      },
+      "sync_fs_calls": {
+        "budget": 588,
+        "measured": 534,
+        "comment": "As counters.sync_fs_calls."
+      },
+      "coverage_key_hashes": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.coverage_key_hashes."
+      },
+      "row_key_json_encodes": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.row_key_json_encodes."
+      },
+      "preference_writes": {
+        "budget": 305,
+        "measured": 277,
+        "comment": "As counters.preference_writes."
+      },
+      "preference_write_bytes": {
+        "budget": 5827,
+        "measured": 5297,
+        "comment": "As counters.preference_write_bytes. The at_budget variant varies by a few bytes run to run.",
+        "max_growth": 64
+      },
+      "timer_fires": {
+        "budget": 193,
+        "measured": 175,
+        "comment": "As counters.timer_fires."
+      },
+      "http_requests": {
+        "budget": 142,
+        "measured": 129,
+        "comment": "As counters.http_requests."
+      },
+      "socket_connects": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.socket_connects."
+      },
+      "socket_sends": {
+        "budget": 2,
+        "measured": 1,
+        "comment": "As counters.socket_sends."
+      },
+      "analytics_events": {
+        "budget": 37,
+        "measured": 33,
+        "comment": "As counters.analytics_events."
+      },
+      "park_bursts": {
+        "budget": 4,
+        "measured": 3,
+        "comment": "As counters.park_bursts."
+      },
+      "batch_appends": {
+        "budget": 6656,
+        "measured": 6050,
+        "comment": "Frames the Standard batch buffer accepted while locked. The grant is renewed on lock and lapses 2 minutes later with the uplink parked, so about 121 s x 50 frames; more means the lane kept the phone writing batch audio past its lease. In at_budget it varies by a few dozen run to run (worker-isolate timing; max_growth).",
+        "max_growth": 60
+      },
+      "batch_refusals": {
+        "budget": 4260,
+        "measured": 3872,
+        "comment": "Frames refused at the budget (at_budget variant) and handed back to the WAL. Varies by a few dozen with real worker-isolate timing (max_growth).",
+        "max_growth": 60
+      },
+      "batch_usage_scans": {
+        "budget": 1,
+        "measured": 1,
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: the at-budget refusal rescan (_refreshIfRefused -> _retainedBatchAudioUsage, M7's path) runs once on a worker isolate; keep usage in the index instead. Zero: no Documents enumeration by the batch buffer (_retainedBatchAudioUsage, any isolate) while locked. M7 parked late on 2026-12-16 through over-budget rescans (_refreshIfRefused -> _retainedBatchAudioUsage -> Directory.listSync)."
+      },
+      "batch_sync_fs_calls": {
+        "budget": 2,
+        "measured": 2,
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: MobileBatchBuffer.append's new-file journal writeAsStringSync(flush: true) + openSync, once per new batch file. Zero: no synchronous File/Directory call on the UI isolate from MobileBatchBuffer (stack-attributed, batch files only; the failure names each site). Writes to the open file are batch_fd_sync_calls."
+      },
+      "batch_fd_sync_calls": {
+        "budget": 6727,
+        "measured": 6115,
+        "comment": "Synchronous calls on the open batch file (RandomAccessFile) on the UI isolate: one writeFromSync per accepted frame, flushSync once per second of audio, closeSync per sealed file. This is the append itself; it scales with batch_appends. In at_budget it varies by a few dozen run to run (worker-isolate timing; max_growth).",
+        "max_growth": 60
+      },
+      "park_entry_seconds": {
+        "budget": 31,
+        "measured": 30,
+        "comment": "Seconds from lock until the uplink parks, with Standard batch granted. 30 s debounce."
+      }
+    },
+    "timer_sites": {
+      "providers/sync_provider.dart SyncProvider._scheduleWalUpdate": {
+        "budget": 21,
+        "measured": 19,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
+        "budget": 44,
+        "measured": 40,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/capture/capture_wedge_monitor.dart CaptureWedgeMonitor.onCaptureSessionConnected": {
+        "budget": 2,
+        "measured": 1,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/capture/locked_uplink_park.dart LockedUplinkPark._armRecheck": {
+        "budget": 2,
+        "measured": 1,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/capture/locked_uplink_park.dart LockedUplinkPark._park": {
+        "budget": 4,
+        "measured": 3,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/wals/local_wal_sync.dart LocalWalSyncImpl.start": {
+        "budget": 81,
+        "measured": 73,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/wals/pendant_ring_custody.dart PendantRingCustody._persistSoon": {
+        "budget": 21,
+        "measured": 19,
+        "comment": "As timer_sites, with Standard batch granted."
+      },
+      "utils/wal_file_manager.dart WalFileManager._armLiveWalReceiptRetirement": {
+        "budget": 21,
+        "measured": 19,
+        "comment": "As timer_sites, with Standard batch granted."
+      }
+    }
+  }
+}

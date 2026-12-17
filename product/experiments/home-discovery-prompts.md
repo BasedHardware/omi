@@ -27,15 +27,19 @@ agent card. Unpaired users without a recorded control assignment keep the existi
 card behavior and receive no new assignment. Earlier builds did not persist AI
 control, so an upgrade alone cannot recover an earlier assignment.
 
-On builds with the Mac visibility fix, the insertion point must enter the viewport
-before either Mac arm is chosen. This also applies when the control fallback has
-zero height. A higher-priority prompt that takes the slot before it becomes visible
-prevents both assignments. Turning Mac off leaves its days in the rotation without
-moving the other cards. AI and Tasks retain the original slot evaluation.
+Mac and Tasks each wait for their insertion point to enter the viewport before
+choosing either arm, even when the control fallback has zero height. If a higher-priority
+prompt takes the slot before it becomes visible, neither arm gets an exposure.
+A test impression still requires the card itself to render. Disabling a card leaves
+its days in the rotation. AI keeps its original assignment timing.
 
-Earlier builds could record a Mac assignment outside the viewport. Report those
-builds separately for delivery checks. Keep original assignments in the wear analysis,
-including people without a Shown event.
+Track the two visibility fixes separately. For delivery checks, use the platform
+and build of each card's first exposure by event time. Verify the public build's
+source includes that card's fix before counting it with visible-slot builds.
+A build with only the Mac fix still uses early assignment for Tasks. Keep unverified
+builds separate and never credit a later build's impression to an earlier build.
+Keep the original fixed_days_v1 assignment for wear, including accounts without a
+Shown event. An upgrade does not start a new cohort or reset the first day.
 
 **Primary metric:** mean pendant-connected hours per exposed account over 14 days,
 including accounts with zero hours. Connected time is our wear proxy. Use

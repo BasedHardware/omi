@@ -64,7 +64,9 @@ def outline_gateway(monkeypatch, stall):
     async def gateway(request):
         payload = json.loads(request.content)
         assert payload['stream'] is True
-        assert payload['prompt_cache_key'] == prefix_cache_key('v3-outline', models.OUTLINE_CACHE_PREFIX, owner_uid='u')
+        assert payload['prompt_cache_key'] == prefix_cache_key(
+            'v3-outline', models.OUTLINE_CACHE_PREFIX_COMPACT, owner_uid='u'
+        )
         assert request.extensions['timeout']['read'] == 30
         return httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, stream=stream)
 
@@ -80,7 +82,7 @@ def outline_gateway(monkeypatch, stall):
 @pytest.mark.parametrize('stall', [False, True])
 def test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream(outline_gateway, stall):
     models, stream = outline_gateway
-    messages = [('system', models.OUTLINE_CACHE_PREFIX), ('human', 'synthetic speech')]
+    messages = [('system', models.OUTLINE_CACHE_PREFIX_COMPACT), ('human', 'synthetic speech')]
     assert models.outline('u', messages) == ('' if stall else 'outline')
     assert stream.closed
 
@@ -763,7 +765,7 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
         ),
     )
     monkeypatch.setattr(service.store, 'outline_attempt', lambda *a: True)
-    monkeypatch.setattr(service.store, 'save_outline', lambda *a: None)
+    monkeypatch.setattr(service.store, 'save_outline', lambda *a, **kw: None)
     monkeypatch.setattr(service.store, 'adoptable', lambda *a: {})
     monkeypatch.setattr(service.store, 'backoff_state', lambda *a: (None, None))
     monkeypatch.setattr(service.store, 'clear_terminal_pending', lambda *a: None)
@@ -1185,7 +1187,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         assert payload['prompt_cache_options'] == {'mode': 'explicit', 'ttl': '30m'}
         assert payload['messages'][0]['content'][0] == {
             'type': 'text',
-            'text': outline.OUTLINE_CACHE_PREFIX,
+            'text': outline.outline_cache_prefix(),
             'prompt_cache_breakpoint': {'mode': 'explicit'},
         }
         if gateway_timeout:
@@ -1223,7 +1225,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
             async_client=async_client.chat.completions,
         )
         monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: model)
-        messages = [('system', outline.OUTLINE_CACHE_PREFIX), ('human', 'Synthetic speech')]
+        messages = [('system', outline.outline_cache_prefix()), ('human', 'Synthetic speech')]
 
         async def claim():
             return 83_000
@@ -1232,7 +1234,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         for uid in owners:
             assert await models.background_outline(uid, messages, claim=claim) == ('' if gateway_timeout else '{}')
         assert cache_keys == [
-            prefix_cache_key('v3-outline', outline.OUTLINE_CACHE_PREFIX, owner_uid=uid) for uid in owners
+            prefix_cache_key('v3-outline', outline.outline_cache_prefix(), owner_uid=uid) for uid in owners
         ]
         assert cache_keys[0] != cache_keys[1]
 

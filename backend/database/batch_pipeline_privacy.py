@@ -235,6 +235,7 @@ def assert_batch_write_allowed(
         )
         and not shadow
         and not negative_shadow
+        and not negative_cache.memo_stopped()
     )
     # Materialize once when comparing, including one-shot source generators.
     ids = tuple(conversation_ids) if shadow else conversation_ids
@@ -293,8 +294,8 @@ def assert_batch_write_allowed(
                 else:
                     candidate = 'allow'
                 metrics.decision('batch', candidate)
-            metrics.compare(
-                'batch', reason, candidate, live_evidence=live_evidence, candidate_evidence=candidate_evidence
+            negative_cache.compare_decision(
+                client, 'batch', reason, candidate, live_evidence=live_evidence, candidate_evidence=candidate_evidence
             )
             metrics.owner_comparison(
                 comparison_shape, 'match' if reason == candidate else 'mismatch', candidate_evidence.source
@@ -595,7 +596,7 @@ def _assert_batch_write_allowed_memo(
                     issued_at=cert_module.earliest_read_seconds([snapshot, *walk_out['read_times']]),
                     epoch=epoch,
                 )
-        if eligible:
+        if eligible and not walk_out.get('negative_hit'):
             if idset_on:
                 if attempt is not None:
                     attempt.put(key, version, generation)
@@ -719,24 +720,16 @@ def _owner_decision(
     if new_ids:
         negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and snapshots is None
         negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
-        negative_started = negative_cache.LOOKUPS.clock() if negative_on else None
 
         def live_read(reference):
             return metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
 
-        def read(reference, collection=None):
-            if negative_on and collection is not None:
-                return negative_cache.read(
-                    client,
-                    uid,
-                    reference,
-                    collection,
-                    version,
-                    live_read,
-                    shadow=negative_shadow,
-                    started=negative_started,
-                )
-            return live_read(reference)
+        lookup = (
+            negative_cache.LookupWalk(client, uid, version, live_read, shadow=negative_shadow) if negative_on else None
+        )
+
+        def read(reference, collection):
+            return lookup.read(reference, collection) if lookup else live_read(reference)
 
         try:
             metrics.census_walk(len(new_ids), partial=True)
@@ -759,7 +752,7 @@ def _owner_decision(
             PROCESS_OWNERS.forget(owner_key)
             raise
         grown = certified | new_ids
-        if len(grown) <= OWNER_ID_CAP:
+        if len(grown) <= OWNER_ID_CAP and not (lookup and lookup.used):
             # The union grows, but the bound stays with the original walk.
             entry = (version, generation, grown, user_sync_enabled, started)
             if attempt is not None:
@@ -878,7 +871,6 @@ def live_walk(
     # the older TTL cache's Firestore kill doc or involve Redis in this path.
     negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and transaction is not None and snapshots is None
     negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
-    started = negative_cache.LOOKUPS.clock() if negative_on else None
     if walk_out is not None:
         # A negative-cache lookup is not a live read: such a walk never mints a certificate.
         walk_out['negative'] = negative_on
@@ -887,12 +879,10 @@ def live_walk(
         privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     version = token_version(privacy_snapshot) if negative_on else None
 
-    def read(reference, collection=None):
-        if negative_on and collection is not None:
-            return negative_cache.read(
-                client, uid, reference, collection, version, live_read, shadow=negative_shadow, started=started
-            )
-        return live_read(reference)
+    lookup = negative_cache.LookupWalk(client, uid, version, live_read, shadow=negative_shadow) if negative_on else None
+
+    def read(reference, collection):
+        return lookup.read(reference, collection) if lookup else live_read(reference)
 
     # Legacy marker writers can commit without rotating the memo token.
     # Enroll the marker itself in this transaction's conflict set.
@@ -943,6 +933,9 @@ def live_walk(
         verified_out=verified_out,
         live_conversations_out=live_conversations_out,
     )
+    if walk_out is not None and lookup and lookup.used:
+        # A hint must not become a memo that can outlive a guard trip.
+        walk_out['negative_hit'] = True
     if live_version_out is not None and not negative_on:
         version = token_version(privacy_snapshot)
         if version is not None:

@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
@@ -52,7 +53,14 @@ typedef WalSqliteCommit = ({int generation, Map<String, Map<String, dynamic>> up
 const _equality = DeepCollectionEquality();
 
 class WalSqliteStore {
-  WalSqliteStore._(this._db);
+  WalSqliteStore._(this._db) {
+    opensForTesting++;
+  }
+
+  /// Stores opened on this isolate. Workers are separate isolates, so in a test this counts
+  /// opens on the UI isolate only (foreground work budget).
+  @visibleForTesting
+  static int opensForTesting = 0;
 
   static const schemaVersion = 1;
   static const fileName = 'wal_index.sqlite';
@@ -151,9 +159,13 @@ class WalSqliteStore {
 
   void dispose() => _db.dispose();
 
+  /// Row keys built on this isolate (one jsonEncode each), for the locked-minute budget test.
+  static int rowKeysForTesting = 0;
+
   /// Durable identity of an index row: owner + file for file-backed rows,
   /// otherwise the device-storage coordinates. Matches `WalIndexRebaser`.
   static String rowKey(Map<String, dynamic> row) {
+    rowKeysForTesting++;
     final path = row['file_path'];
     if (path is String && path.isNotEmpty) return jsonEncode(['f', row['owner_uid'], path]);
     return jsonEncode([

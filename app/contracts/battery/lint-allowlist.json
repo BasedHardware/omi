@@ -1,0 +1,521 @@
+{
+  "comment": "SCA-9455 battery lint exceptions (.github/scripts/check_mobile_battery.py). Each entry is (rule, path, count, reason): the file may not exceed count, and a count no longer reached must be lowered. Add an entry only with a reviewed reason that says what bounds the work.",
+  "hot_path_banned_calls": [
+    "walRowKey",
+    "rowKey",
+    "_nameKey",
+    "_ownerKey",
+    "_fileKey",
+    "bundleKey"
+  ],
+  "hot_paths": [
+    "app/lib/services/capture/capture_frame_routing.dart _CaptureFrameRouting._consumeCaptureFrames",
+    "app/lib/services/wals/local_wal_sync.dart LocalWalSyncImpl.onFrameCaptured",
+    "app/lib/services/wals/mobile_standard_batch.dart MobileStandardBatch.route",
+    "app/lib/services/wals/mobile_batch_buffer.dart MobileBatchBuffer.append",
+    "app/lib/services/wals/wal_coverage_waits.dart WalCoverageWaits.isPacedFilePath",
+    "app/lib/services/wals/wal_coverage_waits.dart WalCoverageWaits._isPacedIn",
+    "app/lib/services/wals/wal_coverage_waits.dart _CoverageIndex.lookup",
+    "app/lib/services/wals/wal_working_set.dart _WalWorkingSet._coldShadowKeys"
+  ],
+  "entries": [
+    {
+      "rule": "hot-path-work",
+      "path": "app/lib/services/wals/mobile_batch_buffer.dart",
+      "count": 1,
+      "reason": "jsonEncode of the batch journal header runs once when a new batch file opens (at most one per 60 s file), not per packet."
+    },
+    {
+      "rule": "hot-path-work",
+      "path": "app/lib/services/wals/wal_coverage_waits.dart",
+      "count": 1,
+      "reason": "lookup hashes a name only while legacy unnamed rows remain, once per name (remembered in _notUnnamed); named rows are a map hit."
+    },
+    {
+      "rule": "hot-path-work",
+      "path": "app/lib/services/wals/wal_working_set.dart",
+      "count": 1,
+      "reason": "_coldShadowKeys calls walRowKey (a jsonEncode per ledger row): 35% of the foreground main thread in M7. #28819 replaces it with a shadow-key set built once per history change; remove this entry then."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/http/api/action_items.dart",
+      "count": 2,
+      "reason": "Decodes one API response off the UI isolate; the closure captures only the response body and a top-level decoder. Once per request."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/http/api/chat_sessions.dart",
+      "count": 1,
+      "reason": "Decodes one API response off the UI isolate; captures the body and a top-level row decoder. Once per request."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/http/api/conversations.dart",
+      "count": 2,
+      "reason": "Decodes one API response off the UI isolate; captures the body bytes and a top-level decoder. Once per request."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/http/api/conversations_v3.dart",
+      "count": 1,
+      "reason": "Decodes one live-conversations response; captures the body only. Once per request (foreground polling is gated)."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/http/api/messages.dart",
+      "count": 1,
+      "reason": "Decodes one API response off the UI isolate; captures the body and a top-level decoder. Once per request."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/http/api/shared_capture_receipt.dart",
+      "count": 1,
+      "reason": "Captures one qualifying file's bytes per sparse upload attempt. Audit 2026-12-16 section 4 proposes a small explicit worker input; keep until then."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/backend/preferences.dart",
+      "count": 4,
+      "reason": "Encodes/decodes the conversation cache snapshot; captures the cache strings. Once per cache load or save, not per packet or row."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/capture/local_segment_store.dart",
+      "count": 1,
+      "reason": "Encodes the local transcript segment snapshot off the UI isolate above its size threshold; once per segment-store save, not per packet."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/on_device/sherpa_on_device_model.dart",
+      "count": 1,
+      "reason": "Hashes a downloaded model file; captures the path string only. Once per model verification."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/capture_committed_journal.dart",
+      "count": 1,
+      "reason": "Decodes the custody journal proof above 64 KiB; captures the file text. Cached by stat/revision, so once per journal change."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/cv1_wal_repair.dart",
+      "count": 1,
+      "reason": "One-time CV1 WAL repair scan; captures the rebuilt bytes. Never on the capture path."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/legacy_recording_owners.dart",
+      "count": 1,
+      "reason": "Decodes the legacy owner map once at load; captures the stored string."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/live_wal_receipt.dart",
+      "count": 4,
+      "reason": "Digest, journal scan, name decode and retirement page of one receipt; each captures that receipt's bytes. Per receipt write or per 30 s retirement page."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/mobile_batch_buffer.dart",
+      "count": 2,
+      "reason": "Launch scan and background rescan of retained batch audio; each closure captures only the directory path string. The launch scan moved off the UI isolate after the M7 1.8 s freeze; rescans run at most once per rescanMinInterval (2 min)."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/native_recording_intake.dart",
+      "count": 2,
+      "reason": "Decodes the native intake receipt map (captures the stored string) and lists the batch folder (captures its path, #28889 M8b); once each per intake scan."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/recording_inventory.dart",
+      "count": 7,
+      "reason": "Recording census and diagnostics export: on demand or the 2 h streaming / 15 min quiet census, never per packet. Closures capture one file's bytes or the census inputs."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/recording_inventory_sources.dart",
+      "count": 1,
+      "reason": "Census reference names; captures the name list. Once per census."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/wal_sqlite_index.dart",
+      "count": 1,
+      "reason": "Runs a one-time SQLite index migration step; captures the documents path and a top-level step. Once per launch at most."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/services/wals/watch_live_coverage.dart",
+      "count": 2,
+      "reason": "Decodes/encodes the watch coverage file above 16 KiB; captures the string. Once per watch coverage update."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/utils/off_ui_isolate.dart",
+      "count": 1,
+      "reason": "The offUiIsolate helper itself forwards its caller's work to Isolate.run; callers are checked individually."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/utils/wal_file_manager.dart",
+      "count": 6,
+      "reason": "Legacy JSON-to-SQLite migration and full index reads/writes at load or account switch; each captures that load's rows. Commits go through the plain-data _sqliteIsolate path (#28889)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/apps/app_detail/app_detail.dart",
+      "count": 1,
+      "reason": "Payment-status poll every 5 s only while a purchase is pending on this screen; cancelled on completion and dispose."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/chat/widgets/chat_budget_pause.dart",
+      "count": 1,
+      "reason": "30 s chat budget reload while the chat page is mounted; its lifecycle observer only reloads on resume. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/conversations/conversations_page.dart",
+      "count": 2,
+      "reason": "5 s live-conversation quick poll (cancelled after 3 min) and a 1 min deadline ticker that returns early while paused but still fires. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/conversations/widgets/quiet_status_marks.dart",
+      "count": 1,
+      "reason": "Spinner frame clock; runs only while a spinner is attached (reference-counted) and stops at zero."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/episodes/live_episode_page.dart",
+      "count": 2,
+      "reason": "30 s running-length clock and 15 s v3 refresh while the page is mounted; the refresh returns early off-screen but both timers keep firing. NOT stopped on lock (panel F1, #28907)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/episodes/live_transcript_view.dart",
+      "count": 1,
+      "reason": "10 s transcript hole report while the live transcript view is mounted, behind the vendor_recognizer_on_opened_app experiment. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/episodes/previous_episode_link.dart",
+      "count": 1,
+      "reason": "Episode recovery poll at EpisodeProvider.pollInterval while the previous-episode page is mounted. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/phone_calls/phone_setup_verify_page.dart",
+      "count": 1,
+      "reason": "2 s verification poll only during an explicit phone-setup verification; cancelled on result and dispose."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/settings/chat_apps/imessage_connect_sheet.dart",
+      "count": 1,
+      "reason": "1 s countdown while the connect sheet is open; cancelled on close."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/settings/import_history_page.dart",
+      "count": 1,
+      "reason": "3 s import-status poll only while an import is running and the page is open."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/settings/wrapped_2025_page.dart",
+      "count": 1,
+      "reason": "3 s generation poll only while Wrapped is generating and the page is open."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/voice_profile/activation_capture.dart",
+      "count": 1,
+      "reason": "260 ms demo word reveal during a voice-profile activation demo; bounded by the script length."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/providers/conversation_processing.dart",
+      "count": 1,
+      "reason": "15 s processing reconcile, gated by _foregroundPollsAllowed (audit negative control: home processing gates polling)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/providers/device_provider.dart",
+      "count": 1,
+      "reason": "Hourly device-health telemetry while a pendant is paired; one wake per hour, not cancelled by the discovery lifecycle handler."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/providers/message_provider.dart",
+      "count": 1,
+      "reason": "100 ms chat stream flush only while an AI reply is streaming; cancelled when the stream ends."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/providers/phone_call_provider.dart",
+      "count": 1,
+      "reason": "1 s call duration clock only during an active Omi phone call."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/providers/voice_recorder_provider.dart",
+      "count": 1,
+      "reason": "16 ms waveform tick only while the user records a voice note (existing omi-perf-allow fast-periodic-timer)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/account_cutover/account_cutover_blocking_gate.dart",
+      "count": 1,
+      "reason": "Fence refresh only while the account-cutover blocking fence is visible."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/capture/capture_metrics_tracker.dart",
+      "count": 1,
+      "reason": "5 s capture metrics while capture is active; suspended in the background (audit negative control, capture_metrics_tracker.dart:105-127)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/capture/capture_seams.dart",
+      "count": 1,
+      "reason": "WallClockCaptureScheduling.periodic is the production scheduling seam; each caller owns its lifecycle and the budget test counts their fires by site."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/capture/capture_wedge_monitor.dart",
+      "count": 1,
+      "reason": "30 s connected-session watchdog while a capture session is connected; health monitoring, kept by design (audit section 9)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/conversation_merge_watch.dart",
+      "count": 2,
+      "reason": "Merge watch: fast window then a bounded 30 s recovery poll capped at recoveryLimit (1 h)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/devices/connectors/custom_connection.dart",
+      "count": 1,
+      "reason": "60 s battery poll while a custom BLE device is connected."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/devices/connectors/plaud_connection.dart",
+      "count": 1,
+      "reason": "60 s battery poll while a Plaud device is connected."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/devices/connectors/rayban_meta_connection.dart",
+      "count": 1,
+      "reason": "Auto-capture timer only while Ray-Ban Meta camera capture is on."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/devices/saved_pendant_reconnect.dart",
+      "count": 1,
+      "reason": "5 min reconnect-policy refresh; its AppLifecycleListener only handles resume. One wake per 5 min."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/devices/transports/watch_transport.dart",
+      "count": 1,
+      "reason": "5 min watch battery poll per connected watch."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/live_preview/live_preview_notes.dart",
+      "count": 1,
+      "reason": "Once-a-minute notes cadence only while preview lines exist."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/on_device/on_device_model.dart",
+      "count": 1,
+      "reason": "500 ms availability poll only while the Apple on-device model is downloading or preparing."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/on_device/on_device_runner.dart",
+      "count": 1,
+      "reason": "30 s on-device processing loop; on pause it schedules native background work but leaves the Dart timer running. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/on_device/sherpa_on_device_model.dart",
+      "count": 2,
+      "reason": "Download retry wait and charging-only power watch, only during an on-device model download."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/pendant_journal/runtime.dart",
+      "count": 1,
+      "reason": "2 s journal drain pump on the enrolled journal route, even when idle (audit 2026-12-16 section 5). NOT lifecycle-gated; trigger it on eligible pages instead."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/services.dart",
+      "count": 2,
+      "reason": "Microphone service watchdog (5 s pong check) and 10 s stall check while the phone mic recorder runs."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/sockets/listen_client_state.dart",
+      "count": 1,
+      "reason": "30 s surface heartbeat while surface reporting is enabled; onLifecycle updates foreground but does not stop it (audit 2026-12-16 section 9). NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/sockets/pure_polling.dart",
+      "count": 1,
+      "reason": "Buffer flush timer while a polling STT socket is open."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/sockets/pure_streaming_stt.dart",
+      "count": 1,
+      "reason": "Keep-alive while a streaming STT socket is open and the provider requires it."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/sockets/transcription_service.dart",
+      "count": 1,
+      "reason": "60 s client-state heartbeat while the transcription socket is connected; park closes the socket."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/sync_health_watchdog.dart",
+      "count": 1,
+      "reason": "Sync health evaluation every 30 min for the app lifetime (started in main.dart); one wake per 30 min."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/wals/recording_transfer_coordinator.dart",
+      "count": 2,
+      "reason": "Pending-work watchdog (10 min) and receipt poll during an active drain with accepted jobs (SyncJobPoller limits). Counted by the budget test."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/utils/analytics/lag_recorder.dart",
+      "count": 1,
+      "reason": "Lag watchdog; lag sampling suspends in the background (audit negative control)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/utils/analytics/session_replay.dart",
+      "count": 1,
+      "reason": "Session replay frame ticker only while a replay session records."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/utils/audio_player_utils.dart",
+      "count": 1,
+      "reason": "100 ms playback progress only while audio plays."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/widgets/rayban_meta_setup_sheet.dart",
+      "count": 1,
+      "reason": "2 s registration poll only while the Ray-Ban setup sheet waits for the Meta AI callback."
+    },
+    {
+      "rule": "proxy-hook-allowance",
+      "path": "app/lib/pages/conversation_detail/conversation_detail_provider.dart",
+      "count": 1,
+      "reason": "ConversationDetailProvider.setProviders re-notifies on every AppProvider/ConversationProvider tick (Neon RC3; the foreground budget citation_repair_passes_on_unrelated_notify fails on it). Remove this entry with the fix; no new allowance may be added."
+    },
+    {
+      "rule": "sqlite3-import",
+      "path": "app/lib/services/pendant_journal/store.dart",
+      "count": 1,
+      "reason": "PendantJournalStore: no app/lib caller today (tests only). Delete it, or open it on a worker isolate, before wiring it in."
+    },
+    {
+      "rule": "sqlite3-import",
+      "path": "app/lib/services/wals/wal_sqlite_store.dart",
+      "count": 1,
+      "reason": "Designated worker file: the WAL index store, opened only on the wal_sqlite worker and reader isolates."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/pages/conversation_detail/widgets/create_template_bottom_sheet.dart",
+      "count": 1,
+      "reason": "Reads one picked file when the user taps; user-initiated and bounded."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/pages/settings/transcription_settings_page.dart",
+      "count": 1,
+      "reason": "Checks one model file on a settings action; user-initiated and bounded."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/providers/voice_recorder_provider.dart",
+      "count": 10,
+      "reason": "Voice recorder file handling during an explicit recording session (open, append, stat one file). Move to async I/O when this provider is next touched."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/live_wal_receipt.dart",
+      "count": 1,
+      "reason": "Worker: the receipt envelope read runs inside offUiIsolate (dedicated receipt index isolate)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/local_wal_sync.dart",
+      "count": 7,
+      "reason": "UI isolate today: receipt typeSync and file/sidecar deleteSync in the orphan receipt cleanup (lines ~3065-3082), existsSync before an upload and before playback (~4524, ~5005). Neon RC1: move to the worker or async."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/mobile_batch_buffer.dart",
+      "count": 7,
+      "reason": "2 on a worker (listSync + lengthSync in _retainedBatchAudioUsage via offUiIsolate); 5 on the UI isolate: the writer openSync and journal writeAsStringSync per new file (locked-minute batch_sync_fs_calls, budget 0, failing), and the per-frame writeFromSync and flushSync of the append itself (budgeted as batch_fd_sync_calls)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/native_recording_intake.dart",
+      "count": 1,
+      "reason": "Worker: the batch folder listSync runs inside offUiIsolate (_listBatchFileNames, #28889 M8b), never on the UI isolate."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/orphan_audio_classifier.dart",
+      "count": 6,
+      "reason": "Mixed: the header parser (openSync) runs only in the forced offUiIsolate classifier; acknowledgeReclaimUnlink and unchanged() stamp checks (statSync/typeSync) run on the UI isolate during a reclaim."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/orphan_dry_run_counts.dart",
+      "count": 1,
+      "reason": "Census projection: one sidecar typeSync per audio file while bucketing the orphan census."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/storage_packet_spool.dart",
+      "count": 1,
+      "reason": "SD-card storage packet spool: one writeFromSync per packet during a device storage transfer, not during live capture."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/wal_orphan_reclaim.dart",
+      "count": 3,
+      "reason": "Foreground ledger-owned reclaim on the UI isolate: one sidecar typeSync and unlink per candidate (never follows a link for deletion)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/wal_sqlite_index.dart",
+      "count": 13,
+      "reason": "Worker: every operation in this file runs on the wal_sqlite worker or reader isolate (file header comment)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/wal_sqlite_store.dart",
+      "count": 1,
+      "reason": "Worker: the -wal sidecar existsSync on open; the store is opened only on the wal_sqlite worker and reader isolates (foreground budget ui_sqlite_opens = 0)."
+    }
+  ]
+}

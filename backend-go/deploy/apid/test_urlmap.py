@@ -978,3 +978,23 @@ def test_migration_keeps_sync_rule_and_only_splits_post():
     api(start)["routeRules"].remove(original)
     with pytest.raises(ValueError, match="fall through"):
         wave_plan.plan(start, "user-migration", 0, 10)
+
+
+def test_wave_2e_preserves_2b_rollback_and_guard_with_all_earlier_waves_at_100():
+    snap = converted(live())
+    earlier = [n for n in wave_plan.WAVES if n != "2E"]
+    for name in earlier:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for frm, to in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, name, frm, to))
+    for weight in (10, 100):
+        prev = 0 if weight == 10 else 10
+        snap = apply(snap, wave_plan.plan(snap, "2E", prev, weight))
+        assert wave_plan.current_weight(snap, "2E") == weight
+        rolled = apply(snap, wave_plan.plan(snap, "2B", 100, 0))
+        assert wave_plan.current_weight(rolled, "2B") == 0
+        assert wave_plan.current_weight(rolled, "2E") == weight
+        for path in ("/v1/goals/all", "/v1/candidates/control",
+                     "/v1/announcements/all", "/v1/announcements/changelogs",
+                     "/v1/announcements/features", "/v1/announcements/general"):
+            assert urlmap.resolve(api(rolled), "GET", path) == {"service": canary.INCUMBENT}

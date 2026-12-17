@@ -440,8 +440,8 @@ def adoptable(uid, ids, *, batched=False, firestore_client=None):
     return found
 
 
-def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=None, firestore_client=None):
-    """Keep a paid outline even when this pass's projection commit later conflicts."""
+def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=None, extra=None, firestore_client=None):
+    """Keep a paid outline even when this pass's projection commit later conflicts; ``extra`` adds row fields."""
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, key)
 
@@ -454,7 +454,7 @@ def save_outline(uid, token, fingerprint, entries, *, key='builder', preview=Non
             raise Conflict('lease_lost')
         cache = json.loads(decrypt(row['outline_cache'], uid)) if row.get('outline_cache') else []
         cache = [c for c in cache if c.get('fingerprint') != fingerprint]
-        cache.append({'fingerprint': fingerprint, 'entries': entries, **(preview or {})})
+        cache.append({'fingerprint': fingerprint, 'entries': entries, **(preview or {}), **(extra or {})})
         cache = cache[-128:]
         encoded = encrypt(json.dumps(cache, default=str), uid)
         tx.update(
