@@ -121,9 +121,45 @@ raise SystemExit(1)
 
     assert result.returncode != 0
     assert 'comment-triggered tasks cannot create top-level comments' in result.stderr
+    assert '--parent with a comment ID on SCA-2119' in result.stderr
     assert 'Authorization: [REDACTED]' in result.stderr
     assert 'intermediate diagnostic should not be shown' not in result.stderr
     assert 'secret-value' not in result.stderr
+
+
+def test_cross_issue_parent_rejection_explains_sca_2119_scope(tmp_path):
+    fake_cli = tmp_path / 'multica-reject-parent'
+    fake_cli.write_text(
+        f'''#!{sys.executable}
+import sys
+sys.stderr.write('Invalid request: invalid parent comment\\n')
+raise SystemExit(1)
+''',
+        encoding='utf-8',
+    )
+    fake_cli.chmod(0o755)
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            '--state',
+            'missing',
+            '--window-start',
+            '2026-12-17T06:00:00Z',
+            '--parent',
+            'comment-on-another-issue',
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=os.environ | {'MULTICA_CLI_PATH': str(fake_cli)},
+    )
+
+    assert result.returncode != 0
+    assert 'invalid parent comment' in result.stderr
+    assert '--parent must be a comment on SCA-2119' in result.stderr
+    assert 'Run from an SCA-2119 thread' in result.stderr
+    assert 'standalone/untriggered run without --parent' in result.stderr
 
 
 def test_finds_multica_on_path_when_runtime_path_is_unset(tmp_path):

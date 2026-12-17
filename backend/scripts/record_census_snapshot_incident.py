@@ -75,6 +75,22 @@ def safe_cli_error(stderr: str) -> str:
     return detail[:500] or 'CLI returned an empty diagnostic line'
 
 
+def actionable_cli_error(stderr: str) -> str:
+    detail = safe_cli_error(stderr)
+    normalized = detail.casefold()
+    if 'invalid parent comment' in normalized:
+        return (
+            f'{detail}; --parent must be a comment on {MULTICA_ISSUE}. Run from an '
+            f'{MULTICA_ISSUE} thread or use a standalone/untriggered run without --parent.'
+        )
+    if 'comment-triggered tasks cannot create top-level comments' in normalized:
+        return (
+            f'{detail}; pass --parent with a comment ID on {MULTICA_ISSUE}, or use a '
+            'standalone/untriggered run without --parent.'
+        )
+    return detail
+
+
 def record_incident(
     state: str,
     age_seconds: int | None,
@@ -127,7 +143,7 @@ def record_incident(
         except (OSError, subprocess.TimeoutExpired) as error:
             raise RuntimeError('Multica incident comment could not be submitted') from error
         if result.returncode != 0:
-            detail = safe_cli_error(result.stderr)
+            detail = actionable_cli_error(result.stderr)
             raise RuntimeError(f'Multica incident comment failed with exit code {result.returncode}: {detail}')
     finally:
         if path is not None:

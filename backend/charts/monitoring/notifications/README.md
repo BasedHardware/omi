@@ -90,12 +90,15 @@ owner step, not an automated Grafana-to-Multica bridge. From the repository root
 authenticated Multica workspace, record only the UID, snapshot state, age when known, and
 firing window:
 
-When running from a comment-triggered Multica task, pass that task's triggering comment
-ID with `--parent`; Multica requires replies to stay in the triggering thread. For a
-standalone owner shell or an untriggered run, omit `--parent` and the script posts a
-top-level comment. Agent runs use `MULTICA_CLI_PATH` as supplied by the runtime; a
-standalone shell may resolve `multica` from `PATH`. If the CLI rejects the post, the
-script reports its final error line with credential-like values redacted.
+The recorder always posts to SCA-2119, so `--parent` must be a comment on SCA-2119.
+When running from a comment-triggered task on SCA-2119, pass that task's triggering
+comment ID. A trigger comment on SCA-9464 or another issue cannot parent a comment on
+SCA-2119. From another issue, run the recorder from an SCA-2119 task or use a standalone
+owner shell or untriggered run without `--parent` (which posts top-level). Agent runs use
+`MULTICA_CLI_PATH` as supplied by the runtime; a standalone shell may resolve `multica`
+from `PATH`. If Multica rejects an invalid parent, the error explains this issue-scope
+requirement; other rejections include the final CLI error line with credential-like
+values redacted.
 
 ```bash
 python3 backend/scripts/record_census_snapshot_incident.py \
@@ -109,7 +112,7 @@ python3 backend/scripts/record_census_snapshot_incident.py \
   --window-start 2026-12-17T06:15:00Z \
   --window-end ongoing
 
-# Set TRIGGER_COMMENT_ID to the triggering comment ID from the task context.
+# Set TRIGGER_COMMENT_ID to a triggering comment ID on SCA-2119.
 python3 backend/scripts/record_census_snapshot_incident.py \
   --state missing \
   --window-start 2026-12-17T06:00:00Z \

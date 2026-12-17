@@ -206,15 +206,17 @@ python3 backend/scripts/record_census_snapshot_incident.py \
   --window-end ongoing
 ```
 
-When the owner runs this from a comment-triggered Multica task, pass the triggering
-comment ID with `--parent` so the record replies in that thread. For a standalone shell
-or an untriggered run, omit `--parent` and the script posts a top-level comment. Agent
+The recorder always posts to SCA-2119, so `--parent` must identify a comment on SCA-2119.
+When running from a comment-triggered task on SCA-2119, pass that task's triggering
+comment ID. A trigger comment on SCA-9464 or another issue cannot parent a comment on
+SCA-2119; from another issue, run the recorder from an SCA-2119 task or use a standalone
+shell or untriggered run without `--parent`. Omitting `--parent` posts top-level. Agent
 runs use the runtime-provided `MULTICA_CLI_PATH`; standalone shells can use `multica` on
-`PATH`. A rejected CLI request includes its final error line, with credential-like values
-redacted, so the owner can correct a missing or invalid parent.
+`PATH`. Invalid-parent errors explain the SCA-2119 requirement; other rejections include
+the final CLI error line, with credential-like values redacted.
 
 ```bash
-# Set TRIGGER_COMMENT_ID to the triggering comment ID from the task context.
+# Set TRIGGER_COMMENT_ID to a triggering comment ID on SCA-2119.
 python3 backend/scripts/record_census_snapshot_incident.py \
   --state stale \
   --age-seconds 901 \
