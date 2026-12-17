@@ -422,13 +422,30 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   // The first search result index of each segment (plus the total), so a row
   // finds its results without counting every line above it.
   List<int> _matchOffsetCache = const [0];
-  ({List<TranscriptSegment> segments, int length, int version, String query})? _matchOffsetKey;
+  ({List<TranscriptSegment> segments, int length, int version, int edits, String query})? _matchOffsetKey;
+
+  // A line edited in place (an optimistic text edit or its rollback) keeps the list, its length and
+  // the caller's version, so the offsets also key on this revision, bumped when [_matchedTexts] no
+  // longer match the lines. Stale offsets let two rows claim the same result index and GlobalKey.
+  int _segmentEditRevision = 0;
+  List<String> _matchedTexts = const [];
+
+  bool _segmentTextsEditedInPlace() {
+    final segments = widget.segments;
+    if (!identical(_matchOffsetKey?.segments, segments) || _matchedTexts.length != segments.length) return false;
+    for (var i = 0; i < segments.length; i++) {
+      final text = segments[i].text;
+      if (!identical(text, _matchedTexts[i]) && text != _matchedTexts[i]) return true;
+    }
+    return false;
+  }
 
   List<int> _matchOffsets() {
     final key = (
       segments: widget.segments,
       length: widget.segments.length,
       version: widget.contentVersion,
+      edits: _segmentEditRevision,
       query: widget.searchQuery,
     );
     final previous = _matchOffsetKey;
@@ -436,10 +453,12 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         identical(previous.segments, key.segments) &&
         previous.length == key.length &&
         previous.version == key.version &&
+        previous.edits == key.edits &&
         previous.query == key.query) {
       return _matchOffsetCache;
     }
     _matchOffsetKey = key;
+    _matchedTexts = [for (final segment in widget.segments) segment.text];
     return _matchOffsetCache = transcriptMatchOffsets(
       widget.segments.map((s) => _getDecodedText(s.text)),
       widget.searchQuery,
@@ -479,6 +498,12 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _followPlaybackTarget();
       });
+    }
+
+    if (widget.searchQuery.isNotEmpty && widget.searchQuery == oldWidget.searchQuery) {
+      if (_segmentTextsEditedInPlace()) _segmentEditRevision++;
+      // New lines or an edited line move the results: one key per result, never one shared by two.
+      if (_matchOffsets().last != _matchKeys.length) _rebuildMatchKeys();
     }
 
     if (widget.searchQuery != oldWidget.searchQuery) {

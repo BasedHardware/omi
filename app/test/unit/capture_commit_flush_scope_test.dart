@@ -9,6 +9,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../support/custody_test_helpers.dart';
 import '../support/refactor_flag_adapter.dart';
@@ -78,6 +79,33 @@ Wal _wal({required String root, required int start, required int timerStart}) =>
 Future<void> _writeFrames(Directory directory, Wal wal) => File('${directory.path}/${wal.filePath}').writeAsBytes([
       for (int i = 0; i < wal.totalFrames; i++) ...[1, 0, 0, 0, 1]
     ]);
+
+/// Runs [onCheck] once, at the next flag read: a capture-commit pass reads its
+/// release flag after choosing candidates and before the journal audit.
+class _HookedFlags extends RefactorFlagAdapter {
+  _HookedFlags() : super({'custody_durable_audio_release': true});
+  void Function()? onCheck;
+
+  @override
+  Future<bool> isBooleanFeatureEnabled(String key) async {
+    final hook = onCheck;
+    onCheck = null;
+    hook?.call();
+    return super.isBooleanFeatureEnabled(key);
+  }
+}
+
+Future<_HookedFlags> _hookedFlags() async {
+  AnalyticsManager.resetForTesting();
+  PackageInfo.setMockInitialValues(
+      appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
+  final adapter = _HookedFlags();
+  AnalyticsManager.configure(adapter);
+  await AnalyticsManager.init();
+  AnalyticsManager().bindIdentity('synthetic-owner');
+  await Future<void>.delayed(Duration.zero);
+  return adapter;
+}
 
 void main() {
   late Directory directory;
@@ -165,5 +193,58 @@ void main() {
     await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
     expect(CaptureCommittedJournal.evaluatedWalsForTesting - evaluated, 1);
     expect(uploading.status, WalStatus.synced);
+  });
+
+  // A journal replacement left mid-way makes the journal unreadable until it is resolved.
+  File interruptedJournal() =>
+      File('${directory.path}/capture_committed_${sha256.convert('owner'.codeUnits)}.jsonl.tmp');
+
+  test('activeStreams is null when the journal cannot be read, empty only when it is absent', () async {
+    final journal = CaptureCommittedJournal(() async => directory);
+    expect(await journal.activeStreams('owner'), isEmpty);
+    expect(await journal.activeStreams('owner'), isNotNull);
+    interruptedJournal().writeAsStringSync('');
+    expect(await journal.activeStreams('owner'), isNull);
+  });
+
+  test('an upload that starts while the pass awaits is judged on the first flush after it ends', () async {
+    final flags = await _hookedFlags();
+    final ledger = await custodyLedger();
+    final target = _wal(root: _root, start: 0, timerStart: 900);
+    await _writeFrames(directory, target);
+    ledger.testWals = [target];
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero); // first full pass: no proof yet
+
+    // The uploader reserves the row after the pass chose it, before the audit.
+    flags.onCheck = () => target.isSyncing = true;
+    await ledger.recordCustodyReceipt(_receipt(0, 100), owner: 'owner');
+    expect(flags.onCheck, isNull, reason: 'the hook ran inside the pass');
+    expect(target.status, WalStatus.miss, reason: 'an upload holds the row');
+
+    // The upload failed; the journal is briefly unreadable at the next flush.
+    target.isSyncing = false;
+    interruptedJournal().writeAsStringSync('');
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
+    expect(target.status, WalStatus.miss);
+
+    interruptedJournal().deleteSync();
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
+    expect(target.status, WalStatus.synced, reason: 'the retry outlived the unreadable flush');
+  });
+
+  test('a startup pass that cannot read the journal is not marked complete', () async {
+    final ledger = await custodyLedger();
+    final target = _wal(root: _root, start: 0, timerStart: 900);
+    await _writeFrames(directory, target);
+    ledger.testWals = [target];
+    await ledger.captureCommits.record('owner', _receipt(0, 100));
+    interruptedJournal().writeAsStringSync('');
+
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
+    expect(target.status, WalStatus.miss);
+
+    interruptedJournal().deleteSync();
+    await ledger.syncLiveCaptureOnly(maxCaptureAge: Duration.zero);
+    expect(target.status, WalStatus.synced, reason: 'the next flush runs the full pass again');
   });
 }

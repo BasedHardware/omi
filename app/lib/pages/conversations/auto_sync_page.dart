@@ -27,6 +27,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -570,23 +571,35 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   List<RecordingBlock>? _dayItemsBlocks;
   DateTime? _dayItemsToday;
+  int? _nextPlausibilityBoundarySec;
   List<_DayItem> _dayItemsCache = const [];
 
   /// Flattens newest-first recordings into day labels and rows. Sync progress
   /// rebuilds this page many times a second; the memoized blocks list keeps its
   /// identity while its recordings are unchanged, so the rows are reused until
-  /// the list or the calendar day changes.
+  /// the list or the calendar day changes, or the clock reaches a recording
+  /// that was too far in the future to date.
   List<_DayItem> _dayItems(List<RecordingBlock> blocks) {
     final now = clock.now();
     final today = DateTime(now.year, now.month, now.day);
-    if (identical(blocks, _dayItemsBlocks) && today == _dayItemsToday) return _dayItemsCache;
+    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+    final boundary = _nextPlausibilityBoundarySec;
+    if (identical(blocks, _dayItemsBlocks) && today == _dayItemsToday && (boundary == null || nowSeconds < boundary)) {
+      return _dayItemsCache;
+    }
     AutoSyncPage.dayFlattenings++;
     _dayItemsBlocks = blocks;
     _dayItemsToday = today;
-    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+    _nextPlausibilityBoundarySec = null;
     final days = <DateTime?, List<(RecordingBlock, DateTime?)>>{};
     for (final block in blocks) {
       final start = recordingDisplayDate(block.startSeconds, nowSeconds: nowSeconds);
+      if (start == null && block.startSeconds > nowSeconds) {
+        // Undated only because the phone clock has not caught up: it gets a day once now passes this.
+        final datedAt = block.startSeconds - deviceCaptureFutureToleranceSeconds;
+        final next = _nextPlausibilityBoundarySec;
+        if (next == null || datedAt < next) _nextPlausibilityBoundarySec = datedAt;
+      }
       final day = start == null ? null : DateTime(start.year, start.month, start.day);
       days.putIfAbsent(day, () => []).add((block, start));
     }

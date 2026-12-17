@@ -410,6 +410,7 @@ void main() {
       late DateTime now;
       late RecordingWaitDeferrals deferrals;
       late List<String> uploaded;
+      late List<({String? conversation, bool claim, List<String> files})> uploads;
       void Function()? onUpload;
 
       LocalWalSyncImpl newSync() {
@@ -424,7 +425,9 @@ void main() {
               audioEndSeconds,
               claimLiveCapture = false,
               geolocation}) async {
-            uploaded.addAll(files.map((f) => f.uri.pathSegments.last));
+            final names = [for (final f in files) f.uri.pathSegments.last];
+            uploaded.addAll(names);
+            uploads.add((conversation: conversationId, claim: claimLiveCapture, files: names));
             onUpload?.call();
             return UploadFilesResult.queued('job-${uploaded.length}');
           },
@@ -454,7 +457,37 @@ void main() {
         now = DateTime.utc(2026, 12, 6, 12);
         deferrals = RecordingWaitDeferrals(() => now);
         uploaded = [];
+        uploads = [];
         onUpload = null;
+      });
+
+      test('a skipped sibling that becomes eligible mid-drain joins before its conversation claims', () async {
+        final sync = newSync();
+        final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+        final first = await readyWal('audio_first.bin', nowSeconds - 10, 'c-first');
+        final ready = await readyWal('audio_live_a.bin', nowSeconds - 60, 'c-live');
+        // A long record wait holds it when the drain scans, and is cleared during the first upload.
+        final sibling = await readyWal('audio_live_b.bin', nowSeconds - 50, 'c-live');
+        for (var i = 0; i <= walRecordWaitLongAfterAnswers; i++) {
+          sibling.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: true);
+        }
+        expect(sibling.recordWaitHolds(nowSeconds), isTrue);
+        sync.testWals = [first, ready, sibling];
+        onUpload = () {
+          if (uploaded.length == 1) sibling.clearRecordWait();
+        };
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+
+        await sync.syncAll();
+
+        expect(uploads.first.files, ['audio_first.bin']);
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, lessThanOrEqualTo(2), reason: 'no per-batch rescan');
+        final live = uploads.where((upload) => upload.conversation == 'c-live').toList();
+        expect(live.expand((upload) => upload.files), unorderedEquals(['audio_live_a.bin', 'audio_live_b.bin']));
+        for (final upload in live.where((upload) => upload.claim)) {
+          expect(upload.files, unorderedEquals(['audio_live_a.bin', 'audio_live_b.bin']),
+              reason: 'an immutable live-capture claim never covers part of the conversation');
+        }
       });
 
       test('10 batches over 6,800 paced WALs evaluate the paced backlog once, not per batch', () async {

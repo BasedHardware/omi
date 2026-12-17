@@ -4463,6 +4463,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // change outside this drain, are seen at the next full scan: at most
     // [drainPendingRescanSeconds] later, and always before the drain ends.
     var excluded = Set<Wal>.identity();
+    // [excluded] by conversation: a batch rechecks only its own skipped siblings.
+    var excludedByConversation = <String, List<Wal>>{};
     int? lastFullScanSeconds;
     while (true) {
       if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
@@ -4498,21 +4500,25 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         drainPendingFullScansForTesting++;
         lastFullScanSeconds = batchNowSeconds;
         final next = Set<Wal>.identity();
+        final byConversation = <String, List<Wal>>{};
         final admitted = <Wal>[];
         for (final wal in _autoUploadCandidateWals()) {
           if (admits(wal)) {
             admitted.add(wal);
           } else {
             next.add(wal);
+            if (wal.conversationId case final id?) (byConversation[id] ??= []).add(wal);
           }
         }
         excluded = next;
+        excludedByConversation = byConversation;
         return admitted;
       }
 
       final rescanDue = lastFullScanSeconds == null ||
           batchNowSeconds < lastFullScanSeconds! ||
           batchNowSeconds - lastFullScanSeconds! >= drainPendingRescanSeconds;
+      var scanned = rescanDue;
       var pending = rescanDue
           ? fullScan()
           : [
@@ -4520,7 +4526,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
                 if (!excluded.contains(wal) && admits(wal)) wal,
             ];
       // Nothing left between scans: a wait may have lapsed since the last one.
-      if (pending.isEmpty && !rescanDue) pending = fullScan();
+      if (pending.isEmpty && !rescanDue) {
+        pending = fullScan();
+        scanned = true;
+      }
       if (pending.isEmpty) break;
       // Compute full-list group keys only when a group is deferred or hits its share cap.
       var groupKeys = deferredGroups.isEmpty ? null : recordingGroupKeysForTargets(_wals, pending);
@@ -4560,6 +4569,23 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       )) {
         batch = [batch.first];
       }
+      final batchConversationId = batch.first.conversationId;
+      // The live-capture manifest is immutable: a sibling skipped since the
+      // last scan whose wait has lapsed must join this conversation's
+      // candidates before anything is claimed. Rechecks only this group.
+      if (!scanned && batchConversationId != null) {
+        final skipped = excludedByConversation[batchConversationId];
+        final lapsed = skipped == null
+            ? const <Wal>[]
+            : [
+                for (final wal in skipped)
+                  if (excluded.contains(wal) && admits(wal)) wal
+              ];
+        if (lapsed.isNotEmpty) {
+          excluded.removeAll(lapsed);
+          continue;
+        }
+      }
       final drainGroup = groupKeys != null ? groupKeys[batch.first]! : recordingGroupKeyForTarget(_wals, batch.first);
       if (!clockRecoveryTurn &&
           (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain &&
@@ -4591,7 +4617,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         attemptedBaseIds.add(wal.id);
         attemptedWalIds.add(walAttemptKey(wal));
       }
-      final batchConversationId = batch.first.conversationId;
       // A held sibling is absent from candidates but its bytes still belong
       // to this conversation. Do not claim an immutable partial manifest.
       final hasHeldSibling = batchConversationId != null &&

@@ -404,6 +404,9 @@ final class OmiBleManager: NSObject {
 
     // Battery and firmware writes and extended reports share the policy retirement barrier.
     private let batteryHistoryQueue = DispatchQueue(label: "com.omi.ble.battery-history", qos: .utility)
+    /// Firmware read this process, on main. A battery sample snapshots it before queueing, so a
+    /// firmware read that lands later does not stamp an earlier sample.
+    private var observedFirmware: [String: String] = [:]
     private var diagnosticsGeneration = 0
 
     /// Last battery point written during this process, used to avoid rewriting
@@ -1455,7 +1458,7 @@ final class OmiBleManager: NSObject {
             day: window.startMs, expected: counted, now: now
         ) {
             var metadata: [String: Any] = ["identity_epoch": healthStore.epoch, "app_build": OmiDeviceHealthStore.build]
-            metadata["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+            metadata["firmware"] = firmwareObserved(uuid)
             return metadata
         }
         // Counters above stay in memory for every frame. The disk rewrite of
@@ -1564,7 +1567,6 @@ final class OmiBleManager: NSObject {
     private func recordFirmwareDiagnostics(uuid: String, data: Data) {
         guard healthStore.enabled else { return }
         guard let value = OmiBleFirmwareDiagnostics.parse(data, timestampMs: CheckedIntegerConversion.epochMs()) else { return }
-        let defaults = UserDefaults.standard
         chargingState[uuid] = value["charging"] as? Bool
         if let charging = chargingState[uuid] {
             rehydrateBatteryBaselineIfNeeded(uuid: uuid)
@@ -1584,7 +1586,7 @@ final class OmiBleManager: NSObject {
         var stamped = value
         stamped["identity_epoch"] = healthStore.epoch
         stamped["app_build"] = OmiDeviceHealthStore.build
-        stamped["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+        stamped["firmware"] = firmwareObserved(uuid)
         batteryHistoryQueue.async { [self, stamped] in
             let defaults = UserDefaults.standard
             let key = "ble_diagnostics_firmware_\(uuid)"
@@ -1631,7 +1633,9 @@ final class OmiBleManager: NSObject {
             data["lifecycle_events"] = defaults.array(forKey: "ble_diagnostics_lifecycle") ?? []
             data["ble_log"] = defaults.array(forKey: "ble_diagnostics_log_\(uuid)") ?? []
             data["capture_health_history"] = defaults.array(forKey: "ble_capture_health_\(uuid)") ?? []
-            data["counters_since"] = defaults.object(forKey: "ble_diagnostics_counters_since_\(uuid)") ?? NSNull()
+            if let countersSince = defaults.object(forKey: "ble_diagnostics_counters_since_\(uuid)") {
+                data["counters_since"] = countersSince
+            }
             if let recovery = defaults.dictionary(forKey: "ble_audio_recovery_\(uuid)"),
                recovery["identity_epoch"] as? Int64 == epoch,
                let resolvedStart = recovery["start"] as? Int64,
@@ -1737,7 +1741,7 @@ final class OmiBleManager: NSObject {
         event.merge(ringRead) { _, observed in observed }
         event["identity_epoch"] = healthStore.epoch
         event["app_build"] = OmiDeviceHealthStore.build
-        event["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+        event["firmware"] = firmwareObserved(uuid)
         history.append(event)
         var recovery = reconnectDiagnostics[uuid, default: OmiBleReconnectDiagnostics()]
         recovery.recordEvent(timestampMs: now, eventType: eventType, isManual: isManual)
@@ -1852,6 +1856,11 @@ final class OmiBleManager: NSObject {
         lastPersistedBatteryCharging[uuid] = last["charging"] as? Bool
     }
 
+    /// Main queue only: this process's firmware read, else the last one persisted.
+    private func firmwareObserved(_ uuid: String) -> String? {
+        observedFirmware[uuid] ?? UserDefaults.standard.string(forKey: "ble_observed_firmware_\(uuid)")
+    }
+
     private func persistBatteryReading(uuid: String, level: Int) {
         guard healthStore.enabled else { return }
         guard let now = CheckedIntegerConversion.int64(Date().timeIntervalSince1970 * 1000) else { return }
@@ -1868,6 +1877,7 @@ final class OmiBleManager: NSObject {
         lastPersistedBatteryTimestampMs[uuid] = now
         lastPersistedBatteryCharging[uuid] = charging
         let epoch = healthStore.epoch
+        let firmwareSnapshot = observedFirmware[uuid]
         batteryHistoryQueue.async {
             let defaults = UserDefaults.standard
             let key = OmiBleManager.batteryHistoryKey(uuid)
@@ -1879,7 +1889,7 @@ final class OmiBleManager: NSObject {
             var point = OmiBleEnergyPolicy.batteryHistoryEntry(timestampMs: now, level: level, charging: charging)
             point["identity_epoch"] = epoch
             point["app_build"] = OmiDeviceHealthStore.build
-            point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+            point["firmware"] = firmwareSnapshot ?? defaults.string(forKey: "ble_observed_firmware_\(uuid)")
             history.append(point)
 
             if history.count > OmiBleManager.maxBatteryHistoryEntries {
@@ -2431,7 +2441,11 @@ extension OmiBleManager: CBPeripheralDelegate {
             } else {
                 let data = characteristic.value ?? Data()
                 if charUuid == "00002a26-0000-1000-8000-00805f9b34fb", let firmware = String(data: data, encoding: .utf8) {
-                    try? SafeDefaults.store(.string(firmware), forKey: "ble_observed_firmware_\(uuid)")
+                    observedFirmware[uuid] = firmware
+                    // FIFO after any battery sample already queued, and off main.
+                    batteryHistoryQueue.async {
+                        try? SafeDefaults.store(.string(firmware), forKey: "ble_observed_firmware_\(uuid)")
+                    }
                 }
                 completion(.success(FlutterStandardTypedData(bytes: data)))
             }

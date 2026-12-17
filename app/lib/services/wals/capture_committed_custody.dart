@@ -12,8 +12,12 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   /// disk) and rows an earlier pass left unsettled. A ledger with no full pass
   /// yet runs one first.
   Future<void> _persistFlushedCaptureCommits(int generation, List<Wal> durableWals) async {
-    if (_captureCommitSwept[this] != true) return _persistCaptureCommits(generation);
+    if (_captureCommitSwept[this] != true) {
+      await _persistCaptureCommits(generation);
+      return;
+    }
     final rows = Set<Wal>.identity()..addAll(durableWals);
+    final retried = <Wal>[];
     final retry = _captureCommitRetry[this];
     if (retry != null && retry.isNotEmpty) {
       for (final wal in retry.toList()) {
@@ -21,12 +25,14 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           retry.remove(wal);
         } else if (!wal.isSyncing) {
           retry.remove(wal);
+          retried.add(wal);
           rows.add(wal);
         }
       }
     }
     if (rows.isEmpty) return;
-    await _persistCaptureCommits(generation, affected: rows.contains);
+    // A pass that went stale or could not read the journal settled nothing: keep its retries.
+    if (!await _persistCaptureCommits(generation, affected: rows.contains)) retried.forEach(_retryCaptureCommit);
   }
 
   void _retryCaptureCommit(Wal wal) => (_captureCommitRetry[this] ??= Set<Wal>.identity()).add(wal);
@@ -56,18 +62,21 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   ///
   /// [includeReleased]: copies the saved transcript already released are judged only for new evidence (a receipt, or the
   /// journal at startup): proof changes how long retention keeps them, never their release.
-  Future<void> _persistCaptureCommits(int generation,
+  ///
+  /// False when the pass went stale or could not read the journal, so it settled nothing.
+  Future<bool> _persistCaptureCommits(int generation,
       {bool Function(Wal)? affected, bool includeReleased = false}) async {
     final owner = _currentWalOwnerUid();
     bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();
-    if (!current() || owner.isEmpty || owner == 'legacy' || _initialIndexAdmissionPending) return;
+    if (!current() || owner.isEmpty || owner == 'legacy' || _initialIndexAdmissionPending) return false;
     // A row outside every stream the journal proves can only evaluate to
     // unknown: skip it before claim validation, so even an unscoped pass
     // costs one set lookup per unrelated row.
     final streams = await captureCommits.activeStreams(owner);
-    if (!current()) return;
+    // An unread journal proves nothing yet: the next flush runs the full pass again.
+    if (!current() || streams == null) return false;
     if (affected == null) _captureCommitSwept[this] = true;
-    if (streams.isEmpty) return;
+    if (streams.isEmpty) return true;
     // Each candidate is validated once here; its identity is revalidated after
     // every await below before any custody change.
     final identities = <Object?>[];
@@ -99,10 +108,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
 
     final pending = judgeable(_commitCandidateDiskWals());
     final candidates = [...pending, if (includeReleased) ...judgeable(_transcriptReleasedWals())];
-    if (candidates.isEmpty) return;
+    if (candidates.isEmpty) return true;
 
     final release = await ClientRefactorFlags.custodyRelease();
-    if (!current()) return;
+    if (!current()) return false;
     final decisions = await captureCommits.evaluateBatch(
       owner,
       candidates,
@@ -110,7 +119,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       shouldContinue: current,
       releaseIdentities: identities,
     );
-    if (!current() || decisions.length != candidates.length) return;
+    if (!current() || decisions.length != candidates.length) return false;
     final verified = <Wal, Object>{};
     var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
     var evidenceChanged = false;
@@ -146,6 +155,11 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         !_activeWals.containsIdentity(wal) ||
         !_captureCommitEligible(wal) ||
         identity != CaptureCommittedJournal.releaseIdentity(owner, wal));
+    // An upload that started while this pass awaited holds the row (no
+    // verified row is syncing): judge it on the first flush after it ends.
+    for (final wal in pending) {
+      if (wal.isSyncing) _retryCaptureCommit(wal);
+    }
     final now = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in verified.keys) {
       wal.status = WalStatus.synced;
@@ -164,7 +178,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         }
         rethrow;
       }
-      if (!current()) return;
+      if (!current()) return false;
       if (evidenceChanged) await _refreshWatchCoverageFor(candidates);
       _notifyUpdated(generation);
     } else if (evidenceChanged && includeReleased) {
@@ -174,10 +188,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       try {
         saved = await _saveWalsToFile(generation);
       } catch (_) {}
-      if (!current()) return;
+      if (!current()) return false;
       if (saved) await _refreshWatchCoverageFor(candidates);
     }
-    if (pending.isEmpty) return;
+    if (pending.isEmpty) return true;
     try {
       const TypedEvents().emit(WalCustodyAudit(
           agreeCovered: agreeCovered,
@@ -186,6 +200,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           unknown: unknown,
           released: verified.length));
     } catch (_) {/* Analytics availability never grants custody. */}
+    return true;
   }
 
   bool _captureCommitEligible(Wal wal) =>

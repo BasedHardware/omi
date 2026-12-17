@@ -157,7 +157,16 @@ class WalCoverageWaits {
         return cached.index;
       }
     }
-    if (_indexes.length >= 8 && cached == null) _indexes.clear();
+    if (_indexes.length >= 8 && cached == null) {
+      // An appended save never changes the stored raw: hand every changed
+      // index back to the store before dropping it, or a return to that owner
+      // would decode the raw without this session's waits and reservations.
+      for (final MapEntry(key: evicted, value: entry) in _indexes.entries) {
+        if (!entry.dirty) continue;
+        unawaited(_write(evicted, jsonEncode(_json(entry.index))).then((_) {}, onError: (Object _) {}));
+      }
+      _indexes.clear();
+    }
     final index = _decode(raw);
     _indexes[key] = _CachedIndex(raw, index);
     return index;
@@ -380,29 +389,28 @@ class WalCoverageWaits {
   @visibleForTesting
   static int fullSavesForTesting = 0;
 
-  /// Persists [ops], the rows this mutation changed in [index]. A store with a
-  /// delta log appends only those rows; otherwise [index] is snapshotted now,
-  /// then encoded and written after every earlier save. The returned future
-  /// completes once this exact change is durable (or failed).
+  static Map<String, Object?> _json(_CoverageIndex index) => {
+        'files': {for (final entry in index.files.entries) entry.key: _row(entry.value)},
+        'tickets': Map<String, String>.of(index.tickets),
+      };
+
+  /// Persists [ops], the rows this mutation changed in [index], after every
+  /// earlier save: a store with a delta log appends only those rows; otherwise
+  /// [index] is encoded and written whole. Deciding in order keeps an append
+  /// from landing before an earlier whole write that would replace its log.
+  /// The returned future completes once this exact change is durable (or failed).
   Future<bool> _save(String owner, _CoverageIndex index, List<Object?> ops) {
     final key = _ownerKey(owner);
-    final append = _append?.call(key, ops);
-    if (append != null) {
-      // The store orders its own appends; keep later full saves behind them.
-      final result = _saveChain.then((_) => append).catchError((Object _) => false);
-      _saveChain = result.then((_) {}, onError: (Object _) {});
-      return result;
-    }
-    fullSavesForTesting++;
-    final json = <String, Object?>{
-      'files': {for (final entry in index.files.entries) entry.key: _row(entry.value)},
-      'tickets': Map<String, String>.of(index.tickets),
-    };
+    final cached = _indexes[key];
+    if (cached != null && identical(index, cached.index)) cached.dirty = true;
     final result = _saveChain.then((_) async {
       try {
-        final raw = await _encode(json);
-        final cached = _indexes[key];
-        if (cached != null && identical(index, cached.index)) cached.written = raw;
+        final append = _append?.call(key, ops);
+        if (append != null) return await append;
+        fullSavesForTesting++;
+        final raw = await _encode(_json(index));
+        final current = _indexes[key];
+        if (current != null && identical(index, current.index)) current.written = raw;
         return await _write(key, raw);
       } catch (_) {
         // Keep the pacing hint in memory if storage is unavailable.
@@ -451,10 +459,13 @@ class WalCoverageTurn {
 /// op is an absolute row, so a replay is idempotent), then compacts: the base
 /// is replaced atomically (temp + rename) before the log is deleted. The log is
 /// also compacted after [maxDeltaLines] appends. Compaction runs on a worker
-/// isolate that reads and writes the files itself. The in-memory index is
-/// authoritative after [ready] loads it, so reads never touch disk or
-/// `NSUserDefaults`. A legacy preferences value is read once, moved into its
-/// file, then removed from preferences.
+/// isolate that reads and writes the files itself; a failed compaction (a full
+/// disk) still answers the merged index. The in-memory index is authoritative
+/// after [ready] loads it, so reads never touch disk or `NSUserDefaults`.
+/// Legacy preferences rows are merged under the file's rows on every load, and
+/// removed from preferences only once a base file holds them; until then saves
+/// are whole writes that fall back to preferences. Files that cannot be read
+/// are never replaced: that session paces and saves through preferences.
 class WalCoverageFileStore {
   WalCoverageFileStore(
     this._directory, {
@@ -479,6 +490,11 @@ class WalCoverageFileStore {
   final _deltaLines = <String, int>{};
   // Keys whose last append failed and may have left a partial line.
   final _tornLogs = <String>{};
+  // Keys whose legacy preferences rows no base file holds yet: no delta
+  // appends, and preferences keep every save the file could not take.
+  final _unmigrated = <String>{};
+  // Keys whose files could not be read this session: never written over.
+  final _unreadable = <String>{};
   Future<void> _writes = Future.value();
 
   /// Delta lines a log may hold before it is compacted into its base file.
@@ -524,14 +540,15 @@ class WalCoverageFileStore {
   Future<void> _load(String key) async {
     final root = await _resolve();
     if (_memory.containsKey(key)) return;
+    legacyReadsForTesting++;
+    final legacy = _legacyRead(key);
     if (root == null) {
       // Preferences stay the home: every write still comes through here.
-      legacyReadsForTesting++;
-      _memory[key] = _legacyRead(key);
+      _memory[key] = legacy;
       return;
     }
     diskReadsForTesting++;
-    var raw = '';
+    final String raw;
     try {
       final path = _pathFor(root, key);
       if (await File(_deltaPath(path)).exists()) {
@@ -540,25 +557,72 @@ class WalCoverageFileStore {
         raw = await Isolate.run(() => _compactFiles(path), debugName: 'wal_coverage_waits_compact');
       } else {
         final file = File(path);
-        if (await file.exists()) raw = await file.readAsString();
+        raw = await file.exists() ? _text(await file.readAsBytes()) : '';
       }
-    } on FileSystemException {
-      // Unreadable: fall back to the legacy copy below, if any.
-    } on FormatException {
-      // Not UTF-8: a lost pacing hint leaves the original file in the WAL ledger.
-    }
-    if (_memory.containsKey(key)) return;
-    legacyReadsForTesting++;
-    final legacy = _legacyRead(key);
-    if (raw.isNotEmpty) {
-      _memory[key] = raw;
-      // A crash between the file write and the preferences removal leaves both.
-      if (legacy.isNotEmpty) unawaited(_legacyRemove(key).then((_) {}, onError: (Object _) {}));
+    } catch (_) {
+      // Unreadable (e.g. locked): leave the files and preferences as they are.
+      // This session paces from preferences and saves there; the next load
+      // merges both.
+      if (_memory.containsKey(key)) return;
+      _unreadable.add(key);
+      _memory[key] = legacy;
       return;
     }
-    _memory[key] = legacy;
-    // One-time migration; do not leave the blob in NSUserDefaults until the next save.
-    if (legacy.isNotEmpty) unawaited(write(key, legacy));
+    if (_memory.containsKey(key)) return;
+    if (legacy.isEmpty) {
+      _memory[key] = raw;
+      return;
+    }
+    final merged = await offUiIsolate(() => _mergeLegacy(raw, legacy),
+        size: raw.length + legacy.length, threshold: 64 * 1024, debugName: 'wal_coverage_waits_merge');
+    if (_memory.containsKey(key)) return;
+    if (merged == null) {
+      // The file already holds every legacy row (a crash between the file
+      // write and the preferences removal).
+      _memory[key] = raw;
+      unawaited(_legacyRemove(key).then((_) {}, onError: (Object _) {}));
+      return;
+    }
+    // Preferences keep the legacy rows until a base file holds them.
+    _memory[key] = merged;
+    _unmigrated.add(key);
+    unawaited(write(key, merged));
+  }
+
+  static String _text(List<int> bytes) => utf8.decode(bytes, allowMalformed: true);
+
+  static ({Map<String, Object?> files, Map<String, Object?> tickets})? _parse(String raw) {
+    if (raw.isEmpty) return null;
+    try {
+      final json = jsonDecode(raw);
+      if (json is Map && json['files'] is Map && json['tickets'] is Map) {
+        return (
+          files: Map<String, Object?>.from(json['files'] as Map),
+          tickets: Map<String, Object?>.from(json['tickets'] as Map),
+        );
+      }
+    } on FormatException {
+      // A lost pacing hint leaves the original file in the WAL ledger.
+    }
+    return null;
+  }
+
+  /// [raw] with every [legacy] row it lacks (its own rows win), or null when
+  /// [legacy] adds nothing.
+  static String? _mergeLegacy(String raw, String legacy) {
+    final old = _parse(legacy);
+    if (old == null) return null;
+    final base = _parse(raw);
+    final files = base?.files ?? {}, tickets = base?.tickets ?? {};
+    var added = false;
+    for (final (target, rows) in [(files, old.files), (tickets, old.tickets)]) {
+      for (final MapEntry(:key, :value) in rows.entries) {
+        if (target.containsKey(key)) continue;
+        target[key] = value;
+        added = true;
+      }
+    }
+    return added ? jsonEncode({'files': files, 'tickets': tickets}) : null;
   }
 
   /// Synchronous read for [WalCoverageWaits]: memory only. Until [ready] has
@@ -578,7 +642,13 @@ class WalCoverageFileStore {
   /// loaded): then the caller writes the whole index through [write].
   Future<bool>? append(String key, List<Object?> ops) {
     final root = _root;
-    if (!_resolved || root == null || !_memory.containsKey(key)) return null;
+    if (!_resolved ||
+        root == null ||
+        !_memory.containsKey(key) ||
+        _unmigrated.contains(key) ||
+        _unreadable.contains(key)) {
+      return null;
+    }
     if (ops.isEmpty) return Future.value(true);
     // Only the changed rows are encoded: a few hundred bytes, on any isolate.
     final line = '${jsonEncode(ops)}\n';
@@ -615,23 +685,15 @@ class WalCoverageFileStore {
 
   /// Folds the delta log at `<path>l` into the base file at [path] and returns
   /// the merged index. Reads and writes the files itself, so no index crosses
-  /// isolates. Each line is one save; an unreadable line (a torn append) is skipped.
+  /// isolates. Each line is one save; an unreadable line (a torn append) is
+  /// skipped. Throws only when a file cannot be read: a failed write (a full
+  /// disk) leaves the base and log as they were and still returns the merge.
   static Future<String> _compactFiles(String path) async {
     final base = File(path), log = File(_deltaPath(path));
-    Map<String, Object?> files = {}, tickets = {};
-    if (await base.exists()) {
-      try {
-        final json = jsonDecode(await base.readAsString());
-        if (json is Map && json['files'] is Map && json['tickets'] is Map) {
-          files = Map<String, Object?>.from(json['files'] as Map);
-          tickets = Map<String, Object?>.from(json['tickets'] as Map);
-        }
-      } on FormatException {
-        // A lost pacing hint leaves the original file in the WAL ledger.
-      }
-    }
+    final stored = await base.exists() ? _parse(_text(await base.readAsBytes())) : null;
+    final files = stored?.files ?? {}, tickets = stored?.tickets ?? {};
     if (await log.exists()) {
-      for (final line in const LineSplitter().convert(await log.readAsString())) {
+      for (final line in const LineSplitter().convert(_text(await log.readAsBytes()))) {
         if (line.isEmpty) continue;
         final Object? ops;
         try {
@@ -653,13 +715,17 @@ class WalCoverageFileStore {
       }
     }
     final raw = jsonEncode({'files': files, 'tickets': tickets});
-    final tmp = File('$path.tmp');
-    await tmp.parent.create(recursive: true);
-    await tmp.writeAsString(raw, flush: true);
-    await tmp.rename(path);
-    // Only after the merged base is in place: a crash before this replays the
-    // same absolute rows onto it, which changes nothing.
-    if (await log.exists()) await log.delete();
+    try {
+      final tmp = File('$path.tmp');
+      await tmp.parent.create(recursive: true);
+      await tmp.writeAsString(raw, flush: true);
+      await tmp.rename(path);
+      // Only after the merged base is in place: a crash before this replays the
+      // same absolute rows onto it, which changes nothing.
+      if (await log.exists()) await log.delete();
+    } catch (_) {
+      // The base and log stay valid; a later load or compaction retries.
+    }
     return raw;
   }
 
@@ -673,7 +739,7 @@ class WalCoverageFileStore {
 
   Future<bool> _persist(String key, String value) async {
     final root = await _resolve();
-    if (root == null) return _legacyWrite(key, value);
+    if (root == null || _unreadable.contains(key)) return _legacyWrite(key, value);
     try {
       final bytes = await offUiIsolate(() => utf8.encode(value),
           size: value.length, threshold: 64 * 1024, debugName: 'wal_coverage_waits_utf8');
@@ -687,8 +753,11 @@ class WalCoverageFileStore {
       if (await log.exists()) await log.delete();
       _deltaLines[key] = 0;
     } on FileSystemException {
-      return false;
+      // Until a base file holds the legacy rows, preferences keep this save too.
+      if (!_unmigrated.contains(key)) return false;
+      return _legacyWrite(key, value);
     }
+    _unmigrated.remove(key);
     legacyReadsForTesting++;
     if (_legacyRead(key).isNotEmpty) {
       try {
@@ -714,6 +783,8 @@ class _CachedIndex {
 
   String raw;
   String? written;
+  // A save changed [index]; an appended one never reaches [raw].
+  bool dirty = false;
   final _CoverageIndex index;
 }
 

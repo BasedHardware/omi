@@ -193,6 +193,131 @@ void main() {
     expect(storedFiles(), isEmpty);
   });
 
+  group('review findings', () {
+    // An older build (or a session without a documents directory) left [claims] in preferences.
+    Future<String> legacyIndex(List<Map<String, String>> claims) async {
+      final old = <String, String>{};
+      final oldWaits = WalCoverageWaits(() => now, (key) => old[key] ?? '', (key, value) async {
+        old[key] = value;
+        return true;
+      });
+      await oldWaits.remember(owner, claims, WalCoverageWaits.bundleKey(device, url, claims), null, 120);
+      legacy.addAll(old);
+      return old.keys.single;
+    }
+
+    Future<void> chmod(String mode, String path) async {
+      final result = await Process.run('chmod', [mode, path]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+    }
+
+    test('a compaction that cannot write (full disk) still loads the merged log', () async {
+      final waits = waitsOn(store());
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      await waits.remember(owner, [b], WalCoverageWaits.bundleKey(device, url, [b]), null, 120);
+      final folder = '${dir.path}/${WalCoverageFileStore.folder}';
+      await chmod('555', folder);
+      addTearDown(() => chmod('755', folder));
+
+      final files = store();
+      final reloaded = waitsOn(files);
+      await reloaded.ready(owner); // never throws
+      expect(files.compactionsForTesting, 1);
+      expect(reloaded.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(reloaded.isPaced(owner, 'audio_b.bin'), isTrue);
+      expect(deltaLog(), isNotNull, reason: 'the log stays until a base holds it');
+      await chmod('755', folder);
+      final later = waitsOn(store());
+      await later.ready(owner);
+      expect(later.isPaced(owner, 'audio_b.bin'), isTrue);
+    });
+
+    test('an unreadable base is never written over and its preferences rows are kept', () async {
+      final waits = waitsOn(store());
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      await waitsOn(store()).ready(owner); // compacts into the base file
+      final base = baseFile();
+      final before = base.readAsStringSync();
+      final legacyKey = await legacyIndex([b]);
+      await chmod('000', base.path);
+      addTearDown(() => chmod('644', base.path));
+
+      final locked = waitsOn(store());
+      await locked.ready(owner);
+      expect(legacy.containsKey(legacyKey), isTrue, reason: 'preferences rows are not dropped');
+      expect(locked.isPaced(owner, 'audio_b.bin'), isTrue);
+      await locked.remember(owner, [b], 'kb', null, 60);
+      expect(legacyWrites, 1, reason: 'this session saves to preferences');
+      expect(deltaLog(), isNull, reason: 'no append beside an unread base');
+
+      await chmod('644', base.path);
+      expect(base.readAsStringSync(), before, reason: 'the unreadable base was not replaced');
+      final unlockedFiles = store();
+      final unlocked = waitsOn(unlockedFiles);
+      await unlocked.ready(owner);
+      expect(unlocked.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(unlocked.isPaced(owner, 'audio_b.bin'), isTrue);
+      await unlockedFiles.write('drain', ''); // lands after the migration write
+      expect(legacy.containsKey(legacyKey), isFalse, reason: 'removed once the base holds the merged rows');
+    });
+
+    test('preferences rows the file lacks are merged in, then removed once the base holds them', () async {
+      // A session that ran past the 5 s documents-directory timeout saved [b] to preferences.
+      await waitsOn(store()).remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      final legacyKey = await legacyIndex([b]);
+
+      final merged = waitsOn(store());
+      await merged.ready(owner);
+      expect(merged.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(merged.isPaced(owner, 'audio_b.bin'), isTrue);
+      await merged.remember(owner, [a], 'ka', null, 60); // lands after the migration write
+      expect(legacy.containsKey(legacyKey), isFalse);
+      final stored = jsonDecode(baseFile().readAsStringSync())['files'] as Map;
+      expect(stored.values.map((row) => row['name']), unorderedEquals(['audio_a.bin', 'audio_b.bin']));
+    });
+
+    test('a failed migration write keeps appends off and the legacy rows in preferences', () async {
+      final legacyKey = await legacyIndex([a]);
+      await chmod('555', dir.path);
+      addTearDown(() => chmod('755', dir.path));
+
+      final files = store();
+      final waits = waitsOn(files);
+      await waits.ready(owner);
+      final c = {'name': 'audio_c.bin', 'sha256': 'c' * 64};
+      await waits.remember(owner, [c], WalCoverageWaits.bundleKey(device, url, [c]), null, 120);
+      expect(files.appendsForTesting, 0, reason: 'no delta append without a base holding the legacy rows');
+      expect(legacy.containsKey(legacyKey), isTrue);
+      expect(legacy[legacyKey], contains('audio_c.bin'), reason: 'the save fell back to preferences');
+
+      await chmod('755', dir.path);
+      final restarted = waitsOn(store());
+      await restarted.ready(owner);
+      expect(restarted.isPaced(owner, 'audio_a.bin'), isTrue);
+      expect(restarted.isPaced(owner, 'audio_c.bin'), isTrue);
+    });
+
+    test('an owner evicted from the decoded cache keeps its appended waits', () async {
+      final files = store();
+      final waits = waitsOn(files);
+      await waits.ready(owner);
+      await waits.remember(owner, [a], WalCoverageWaits.bundleKey(device, url, [a]), null, 120);
+      expect(files.appendsForTesting, 1);
+      for (var i = 0; i < 8; i++) {
+        await waits.ready('account-$i');
+        waits.turn('account-$i');
+        waits.hasAnyTracked('account-$i');
+      }
+      // Each other owner held a decoded index, so owner's was evicted at the cap.
+      for (var i = 0; i < 8; i++) {
+        await waits.remember('account-$i', [b], 'k$i', null, 60);
+      }
+      expect(waits.isPaced(owner, 'audio_a.bin'), isTrue, reason: 'the appended wait survives eviction');
+      expect(waits.isPaced('account-0', 'audio_b.bin'), isTrue);
+      await files.write('drain', ''); // lands after the eviction writes
+    });
+  });
+
   group('delta log', () {
     final claims = [
       for (var i = 0; i < 5000; i++) {'name': 'audio_omi_$i.bin', 'sha256': i.toRadixString(16).padLeft(64, '0')},

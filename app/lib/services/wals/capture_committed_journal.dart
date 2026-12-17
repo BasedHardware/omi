@@ -144,8 +144,10 @@ class CaptureCommittedJournal {
   /// The `(captureRoot, sourceClockEpoch)` streams [owner]'s journal holds proof
   /// for. A WAL outside them can only evaluate to unknown, so a pass skips it
   /// before any claim validation. Served from the cached proof index while the
-  /// file is unchanged; empty when evidence is unreadable or a write failed.
-  Future<Set<(String, int)>> activeStreams(String owner) async {
+  /// file is unchanged. Empty when the journal is absent or empty, or a write
+  /// failed (every evaluation is unknown for the rest of the process); null
+  /// when it could not be read, so the caller judges these rows again later.
+  Future<Set<(String, int)>?> activeStreams(String owner) async {
     if (owner.isEmpty || owner == 'legacy') return const {};
     try {
       return await _lock.withResource(() async {
@@ -156,7 +158,7 @@ class CaptureCommittedJournal {
         return proof.streams.isEmpty ? const <(String, int)>{} : proof.streams.keys.toSet();
       });
     } catch (_) {
-      return const {};
+      return null;
     }
   }
 
