@@ -28,6 +28,34 @@
       "description": "Enter code sheet (light) holding a typed Shopify claim code",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-trial-upsell-code-dark.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding 30-day trial offer after a paywall closes without a purchase (dark): the existing 'Have a code?' entry, small and secondary, under No thanks; shown only when a code can be redeemed",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-trial-upsell-code-light.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding 30-day trial offer (light) with the 'Have a code?' entry under No thanks",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-new-owner-offer-code-dark.png",
+      "platform": "mobile-ios",
+      "description": "New-owner first-year offer after a paywall closes without a purchase (dark): the 'Have a code?' entry under No thanks",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-new-owner-offer-code-light.png",
+      "platform": "mobile-ios",
+      "description": "New-owner first-year offer (light) with the 'Have a code?' entry under No thanks",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
