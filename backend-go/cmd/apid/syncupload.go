@@ -95,6 +95,9 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 		secret = b.secret
 	}
 	store := sessionstore.New(b.audioPool, b.jobs)
+	if os.Getenv("GO_BATCH_ROUTE_METRICS_ENABLED") == "true" && b.metrics != nil {
+		store.RegisterRouteEvents(b.metrics)
+	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {

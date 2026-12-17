@@ -54,6 +54,10 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 	})
 }
 
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
+			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
+
 // Purge processes a single durable obligation. The object remover accepts a
 // blank chunk key for the session staging prefix of exactly one owner.
 func (s Store) Purge(
@@ -66,9 +70,7 @@ func (s Store) Purge(
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var uid, conversation string
 		var fenced, inferred bool
-		err := tx.QueryRow(ctx, `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
-			WHERE finished_at IS NULL AND retry_at<=clock_timestamp()
-			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid, &conversation, &fenced, &inferred)
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
 		if errors.Is(err, pgx.ErrNoRows) {
 			processed, err = purgeRefusedStaging(ctx, tx, remove, &cleanupErr)
 			if processed || err != nil {
