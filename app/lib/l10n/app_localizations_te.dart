@@ -972,10 +972,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get showShortConversationsDesc => 'థ్రెషోల్డ్‌కు కంటే చిన్న సంభాషణలను ప్రదర్శించండి';
 
   @override
-  String get showDiscardedConversations => 'విస్మరించిన సంభాషణలను చూపండి';
+  String get showDiscardedConversations => 'ఫిల్టర్ చేసిన సంభాషణలను చూపించండి';
 
   @override
-  String get showDiscardedConversationsDesc => 'విస్మరించిన సంభాషణలను చేర్చండి';
+  String get showDiscardedConversationsDesc => 'హోమ్‌లో ఫిల్టర్ చేసిన మరియు నేపథ్య శబ్ద సంభాషణలను చేర్చుతుంది';
 
   @override
   String get shortConversationThreshold => 'చిన్న సంభాషణ థ్రెషోల్డ్';
@@ -17646,4 +17646,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'సేవ్ చేసిన $duration సంభాషణ బ్యాకప్‌లను కూడా తొలగిస్తుంది. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత తిరిగి పొందలేము.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'కనెక్షన్ చరిత్ర అందుబాటులో లేదు';
 }

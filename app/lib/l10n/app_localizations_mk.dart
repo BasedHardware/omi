@@ -971,10 +971,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get showShortConversationsDesc => 'Прикажи разговори пократки од прагот';
 
   @override
-  String get showDiscardedConversations => 'Покажи отфрлени разговори';
+  String get showDiscardedConversations => 'Прикажи филтрирани разговори';
 
   @override
-  String get showDiscardedConversationsDesc => 'Вклучи разговори означени како отфрлени';
+  String get showDiscardedConversationsDesc =>
+      'Вклучи ги филтрираните разговори и разговорите со позадинска бука на почетниот екран';
 
   @override
   String get shortConversationThreshold => 'Праг на кратък разговор';
@@ -17649,4 +17650,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Ќе се избришат и $duration резервни копии на зачувани разговори. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Историјата на врските не е достапна';
 }

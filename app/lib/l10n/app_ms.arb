@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kawal perbualan mana yang muncul dalam senarai anda",
     "showShortConversations": "Tunjukkan Perbualan Pendek",
     "showShortConversationsDesc": "Paparkan perbualan yang lebih pendek daripada ambang",
-    "showDiscardedConversations": "Tunjukkan Perbualan Dibuang",
-    "showDiscardedConversationsDesc": "Sertakan perbualan yang ditandakan sebagai dibuang",
+    "showDiscardedConversations": "Tunjukkan Perbualan Ditapis",
+    "showDiscardedConversationsDesc": "Sertakan perbualan yang ditapis dan perbualan yang mempunyai bunyi latar belakang pada skrin utama",
     "shortConversationThreshold": "Ambang Perbualan Pendek",
     "shortConversationThresholdSubtitle": "Perbualan yang lebih pendek daripada ini akan disembunyikan melainkan didayakan di atas",
     "durationThreshold": "Ambang Tempoh",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Padam sandaran daripada telefon ini",
     "storageDeleteBackupsTitle": "Padam {duration} sandaran perbualan?",
     "storageDeleteBackupsMessage": "Perbualan tersimpan anda kekal. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan daripada salinan ini selepas itu. Penyegerakan dijeda semasa ia dipadam.",
-    "storageDeleteAllBackupsNote": "Turut memadam {duration} sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu."
+    "storageDeleteAllBackupsNote": "Turut memadam {duration} sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu.",
+    "diagnosticsHistoryUnavailable": "Sejarah Sambungan Tidak Tersedia"
 }

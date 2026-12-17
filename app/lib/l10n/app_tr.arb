@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Listenizde hangi konuşmaların görüneceğini kontrol edin",
     "showShortConversations": "Kısa Konuşmaları Göster",
     "showShortConversationsDesc": "Eşik değerinden kısa konuşmaları göster",
-    "showDiscardedConversations": "Atılan Konuşmaları Göster",
-    "showDiscardedConversationsDesc": "Atılanmış olarak işaretlenmiş konuşmaları dahil et",
+    "showDiscardedConversations": "Filtrelenen Konuşmaları Göster",
+    "showDiscardedConversationsDesc": "Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran'a dahil et",
     "shortConversationThreshold": "Kısa Konuşma Eşiği",
     "shortConversationThresholdSubtitle": "Bundan kısa konuşmalar yukarıda etkinleştirilmedikçe gizlenecek",
     "durationThreshold": "Süre Eşiği",
@@ -5275,5 +5275,6 @@
     "storageDeleteBackups": "Bu telefondaki yedekleri sil",
     "storageDeleteBackupsTitle": "{duration} konuşma yedeği silinsin mi?",
     "storageDeleteBackupsMessage": "Kaydedilen konuşmalarınız güvende kalır. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra bu kopyalardan geri alınamaz. Silme işlemi sırasında senkronizasyon duraklatılır.",
-    "storageDeleteAllBackupsNote": "Ayrıca kaydedilmiş konuşma yedeklerinin {duration} kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz."
+    "storageDeleteAllBackupsNote": "Ayrıca kaydedilmiş konuşma yedeklerinin {duration} kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.",
+    "diagnosticsHistoryUnavailable": "Bağlantı geçmişi kullanılamıyor"
 }
