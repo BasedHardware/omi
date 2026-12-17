@@ -3798,12 +3798,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> deleteAllPendingWals({
     WalDeleteProgress? onProgress,
     bool includeAccepted = true,
+    bool Function(Wal wal)? where,
   }) async {
     final generation = _sessionGeneration;
     final pendingWals = _wals
-        .where(
-          (w) => w.status == WalStatus.miss || (includeAccepted && w.status == WalStatus.uploaded && w.syncedAt == 0),
-        )
+        .where((w) =>
+            (w.status == WalStatus.miss || (includeAccepted && w.status == WalStatus.uploaded && w.syncedAt == 0)) &&
+            (where?.call(w) ?? true))
         .toList();
     await _deleteEach(pendingWals, generation, onProgress);
     await _saveWalsToFile(generation);

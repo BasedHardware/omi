@@ -8,9 +8,6 @@ audioDerivedBucket: ""
 # to this URL; empty keeps it on worker.apiUrl. Every other worker RPC stays on worker.apiUrl
 # (SCA-5987 Track 1A). Top level so .github/scripts/worker_env_primary.py can revert it under CAS.
 admissionApiUrl: ""
-# SCA-5987 PR B: speculative dispatch receipts at the ASR handoff (2.0 s hard bound). Anything but
-# "true" keeps today's synchronous recheck. Top level so worker_env_primary.py moves it under CAS.
-dispatchReceiptsEnabled: ""
 # SCA-5987 PR C: seconds a unit's lease-time admission stays valid for its GPU submit; within it the
 # synchronous recheck is skipped. Only "15" and "60" enable it; anything else rechecks every submit.
 # Top level so worker_env_primary.py moves it under CAS.

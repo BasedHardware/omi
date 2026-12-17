@@ -23,6 +23,9 @@ class _FakeTransferSync extends ChangeNotifier implements SyncProvider {
   bool isWalPlaying(String id) => false;
 
   @override
+  Wal? phoneReviewCandidate(String id) => null;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

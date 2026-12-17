@@ -532,7 +532,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_workerd_migration_is_a_separate_admission(self) -> None:
         job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
         steps = {step["name"]: step for step in job["steps"]}
-        self.assertEqual(steps["Run migration Job"]["if"], "env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'")
+        self.assertEqual(steps["Run migration Job"]["if"], "env.ACTION == 'migrate' || env.ACTION == 'install'")
         self.assertEqual(steps["Install chart"]["if"], "env.ACTION == 'install'")
         self.assertIn("--set migration.enabled=false --no-hooks", steps["Install chart"]["run"])
         self.assertIn("env.ACTION != 'migrate'", steps["Verify rollout and readiness"]["if"])
@@ -557,6 +557,58 @@ class WorkflowContractTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
 
+    def test_workerd_install_migration_job(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        script = next(step["run"] for step in job["steps"] if step["name"] == "Run migration Job")
+        stubs = r"""
+        helm() { cat "$RUNNER_TEMP/template"; }
+        kubectl() {
+          case "$*" in
+            'create --dry-run=client'*' -o json') cat "$RUNNER_TEMP/migration.yaml" ;;
+            'create --dry-run=client'*' -o jsonpath='*) echo prod-omi-workerd-migrate ;;
+            *'get job/'*) return 1 ;;
+            *'create -f -') cat > "$RUNNER_TEMP/probe" ;;
+            *'create -f '*) cp "$RUNNER_TEMP/migration.yaml" "$RUNNER_TEMP/applied" ;;
+            *'wait --for=condition=complete job/workerd-plan-'*) return "$PROBE" ;;
+            *'wait --for=condition=complete job/prod-omi-workerd-migrate '*) return "$WAIT" ;;
+            *'logs job/workerd-plan-'*) echo "$PLAN" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        digest = "sha256:" + "a" * 64
+        container = {"image": "repo@" + digest, "args": ["migrate"], "env": [
+            {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "prod-omi-workerd-migrator", "key": "DATABASE_URL"}}}]}
+        template = {"metadata": {"name": "prod-omi-workerd-migrate"}, "spec": {
+            "activeDeadlineSeconds": 120, "template": {"spec": {"containers": [container]}}}}
+        for action, plan, probe, wait, applied, ok in (
+            ("install", "current", 0, 0, False, True),
+            ("install", "pending", 0, 0, True, True),
+            ("install", "pending", 0, 1, True, False),
+            ("install", "pending", 1, 0, False, False),
+            ("install", "unknown", 0, 0, False, False),
+            ("migrate", "", 1, 0, True, True),
+        ):
+            with self.subTest(action=action, plan=plan, probe=probe, wait=wait), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "template").write_text(json.dumps(template))
+                result = subprocess.run(["bash", "-c", stubs + script], capture_output=True, text=True,
+                    env=dict(os.environ, ACTION=action, CHART="chart", RELEASE="prod-omi-workerd", RELEASE_VALUES="",
+                             WORKERD_DIGEST=digest, NAMESPACE="test", REPOSITORY="repo", RUNNER_TEMP=tmp,
+                             GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=os.devnull,
+                             PLAN=plan, PROBE=str(probe), WAIT=str(wait)))
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual((root / "applied").exists(), applied)
+                self.assertEqual((root / "probe").exists(), action == "install")
+                for path, arg, account in (("probe", "migration-plan", "runtime"),
+                                           ("applied", "migrate" if action == "migrate" else "migrate-additive", "migrator")):
+                    if (root / path).exists():
+                        spec = json.loads((root / path).read_text())["spec"]
+                        self.assertEqual(spec["activeDeadlineSeconds"], 120)
+                        worker = spec["template"]["spec"]["containers"][0]
+                        self.assertEqual(worker["args"], [arg])
+                        self.assertEqual(worker["env"][0]["valueFrom"]["secretKeyRef"]["name"], "prod-omi-workerd-" + account)
+
     def test_workerd_prewrite_fences_claims_schema_and_rollback(self) -> None:
         job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
         steps = {step["name"]: step for step in job["steps"]}
@@ -564,6 +616,8 @@ class WorkflowContractTests(unittest.TestCase):
         recheck = steps["Recheck the rollback target immediately before install"]
         self.assertEqual(preflight["if"], "inputs.mode == 'workerd-install' && env.ACTION == 'install'")
         self.assertEqual(recheck["if"], preflight["if"])
+        self.assertEqual(steps["Verify runtime schema"]["if"], preflight["if"])
+        preflight["run"] += "\n" + steps["Verify runtime schema"]["run"]
         # Only local fixtures. Execute the workflow's own shell and jq, including the generated Job.
         stubs = r"""
         helm() {

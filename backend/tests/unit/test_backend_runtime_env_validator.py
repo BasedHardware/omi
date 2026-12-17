@@ -688,7 +688,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
         r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
-        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "off"},'
         r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "true"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,

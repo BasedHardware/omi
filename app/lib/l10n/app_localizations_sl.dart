@@ -17539,4 +17539,67 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Vaše naloge se sinhronizirajo z vašim računom Google Tasks. Google Tasks ohrani datum zapadlosti, ne pa časa, zato vas lastni opomniki Omi še naprej opozorijo ob času, ki ste ga nastavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Posnetki v napravi';
+
+  @override
+  String get phoneRecordingsPickerHint => 'Izberite posnetke za prepis v oblaku. Dokler ne potrdite, se nič ne pošlje.';
+
+  @override
+  String get phoneRecordingsSearch => 'Iskanje po dnevu ali času';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Izbranih posnetkov: $count',
+      one: 'Izbran 1 posnetek',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Pošlji $duration v oblak';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pošlji posnetke ($count) v oblak?',
+      one: 'Pošlji 1 posnetek v oblak?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Shranjene varnostne kopije pogovorov';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaši pogovori so že shranjeni. Z brisanjem teh kopij v telefonu sprostite prostor, a kratkih presledkov, ki jih prepis v napravi ni zajel, ni več mogoče obnoviti.';
+
+  @override
+  String get storageDeleteBackups => 'Izbriši varnostne kopije s tega telefona';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Izbriši varnostne kopije pogovorov ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Shranjeni pogovori ostanejo. Kratkih presledkov, ki jih prepis v napravi ni zajel, iz teh kopij kasneje ni več mogoče obnoviti. Med brisanjem se sinhronizacija začasno ustavi.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Izbriše tudi shranjene varnostne kopije pogovorov ($duration). Kratkih presledkov, ki jih prepis v napravi ni zajel, kasneje ni več mogoče obnoviti.';
+  }
 }

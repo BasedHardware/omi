@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Solo en el dispositivo",
     "dreamReportExplainer": "Dream ordena tu cuenta en segundo plano. Corrige errores de escritura y nombres mal escuchados en tus conversaciones, fusiona duplicados y convierte lo que comentas en recuerdos y tareas sugeridas.",
     "dreamReportPassExplainer": "Cada ejecución es una pasada: una revisión de lo que cambió en tu cuenta desde la anterior. Puedes deshacer cualquier cambio que haga Dream en Cambios recientes.",
-    "googleTasksDueDateOnly": "Tus tareas se sincronizan con tu cuenta de Google Tasks. Google Tasks conserva la fecha de vencimiento, pero no la hora, así que los recordatorios propios de Omi siguen avisándote a la hora que hayas configurado."
+    "googleTasksDueDateOnly": "Tus tareas se sincronizan con tu cuenta de Google Tasks. Google Tasks conserva la fecha de vencimiento, pero no la hora, así que los recordatorios propios de Omi siguen avisándote a la hora que hayas configurado.",
+    "phoneRecordingsPickerTitle": "Grabaciones del dispositivo",
+    "phoneRecordingsPickerHint": "Elige las grabaciones para transcribir en la nube. No se enviará nada hasta que lo confirmes.",
+    "phoneRecordingsSearch": "Buscar por día u hora",
+    "phoneRecordingFromOmi": "De Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 grabación seleccionada} other{{count} grabaciones seleccionadas}}",
+    "phoneRecordingsSendDuration": "Enviar {duration} a la nube",
+    "phoneRecordingsSendTitle": "{count, plural, =1{¿Enviar 1 grabación a la nube?} other{¿Enviar {count} grabaciones a la nube?}}",
+    "storageSavedBackupsTitle": "Copias de seguridad de conversaciones guardadas",
+    "storageSavedBackupsSubtitle": "Tus conversaciones ya están guardadas. Eliminar estas copias del teléfono libera espacio, pero los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar.",
+    "storageDeleteBackups": "Eliminar copias de seguridad de este teléfono",
+    "storageDeleteBackupsTitle": "¿Eliminar {duration} de copias de seguridad de conversaciones?",
+    "storageDeleteBackupsMessage": "Tus conversaciones guardadas se conservan. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar de estas copias más adelante. La sincronización se pausa mientras se eliminan.",
+    "storageDeleteAllBackupsNote": "También elimina {duration} de copias de seguridad de conversaciones guardadas. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar más adelante."
 }

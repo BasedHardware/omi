@@ -74,8 +74,13 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int) string {
 	if backfill <= 0 {
 		onlyFresh = " AND " + fresh + " AND " + priority + " IS TRUE"
 	}
+	// The receipt-order seed can be later than the first capture in its class.
+	// Only a native recording with backfill capacity may pull earlier siblings.
+	const packable = `c.uid=seed.uid AND c.session_id=seed.session_id AND ` + eligible + `
+              AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
+	sameClass := fresh + `=seed.fresh AND ` + priority + `=seed.foreground`
 	return expireClaims + `seed AS (
-        SELECT c.uid,c.session_id,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
+        SELECT c.uid,c.session_id,c.kind,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
           t.entitlement_check_at IS NOT NULL AS held
         FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
         WHERE s.deleted_at IS NULL AND ` + eligible + `
@@ -83,17 +88,32 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int) string {
           AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
         ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
         FOR UPDATE OF c SKIP LOCKED
-    ), packed AS (
-        SELECT batch.uid,batch.chunk_key FROM seed CROSS JOIN LATERAL (
-            SELECT c.uid,c.chunk_key FROM session_chunks c
-            WHERE c.uid=seed.uid AND c.session_id=seed.session_id AND ` + eligible + `
-              AND ` + fresh + `=seed.fresh AND ` + priority + `=seed.foreground
-              AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))
+    ), candidates AS (
+        SELECT batch.uid,batch.chunk_key,batch.capture_start_s,
+               batch.capture_start_s < first_in_class.capture_start_s AS predecessor
+        FROM seed
+        LEFT JOIN LATERAL (
+            SELECT c.capture_start_s FROM session_chunks c
+            WHERE seed.kind='native_record' AND $5::int>0 AND (seed.foreground OR seed.fresh)
+              AND ` + packable + ` AND ` + sameClass + `
+            ORDER BY c.capture_start_s,c.chunk_key LIMIT 1
+            FOR UPDATE OF c SKIP LOCKED
+        ) first_in_class ON true
+        CROSS JOIN LATERAL (
+            SELECT c.uid,c.chunk_key,c.capture_start_s FROM session_chunks c
+            WHERE ` + packable + `
+              AND ((` + sameClass + `) OR c.capture_start_s < first_in_class.capture_start_s)
             ORDER BY c.capture_start_s,c.chunk_key
             LIMIT CASE WHEN seed.fresh AND seed.foreground THEN $2::int ELSE LEAST($2::int,$5::int) END
             FOR UPDATE OF c SKIP LOCKED
         ) batch
-	), claimed AS (
+    ), packed AS (
+        -- If the prefix exceeds the available backfill slots, leave the fresh
+        -- seed pending so it can pull the rest on the next claim.
+        SELECT uid,chunk_key FROM candidates ORDER BY capture_start_s,chunk_key
+        LIMIT CASE WHEN (SELECT count(*) FROM candidates WHERE predecessor) > $5::int
+                   THEN $5::int ELSE $2::int END
+    ), claimed AS (
 		UPDATE session_chunks c SET state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
 		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM packed p WHERE c.uid=p.uid AND c.chunk_key=p.chunk_key
