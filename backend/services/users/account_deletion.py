@@ -148,21 +148,22 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
             raise RuntimeError(f'{operation} only deleted {deleted}/{expected} records')
 
     def require_vector_index(operation: str):
-        if vector_db.index is None:
+        if vector_db.ensure_account_purge_index() is None:
             raise RuntimeError(f'Pinecone index not initialized for {operation}')
 
-    # Pinecone Exit: with OMI_PINECONE_ENABLED off no vector is written, read or
-    # deleted, so the wipe neither enumerates IDs for nor waits on the provider.
-    # Vectors written before the switch stay in the index until it is dropped.
-    purge_vectors = pinecone_enabled()
+    # Pinecone Exit: OMI_PINECONE_ENABLED off stops every ordinary vector write,
+    # read and delete, but the account wipe still purges this user's pre-flip
+    # vectors (bypass_kill_switch) until PR 2 drops the index. Off with Pinecone
+    # unconfigured, there is no index to purge, so the wipe skips it.
+    purge_vectors = pinecone_enabled() or vector_db.pinecone_configured()
     if not purge_vectors:
-        logger.warning('delete_account vector purge skipped: OMI_PINECONE_ENABLED is off')
+        logger.warning('delete_account vector purge skipped: OMI_PINECONE_ENABLED is off and Pinecone is unconfigured')
 
     try:
         conversation_ids = get_conversation_ids(uid) if purge_vectors else []
         if conversation_ids:
             require_vector_index('conversation_vectors')
-            delete_conversation_vectors_batch(uid, conversation_ids)
+            delete_conversation_vectors_batch(uid, conversation_ids, bypass_kill_switch=True)
             result['vectors_deleted'] += len(conversation_ids)
     except Exception as e:
         record_failure('required_failures', 'conversation_vectors', e)
@@ -173,7 +174,10 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         if conversation_ids:
             require_vector_index('transcript_chunk_vectors')
             result['vectors_deleted'] += (
-                delete_transcript_chunk_vectors_batch(uid, conversation_ids, raise_on_failure=True) or 0
+                delete_transcript_chunk_vectors_batch(
+                    uid, conversation_ids, raise_on_failure=True, bypass_kill_switch=True
+                )
+                or 0
             )
     except Exception as e:
         record_failure('required_failures', 'transcript_chunk_vectors', e)
@@ -187,7 +191,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         memory_ids = _historical_memory_ids(uid) if purge_vectors else []
         if memory_ids:
             require_vector_index('memory_vectors')
-            deleted = delete_memory_vectors_batch(uid, memory_ids)
+            deleted = delete_memory_vectors_batch(uid, memory_ids, bypass_kill_switch=True)
             require_deleted_count('memory_vectors', len(memory_ids), deleted)
             result['vectors_deleted'] += deleted or 0
     except Exception as e:
@@ -198,7 +202,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         action_item_ids = get_action_item_ids(uid) if purge_vectors else []
         if action_item_ids:
             require_vector_index('action_item_vectors')
-            delete_action_item_vectors_batch(uid, action_item_ids)
+            delete_action_item_vectors_batch(uid, action_item_ids, bypass_kill_switch=True)
             result['vectors_deleted'] += len(action_item_ids)
     except Exception as e:
         record_failure('required_failures', 'action_item_vectors', e)
@@ -208,7 +212,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         screen_activity_ids = get_screen_activity_ids(uid) if purge_vectors else []
         if screen_activity_ids:
             require_vector_index('screen_activity_vectors')
-            delete_screen_activity_vectors(uid, screen_activity_ids)
+            delete_screen_activity_vectors(uid, screen_activity_ids, bypass_kill_switch=True)
             result['vectors_deleted'] += len(screen_activity_ids)
     except Exception as e:
         record_failure('required_failures', 'screen_activity_vectors', e)
@@ -216,7 +220,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
 
     try:
         if purge_vectors:
-            vector_db.delete_all_user_vector_copies(uid)
+            vector_db.delete_all_user_vector_copies(uid, bypass_kill_switch=True)
     except Exception as e:
         record_failure('required_failures', 'all_vector_copies', e)
         logger.error(f'delete_account purge all vector copies failed for {uid}: {sanitize(str(e))}')

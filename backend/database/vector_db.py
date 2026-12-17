@@ -79,15 +79,24 @@ def vector_index_available() -> bool:
     return index is not None and pinecone_enabled()
 
 
-def _off_when_pinecone_disabled(result: Callable[[], Any]) -> Callable[[Callable[..., R]], Callable[..., R]]:
+def _off_when_pinecone_disabled(
+    result: Callable[[], Any], *, account_purge: bool = False
+) -> Callable[[Callable[..., R]], Callable[..., R]]:
     """Pinecone Exit: with OMI_PINECONE_ENABLED off, return ``result()`` before any
     embedding, partition-route read, write fence or provider RPC. This is a clean
     no-op, not the unconfigured-index failure: privacy deletes report success and
-    budgeted readers get no candidates instead of a provider-unavailable error."""
+    budgeted readers get no candidates instead of a provider-unavailable error.
+
+    ``account_purge`` helpers also accept ``bypass_kill_switch=True``. Only the
+    account wipe (services/users/account_deletion.py) passes it, so a deleted
+    user's pre-flip vectors are still purged until the index is dropped."""
 
     def decorate(func: Callable[..., R]) -> Callable[..., R]:
         @wraps(func)
         def wrapped(*args: Any, **kwargs: Any) -> R:
+            if account_purge and kwargs.pop('bypass_kill_switch', False):
+                ensure_account_purge_index()
+                return func(*args, **kwargs)
             if not pinecone_enabled():
                 return cast(R, result())
             return func(*args, **kwargs)
@@ -195,6 +204,19 @@ index: Any = None
 if _pinecone_api_key and _pinecone_index_name and pinecone_enabled():
     pc = pinecone.Pinecone(api_key=_pinecone_api_key)
     index = pc.Index(_pinecone_index_name)
+
+
+def pinecone_configured() -> bool:
+    """True when the Pinecone API key and index name are set, whatever the switch says."""
+    return bool(_pinecone_api_key and _pinecone_index_name)
+
+
+def ensure_account_purge_index() -> Any:
+    """Account wipe only: resolve the index on first use when the switch kept it off at startup."""
+    global index
+    if index is None and pinecone_configured():
+        index = pinecone.Pinecone(api_key=_pinecone_api_key).Index(_pinecone_index_name)
+    return index
 
 
 def _get_data(uid: str, conversation_id: str, vector: List[float]) -> VectorRecordDoc:
@@ -1112,7 +1134,7 @@ def search_screen_activity_vectors(
     ]
 
 
-@_off_when_pinecone_disabled(_none)
+@_off_when_pinecone_disabled(_none, account_purge=True)
 def delete_screen_activity_vectors(uid: str, ids: List[str]) -> None:
     """Delete screen activity vectors by screenshot IDs."""
     if index is None:
@@ -1333,7 +1355,7 @@ def delete_action_item_vector(uid: str, action_item_id: str) -> None:
     logger.info(f'delete_action_item_vector {vector_id} {result}')
 
 
-@_off_when_pinecone_disabled(_none)
+@_off_when_pinecone_disabled(_none, account_purge=True)
 def delete_action_item_vectors_batch(uid: str, action_item_ids: List[str]) -> None:
     if index is None:
         return
@@ -1348,7 +1370,7 @@ def delete_action_item_vectors_batch(uid: str, action_item_ids: List[str]) -> No
     logger.info(f'delete_action_item_vectors_batch count={len(vector_ids)}')
 
 
-@_off_when_pinecone_disabled(_none)
+@_off_when_pinecone_disabled(_none, account_purge=True)
 def delete_conversation_vectors_batch(uid: str, conversation_ids: List[str]) -> None:
     """Delete a user's conversation vectors (ns1) in one batched, chunked call.
 
@@ -1366,7 +1388,7 @@ def delete_conversation_vectors_batch(uid: str, conversation_ids: List[str]) -> 
     logger.info(f'delete_conversation_vectors_batch count={len(vector_ids)}')
 
 
-@_off_when_pinecone_disabled(_zero)
+@_off_when_pinecone_disabled(_zero, account_purge=True)
 def delete_memory_vectors_batch(uid: str, memory_ids: List[str]) -> int:
     """Delete a user's memory vectors (ns2) in batched, chunked calls.
 
@@ -1518,7 +1540,7 @@ def delete_transcript_chunk_vectors(uid: str, conversation_id: str) -> None:
         logger.warning(f'delete_transcript_chunk_vectors failed uid={uid} conversation={conversation_id}')
 
 
-@_off_when_pinecone_disabled(_zero)
+@_off_when_pinecone_disabled(_zero, account_purge=True)
 def delete_transcript_chunk_vectors_batch(
     uid: str, conversation_ids: List[str], *, raise_on_failure: bool = False
 ) -> int:
@@ -1553,7 +1575,7 @@ def delete_transcript_chunk_vectors_batch(
     return deleted
 
 
-@_off_when_pinecone_disabled(_none)
+@_off_when_pinecone_disabled(_none, account_purge=True)
 def delete_all_user_vector_copies(uid: str) -> None:
     """Purge every feature and retained migration copy for an account wipe."""
     if index is None:

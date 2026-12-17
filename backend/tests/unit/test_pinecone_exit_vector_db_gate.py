@@ -145,3 +145,55 @@ def test_enabled_switch_keeps_the_legacy_vector_query(monkeypatch):
     embeddings.embed_query.assert_called_once_with('budget')
     assert index.query.call_args.kwargs['namespace'] == 'ns1'
     assert vector_db.vector_index_available() is True
+
+
+# Account-wipe purge helpers: only services/users/account_deletion.py passes bypass_kill_switch=True.
+_ACCOUNT_PURGE_HELPERS = (
+    'delete_action_item_vectors_batch',
+    'delete_all_user_vector_copies',
+    'delete_conversation_vectors_batch',
+    'delete_memory_vectors_batch',
+    'delete_screen_activity_vectors',
+    'delete_transcript_chunk_vectors_batch',
+)
+
+
+@pytest.mark.parametrize('name', _ACCOUNT_PURGE_HELPERS)
+def test_account_purge_bypass_reaches_provider_with_switch_off(monkeypatch, name):
+    monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
+    monkeypatch.setattr(vector_db, 'index', MagicMock())
+
+    def reach(*args, **kwargs):
+        raise _ReachedProvider(name)
+
+    monkeypatch.setattr(vector_db, 'owner_index', reach)
+    args, kwargs, expected = _DISABLED_CALLS[name]
+
+    assert getattr(vector_db, name)(*args, **kwargs) == expected
+    with pytest.raises(_ReachedProvider):
+        getattr(vector_db, name)(*args, **kwargs, bypass_kill_switch=True)
+
+
+def test_bypass_is_refused_outside_the_account_purge_helpers(monkeypatch):
+    gated = set(_DISABLED_CALLS) - set(_ACCOUNT_PURGE_HELPERS)
+    assert 'delete_vector' in gated and 'delete_canonical_memory_vectors' in gated
+    # With the switch on the wrapper forwards the keyword, which only the purge helpers strip.
+    monkeypatch.setenv('OMI_PINECONE_ENABLED', 'true')
+    with pytest.raises(TypeError):
+        vector_db.delete_vector('u', 'c', bypass_kill_switch=True)
+
+
+def test_account_purge_index_resolves_lazily_only_when_configured(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(vector_db.pinecone, 'Pinecone', MagicMock(return_value=client))
+    monkeypatch.setattr(vector_db, 'index', None)
+    monkeypatch.setattr(vector_db, '_pinecone_api_key', 'key')
+    monkeypatch.setattr(vector_db, '_pinecone_index_name', None)
+    assert vector_db.pinecone_configured() is False
+    assert vector_db.ensure_account_purge_index() is None
+    client.Index.assert_not_called()
+
+    vector_db._pinecone_index_name = 'idx'  # restored by the monkeypatch above
+    assert vector_db.ensure_account_purge_index() is client.Index.return_value
+    assert vector_db.ensure_account_purge_index() is client.Index.return_value
+    client.Index.assert_called_once_with('idx')
