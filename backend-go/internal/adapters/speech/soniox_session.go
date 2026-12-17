@@ -26,11 +26,13 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 
 // ReservedSoniox submits and polls Soniox work backed by a compute reservation.
 type ReservedSoniox struct {
-	origin string
-	key    string
-	http   *http.Client
-	clock  clock.Clock
-	logger *slog.Logger
+	// Observe429 counts each reserved HTTP rejection before any retry.
+	Observe429 func()
+	origin     string
+	key        string
+	http       *http.Client
+	clock      clock.Clock
+	logger     *slog.Logger
 }
 
 // NewReservedSoniox constructs a Soniox client for reserved calls.
@@ -209,6 +211,9 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return unresolvedSend(ctx)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests && s.Observe429 != nil {
+		s.Observe429()
 	}
 	raw, oversized, readErr := readReply(resp)
 	if oversized || readErr != nil {

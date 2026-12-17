@@ -36,11 +36,13 @@ type Config struct {
 
 // Modulate sends Velma-2 batch requests. Its instances can share an operation store.
 type Modulate struct {
-	endpoint string
-	key      string
-	docs     *docstore.Store
-	codec    crypt.Codec
-	http     *http.Client
+	// Observe429 counts each reserved HTTP rejection before any retry.
+	Observe429 func()
+	endpoint   string
+	key        string
+	docs       *docstore.Store
+	codec      crypt.Codec
+	http       *http.Client
 }
 
 // NewModulate builds the adapter without making a network request.

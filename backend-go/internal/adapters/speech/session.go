@@ -45,6 +45,9 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 	if err != nil {
 		return Transcript{}, unresolvedSend(ctx)
 	}
+	if resp.StatusCode == http.StatusTooManyRequests && m.Observe429 != nil {
+		m.Observe429()
+	}
 	body, tooLarge, readErr := readReply(resp)
 	if tooLarge || readErr != nil {
 		return Transcript{}, unresolvedSend(ctx)
