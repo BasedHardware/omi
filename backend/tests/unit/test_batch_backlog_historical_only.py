@@ -11,7 +11,13 @@ from tests.unit.test_conversations_v3_review import builder, source  # noqa: F40
 from tests.unit.test_historical_summary_open import Gates
 from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
 from utils.batch_pipeline import projection
-from utils.conversations import historical_projection, historical_summary, lazy_enrichment, process_conversation
+from utils.conversations import (
+    historical_projection,
+    historical_summary,
+    home_step,
+    lazy_enrichment,
+    process_conversation,
+)
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import memory, policy, service, summary
 
@@ -45,6 +51,9 @@ def test_projection_into_existing_row(batch_projection, monkeypatch, replacement
         assert stored['terminal_no_derived_effects'] and stored.get('summary_due_at') is None
         assert stored['structured']['title_provenance'] == 'historical_minimum'
         assert historical_projection.summary_on_open(stored)
+        if replacement:
+            assert stored.get('summary_title_provenance') is None
+            assert home_step.classify(stored) == home_step.READY
         dispatch.assert_not_called()
 
 

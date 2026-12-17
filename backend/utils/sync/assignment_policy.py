@@ -5,7 +5,7 @@ from typing import Optional
 from config import historical_tier
 from utils.sync import processing_hold
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
-from utils.conversations.historical_minimum import stamp_batch
+from utils.conversations.historical_batch import stamp_batch
 from database.conversation_idle_policy import HOME_GATE_REASON as BELOW_WORD_MINIMUM, UNDO_HIDE_REASON
 from utils.conversations.relevance_rules import deterministic_relevance
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count

@@ -14,12 +14,7 @@ from typing import Any, NamedTuple
 
 from config import held_backlog, historical_tier
 from models.conversation import Conversation
-from utils.conversations.deterministic_minimum import (
-    build_deterministic_minimum_structured,
-    fallback_title,
-    first_sentence,
-    truncate_on_word_boundary,
-)
+from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.projection_payload import omit_null_processing_state, strip_client_processing
 from utils.conversations.summary_delivery import present
@@ -48,24 +43,6 @@ def held_summary(conversation: Any, trigger: ProcessingTrigger) -> bool:
 
 def short_circuits(conversation: Any, trigger: ProcessingTrigger) -> bool:
     return historical_tier.is_historical(conversation) and trigger not in SUMMARY_TRIGGERS
-
-
-def stamp_batch(row: dict) -> None:
-    """Settle automatic work in the same write as the speech. Keep any existing notes or edits."""
-    row.update(processing_tier=historical_tier.TIER, terminal_no_derived_effects=True, summary_due_at=None)
-    if row.get('idle_backlog'):
-        row['idle_backlog'] = None
-    row['deferred'] = False
-    structured = row.get('structured') or {}
-    if row.get('recording') or present(structured):
-        return
-    row['summary_blocked_reason'] = BLOCKED_REASON
-    if not structured.get('title'):
-        text = ' '.join(s.get('text') or '' for s in row.get('transcript_segments') or ())
-        structured['title'] = truncate_on_word_boundary(first_sentence(text)) or fallback_title(row.get('started_at'))
-    if not row.get('user_title'):
-        structured['title_provenance'] = historical_tier.TITLE_PROVENANCE
-    row['structured'] = structured
 
 
 def payload(uid: str, conversation: Conversation) -> dict[str, Any]:

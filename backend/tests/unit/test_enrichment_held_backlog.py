@@ -326,7 +326,7 @@ def test_current_source_can_veto_the_charge(held, bad, reason):
     assert not _writes(db)
 
 
-def test_a_historical_stand_in_title_is_eligible(held):
+def test_historical_stand_in_cannot_consume_a_paid_attempt(held):
     stand_in = {'title': 'Afternoon conversation', 'title_provenance': 'historical_minimum'}
     source = _source(
         processing_tier='historical',
@@ -334,7 +334,10 @@ def test_a_historical_stand_in_title_is_eligible(held):
         summary_blocked_reason='historical_on_open',
         structured=stand_in,
     )
-    assert isinstance(_reserve(_db(source=source)), held_backlog.Grant)
+    assert 'processing_tier' in held_backlog.SOURCE_FIELDS
+    db = _db(source=source)
+    assert _reserve(db) == 'source'
+    assert not _writes(db)
 
 
 def test_a_missing_source_admits_nothing(held):

@@ -32,7 +32,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
-from utils.conversations.historical_minimum import stamp_batch
+from utils.conversations.historical_batch import stamp_batch
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
