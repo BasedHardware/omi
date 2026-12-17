@@ -419,22 +419,11 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         revision = row.get('record_upload_revision')
         alias = None
         if prior and RECEIPT_FIELD not in prior and prior.get('engine') != 'go':
-            original = tx.get('content', f'{uid}/{content}')
             intake = tx.get('intakes', job)
-            if (
-                not revision
-                or not _current_attestation(intake, row)
-                or intake.get('owner_id') != uid
-                or intake.get('conversation_id') != cid
-                or intake.get('content_id') != content
-                or original.get('job_id') != job
-                or original.get('dispatch_protocol') != 'batch_v1'
-            ):
+            if not revision or not _current_attestation(intake, row):
                 return None
             # Polling durable_status can redrive work. Only read a completed canonical receipt.
-            alias = duplicate_ledger.completed_status(
-                tx, uid, cid, original, intake, job, intake.get('segment_ids'), generation
-            )
+            alias = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
         return prior, generation, revision, bool(row.get('record_wal_handoff_present')), alias
 
     first = await run_blocking(db_executor, store.run_read_only, read)

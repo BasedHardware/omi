@@ -289,7 +289,7 @@ def _read(view, reads, request, files, expected):
     source_digest = handoff.identity([job, generation, protection, attestation, row['finished_at'].isoformat()])
     if expected and source_digest != expected.source_digest:
         return None
-    reply = completed_status(view, uid, cid, canonical, intake, job, segments, generation)
+    reply = _completed_status(view, uid, cid, canonical, intake, job, segments, generation)
     if reply is None:
         return None
     known = _file_receipts(view, request, generation, source_digest, file_ids)
@@ -306,7 +306,22 @@ def _read(view, reads, request, files, expected):
     )
 
 
-def completed_status(view, uid, cid, canonical, intake, job, segments, generation):
+def completed_alias_status(view, uid, cid, record, intake, generation):
+    """A pre-existing alias is only as strong as the canonical receipt it points to."""
+    job = 'bp_' + record
+    original = view.get('content', f'{uid}/{record}')
+    if (
+        intake.get('owner_id') != uid
+        or intake.get('conversation_id') != cid
+        or intake.get('content_id') != record
+        or original.get('job_id') != job
+        or original.get('dispatch_protocol') != 'batch_v1'
+    ):
+        return None
+    return _completed_status(view, uid, cid, original, intake, job, intake.get('segment_ids'), generation)
+
+
+def _completed_status(view, uid, cid, canonical, intake, job, segments, generation):
     # Initially settle only completed, single-target native records. Polling
     # helper durable_status can re-drive held work and is never used here.
     result = canonical.get('result')

@@ -820,6 +820,11 @@
     "FIRESTORE_EMULATOR_HOST": {
       "seeded": "2026-10-25"
     },
+    "GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-24",
+      "reason": "SCA-9468 independent control for verified Record replay across engine pins"
+    },
     "HOME_EMPTY_OUTPUT_NOISE": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",
