@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from database.ladder_v1 import claim_cap_nudge
 from database.redis_db import bounded_redis
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.mcp_analytics import (
     authorization_outcome_for_code,
@@ -33,7 +34,12 @@ from utils.mcp_analytics import (
 )
 from utils.mcp_context import MCP_SERVER_INSTRUCTIONS
 from utils.mcp_server import tool_metrics
-from utils.mcp_server.auth import MCPAuthContext, authenticate_mcp_request, invalid_mcp_auth_exception
+from utils.mcp_server.auth import (
+    MCPAuthContext,
+    authenticate_mcp_request,
+    invalid_mcp_auth_exception,
+    mcp_auth_store_unavailable_exception,
+)
 from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code, tool_error_from_http
 from utils.mcp_server.metadata import protected_resource_metadata_url
@@ -993,7 +999,10 @@ async def handle_post_request(
     auth_ms = admission_ms = dispatch_ms = 0.0
     try:
         try:
-            auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+            async with db_preflight_budget():
+                auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+        except DbPreflightExpired as error:
+            raise mcp_auth_store_unavailable_exception() from error
         finally:
             auth_ms = (time.monotonic() - started_at) * 1_000
         if not auth_context:

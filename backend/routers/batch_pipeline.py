@@ -20,6 +20,7 @@ from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.admission import authorize
 from utils.batch_pipeline.serving import serving_for_stage
 from utils.batch_pipeline.shadow_projection import run as run_shadow_projection
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.workers.retry import firestore_retry_reason, retry_response
 from utils.observability.reasons import RetryReason
@@ -156,7 +157,11 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     def read_recovery_job(tx):
         return tx.get('jobs', body.segment_id)
 
-    job = await run_blocking(db_executor, service.store.run, read_recovery_job)
+    try:
+        async with db_preflight_budget():
+            job = await run_blocking(db_executor, service.store.run, read_recovery_job)
+    except DbPreflightExpired:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if not job:
         return {'status': 'held'}
     started = time.monotonic()
