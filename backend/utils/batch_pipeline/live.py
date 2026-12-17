@@ -25,7 +25,9 @@ from utils.conversations import phase_shadow
 
 from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
-from utils.other.gcs_read_reuse import ReadMemo, avoided
+from utils.other.audio_frame_table import admission_frames
+from utils.other.raw_audio import WAL_FORMAT
+from utils.other.gcs_read_reuse import ReadMemo, admission_reuse_enabled, avoided
 from config.policy import resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
@@ -365,10 +367,10 @@ def register_recording(
 _coldline_proofs = ReadMemo(max_bytes=4 * 1024 * 1024)
 
 
-def _coldline_proof_key(chunk, ref, key):
+def _coldline_proof_key(chunk, ref, key, *, verified_fragment=False):
     if (
         chunk.get('storage_class') != 'COLDLINE'
-        or chunk.get('raw_offset_samples') is not None
+        or (chunk.get('raw_offset_samples') is not None and not verified_fragment)
         or type(chunk.get('metageneration')) is not int
         or chunk['metageneration'] <= 0
         or type(chunk.get('size')) is not int
@@ -380,7 +382,10 @@ def _coldline_proof_key(chunk, ref, key):
         return None
     # Bind decryption and every input to decode_source. The reference
     # includes bucket, owner-scoped path, data generation and span rate.
-    identity = json.dumps([ref, chunk['metageneration'], chunk['size'], chunk['metadata']], sort_keys=True)
+    identity = json.dumps(
+        [ref, chunk['metageneration'], chunk['size'], chunk['metadata'], chunk.get('admission_manifest')],
+        sort_keys=True,
+    )
     return hashlib.sha256(hashlib.sha256(key).digest() + identity.encode()).digest()
 
 
@@ -418,7 +423,28 @@ def retained_record_units(
             capture_origin = capture
         # Quantize once to the capture's sample grid, including the lookahead.
         capture = capture_origin + round((capture - capture_origin) * 16000) / 16000
-        proof_key = _coldline_proof_key(chunk, ref, key) if decoded_tail is None else None
+        frames_table = None
+        if (
+            (record_source_proof or partial)
+            and decoded_tail is None
+            and chunk.get('admission_manifest')
+            and chunk.get('source_metadata_reuse')
+            and chunk['metadata'].get('format') == WAL_FORMAT
+            and admission_reuse_enabled()
+            and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED')
+            and default_on('PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED')
+        ):
+            validate_reference(ref, uid, conversation_id, allowed)
+            frames_table = admission_frames(client.bucket(ref['bucket']), uid, ref, chunk)
+        # Age alone is never coverage. Skip only a previously verified decode
+        # with both the media and independent frame table still pinned.
+        settled = (
+            frames_table is not None
+            and chunk.get('storage_class') == 'COLDLINE'
+            and 0 < chunk.get('raw_created_at', 0) < time.time() - 30 * 86400
+            and default_on('BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED')
+        )
+        proof_key = _coldline_proof_key(chunk, ref, key, verified_fragment=settled) if decoded_tail is None else None
         proof = _coldline_proofs.get(proof_key) if proof_key is not None else None
         if proof is not None:
             # Both sides of an overlap must supply real bytes. A new neighbor
@@ -429,7 +455,8 @@ def retained_record_units(
                 else None
             )
             if (end is not None and capture < end) or (
-                next_capture is not None and capture + proof[0] / 32000 > next_capture
+                next_capture is not None
+                and capture + (chunk['span']['samples'] * 2 if settled else proof[0]) / 32000 > next_capture
             ):
                 proof = None
         if proof is not None:
@@ -466,6 +493,7 @@ def retained_record_units(
                     fragment_memo=fragment_memo,
                     record_source_proof=record_source_proof,
                     record_raw_sha256=True,
+                    **({'frames': frames_table} if frames_table is not None else {}),
                 )
                 if decoded_tail is not None and chunk is chunks[-1]:
                     decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
@@ -476,7 +504,7 @@ def retained_record_units(
                 facts = (len(pcm), source_digest, ref['sample_rate'], ref.get('raw_sha256'))
                 _coldline_proofs.put(proof_key, facts, 256)
         comparison_pcm = pcm
-        source_skip = 0
+        source_skip, count = 0, 0
         raw_offset = chunk.get('raw_offset_samples')
         if raw_offset is not None:
             # A listed raw fragment selects its own samples from the unchanged
@@ -487,9 +515,13 @@ def retained_record_units(
             if count <= 0:
                 raise ValueError('raw fragment has no sample span')
             source_skip = int(raw_offset)
-            pcm = pcm[source_skip * 2 : (source_skip + count) * 2]
-            if len(pcm) != count * 2:
-                raise ValueError('raw fragment exceeds its source pack')
+            if proof is not None:
+                if source_skip < 0 or (source_skip + count) * 2 > proof[0]:
+                    raise ValueError('raw fragment exceeds its source pack')
+            else:
+                pcm = pcm[source_skip * 2 : (source_skip + count) * 2]
+                if len(pcm) != count * 2:
+                    raise ValueError('raw fragment exceeds its source pack')
             # The next overlap compares against this fragment's tail, not the
             # whole pack the fragment was selected from.
             comparison_pcm = pcm
@@ -521,7 +553,7 @@ def retained_record_units(
             yield start, end - start, references
             references, start = [], None
         offset = 0
-        length = proof[0] if proof is not None else len(pcm)
+        length = (count * 2 if raw_offset is not None else proof[0]) if proof is not None else len(pcm)
         while offset < length:
             if start is None:
                 start = capture + offset / 32000
