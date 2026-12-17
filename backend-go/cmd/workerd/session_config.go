@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 )
 
-var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/[a-zA-Z0-9_-]+$`)
+var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {
 	receipts                          receiptConfig

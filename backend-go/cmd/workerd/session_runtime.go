@@ -236,6 +236,8 @@ func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, write
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
+		// The shared Python outbox stores a bare name. NamedTasks rebuilds the parent.
+		dispatch.Queue = parts[3]
 		outbox.Policy.Default = dispatch
 		outbox.Tasks = &batchfollow.NamedTasks{Client: client, Project: parts[1], Location: parts[2]}
 	}
