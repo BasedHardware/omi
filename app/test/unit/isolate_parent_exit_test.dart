@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -100,7 +101,12 @@ Future<void> _watchThenStop((SendPort, Isolate) start) async {
   port.close();
 }
 
-final _flock = DynamicLibrary.process().lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>('flock');
+final _lib = DynamicLibrary.process();
+final _flock = _lib.lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>('flock');
+final _fopen = _lib.lookupFunction<Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>),
+    Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>)>('fopen');
+final _fileno = _lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fileno');
+final _fclose = _lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fclose');
 
 /// Whether a separate open of [path] can take the writer lock now. Releases it again.
 bool _lockIsFree(String path) {
@@ -221,12 +227,53 @@ void main() {
   test("closing the spawning isolate's lock handle releases a lock a killed worker took through a duplicate", () {
     final path = '${directory.path}/wals.json.writer.lock';
     final parent = WalIndexLockHandle.open(path)!;
-    final worker = WalIndexLockHandle.duplicate(parent.fd)!;
+    final worker = WalIndexLockHandle.adopt(WalIndexLockHandle.dupFd(parent.fd))!;
     expect(_flock(worker.fd, 2 | 4), 0);
     expect(_lockIsFree(path), isFalse, reason: 'the duplicate shares the parent handle\'s lock');
     parent.close();
     expect(_lockIsFree(path), isTrue);
     worker.close();
+  });
+
+  test('a WalIndexWorker locks through a descriptor taken before the spawn, never a number its parent closed',
+      () async {
+    final path = '${directory.path}/wals.json';
+    final lockPath = '$path.writer.lock';
+    final opens = <Pointer<Void>>[];
+    addTearDown(() {
+      WalIndexWorker.beforeSpawnForTesting = null;
+      for (final open in opens) {
+        _fclose(open);
+      }
+    });
+    // The parent's handle closes before the worker's first line. A new engine's open of the same lock takes
+    // its number and holds the lock: a worker that duplicated that number would share the lock, not wait for it.
+    WalIndexWorker.beforeSpawnForTesting = (handle) {
+      final closed = handle!.fd;
+      handle.close();
+      for (var i = 0; i < 64; i++) {
+        final open =
+            using((arena) => _fopen(lockPath.toNativeUtf8(allocator: arena), 'a+'.toNativeUtf8(allocator: arena)));
+        opens.add(open);
+        if (_fileno(open) == closed) {
+          expect(_flock(closed, 2 | 4), 0);
+          return;
+        }
+      }
+      fail('no open took descriptor $closed');
+    };
+
+    var started = false;
+    final starting = WalIndexWorker.start(path);
+    unawaited(starting.then((_) => started = true));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(started, isFalse, reason: 'the worker waits for the lock the other open holds');
+
+    _flock(_fileno(opens.last), 8);
+    final worker = await starting.timeout(_exitWithin);
+    addTearDown(worker.close);
+    await worker.apply({0: _row(1000)}, const []);
+    expect(File(path).readAsStringSync(), contains('"timer_start":1000'));
   });
 
   test('a WorkerPort, as the sherpa and Silero workers use, ends at null or once its root isolate is killed', () async {
@@ -269,8 +316,8 @@ void main() {
     addTearDown(port.close);
     final messages = <Object?>[];
     port.listen(messages.add);
-    sendWhenParentExits(Isolate.current, port.sendPort,
-        timeout: const Duration(milliseconds: 200), confirm: const Duration(milliseconds: 200));
+    addTearDown(sendWhenParentExits(Isolate.current, port.sendPort,
+        timeout: const Duration(milliseconds: 200), confirm: const Duration(milliseconds: 200)));
     await Future<void>.delayed(const Duration(milliseconds: 800));
     expect(messages, isEmpty);
   });
@@ -281,7 +328,8 @@ void main() {
     final messages = <Object?>[];
     port.listen(messages.add);
     // A zero deadline fires before any answer can arrive, as a timer does when a frozen process wakes.
-    sendWhenParentExits(Isolate.current, port.sendPort, timeout: Duration.zero, confirm: const Duration(seconds: 1));
+    addTearDown(sendWhenParentExits(Isolate.current, port.sendPort,
+        timeout: Duration.zero, confirm: const Duration(seconds: 1)));
     await Future<void>.delayed(const Duration(milliseconds: 1500));
     expect(messages, isEmpty);
   });

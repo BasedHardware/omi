@@ -284,8 +284,6 @@ class _SileroStep {
 /// error string; the state advances only on a finite probability.
 void _sileroWorker((SendPort, Isolate, int, int, int, int, int) setup) {
   final (replies, parent, sessionAddress, optionsAddress, inputAddress, stateAddress, rateAddress) = setup;
-  // Also ends when a destroyed engine never sends null, so the isolate group can go.
-  final requests = WorkerPort(parent);
   final session = OrtSession.fromAddress(sessionAddress);
   final options = OrtRunOptions.fromAddress(optionsAddress);
   final state = OrtValueTensor.fromAddress(stateAddress);
@@ -295,6 +293,8 @@ void _sileroWorker((SendPort, Isolate, int, int, int, int, int) setup) {
     'sr': OrtValueTensor.fromAddress(rateAddress),
   };
   final (out, stateData) = workerStateBuffer((out) => _floats(state, out));
+  // Also ends when a destroyed engine never sends null, so the isolate group can go.
+  final requests = WorkerPort(parent);
   requests.requests.listen((request) {
     Object reply;
     List<OrtValue?>? outputs;
