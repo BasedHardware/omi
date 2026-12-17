@@ -346,7 +346,11 @@ def budget_deadlines(root: Path, current_date: date) -> tuple[list[dict[str, str
     return soon, past
 
 
-def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -> tuple[list[str], list[str]]:
+def check(
+    root: Path, *, check_render: bool = True, as_of: date | None = None, deadlines_only: bool = False
+) -> tuple[list[str], list[str]]:
+    """``deadlines_only`` keeps the registry, merge-base diff and due-date rules and skips the whole-repo code,
+    deploy-declaration and rendered-doc scans (5-14 s in CI), so the pre-push fast tier can run it in under 1 s."""
     current_date = as_of or datetime.now(timezone.utc).date()
     registry_path = root / REGISTRY_PATH
     registry = load_registry(registry_path)
@@ -368,7 +372,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         if current != render_shadow_expiry(registry):
             errors.append(f"{SHADOW_EXPIRY_PATH}: shadow expiry table drift; regenerate with python3 scripts/render_shadow_expiry.py")
     flags = {entry["key"]: entry for entry in registry["flags"]}
-    for key, expected in parser_defaults(root).items():
+    for key, expected in ({} if deadlines_only else parser_defaults(root)).items():
         if key in flags and flags[key]["fail"] != expected:
             errors.append(f"{key}: fail must be {expected} for the shared boolean parser; regenerate the registry")
     grandfathered = sum(
@@ -387,11 +391,11 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     ignored = {entry["key"] for entry in registry["ignore"]}
     retired = {entry["key"] for entry in registry["retired"]}
     known = set(flags) | set(alias_to_key) | ignored | retired
-    reads = extract_code_reads(root, known)
+    reads = [] if deadlines_only else extract_code_reads(root, known)
     present = {read.key for read in reads}
     # A baseline row exists to grandfather a live flag's past-due deadline. Once the key is
     # retired or gone from the registry (and nothing reads it), the row is stale: delete it.
-    for key in sorted(baseline.keys() - flags.keys()):
+    for key in sorted(baseline.keys() - flags.keys() if not deadlines_only else ()):
         if key in retired:
             errors.append(f"{BASELINE_PATH}: stale row for retired key {key}; delete it")
         elif key not in present:
@@ -418,16 +422,17 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         check_owner_backlog(base, registry, current_date, errors, warnings)
         old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
         old_baseline = base_file(root, base_sha, BASELINE_PATH)
-        if old_baseline is not None or baseline_path.is_file():
+        if not deadlines_only and (old_baseline is not None or baseline_path.is_file()):
             check_baseline(baseline, old_baseline, flags, base_flags, present, current_date, errors)
         touched = {
             key
             for key, entry in flags.items()
             if entry != base_flags.get(key) or rulings.get(key) != old_rulings.get(key)
         }
-        touched.update(alias_to_key.get(key, key) for key in added_read_keys(root, base_sha, reads, known))
+        if not deadlines_only:
+            touched.update(alias_to_key.get(key, key) for key in added_read_keys(root, base_sha, reads, known))
         # Retain the prior deadlines in the report when a still-read baseline row is removed.
-        for key in baseline.keys() & (base_flags.keys() - flags.keys()):
+        for key in baseline.keys() & (base_flags.keys() - flags.keys()) if not deadlines_only else ():
             entry = base_flags[key]
             if present.intersection([key, *entry.get("aliases", [])]):
                 errors.append(f"{BASELINE_PATH}: cannot remove the registry row for still-read baseline key {key}")
@@ -440,10 +445,10 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             errors.append(f"{read.path}:{read.line}: retired name reintroduced: {read.key}")
         elif read.key not in known:
             errors.append(f"{read.path}:{read.line}: unregistered feature flag: {read.key}")
-    for key in sorted(set(flags) | set(alias_to_key)):
+    for key in sorted(set(flags) | set(alias_to_key)) if not deadlines_only else ():
         if key not in present:
             errors.append(f"stale registry entry: delete it or restore the read: {key}")
-    declarations = extract_deploy_declarations(root) + extract_action_declarations(root)
+    declarations = [] if deadlines_only else extract_deploy_declarations(root) + extract_action_declarations(root)
     for declared in declarations:
         if declared.key not in known:
             errors.append(f"{declared.path}:{declared.line}: undeclared registry flag: {declared.key}")
@@ -458,7 +463,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         )
 
     doc = root / "backend/docs/feature-flag-registry.md"
-    if check_render:
+    if check_render and not deadlines_only:
         old = doc.read_text(encoding="utf-8") if doc.is_file() else ""
         match = AS_OF.search(old)
         if match is None:
@@ -551,10 +556,13 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--skip-render", action="store_true")
+    parser.add_argument("--deadlines-only", action="store_true", help="registry and due-date rules only (fast tier)")
     parser.add_argument("--as-of", type=date.fromisoformat, help="YYYY-MM-DD; defaults to today")
     args = parser.parse_args()
     try:
-        errors, warnings = check(args.root.resolve(), check_render=not args.skip_render, as_of=args.as_of)
+        errors, warnings = check(
+            args.root.resolve(), check_render=not args.skip_render, as_of=args.as_of, deadlines_only=args.deadlines_only
+        )
         sys.stdout.flush()
     except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as error:
         print(f"feature-flag registry: {error}", file=sys.stderr)

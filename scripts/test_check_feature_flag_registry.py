@@ -242,6 +242,19 @@ class RegistryFixture(unittest.TestCase):
         errors, _ = check(self.root, check_render=False, as_of=date.fromisoformat(day))
         return "\n".join(errors)
 
+    def test_deadlines_only_fails_a_touched_overdue_row_without_scanning_code(self) -> None:
+        row = flag(review_by="2026-11-01", ramp=ramp_plan(done_by="2026-11-01"))
+        self.write_flags([row])
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.write("config/feature-flags.yaml", self.yaml([dict(row, summary="Touched gate")]))
+        self.write("backend/service.py", "")  # the full check would also report a stale entry
+        with redirect_stdout(StringIO()):
+            errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 30), deadlines_only=True)
+        joined = "\n".join(errors)
+        self.assertIn("overdue beyond the 7-day grace: EXAMPLE_ENABLED", joined)
+        self.assertNotIn("stale registry entry", joined)
+
     def test_untouched_debt_is_reported_and_ops_kill_additions_pass(self) -> None:
         original = self.overdue_base()
         new = [
