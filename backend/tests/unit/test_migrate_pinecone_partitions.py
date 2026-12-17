@@ -1,7 +1,7 @@
 """Operator guards: no inventory writes, no unreviewed rollout, owned resumes only."""
 
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -390,3 +390,162 @@ def test_qualification_script_direct_execution_reaches_safety_gate(tmp_path):
     assert 'This qualification permits only a dev index and loopback Firestore emulator' in result.stderr
     assert 'ModuleNotFoundError' not in result.stderr
     assert not (tmp_path / 'unused-proof.json').exists()
+
+
+# --- SCA-8262 audit/recovery of routes the new-owner probe placed --------------------------------
+
+AFTER_CUTOFF = datetime(2026, 12, 17, 9, tzinfo=timezone.utc)
+BEFORE_CUTOFF = datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def audit_args(tmp_path, monkeypatch):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('PINECONE_NEW_OWNER_CUTOFF_ISO', raising=False)
+    monkeypatch.setattr(state, '_reset_unwritten_partitioned_route', state._reset_unwritten_partitioned_route.to_wrap)
+    return cli.parse_args(['--index', cli.DEV_INDEX, '--audit-auto-partitioned', '--output-dir', str(tmp_path)])
+
+
+@pytest.mark.parametrize('extra', [['--rollback'], ['--pilot'], ['--resume'], ['--since', '2026-12-17T08:30:00']])
+def test_audit_refuses_migration_flags_and_naive_since(tmp_path, monkeypatch, extra):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    with pytest.raises(SystemExit):
+        cli.parse_args(['--index', cli.DEV_INDEX, '--audit-auto-partitioned', '--output-dir', str(tmp_path), *extra])
+
+
+def auto_route(key, *, revision=0, **extra):
+    row = {
+        'schema_version': 1,
+        'index_name': key.index_name,
+        'family': key.family,
+        'uid': key.uid,
+        'mode': 'partitioned',
+        'primary_namespace': key.partition_namespace,
+        'revision': revision,
+        'pending': {},
+        'latest_write_lsn': 0,
+        'unknown_freshness': True,
+        'uncertain_count': 0,
+    }
+    row.update(extra)
+    return row
+
+
+class PartitionedScanDB:
+    def __init__(self, rows):
+        self.rows = rows  # (key, row, create_time)
+        self.filters = []
+
+    def collection(self, name):
+        assert name == state.COLLECTION
+        return self
+
+    def where(self, *, filter):
+        self.filters.append((filter.field_path, filter.value))
+        return self
+
+    def limit(self, value):
+        self.bound = value
+        return self
+
+    def stream(self):
+        return iter(
+            SimpleNamespace(id=key.document_id, to_dict=lambda row=row: row, create_time=created)
+            for key, row, created in self.rows[: self.bound]
+        )
+
+
+def test_audit_selects_only_probe_placed_routes(audit_args):
+    since = audit_args.since_at
+    stamped = state.PartitionKey(cli.DEV_INDEX, 'ns2', 'stamped')
+    unstamped_new = state.PartitionKey(cli.DEV_INDEX, 'ns4', 'unstamped-new')
+    unstamped_old = state.PartitionKey(cli.DEV_INDEX, 'ns2', 'migrated-long-ago')
+    operator = state.PartitionKey(cli.DEV_INDEX, 'ns2', 'operator-cutover-today')
+    foreign = state.PartitionKey('other-index', 'ns2', 'foreign')
+    db = PartitionedScanDB(
+        [
+            (stamped, auto_route(stamped, registration_source='new_owner_probe'), since - timedelta(days=1)),
+            (unstamped_new, auto_route(unstamped_new), since + timedelta(minutes=5)),
+            (unstamped_old, auto_route(unstamped_old), since - timedelta(days=30)),
+            (operator, auto_route(operator, last_receipt_id='receipt-1'), since + timedelta(minutes=5)),
+            (foreign, auto_route(foreign, registration_source='new_owner_probe'), since),
+        ]
+    )
+    candidates, inventory = cli.select_auto_partitioned(audit_args, db)
+    assert db.filters == [('mode', 'partitioned')]
+    assert [key for key, _ in candidates] == [stamped, unstamped_new]
+    assert inventory == {'route_documents_scanned': 5, 'scan_complete': True}
+    audit_args.max_route_docs = 2
+    _, inventory = cli.select_auto_partitioned(audit_args, PartitionedScanDB(db.rows))
+    assert inventory['scan_complete'] is False
+
+
+class FakeShared:
+    def __init__(self, holds):
+        self.holds, self.requests = holds, 0
+
+    def holds_vectors(self, key):
+        self.requests += 1
+        return self.holds
+
+
+def audit_db(key, created_at, **route_extra):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    db = StrictFirestore()
+    db.rows[(state.COLLECTION, key.document_id)] = auto_route(key, **route_extra)
+    db.rows[('users', key.uid)] = {'created_at': created_at}
+    return db
+
+
+@pytest.mark.parametrize(
+    'created_at, holds, revision, apply, status, mode_after',
+    [
+        (AFTER_CUTOFF, False, 0, True, 'keep', 'partitioned'),
+        (AFTER_CUTOFF, True, 0, False, 'reset_eligible', 'partitioned'),  # dry run writes nothing
+        (AFTER_CUTOFF, True, 0, True, 'reset', 'legacy'),
+        (AFTER_CUTOFF, None, 0, True, 'reset', 'legacy'),  # unproven shared copy
+        (BEFORE_CUTOFF, False, 0, True, 'reset', 'legacy'),  # dormant owner
+        (BEFORE_CUTOFF, True, 3, True, 'rollback_required', 'partitioned'),  # written: never reset
+        (AFTER_CUTOFF, True, 3, True, 'rollback_required', 'partitioned'),
+    ],
+)
+def test_audit_classifies_and_resets_only_never_written_routes(
+    audit_args, created_at, holds, revision, apply, status, mode_after
+):
+    key = state.PartitionKey(cli.DEV_INDEX, 'ns2', 'owner')
+    db = audit_db(key, created_at, revision=revision)
+    audit_args.apply = apply
+    result = cli.audit_auto_partitioned_key(audit_args, key, None, db, FakeShared(holds))
+    assert result['status'] == status
+    assert result['shared_namespace_holds_vectors'] is holds
+    assert db.rows[(state.COLLECTION, key.document_id)]['mode'] == mode_after
+
+
+def test_audit_reset_races_with_a_write_and_refuses(audit_args, monkeypatch):
+    key = state.PartitionKey(cli.DEV_INDEX, 'ns2', 'owner')
+    db = audit_db(key, BEFORE_CUTOFF)
+    audit_args.apply = True
+    real_reset = state.reset_unwritten_partitioned_route
+
+    def write_lands_first(key, *, firestore_client):
+        row = db.rows[(state.COLLECTION, key.document_id)]
+        row['revision'] = 2  # a writer admitted and finished between audit read and reset
+        return real_reset(key, firestore_client=firestore_client)
+
+    monkeypatch.setattr(state, 'reset_unwritten_partitioned_route', write_lands_first)
+    result = cli.audit_auto_partitioned_key(audit_args, key, None, db, FakeShared(True))
+    assert result['status'] == 'rollback_required'
+    assert db.rows[(state.COLLECTION, key.document_id)]['mode'] == 'partitioned'
+
+
+def test_audit_main_writes_a_receipt_and_needs_the_provider_key(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('PINECONE_API_KEY', raising=False)
+    monkeypatch.setattr(cli, 'get_data_plane_firestore_client', lambda: PartitionedScanDB([]))
+    code = cli.main(['--index', cli.DEV_INDEX, '--audit-auto-partitioned', '--output-dir', str(tmp_path)])
+    assert code == 2
+    (receipt,) = tmp_path.glob('run-*.json')
+    report = json.loads(receipt.read_text())
+    assert (report['mode'], report['status'], report['apply']) == ('audit_auto_partitioned', 'STOPPED', False)
+    assert report['inventory']['scan_complete'] is True

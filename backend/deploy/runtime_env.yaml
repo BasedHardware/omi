@@ -2764,7 +2764,7 @@ environments:
               category: integrations
               value: memories-backend-dev
             PINECONE_NEW_OWNER_PARTITION_FAMILIES:
-              value: ns2,ns4
+              value: 'off'
               category: ops_kill
             OMI_ENV_STAGE:
               value: dev
@@ -2849,7 +2849,7 @@ environments:
               category: integrations
               value: memories-backend-dev
             PINECONE_NEW_OWNER_PARTITION_FAMILIES:
-              value: ns2,ns4
+              value: 'off'
               category: ops_kill
             X_OAUTH_CLIENT_ID:
               env_var: X_OAUTH_CLIENT_ID
@@ -7203,7 +7203,7 @@ environments:
               category: integrations
               value: memories-backend
             PINECONE_NEW_OWNER_PARTITION_FAMILIES:
-              value: ns2,ns4
+              value: 'off'
               category: ops_kill
             OMI_ENV_STAGE:
               value: prod
@@ -7312,7 +7312,7 @@ environments:
               category: integrations
               value: memories-backend
             PINECONE_NEW_OWNER_PARTITION_FAMILIES:
-              value: ns2,ns4
+              value: 'off'
               category: ops_kill
             X_OAUTH_CLIENT_ID:
               env_var: X_OAUTH_CLIENT_ID
