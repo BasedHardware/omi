@@ -42,12 +42,17 @@ Code: `backend/diarizer/batch_pipeline_phrase_boost.py`, `backend/diarizer/batch
   terms, then People names; at most 100). Shared across pods in Redis for 15 min and in-process for 60 s; a failed
   load is retried after 60 s. Loads run on their own 4-thread pool, start beside policy, and are awaited at most
   0.25 s after every decision is final (never past the deadline). Metric:
-  `omi_batch_pipeline_admission_vocabulary_total{outcome=served|pending|skipped|shared|loaded|failed}`; `loaded` is the
-  Firestore-read count.
+  `omi_batch_pipeline_admission_vocabulary_total{outcome=served|pending|skipped|shared|loaded|failed}`; each `loaded`
+  is 3 document reads, plus up to 200 People reads when the shared People seed has expired.
 - **Worker.** `compute_client` parses entries leniently (leased owners only; a malformed entry is dropped, never a
   bad receipt) and hands them to `OwnerVocabularies.offer`, which keeps each owner's latest vocabulary (at most
   1024 owners) and builds trees on one `phrase-boost-prepare` thread. The single ASR call site passes
   `biasing=[vocabulary_of(owner) for row in batch]`, `None` for owners without one.
+- **Rollback.** An opted-in response always carries `vocabularies` (possibly empty). A receipt without the field
+  (an older or rolled-back server) makes the worker forget its allowed owners' vocabularies, so they decode
+  unboosted rather than on stale phrases. An owner merely missing from the map (load pending) keeps its last one.
+- **Empty-ASR recovery stays unboosted.** `recover_empty`'s single-item retry calls `transcribe_batch` without
+  `biasing`, exactly as before this PR, so the recovery path keeps today's behavior.
 - **Freshness.** A vocabulary edit reaches the worker within about 16 minutes (Redis TTL plus local TTL); the new
   hash is a new LRU key.
 

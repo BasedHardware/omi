@@ -315,9 +315,16 @@ class ComputeClient:
             raise
         # Vocabularies are a hint beside the receipt: never part of it, never able to fail it.
         vocabularies = result.pop('vocabularies', None)
-        if sink is not None and vocabularies is not None:
+        if sink is not None:
             try:
-                parsed = parse_vocabularies(vocabularies, {lease.item.owner_id for lease in leases})
+                if vocabularies is None:
+                    # A server without the field (older, or rolled back): forget the allowed owners'
+                    # earlier vocabularies so they decode unboosted, never on stale phrases.
+                    allowed = set(result['allowed'])
+                    owners = {lease.item.owner_id for lease in leases if lease.item.segment_id in allowed}
+                    parsed = {owner_id: ('', ()) for owner_id in owners}
+                else:
+                    parsed = parse_vocabularies(vocabularies, {lease.item.owner_id for lease in leases})
                 if parsed:
                     sink(parsed)
             except Exception as error:

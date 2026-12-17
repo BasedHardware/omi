@@ -506,7 +506,6 @@ async def authorize(
     result = {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}
     if vocabularies is not None and allowed:
         owners = [owner_of[segment] for segment in allowed if segment in owner_of]
-        found = await vocabularies.lookup(owners, budget=deadline - time.monotonic())
-        if found:
-            result['vocabularies'] = found
+        # Always present on opt-in, even empty: its absence tells the worker the server cannot send any.
+        result['vocabularies'] = await vocabularies.lookup(owners, budget=deadline - time.monotonic())
     return result

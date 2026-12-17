@@ -187,6 +187,17 @@ def test_authorize_attaches_vocabularies_for_allowed_owners_only(monkeypatch):
     assert result['vocabularies'] == {lease.item.owner_id: av.entry(['Vesper Line'])}
 
 
+def test_opted_in_receipt_always_carries_the_field(monkeypatch):
+    store, _, lease, _ = setup(monkeypatch)
+
+    class Empty(FakeVocabularies):
+        async def lookup(self, owners, *, budget):
+            return {}
+
+    result = asyncio.run(admission.authorize(store, tokens(lease), now=1, vocabularies=Empty()))
+    assert result['allowed'] == [lease.item.segment_id] and result['vocabularies'] == {}
+
+
 def test_authorize_without_the_opt_in_is_todays_receipt(monkeypatch):
     store, _, lease, _ = setup(monkeypatch)
     result = asyncio.run(admission.authorize(store, tokens(lease), now=1))
@@ -273,11 +284,22 @@ def test_failing_sink_never_fails_the_receipt():
     assert client(reply)([lease('u1', 'o1')]) == RECEIPT
 
 
-def test_older_server_without_vocabularies_still_authorizes():
+def test_older_server_without_vocabularies_still_authorizes_and_forgets_allowed_owners():
     got = []
     compute_client.set_vocabulary_sink(got.append)
-    assert client(RECEIPT)([lease('u1', 'o1')]) == RECEIPT
-    assert got == []
+    assert client(RECEIPT)([lease('u1', 'o1'), lease('u2', 'held')]) == RECEIPT
+    assert got == [{'o1': ('', ())}]  # Only allowed owners; a held one keeps its entry.
+
+
+def test_server_rollback_never_leaves_stale_phrases_on_the_worker():
+    owners = pb.OwnerVocabularies(lambda vocabulary: None)
+    compute_client.set_vocabulary_sink(owners.offer)
+    client({**RECEIPT, 'vocabularies': {'o1': {'hash': 'h1', 'phrases': ['Vesper Line']}}})([lease('u1', 'o1')])
+    assert owners.of('o1') is not None
+    client({**RECEIPT, 'vocabularies': {}})([lease('u1', 'o1')])
+    assert owners.of('o1') is not None  # Present but empty: the load is pending, keep the last one.
+    client(RECEIPT)([lease('u1', 'o1')])
+    assert owners.of('o1') is None  # No field at all: the server cannot send vocabularies.
 
 
 def test_receipt_cap_grows_only_for_a_worker_that_asked():

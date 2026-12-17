@@ -6,7 +6,7 @@ read at all, so ``BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED=false`` on the
 worker pool also means zero Firestore cost here.
 
 Spend decisions never wait on a vocabulary:
-- Loads run on their own small thread pool, never on ``db_executor``.
+- Loads run on ``batch_vocabulary_executor`` (4 workers), never on ``db_executor``.
 - Each owner is loaded at most once at a time per process, and at most
   ``MAX_INFLIGHT`` loads run at once; past that a miss is skipped.
 - After every decision is final, ``authorize`` waits at most ``WAIT_SECONDS`` (never past its deadline)
@@ -17,13 +17,15 @@ Firestore reads: a load reads the explicit and learned terms and People names
 (``include_memory=False``; about 3 documents, People served from the shared
 Redis seed). Its result is shared across pods in Redis for ``SHARED_TTL_SECONDS``
 and kept in-process for ``LOCAL_TTL_SECONDS``, so one owner costs at most one
-load per ``SHARED_TTL_SECONDS`` fleet-wide (``omi_batch_pipeline_admission_vocabulary_total``
-counts them as ``outcome=loaded``).
+load per ``SHARED_TTL_SECONDS`` fleet-wide. ``outcome=loaded`` counts loads, not reads: each is 3
+document reads, plus up to 200 People reads when the shared People seed (6 h) has expired.
+
+An opted-in response always carries ``vocabularies`` (possibly empty), so a worker can tell
+"no entry yet" (keep its last) from a server without this field (forget the owners it allowed).
 """
 
 import asyncio
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import logging
 import time
@@ -32,6 +34,7 @@ from typing import Any, Iterable
 from prometheus_client import Counter
 
 from database import redis_db
+from utils.executors import batch_vocabulary_executor
 from utils.llm.known_spellings import user_vocabulary
 
 logger = logging.getLogger(__name__)
@@ -54,8 +57,6 @@ VOCABULARY = Counter(
     'Phrase-boost vocabularies on /authorize-compute: served, pending, skipped; loads: shared (Redis), loaded (Firestore), failed',
     ['outcome'],
 )
-
-_executor = ThreadPoolExecutor(max_workers=MAX_INFLIGHT, thread_name_prefix='batch-vocabulary')
 
 
 def entry(phrases: Iterable[object]) -> dict[str, Any]:
@@ -96,7 +97,7 @@ class VocabularyCache:
 
     def __init__(self, loader=load, *, executor=None, clock=time.monotonic):
         self._loader = loader
-        self._executor = executor or _executor
+        self._executor = executor or batch_vocabulary_executor
         self._clock = clock
         # uid -> (expires_at, entry or None for a recent failure)
         self._local: OrderedDict[str, tuple[float, dict[str, Any] | None]] = OrderedDict()
