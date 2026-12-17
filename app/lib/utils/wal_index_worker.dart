@@ -552,6 +552,16 @@ class WalIndexWorker {
     String? faultForTesting,
   }) async {
     final handle = WalIndexLockHandle.open('$path.writer.lock');
+    // The worker's own descriptor, taken while [handle] is held: once this isolate exits, a collection closes
+    // [handle], and its number can name any file opened next.
+    final int? workerFd;
+    try {
+      workerFd = WalIndexLockHandle.dupFd(handle?.fd);
+    } catch (_) {
+      handle?.close();
+      rethrow;
+    }
+    beforeSpawnForTesting?.call(handle);
     final worker = WalIndexWorker._(serialize);
     final exit = ReceivePort();
     exit.listen((_) {
@@ -564,7 +574,7 @@ class WalIndexWorker {
         _runIndexWorker,
         (
           path: path,
-          lockFd: handle?.fd,
+          lockFd: workerFd,
           recover: recover,
           seedPath: seedPath ?? (seedFromDisk ? path : null),
           seedStamp: seedStamp,
@@ -584,6 +594,7 @@ class WalIndexWorker {
       );
     } catch (_) {
       exit.close();
+      if (workerFd != null) WalIndexLockHandle.closeFd(workerFd);
       handle?.close();
       worker._events.close();
       rethrow;
@@ -596,6 +607,10 @@ class WalIndexWorker {
       rethrow;
     }
   }
+
+  /// Test-only: sees the spawning isolate's lock handle after the worker's descriptor is taken, before the spawn.
+  @visibleForTesting
+  static void Function(WalIndexLockHandle? handle)? beforeSpawnForTesting;
 
   /// Test-only: called once when a worker isolate ends, so a test that stands for a killed process can stop
   /// every later write before the next line of the app runs.
@@ -660,17 +675,18 @@ class WalIndexWorker {
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
-  // The parent's handle is closed by garbage collection once the parent exits, maybe in the middle of a write.
-  final lock = WalIndexLockHandle.duplicate(args.lockFd);
-  // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
-  final requests = WorkerPort(args.parent);
+  // The descriptor the parent took for this worker (see WalIndexWorker.start).
+  final lock = WalIndexLockHandle.adopt(args.lockFd);
+  WorkerPort? requests;
   Future<void> Function()? closeJournal;
   try {
-    await _serveIndex(args, requests, lock?.fd, (close) => closeJournal = close);
+    // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
+    final port = requests = WorkerPort(args.parent);
+    await _serveIndex(args, port, lock?.fd, (close) => closeJournal = close);
   } finally {
     await closeJournal?.call();
     lock?.close();
-    requests.close();
+    requests?.close();
   }
 }
 
