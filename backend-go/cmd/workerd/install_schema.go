@@ -105,7 +105,7 @@ func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, err
 }
 
 func (l ledger) applyFile(ctx context.Context, tx pgx.Tx, name, sql, checksum string) error {
-	if _, err := tx.Exec(ctx, sql); err != nil {
+	if err := pg.ApplyMigration(ctx, tx, sql); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, l.record, name, checksum)
