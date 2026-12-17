@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "images": [
+    {"file": "001-mobile-ios-connect-closed-before.png", "platform": "mobile-ios", "description": "Before: Connect page after the accessory sheet is closed (same as before opening it)", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "002-mobile-ios-connect-closed-after.png", "platform": "mobile-ios", "description": "After: Connect page after a plain close: checklist, Try Again, Having trouble?", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "003-mobile-ios-connect-nothing-found-after.png", "platform": "mobile-ios", "description": "After: Connect page after a sheet that listed nothing: No Omi Found", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "004-mobile-ios-onboarding-nothing-found-after.png", "platform": "mobile-ios", "description": "After: onboarding pairing step after a sheet that listed nothing: No Omi Found", "captured_by": "agent", "source": "visual-audit"}
+  ]
+}
