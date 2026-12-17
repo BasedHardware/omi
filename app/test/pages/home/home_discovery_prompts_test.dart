@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/pages/home/widgets/home_discovery_prompts.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
@@ -289,6 +290,97 @@ void main() {
     await tasks.ensureLoaded();
     await mount(tester, tasks: tasks);
     expect(find.text('You have 6 unresolved tasks'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final arm in ['control', 'test']) {
+    _testHome('AI $arm survives disconnect, reconnect and a detached Home restart', (tester) async {
+      await seed(elapsed: 1, agentEligible: true);
+      AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+      addTearDown(AgentCardGate.resetInstance);
+      final pendant = AuditDeviceProvider(connected: true, device: sampleRenderPendant);
+      final detached = AuditDeviceProvider(device: BtDevice.empty());
+      final paired = ValueNotifier(true);
+      addTearDown(paired.dispose);
+      addTearDown(pendant.dispose);
+      addTearDown(detached.dispose);
+      final exposures = <String>[];
+      final card = find.byKey(const ValueKey('home_agent_card'));
+      final expected = arm == 'control' ? findsNothing : findsOneWidget;
+      Future<void> open() => mount(tester,
+          arm: arm,
+          readFlags: () async => (agent: true, mac: false, tasks: true),
+          recordExposure: (prompt, value) => exposures.add(value),
+          wrap: (slot) => ValueListenableBuilder<bool>(
+              valueListenable: paired,
+              builder: (_, connected, child) => ChangeNotifierProvider<DeviceProvider>.value(
+                    value: connected ? pendant : detached,
+                    child: child,
+                  ),
+              child: slot));
+      await open();
+      expect(exposures, contains(arm));
+      expect(card, expected);
+      exposures.clear();
+      paired.value = false;
+      await tester.pumpAndSettle();
+      expect(card, expected);
+      expect(exposures, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open();
+      expect(card, expected);
+      expect(exposures, isEmpty);
+      paired.value = true;
+      await tester.pumpAndSettle();
+      expect(card, expected);
+      expect(exposures, contains(arm));
+      expect(
+          SharedPreferencesUtil().getString(AgentCardGate.shownDayKey(_uid)), arm == 'control' ? isEmpty : isNotEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  _testHome('AI control waits for a confirmed off rule when unpaired, without affecting another account',
+      (tester) async {
+    await seed(elapsed: 1, agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    final card = find.byKey(const ValueKey('home_agent_card'));
+    await mount(tester, arm: 'control', recordExposure: (_, __) {});
+    await tester.pumpWidget(const SizedBox.shrink());
+    final read = Completer<HomeDiscoveryFlags?>();
+    var reads = 0;
+    Future<void> detached() => mount(tester,
+        wrap: (slot) => ChangeNotifierProvider<DeviceProvider>(
+            create: (_) => AuditDeviceProvider(device: BtDevice.empty()), child: slot),
+        onAssign: () => fail('Disconnect must not assign an arm'),
+        readFlags: () async => ++reads == 1 ? null : read.future);
+    await detached();
+    expect(card, findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    expect(card, findsNothing);
+    read.complete((agent: false, mac: false, tasks: true));
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    SharedPreferencesUtil().uid = 'never-enrolled';
+    await detached();
+    expect(card, findsOneWidget);
+    expect(reads, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('a prior discovery day without an AI assignment keeps the ordinary unpaired card', (tester) async {
+    await seed(elapsed: 1, agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    await mount(tester,
+        arm: 'control',
+        wrap: (slot) => ChangeNotifierProvider<DeviceProvider>(
+            create: (_) => AuditDeviceProvider(device: BtDevice.empty()), child: slot),
+        readFlags: () => fail('No experiment read for an unpaired nonparticipant'),
+        onAssign: () => fail('No assignment for an unpaired nonparticipant'));
+    expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

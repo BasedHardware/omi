@@ -2,6 +2,7 @@
 
 from database import transcript_pointer
 
+import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -19,8 +20,15 @@ from models.review import ReviewChange, ChangeRef
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from models.review_context import build_context, question_source
-from utils.review_projection import repair_user_segment_vectors, sync_conversations, sync_transcript_chunks
+from utils.review_projection import (
+    defer_user_segment_vectors,
+    repair_user_segment_vectors,
+    sync_conversations,
+    sync_transcript_chunks,
+)
 from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+
+logger = logging.getLogger(__name__)
 
 
 class _AlreadySettled(Exception):
@@ -320,7 +328,7 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
             if raw.get('has_user_transcript_corrections') and not repair_user_segment_vectors(
                 uid, conversation_id, firestore_client=database
             ):
-                return 'vectors_pending'
+                return defer_user_segment_vectors('gate_unavailable')
             return 'ok'
         now = datetime.now(timezone.utc)
         change_id = str(uuid4())
@@ -391,6 +399,11 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
             try:
                 _sync_search(uid, conversation_id, database)
             except DestructiveOperationInProgress:
-                return 'vectors_pending'
+                return defer_user_segment_vectors('gate_unavailable')
+            except Exception as error:
+                logger.warning(
+                    'Transcript search sync failed after commit, deferring vector repair (%s)', type(error).__name__
+                )
+                return defer_user_segment_vectors('unavailable')
             return 'ok'
     raise AssertionError('unreachable transcript retry')
