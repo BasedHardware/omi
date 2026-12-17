@@ -7,7 +7,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from config.batch_language_recovery import parked_recovery_scope
-from database.batch_pipeline_quarantine_recovery import parked_language_candidates
+from database.batch_pipeline_quarantine_recovery import RECOVERY_PARKED_LANGUAGE_CURSOR, parked_language_candidates
 from tests.unit.test_batch_language_recovery import WORDS, guarded
 from tests.unit.test_batch_pipeline_quarantine_recovery import legacy_dependencies, row, setup  # noqa: F401
 from utils.batch_pipeline import quarantine_recovery as module
@@ -236,7 +236,50 @@ def test_a_failed_page_leaves_the_walk_alone(parked, monkeypatch):
     parked.query.side_effect = RuntimeError('synthetic')
     parked.recovery.sweep()
     assert row(parked.client)['state'] == 'quarantine_parked'
-    assert parked.recovery._parked_cursor == (0, None)
+    assert ('batch_pipeline_prod_control', RECOVERY_PARKED_LANGUAGE_CURSOR) not in parked.client.rows
+
+
+def other_parked_rows(parked, count):
+    """Parked rows of the owner that are not language holds: every pass reads them as ineligible."""
+    template = dict(row(parked.client))
+    for index in range(count):
+        sid = f'a-other-{index}'
+        parked.client.rows[('batch_pipeline_prod_jobs', sid)] = parked_job(
+            {**template, 'segment_id': sid}, reason={'stage': 'validation', 'reason': 'empty_asr'}
+        )
+
+
+def new_leader(parked):
+    """The sweep moving to a fresh instance: same store, nothing kept in memory."""
+    leader = module.QuarantineRecovery(
+        parked.recovery.store, parked.recovery.artifacts, stt=parked.stt, clock=lambda: NOW
+    )
+    leader.dispatch = Mock(return_value='queued')
+    return leader
+
+
+def test_a_new_leader_resumes_the_owner_page_after_the_rows_already_walked(parked, monkeypatch):
+    other_parked_rows(parked, 4)
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '16')
+    switch_on(monkeypatch, owners=parked.owner)
+    parked.recovery.sweep()
+    assert parked.query.call_args.kwargs == {'limit': 2, 'after_id': None}
+    leader = new_leader(parked)
+    leader.sweep()
+    assert parked.query.call_args.kwargs == {'limit': 2, 'after_id': 'a-other-1'}
+    new_leader(parked).sweep()
+    assert parked.query.call_args.kwargs == {'limit': 2, 'after_id': 'a-other-3'}
+    assert row(parked.client)['state'] == 'quarantined'
+
+
+def test_a_changed_owner_scope_starts_its_page_from_the_first_row(parked, monkeypatch):
+    other_parked_rows(parked, 4)
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '16')
+    switch_on(monkeypatch, owners=parked.owner)
+    parked.recovery.sweep()
+    switch_on(monkeypatch, owners=f'{parked.owner},another-owner')
+    new_leader(parked).sweep()
+    assert parked.query.call_args_list[-1].kwargs == {'limit': 2, 'after_id': None}
 
 
 def held_language_unit(client, **changes):
