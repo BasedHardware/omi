@@ -470,6 +470,35 @@ describe("the sensitive field wall over every scoped GET handler", () => {
     expect(texts).toContain(SAMPLED_QUESTION);
   });
 
+  it("follows an existing users:read denial to conversation content", async () => {
+    // "no-user-data" is a deputy with deny: ["users:read"] and nothing else:
+    // it must lose users:content:read with it.
+    const questions = route("GET /api/omi/chat-lab/questions");
+    const sampled = JSON.stringify(
+      await (await call(questions, "no-user-data")).json()
+    );
+    expect(sampled).toContain(CURATED_QUESTION);
+    expect(sampled).not.toContain(SAMPLED_QUESTION);
+
+    const notifications = route(
+      "GET /api/omi/notifications/user-notifications"
+    );
+    expect((await call(notifications, "no-user-data")).status).toBe(403);
+  });
+
+  it("denies conversation content alone while keeping users:read", async () => {
+    // "no-user-content" is a deputy with deny: ["users:content:read"].
+    const notifications = route(
+      "GET /api/omi/notifications/user-notifications"
+    );
+    expect((await call(notifications, "no-user-content")).status).toBe(403);
+
+    const csat = route("GET /api/omi/csat/stats");
+    const comments = (await (await call(csat, "no-user-content")).json())
+      .comments;
+    expect(comments[0]).toMatchObject({ comment: "USER-CONTENT-SENTINEL" });
+  });
+
   it("serves no sampled chat-lab questions without users:content:read even when none are curated", async () => {
     // With no curated questions the route would fold sampled user messages
     // into `questions` under `text` — a field name too generic for the

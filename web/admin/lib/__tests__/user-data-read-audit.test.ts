@@ -27,7 +27,10 @@ vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 import { GET as userNotificationsGET } from "@/app/api/omi/notifications/user-notifications/route";
 import { GET as chatLabQuestionsGET } from "@/app/api/omi/chat-lab/questions/route";
 import { GET as fairUseUserGET } from "@/app/api/omi/fair-use/user/[uid]/route";
-import { sanitizeReason } from "@/lib/audit-user-read";
+import {
+  USER_READ_AUDIT_COLLECTION,
+  sanitizeReason,
+} from "@/lib/audit-user-read";
 
 const TARGET = "target-user-0001";
 const T0 = Date.parse("2026-10-01T12:00:00.000Z");
@@ -48,6 +51,16 @@ function seed() {
     email: "support@example.com",
   });
   db.table("adminData").set("viewer", { accessRole: "viewer" });
+  // Existing overrides: a deputy denied users:read loses conversation
+  // content with it; one denied only users:content:read keeps users:read.
+  db.table("adminData").set("deputy-no-users", {
+    accessRole: "deputy",
+    scopeOverrides: { deny: ["users:read"] },
+  });
+  db.table("adminData").set("deputy-no-content", {
+    accessRole: "deputy",
+    scopeOverrides: { deny: ["users:content:read"] },
+  });
 
   db.table("users").set(TARGET, {
     email: "user@example.com",
@@ -73,6 +86,13 @@ function seed() {
     sender: "human",
     text: SAMPLED_QUESTION,
     created_at: iso(T0 - 3600_000),
+  });
+  // Enhanced protection stores message text encrypted.
+  db.table(`users/${TARGET}/messages`).set("m-human-enh", {
+    sender: "human",
+    text: "CIPHERTEXT-QUESTION",
+    data_protection_level: "enhanced",
+    created_at: iso(T0 - 2 * 3600_000),
   });
   db.table(`users/${TARGET}/conversations`).set("c-enh", {
     created_at: iso(T0 - 60_000),
@@ -112,7 +132,7 @@ beforeEach(() => {
   state.failAudit = false;
   (db as any).collection = (name: string) => {
     state.opened.push(name);
-    if (name === "adminAuditLog" && state.failAudit) {
+    if (name === USER_READ_AUDIT_COLLECTION && state.failAudit) {
       return {
         doc: () => ({
           set: async () => {
@@ -133,7 +153,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-const auditRows = () => (state.db as FakeFirestore).rows("adminAuditLog");
+const auditRows = () =>
+  (state.db as FakeFirestore).rows(USER_READ_AUDIT_COLLECTION);
+const rosterAuditRows = () => (state.db as FakeFirestore).rows("adminAuditLog");
 const userReads = () => state.opened.filter((name) => name === "users");
 
 const notifications = (caller: string, query = "") =>
@@ -186,7 +208,7 @@ describe("fail-closed user_data.read audit", () => {
     ]) {
       state.opened = [];
       expect((await run()).status).toBe(200);
-      const audit = state.opened.indexOf("adminAuditLog");
+      const audit = state.opened.indexOf(USER_READ_AUDIT_COLLECTION);
       expect(audit).toBeGreaterThanOrEqual(0);
       expect(state.opened.indexOf("users")).toBeGreaterThan(audit);
     }
@@ -202,15 +224,13 @@ describe("fail-closed user_data.read audit", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       action: "user_data.read",
-      actor: { type: "human", id: "admin", email: null },
-      target: { uid: TARGET, email: null },
-      before: null,
-      after: null,
+      actor: { uid: "admin", email: null },
+      targetUid: TARGET,
       route: "GET /api/omi/notifications/user-notifications",
       fieldsAccessed: expect.arrayContaining(["messages", "memories"]),
       reason: "ticket 42 follow-up",
     });
-    expect(Date.parse(rows[0].at)).not.toBeNaN();
+    expect(Date.parse(rows[0].timestamp)).not.toBeNaN();
     const stored = JSON.stringify(rows[0]);
     for (const content of [PLAIN_TEXT, PLAIN_SEGMENT, "likes green tea"]) {
       expect(stored).not.toContain(content);
@@ -224,12 +244,25 @@ describe("fail-closed user_data.read audit", () => {
     expect(auditRows()).toEqual([
       expect.objectContaining({
         action: "user_data.read",
-        actor: { type: "human", id: "deputy", email: null },
-        target: { uid: null, email: null },
+        actor: { uid: "deputy", email: null },
+        targetUid: null,
         route: "GET /api/omi/chat-lab/questions",
         fieldsAccessed: ["messages"],
       }),
     ]);
+  });
+
+  it("keeps reads out of the team audit log that team:read and the agent can list", async () => {
+    for (const run of [
+      () => notifications("owner"),
+      () => questions("owner"),
+      () => fairUse("support"),
+    ]) {
+      expect((await run()).status).toBe(200);
+    }
+    expect(auditRows()).toHaveLength(3);
+    expect(rosterAuditRows()).toEqual([]);
+    expect(state.opened).not.toContain("adminAuditLog");
   });
 
   it("omits the reason when none is sent, and caps a long one", () => {
@@ -257,7 +290,7 @@ describe("users:content:read", () => {
     ]);
     expect(JSON.stringify(body)).not.toContain(SAMPLED_QUESTION);
     expect(userReads()).toEqual([]);
-    expect(state.opened).not.toContain("adminAuditLog");
+    expect(state.opened).not.toContain(USER_READ_AUDIT_COLLECTION);
   });
 
   it("keeps support on fair-use user detail, with the read audited", async () => {
@@ -270,8 +303,8 @@ describe("users:content:read", () => {
     expect(auditRows()).toEqual([
       expect.objectContaining({
         action: "user_data.read",
-        actor: { type: "human", id: "support", email: "support@example.com" },
-        target: { uid: TARGET, email: null },
+        actor: { uid: "support", email: "support@example.com" },
+        targetUid: TARGET,
         route: "GET /api/omi/fair-use/user/[uid]",
       }),
     ]);
@@ -286,9 +319,49 @@ describe("users:content:read", () => {
     }
   );
 
+  it("follows an existing users:read denial to conversation content", async () => {
+    expect((await notifications("deputy-no-users")).status).toBe(403);
+    const body = await (await questions("deputy-no-users")).json();
+    expect(JSON.stringify(body)).not.toContain(SAMPLED_QUESTION);
+    expect(body.questions).toEqual([
+      { id: "c1", text: CURATED_QUESTION, context_type: "conversations" },
+    ]);
+    expect((await fairUse("deputy-no-users")).status).toBe(403);
+    expect(auditRows()).toEqual([]);
+    expect(userReads()).toEqual([]);
+  });
+
+  it("denies conversation content alone while keeping users:read", async () => {
+    expect((await notifications("deputy-no-content")).status).toBe(403);
+    const body = await (await questions("deputy-no-content")).json();
+    expect(JSON.stringify(body)).not.toContain(SAMPLED_QUESTION);
+    expect(auditRows()).toEqual([]);
+    expect(userReads()).toEqual([]);
+
+    const fairUseResponse = await fairUse("deputy-no-content");
+    expect(fairUseResponse.status).toBe(200);
+    expect(auditRows()).toEqual([
+      expect.objectContaining({
+        actor: { uid: "deputy-no-content", email: null },
+        targetUid: TARGET,
+      }),
+    ]);
+  });
+
   it("refuses a viewer on user-notifications", async () => {
     expect((await notifications("viewer")).status).toBe(403);
     expect(userReads()).toEqual([]);
+  });
+});
+
+describe("enhanced data protection in chat-lab sampling", () => {
+  it("skips enhanced messages instead of sampling their ciphertext", async () => {
+    (state.db as FakeFirestore).table("admin/chat_lab/questions").delete("c1");
+    const response = await questions("owner");
+    expect(response.status).toBe(200);
+    const text = JSON.stringify(await response.json());
+    expect(text).toContain(SAMPLED_QUESTION);
+    expect(text.toLowerCase()).not.toContain("ciphertext");
   });
 });
 

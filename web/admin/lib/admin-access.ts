@@ -199,6 +199,9 @@ export function accessFor(
   const scopes = new Set<Scope>(ROLES[raw].scopes);
   for (const scope of overrides.grant ?? []) scopes.add(scope);
   for (const scope of overrides.deny ?? []) scopes.delete(scope);
+  // Conversation content is a sub-scope of user data: denying users:read
+  // also denies it, and a grant cannot hand it out on its own.
+  if (!scopes.has("users:read")) scopes.delete("users:content:read");
   return {
     kind: "role",
     role: raw,

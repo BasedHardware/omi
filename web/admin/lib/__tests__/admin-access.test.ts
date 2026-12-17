@@ -75,6 +75,44 @@ describe("accessFor", () => {
   });
 });
 
+describe("users:content:read is a sub-scope of users:read", () => {
+  it.each(["deputy", "admin"] as const)(
+    "an existing %s denial of users:read also denies conversation content",
+    (role) => {
+      const { scopes } = accessFor({
+        accessRole: role,
+        scopeOverrides: { deny: ["users:read"] },
+      });
+      expect(scopes).not.toContain("users:read");
+      expect(scopes).not.toContain("users:content:read");
+    }
+  );
+
+  it("denying users:content:read alone keeps users:read", () => {
+    const { scopes } = accessFor({
+      accessRole: "deputy",
+      scopeOverrides: { deny: ["users:content:read"] },
+    });
+    expect(scopes).toContain("users:read");
+    expect(scopes).not.toContain("users:content:read");
+  });
+
+  it("a grant cannot hand out conversation content without users:read", () => {
+    expect(
+      accessFor({
+        accessRole: "viewer",
+        scopeOverrides: { grant: ["users:content:read"] },
+      }).scopes
+    ).not.toContain("users:content:read");
+    expect(
+      accessFor({
+        accessRole: "support",
+        scopeOverrides: { grant: ["users:content:read"] },
+      }).scopes
+    ).toContain("users:content:read");
+  });
+});
+
 describe("pageScope", () => {
   it("maps dashboard pages to the scope their sidebar entry needs", () => {
     expect(pageScope("/dashboard")).toBe("analytics:read");

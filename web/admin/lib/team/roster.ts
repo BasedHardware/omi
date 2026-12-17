@@ -50,8 +50,7 @@ export type AuditAction =
   | "proposal.created"
   | "proposal.approved"
   | "proposal.rejected"
-  | "proposal.expired"
-  | "user_data.read";
+  | "proposal.expired";
 
 export interface AccessSnapshot {
   accessRole: RoleId | null;
@@ -70,9 +69,6 @@ export interface AuditEntry {
   proposalId?: string;
   proposedBy?: string;
   reason?: string;
-  /** `user_data.read`: the route pattern and the fields it read, never values. */
-  route?: string;
-  fieldsAccessed?: string[];
 }
 
 export class TeamError extends Error {
