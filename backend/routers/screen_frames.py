@@ -20,6 +20,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database import conversation_tombstones
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
@@ -436,6 +437,12 @@ def get_shared_conversation_screenshots(conversation_id: str):
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         return EMPTY_FRAME_SET
+
+    try:
+        if conversation_tombstones.is_deleted(uid, conversation_id):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
     if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
         return EMPTY_FRAME_SET

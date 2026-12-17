@@ -3226,6 +3226,13 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         raise HTTPException(status_code=404, detail="Conversation is private")
+    # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
+    try:
+        tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+    if tombstoned:
+        raise HTTPException(status_code=404, detail="Conversation is private")
     conversation = deserialize_conversation(transcribing_hold.project(conversation))
 
     # Fetch people data for speaker names

@@ -153,10 +153,29 @@ def test_shared_resolver_accepts_only_shared_or_public_visibility(visibility: st
         'conversation-1',
         owner_lookup=lambda _conversation_id: 'owner-1',
         conversation_lookup=lambda _uid, _conversation_id: conversation,
+        tombstone_lookup=lambda _uid, _conversation_id: False,
     )
 
     assert resolved.uid == 'owner-1'
     assert resolved.conversation is conversation
+
+
+def test_shared_resolver_refuses_a_deleted_conversation_that_is_still_shared():
+    checked = []
+
+    def lookup_tombstone(uid: str, conversation_id: str) -> bool:
+        checked.append((uid, conversation_id))
+        return True
+
+    with pytest.raises(SharedConversationUnavailable):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
+
+    assert checked == [('owner-1', 'conversation-1')]
 
 
 def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_read(monkeypatch):
@@ -177,6 +196,7 @@ def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_re
         lambda _uid, _conversation_id: conversation,
         raising=False,
     )
+    monkeypatch.setattr('utils.conversations.shared_chat.conversation_tombstones.is_deleted', lambda _uid, _id: False)
 
     resolved = resolve_shared_public_conversation('conversation-1')
 
