@@ -27,7 +27,9 @@ from datetime import datetime, timezone
 from typing import Any, List, Mapping, Optional
 
 from config.mcp_agents import bounded_agent
+from config.on_demand_gates import MCP
 import database.redis_db as redis_db
+from utils import feature_activity
 from utils import mcp_daily_rollup
 from utils.executors import postprocess_executor, submit_with_context
 from utils.product_telemetry import emit_product_event
@@ -331,6 +333,8 @@ def schedule_mcp_active(
     """Queue the once-per-uid/client-per-day ``MCP Active`` marker without delaying the response."""
     if not uid or uid == MCP_ANONYMOUS_DISTINCT_ID:
         return
+    # The memory gate's MCP activity marker (config.on_demand_gates); once per uid/day/process.
+    feature_activity.note(uid, MCP)
     client_name = _active_client_enum(client_name)
     if _mcp_active_locally_seen(uid, client_name):
         return
