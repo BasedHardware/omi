@@ -219,3 +219,9 @@ def test_uncapped_server_refuses_to_start(app_module, monkeypatch):
     monkeypatch.delenv(app_module.MEMORY_LIMIT_ENV, raising=False)
     with pytest.raises(RuntimeError, match='2560M'):
         app_module.cap_torch_memory()
+
+
+def test_latency_histogram_has_an_exact_bucket_at_the_150_ms_gate():
+    import diarizer.request_metrics as metrics
+
+    assert 0.15 in metrics.LATENCY._upper_bounds
