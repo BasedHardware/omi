@@ -28,6 +28,20 @@
       "description": "Enter code sheet (light) holding a typed Shopify claim code",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-onboarding-enter-code-dark.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding 'How did you find us?' step (dark): the small 'Did your Omi come with Omi Pro? Enter code' link under Skip, shown only when a code can be redeemed (no paid plan)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-onboarding-enter-code-light.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding 'How did you find us?' step (light) with the Enter code link under Skip",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
