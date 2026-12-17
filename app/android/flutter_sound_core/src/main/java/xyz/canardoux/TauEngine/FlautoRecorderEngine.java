@@ -47,12 +47,13 @@ public class FlautoRecorderEngine
 	implements FlautoRecorderInterface
 {
 		private AudioRecord recorder = null;
-		// Omi patch: AudioRecord is read on this thread, not on the main looper.
+		// Omi patch: AudioRecord is read by a Reader on its own thread, not on the main looper.
 		private Thread recordingThread = null;
+		private volatile Reader reader = null;
 		private volatile boolean isRecording = false;
 		private volatile double maxAmplitude = 0;
 		private double previousAmplitude = 0;
-		private int nbrSamples;
+		private volatile int nbrSamples;
 
 	String filePath;
 		int totalBytes = 0;
@@ -95,7 +96,8 @@ public class FlautoRecorderEngine
 			System.out.println("<--- writeAudioDataToFile");
 	}
 
-	void closeAudioDataFile(String filepath) throws Exception
+	// Omi patch: closes the stream the Reader owned, with the Reader's totals.
+	void closeAudioDataFile(FileOutputStream outputStream, String filePath, t_CODEC codec, int totalBytes) throws Exception
 	{
 
 		if (outputStream != null) {
@@ -291,11 +293,9 @@ public class FlautoRecorderEngine
 	}
 */
 
-	void computeMaxAmplitude16(ByteBuffer byteBuffer)
+	// Omi patch: only the samples the last read returned count.
+	void computeMaxAmplitude16(byte[] array, int n)
 	{
-		byte[] array = byteBuffer.array();
-		int n = array.length;
-
 		for (int i = 0; i < n / 2; ++i)
 		{
 			short curSample = getShort(array[i * 2], array[i * 2 + 1]);
@@ -351,198 +351,148 @@ public class FlautoRecorderEngine
 	}
 
 
-	int writeData32(
-			t_CODEC theCodec,
-			Integer numChannels,
-			Boolean interleaved,
-			int bufferSize) throws Exception {
-		FloatBuffer floatBuffer = FloatBuffer.allocate(bufferSize / 4);
+	// Omi patch: upstream polled AudioRecord on the main looper and re-posted that loop once
+	// per buffer, so main never went idle and Android reported ANRs. One Reader per start now
+	// reads with blocking reads on its own thread and posts only the audio to main. It owns
+	// the AudioRecord and output file and releases both when it exits, so stop never tears
+	// them down under a live read. Deliveries check `running`, so nothing reaches the plugin
+	// after stop.
+	final class Reader implements Runnable
+	{
+		final AudioRecord rec;
+		final FileOutputStream out;
+		final String path;
+		final t_CODEC codec;
+		final int numChannels;
+		final boolean interleaved;
+		final int readLn;
+		final FlautoRecorder target;
+		final byte[] bytes;
+		final float[] floats;
+		volatile boolean running = true;
+		int total = 0;
 
-		int n = recorder.read(floatBuffer.array(), 0, bufferSize / 4, AudioRecord.READ_BLOCKING);
+		Reader(AudioRecord rec, FileOutputStream out, String path, t_CODEC codec, int numChannels,
+			   boolean interleaved, int readLn, FlautoRecorder target)
+		{
+			this.rec = rec;
+			this.out = out;
+			this.path = path;
+			this.codec = codec;
+			this.numChannels = numChannels;
+			this.interleaved = interleaved;
+			this.readLn = readLn;
+			this.target = target;
+			boolean pcm16 = codec == t_CODEC.pcm16 || codec == t_CODEC.pcm16WAV;
+			bytes = pcm16 ? new byte[readLn] : null;
+			floats = pcm16 ? null : new float[readLn / 4];
+		}
 
-		if (n > 0) {
-			totalBytes += n;
-			ArrayList<float[]> r = new ArrayList<float[]>();
-
-				for (int channel = 0; channel < numChannels; ++channel) {
-					int frameSize = n /  numChannels;
-					FloatBuffer fb = FloatBuffer.allocate(frameSize);
-					for (int i = 0; i < frameSize; ++i) {
-						int pos = channel + i * numChannels;
-						fb.array()[i ] = floatBuffer.array()[pos];
+		@Override
+		public void run()
+		{
+			android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+			try {
+				while (running) {
+					int n = bytes != null ? read16() : (interleaved ? read32Interleaved() : read32());
+					if (n < 0) {
+						// e.g. ERROR_DEAD_OBJECT: no reader is left, so the engine is not recording.
+						if (reader == this)
+							isRecording = false;
+						break;
 					}
-					r.add(fb.array());
+					if (n == 0)
+						Thread.sleep(10); // paused: read returns 0 at once
 				}
+			} catch (InterruptedException e) {
+				// stop interrupts a paused reader
+			} catch (Exception e) {
+				System.out.println(e);
+			} finally {
+				running = false;
+				try {
+					rec.release();
+				} catch (Exception e) {
+				}
+				try {
+					closeAudioDataFile(out, path, codec, total);
+				} catch (Exception e) {
+					System.out.println(e);
+				}
+			}
+		}
 
+		void post(final Runnable delivery)
+		{
+			if (!running)
+				return;
 			mainHandler.post(new Runnable() {
 				@Override
 				public void run() {
-					session.recordingDataFloat32(r);
+					if (running)
+						delivery.run();
 				}
 			});
-			computeMaxAmplitude32(floatBuffer.array());
-
-
 		}
-		return n;
-	}
 
-
-		int writeData32Interleaved(
-			t_CODEC theCodec,
-			Integer numChannels,
-			Boolean interleaved,
-			int bufferSize) throws Exception
-
-	{
-			FloatBuffer floatBuffer = FloatBuffer.allocate(bufferSize/4);
-
-			int n = recorder.read(floatBuffer.array(), 0, bufferSize / 4, AudioRecord.READ_BLOCKING);
-			n *= 4;
-
-			if (n > 0)
-			{
-				totalBytes += n;
-
-				//byte[] bytearray = buf.array();
-				//float toto = buf.getFloat(0);
-				//float toto1 = buf.getFloat(1);
-				//buf.rewind();
-
-				if (!interleaved)
-				{
-					FloatBuffer fb = FloatBuffer.allocate(bufferSize/4);
-					int lnx = n / numChannels;
-					for (int channel = 0; channel < numChannels; ++channel)
-					{
-						int frameSize =  n/(4 * numChannels);
-							for (int i = 0; i < frameSize; ++i)
-							{
-								int pos = channel + i * numChannels;
-								fb.array()[i + channel * frameSize] = floatBuffer.array()[pos ];
-							}
-					}
-					floatBuffer = fb;
-
-				}
-
-				ByteBuffer buf = ByteBuffer.allocate(bufferSize);
-				buf.rewind();
-
-				buf.order(ByteOrder.nativeOrder());
-				floatBuffer.rewind();
-				buf.rewind();
-				buf.asFloatBuffer().put(floatBuffer);
-
-
-					final int ln = n;
-					final byte[] b = Arrays.copyOfRange(buf.array(), 0, ln);
-					mainHandler.post(new Runnable() {
-						@Override
-						public void run() {
-							session.recordingData(b);
-						}
-					});
-					computeMaxAmplitude32(floatBuffer.array());
-
-			}
-
-			return n;
-	}
-
-	int writeData16(
-				  t_CODEC theCodec,
-				  Integer numChannels,
-				  Boolean interleaved,
-				  int bufferSize)
-	{
-				int n = 0;
-				ByteBuffer byteBuffer = ByteBuffer.allocate(bufferSize);
-
-
-				n = recorder.read(byteBuffer.array(), 0, bufferSize, AudioRecord.READ_BLOCKING);
-				if (n <= 0)
-					return n;
-				final int elementCount = n;
-				totalBytes += n;
-
-				if (outputStream != null) {
-					try {
-						outputStream.write(byteBuffer.array(), 0, n);
-						}
-					catch (Exception e) {
-						System.out.println(e);
-					}
-				} else
-			    if (interleaved) // pcmInt16 interleaved
-				{
-					final byte[] b = Arrays.copyOfRange(byteBuffer.array(), 0, elementCount);
-					mainHandler.post(new Runnable() {
-						@Override
-						public void run() {
-							session.recordingData(b);
-						}
-					});
-				} else // pcmInt16 !interleaved
-				{
-					final byte[] b = Arrays.copyOfRange(byteBuffer.array(), 0, elementCount);
-					final ArrayList<byte[]> x = uninterleaved16(numChannels, b);
-					mainHandler.post(new Runnable() {
-						@Override
-						public void run()
-						{
-
-							session.recordingDataInt16(x);
-						}
-					});
-
-				}
-				computeMaxAmplitude16(byteBuffer);
-
+		int read16()
+		{
+			int n = rec.read(bytes, 0, readLn, AudioRecord.READ_BLOCKING);
+			if (n <= 0 || !running)
 				return n;
-
-	}
-
-	int writeData(
-			t_CODEC codec,
-			Integer numChannels,
-			Boolean interleaved,
-			int bufferSize)
-	{
-		int n = 0;
-		while (isRecording ) {
-			try {
-
-				if (codec == t_CODEC.pcm16  || codec == t_CODEC.pcm16WAV ) {
-					 n = writeData16(codec, numChannels, interleaved
-							, bufferSize);
-				} else
-				if (interleaved) {
-					 n = writeData32Interleaved(codec, numChannels, interleaved
-							, bufferSize);
-				} else
-				{
-					n = writeData32(codec, numChannels, interleaved
-							, bufferSize);
+			total += n;
+			if (out != null) {
+				try {
+					out.write(bytes, 0, n);
+				} catch (Exception e) {
+					System.out.println(e);
 				}
-
-				// Omi patch: upstream re-posted this loop to the main looper once per
-				// buffer, so main never went idle and Android reported ANRs. Now the
-				// blocking read paces this thread; only the data goes to main.
-				if (n < 0)
-					break;
-				if (n == 0)
-					Thread.sleep(10); // paused: read returns 0 at once
-			} catch (Exception e) {
-				System.out.println(e);
-				break;
+			} else {
+				final byte[] b = Arrays.copyOfRange(bytes, 0, n);
+				if (interleaved) {
+					post(() -> target.recordingData(b));
+				} else {
+					final ArrayList<byte[]> x = uninterleaved16(numChannels, b);
+					post(() -> target.recordingDataInt16(x));
+				}
 			}
+			computeMaxAmplitude16(bytes, n);
+			return n;
 		}
-		//if (isRecording)
-			//mainHandler.post(p);
-		return 1;
-	}
 
+		int read32()
+		{
+			int n = rec.read(floats, 0, floats.length, AudioRecord.READ_BLOCKING);
+			if (n <= 0 || !running)
+				return n;
+			total += n;
+			final ArrayList<float[]> r = new ArrayList<float[]>();
+			int frameSize = n / numChannels;
+			for (int channel = 0; channel < numChannels; ++channel) {
+				float[] fb = new float[frameSize];
+				for (int i = 0; i < frameSize; ++i)
+					fb[i] = floats[channel + i * numChannels];
+				r.add(fb);
+			}
+			post(() -> target.recordingDataFloat32(r));
+			computeMaxAmplitude32(Arrays.copyOf(floats, n));
+			return n;
+		}
+
+		int read32Interleaved()
+		{
+			int n = rec.read(floats, 0, floats.length, AudioRecord.READ_BLOCKING);
+			if (n <= 0 || !running)
+				return n;
+			total += n * 4;
+			ByteBuffer buf = ByteBuffer.allocate(n * 4).order(ByteOrder.nativeOrder());
+			buf.asFloatBuffer().put(floats, 0, n);
+			final byte[] b = buf.array();
+			post(() -> target.recordingData(b));
+			computeMaxAmplitude32(Arrays.copyOf(floats, n));
+			return n * 4;
+		}
+	}
 
 		public void _startRecorder
 		(
@@ -601,17 +551,14 @@ public class FlautoRecorderEngine
 			}
 			// Omi patch: read at most 100 ms per call so chunks keep a live cadence.
 			int bytesPerFrame = numChannels * (audioFormat == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2);
-			final int readLn = Math.min(bufLn, Math.max(1, sampleRate / 10) * bytesPerFrame);
-			recordingThread = new Thread(new Runnable() {
-				@Override
-				public void run() {
-					android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
-					writeData(codec, numChannels, interleaved, readLn);
-				}
-			}, "FlautoRecorderEngine");
+			int readLn = Math.min(bufLn, Math.max(1, sampleRate / 10) * bytesPerFrame);
+			reader = new Reader(recorder, outputStream, filePath, codec, numChannels, interleaved, readLn, session);
+			recordingThread = new Thread(reader, "FlautoRecorderEngine");
 			recordingThread.start();
 		} else
 		{
+			recorder.release();
+			recorder = null;
 			throw new Exception("Cannot initialize the AudioRecord");
 		}
 
@@ -619,32 +566,35 @@ public class FlautoRecorderEngine
 
 	public void _stopRecorder (  ) throws Exception
 	{
-		if (null != recorder)
+		// Omi patch: stop the Reader and wait for it. It releases the AudioRecord and closes
+		// the file itself when it exits, also when that happens after this wait gives up.
+		Reader r = reader;
+		Thread t = recordingThread;
+		reader = null;
+		recordingThread = null;
+		recorder = null;
+		outputStream = null;
+		isRecording = false;
+		if (r == null)
+			return;
+		r.running = false;
+		try
 		{
-			isRecording = false;
-			try
-			{
-				recorder.stop();
-			} catch ( Exception e )
-			{
-			}
-			// Omi patch: stop() ends the blocking read; let the thread finish
-			// before the recorder and output file are released.
-			if (recordingThread != null)
-			{
-				recordingThread.join(1000);
-				recordingThread = null;
-			}
-
-			try
-			{
-				recorder.release();
-			} catch ( Exception e )
-			{
-			}
-			recorder = null;
+			r.rec.stop(); // ends a blocking read
+		} catch ( Exception e )
+		{
 		}
-		closeAudioDataFile(filePath);
+		t.interrupt(); // ends a paused reader's sleep
+		try
+		{
+			t.join(1000);
+		} catch ( InterruptedException e )
+		{
+			Thread.currentThread().interrupt();
+		}
+		if (t.isAlive())
+			System.out.println("FlautoRecorderEngine: reader still running after stop; it releases the recorder when it exits");
+		mainHandler.removeCallbacksAndMessages(null); // this engine's queued deliveries
 	}
 
 	public boolean pauseRecorder( )
