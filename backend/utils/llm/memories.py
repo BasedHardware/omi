@@ -435,12 +435,7 @@ def extract_memories_from_text(
             'format_instructions': parser.get_format_instructions(),
         }
         prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
-        if llm is not None:
-            model = llm
-        elif (timeout := _flex_deadline()) is not None:
-            model = get_llm('memories', request_timeout=timeout)
-        else:
-            model = get_llm('memories')
+        model = llm if llm is not None else get_llm('memories', request_timeout=_flex_deadline())
     except Exception as e:
         logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
         from utils.memory.promotion_flex import PromotionFlexDeferred
