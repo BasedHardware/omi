@@ -295,6 +295,47 @@ class AutomaticReleaseAdmissionVerifierTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_pushd_service_isolation(self):
+        jobs = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]
+        job = jobs["pushd-helm"]
+        script = job["steps"][-1]["run"]
+        # Execute the actual preflight. Stop at the first mutation.
+        stubs = """
+        helm() {
+          case "$1" in
+            template) echo "$DEPLOYMENT" ;;
+            upgrade) echo MUTATION; exit 0 ;;
+            *) exit 42 ;;
+          esac
+        }
+        kubectl() {
+          case "$3 $4" in
+            "create --dry-run=client") cat ;;
+            "get services") echo "$SERVICES" ;;
+            *) exit 42 ;;
+          esac
+        }
+        """
+        labels = {"service_name": "pushd", "app.kubernetes.io/instance": "prod-omi-pushd"}
+        deployment = {"spec": {"template": {"metadata": {"labels": labels}}}}
+        for name, selector, allowed in (
+            ("prod-omi-pushd", {}, False),
+            ("pushd-mirror", {"service_name": "pushd"}, False),
+            ("mirror", labels, False),
+            ("mirror", {**labels, "track": "other"}, True),
+            ("other", {"service_name": "pusher"}, True),
+            ("other", {}, True),
+        ):
+            services = {"items": [{"metadata": {"name": name}, "spec": {"selector": selector}}]}
+            with self.subTest(name=name, selector=selector):
+                env = {**os.environ, **job["env"], "MODE": "pushd-install",
+                       "DEPLOYMENT": json.dumps(deployment), "SERVICES": json.dumps(services)}
+                result = subprocess.run(["bash", "-c", stubs + script], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+                self.assertEqual(b"MUTATION" in result.stdout, allowed)
+                if not allowed:
+                    self.assertIn(name.encode(), result.stderr)
+
     def test_pushd_exact_image_proof(self):
         jobs = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]
         job = jobs["pushd-helm"]

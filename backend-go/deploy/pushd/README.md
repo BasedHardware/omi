@@ -72,5 +72,6 @@ source. A reused tree tag with a different revision will fail admission.
   shadow, use install with its previously verified pair.
 
 Both modes reset Helm values, disable the Service and live adapters, and refuse
-an existing pushd Service. Neither changes Listen mirroring. After rollout,
-record the running pod image ID and effective Helm values on the Release issue.
+the release-named Service or any namespace Service whose nonempty selector
+matches the rendered or deployed pod template. Neither changes Listen mirroring.
+After rollout, record the running pod image ID and effective Helm values on the Release issue.

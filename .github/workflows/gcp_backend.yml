@@ -1831,13 +1831,29 @@ jobs:
             *) exit 1 ;;
           esac
           k=(kubectl -n "$NAMESPACE")
-          # Never take over a routed release. API errors must fail closed.
-          service="$("${k[@]}" get service "$RELEASE" --ignore-not-found -o name)"
-          [[ -z "$service" ]] || { echo "::error::pushd already has a Service"; exit 1; }
-          helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values \
-            -f "$CHART/values-prod.yaml" --set-string "image.digest=$PUSHD_DIGEST" \
-            --set "enabled=true,replicas=$replicas,service.enabled=false,shadowSettings.audioApps=false" \
-            --set-string "mode=shadow,settings=fixed,custody=off,appIntegrations.mode=off,sharedSecretName=" \
+          # A differently named Service can target any subset of the pod labels.
+          check_isolation() {
+            local labels
+            labels="$(jq -ce '.spec.template.metadata.labels | select(type == "object" and length > 0)')"
+            "${k[@]}" get services -o json |
+              jq -e --arg release "$RELEASE" --argjson labels "$labels" '
+                .items | select(type == "array") |
+                all(.[];
+                  if .metadata.name == $release or
+                    (.spec.selector // {} | length > 0 and
+                      all(to_entries[]; $labels[.key] == .value))
+                  then error("Service \(.metadata.name) conflicts with dark pushd")
+                  else true end)
+              '
+          }
+          values=(
+            -f "$CHART/values-prod.yaml" --set-string "image.digest=$PUSHD_DIGEST"
+            --set "enabled=true,replicas=$replicas,service.enabled=false,shadowSettings.audioApps=false"
+            --set-string "mode=shadow,settings=fixed,custody=off,appIntegrations.mode=off,sharedSecretName="
+          )
+          helm template "$RELEASE" "$CHART" -n "$NAMESPACE" "${values[@]}" --show-only templates/deployment.yaml |
+            "${k[@]}" create --dry-run=client -f - -o json | check_isolation
+          helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values "${values[@]}" \
             --wait --timeout 10m
           "${k[@]}" rollout status "deployment/$RELEASE" --timeout=10m
           "${k[@]}" get deployment "$RELEASE" -o json |
@@ -1852,8 +1868,7 @@ jobs:
               .appIntegrations.mode == "off" and .shadowSettings.audioApps == false and
               .service.enabled == false and .sharedSecretName == ""
             '
-          service="$("${k[@]}" get service "$RELEASE" --ignore-not-found -o name)"
-          [[ -z "$service" ]]
+          "${k[@]}" get deployment "$RELEASE" -o json | check_isolation
 
   # SCA-9016: the apid image, published like workerd's. The build context is backend-go/ only,
   # so its git tree identifies the image and a later admitted SHA with the same tree reuses
