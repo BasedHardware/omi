@@ -7,6 +7,7 @@ from typing import Any
 
 from prometheus_client import Counter, Histogram
 
+from config import listen_background_stt
 from config.audio_archive import admitted as archive_admitted
 from routers.listen.realtime_demand import MAX_STATE_REPORTS
 from utils.observability.demand_cohort import telemetry_call
@@ -59,6 +60,20 @@ for _reason in (BackgroundSttResumeReason.FOREGROUND, BackgroundSttResumeReason.
 
 
 class BackgroundSTT:
+    @classmethod
+    def for_receiver(cls, receiver: Any) -> 'BackgroundSTT | None':
+        host = receiver.host
+        request = getattr(host, 'request', None)
+        if (
+            listen_background_stt.enabled()
+            and not getattr(host, 'use_custom_stt', False)
+            and not getattr(host, 'is_multi_channel', False)
+            and not getattr(request, 'onboarding_mode', False)
+            and listen_background_stt.selected(getattr(request, 'uid', ''))
+        ):
+            return cls(receiver)
+        return None
+
     def __init__(self, receiver: Any):
         self.receiver = receiver
         self._seen: set[str] = set()

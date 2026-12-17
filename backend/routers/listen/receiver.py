@@ -23,7 +23,6 @@ from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
-from config.listen_background_stt import enabled as background_stt_enabled, selected as background_stt_selected
 from routers.listen.edge import (
     BATCHES,
     DECODE_FAILED,
@@ -319,15 +318,7 @@ class ListenReceiver(ReplayFilterMixin):
         self.channel_configs = channel_configs
         self.channel_id_to_index = channel_id_to_index
         self.stt_socket: Any = None
-        self.background_stt = (
-            BackgroundSTT(self)
-            if background_stt_enabled()
-            and not getattr(host, 'use_custom_stt', False)
-            and not getattr(host, 'is_multi_channel', False)
-            and not getattr(getattr(host, 'request', None), 'onboarding_mode', False)
-            and background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
-            else None
-        )
+        self.background_stt = BackgroundSTT.for_receiver(self)
         # Providers whose socket already died this session; a failover must not
         # reselect one, or a dead primary would be chosen again immediately.
         self._stt_failed_providers: set[str] = set()
