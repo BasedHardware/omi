@@ -38,6 +38,7 @@ from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_pipeline_recovery import CONVERSATION_FENCE_REASONS, fenced_merge_head, merge_head_conversation_ids
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -651,6 +652,36 @@ class PostgresStore:
                     'lease_until': 0.0,
                     'privacy_blocked_at': now,
                     # Terminal: every fenced unit leaves the owner's merge (Firestore parity).
+                    'merge_pending': False,
+                }
+                tx.store.write_doc(tx.conn, 'jobs', segment_id, revoked)
+                return True
+            return False
+
+        return self.run(revoke)
+
+    def revoke_fenced_merge_head(self, segment_id: str, now: float) -> bool:
+        """Retire a result_ready merge head its own conversation's fence refuses; Firestore parity (#28578)."""
+
+        def revoke(tx: PostgresTransaction) -> bool:
+            job = tx.get('jobs', segment_id)
+            if not fenced_merge_head(job):
+                return False
+            try:
+                tx.check_privacy(
+                    job['owner_id'],
+                    merge_head_conversation_ids(job),
+                    job.get('privacy_generation'),
+                )
+            except BatchPrivacyBlocked as error:
+                if error.reason not in CONVERSATION_FENCE_REASONS:
+                    return False
+                revoked = {
+                    **job,
+                    'state': 'privacy_blocked',
+                    'token': '',
+                    'lease_until': 0.0,
+                    'privacy_blocked_at': now,
                     'merge_pending': False,
                 }
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, revoked)

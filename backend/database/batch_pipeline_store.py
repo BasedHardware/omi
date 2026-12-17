@@ -48,7 +48,7 @@ from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
-from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced, revoke_fenced_merge_head
 from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.guarded_scan import GuardedScan
 from database.firestore_transaction_retry import (
@@ -121,6 +121,7 @@ class Store(Protocol):
     ) -> list[str]: ...
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
+    def revoke_fenced_merge_head(self, segment_id: str, now: float) -> bool: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
     def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
@@ -558,6 +559,9 @@ class FirestoreStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         return quarantine_fenced(self.client, self.namespace, segment_id, now)
+
+    def revoke_fenced_merge_head(self, segment_id: str, now: float) -> bool:
+        return revoke_fenced_merge_head(self.client, self.namespace, segment_id, now)
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""

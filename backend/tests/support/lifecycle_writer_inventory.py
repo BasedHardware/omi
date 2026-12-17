@@ -1089,7 +1089,7 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_recovery.py': [
         (
-            'quarantine_fenced.revoke',
+            '_revoke_fenced.revoke',
             'state',
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),

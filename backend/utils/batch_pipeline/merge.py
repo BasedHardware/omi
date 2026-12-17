@@ -27,6 +27,7 @@ from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_recovery import CONVERSATION_FENCE_REASONS
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
@@ -59,6 +60,9 @@ RELEASE_SIBLINGS_MAX = 32
 STALE_HEAD_SWITCH = 'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED'
 # Due retry rows one blocked commit promotes; later drains take the rest.
 STALE_HEAD_PROMOTE_ROWS = 8
+# Consecutive conversation-fenced result heads one commit call retires before it re-raises the fence;
+# the next drain or held re-offer continues from there.
+FENCED_HEAD_REVOKES_PER_CALL = 8
 # Process-wide promotion transactions per second, and the burst a quiet process may spend.
 STALE_HEAD_PROMOTE_RATE = 2.0
 STALE_HEAD_PROMOTE_BURST = 16
@@ -524,6 +528,29 @@ class OrderedMerge:
                     type(error).__name__,
                 )
 
+    def _revoke_fenced_head(self, segment_id: str | None, error: BatchPrivacyBlocked, now: float) -> bool:
+        """Retire a result_ready row refused for a CONVERSATION_FENCE_REASONS reason, dropping its result, so
+        the rows behind it can commit (#28578). The store rechecks the fence and writes only the terminal privacy_blocked
+        disposition; an owner-wide fence or a failed revocation keeps the head and re-raises."""
+        if not segment_id or error.reason not in CONVERSATION_FENCE_REASONS:
+            return False
+        try:
+            revoked = bool(self.store.revoke_fenced_merge_head(segment_id, now))
+        except Exception as failure:
+            logger.warning(
+                'event=batch_merge outcome=fenced_head_revoke_retry source=%s exception_type=%s count=1',
+                self.commit_source,
+                type(failure).__name__,
+            )
+            return False
+        if revoked:
+            logger.info(
+                'event=batch_merge outcome=fenced_head_revoked source=%s reason=%s count=1',
+                self.commit_source,
+                error.reason.value,
+            )
+        return revoked
+
     def _head_wait_unavailable(self) -> None:
         self._head_wait_retry_at = time.monotonic() + HEAD_WAIT_UNAVAILABLE_RETRY_SECONDS
         logger.warning('event=batch_merge outcome=head_wait_unavailable source=%s count=1', self.commit_source)
@@ -678,9 +705,18 @@ class OrderedMerge:
         the head wait leaves the instant that wait ends for ``wait_due``. ``waiting`` is this
         method's own argument for that: callers leave it out."""
         if waiting is None:
-            waiting = {}
-            # By class, not through the instance: a caller's wrapper around this method has no ``waiting``.
-            entry = OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
+            for revoked in range(FENCED_HEAD_REVOKES_PER_CALL + 1):
+                waiting = {}
+                try:
+                    # By class, not through the instance: a caller's wrapper around this method has no ``waiting``.
+                    entry = OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
+                except BatchPrivacyBlocked as error:
+                    if revoked == FENCED_HEAD_REVOKES_PER_CALL or not self._revoke_fenced_head(
+                        waiting.get('fenced_segment'), error, now
+                    ):
+                        raise
+                    continue
+                break
             self._note_wait(
                 owner_id,
                 None if entry is not None else waiting.get('due_at'),
@@ -1113,6 +1149,7 @@ class OrderedMerge:
             markers = merge_markers(job)
             if markers is None:
                 return None
+            head['writing'] = job['segment_id']
             existing = tx.get('results', job['segment_id'])
             if existing:
                 raise RuntimeError('result log exists for pending job; reconciliation required')
@@ -1182,6 +1219,9 @@ class OrderedMerge:
             entry = self.store.run(commit)
         except BatchPrivacyBlocked as error:
             entry, fenced = None, error
+            if head.get('writing'):
+                # The row whose result write the fence refused; the caller may retire it (#28578).
+                waiting['fenced_segment'] = head['writing']
         if gate.get('engine_fenced'):
             return None
         strict_blocked, strict_catch_up = dict(blocked), bool(held.get('catch_up'))
