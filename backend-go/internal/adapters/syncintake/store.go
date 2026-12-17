@@ -236,7 +236,13 @@ func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [
 // recheck rereads the authority under the caller's barriers and returns that
 // snapshot, whose plan the admission then reserves against.
 func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, auth authority) (authority, error) {
-	next, err := s.authorize(ctx, a, b, nil)
+	// Only an ordinary POST carries its routing snapshot to the final
+	// check. Receipt probes have no files and enrollment runs off-wave.
+	var ramp row
+	if s.OrdinaryOnly && len(b.Files) > 0 {
+		ramp = auth.uploadRamp
+	}
+	next, err := s.authorize(ctx, a, b, nil, ramp)
 	if err != nil {
 		return authority{}, err
 	}
@@ -304,7 +310,7 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 	b := api.Batch{ContentID: content}
 	err := s.Intake.Queue.Tenant(ctx, c.Tenant(), func(sc *queue.Scope) error {
 		a := sc.Admitting()
-		auth, err := s.authorize(ctx, a, b, nil)
+		auth, err := s.authorize(ctx, a, b, nil, nil)
 		if err != nil || auth.epoch == 0 {
 			return err
 		}

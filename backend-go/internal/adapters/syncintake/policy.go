@@ -21,6 +21,7 @@ import (
 type row = map[string]any
 
 type authority struct {
+	uploadRamp        row
 	epoch, generation int64
 	handback          bool
 	language, target  string
@@ -85,7 +86,7 @@ func denied(m row, flags ...string) bool {
 
 // authorize re-reads the same owner and control documents as the Python
 // edge. Epoch zero is a candidate only. It cannot stage or issue receipts.
-func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, policy *api.Admission) (authority, error) {
+func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, policy *api.Admission, ramp row) (authority, error) {
 	uid := c.Tenant()
 	var auth authority
 	if s.Stage != "prod" || uid == s.ProtectedUID || strings.HasPrefix(uid, "_ramp") || len(uid) > 256 || strings.TrimSpace(uid) != uid || uid == "" || strings.Contains(uid, "/") {
@@ -94,7 +95,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
 		var err error
-		auth, err = s.pin(tx, uid, hash)
+		auth, err = s.pin(tx, uid, hash, ramp)
 		if err != nil || auth.handback {
 			return err
 		}
@@ -175,7 +176,7 @@ func (s *Store) Preflight(context.Context, apix.Call, api.Batch) (api.Admission,
 // releases them.
 func (s *Store) admit(ctx context.Context, a queue.Admitting, b api.Batch) (authority, error) {
 	p := api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}
-	auth, err := s.authorize(ctx, a, b, &p)
+	auth, err := s.authorize(ctx, a, b, &p, nil)
 	if err == nil && auth.handback {
 		return authority{}, handback{epoch: auth.epoch}
 	}
@@ -209,7 +210,14 @@ func externalEpoch(owner row) (int64, bool) {
 	return epoch, owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
 }
 
-func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
+func stageRamp(tx *docstore.Tx, snapshot row) (row, error) {
+	if snapshot != nil {
+		return snapshot, nil
+	}
+	return read(tx, "rollout_cohorts", "_ramp")
+}
+
+func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, error) {
 	owner, err := read(tx, "batch_pipeline_prod_owners", hash)
 	if err != nil {
 		return authority{}, err
@@ -223,7 +231,7 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
 	if engine == "to_python" && external {
 		return authority{epoch: epoch, handback: true}, nil
 	}
-	ramp, err := read(tx, "rollout_cohorts", "_ramp")
+	ramp, err = stageRamp(tx, ramp)
 	if err != nil {
 		return authority{}, err
 	}
@@ -245,7 +253,9 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
 	if _, set := owner["go_batch_handback_cursor"]; set {
 		return authority{}, api.ErrUnavailable
 	}
-	return privacyAuthority(tx, hash, epoch)
+	auth, err := privacyAuthority(tx, hash, epoch)
+	auth.uploadRamp = ramp
+	return auth, err
 }
 
 func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, error) {

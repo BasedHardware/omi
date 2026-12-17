@@ -63,6 +63,9 @@ func (x *exchange) upload(ctx context.Context) {
 		original = f
 		in.Upload = io.TeeReader(in.Upload, f)
 	}
+	// Context cancellation alone cannot interrupt a blocked multipart read.
+	// Keep the shorter socket deadline through any unread scratch suffix.
+	x.connectionDeadline(local, writeGrace)
 	out, err := x.m.route.Handle(local, x.requestCall(local), in)
 	if err != nil {
 		x.write(x.classify(local, err))
@@ -87,6 +90,7 @@ func (x *exchange) upload(ctx context.Context) {
 		x.write(fromRules(rules.BodyUnreadable()))
 		return
 	}
+	x.connectionDeadline(ctx, writeGrace)
 	x.forwardUpload(ctx, io.NopCloser(io.NewSectionReader(original, 0, n)))
 }
 

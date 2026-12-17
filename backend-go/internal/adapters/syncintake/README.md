@@ -42,7 +42,7 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
 
 ## Firestore read budget
 
-Each authority walk reads the deletion marker, owner pin, stage ramp, privacy
+Each authority walk reads the deletion marker, owner pin, privacy
 document, prior Python content receipt and account, plus a tombstone and row
 per target hop. Submit walks only under the SQL privacy lock, the tenant
 erasure barrier and the content lock it holds until admission:
@@ -64,7 +64,12 @@ cached across requests.
 
 For a new one-target upload, the walks take 16 reads, down from 34; an exact
 replay takes 8, down from 24. Record discovery adds two reads first. A
-no-target upload takes 12 and 6. No path writes to Firestore. cmd/apid
+no-target upload with the open gate takes 12 and 6. The ordinary POST wave
+reads the stage ramp once per request under the barriers. A rollout change
+applies to the next request, including an exact retry. Both walks still
+check the owner and custody documents. With a cold deletion gate this costs
+12 reads on admission and 7 on replay (TestUploadWaveColdGateBudget).
+Other paths read the ramp on both walks. No path writes to Firestore. cmd/apid
 TestSyncUploadFirestoreBudget counts these reads on the emulator.
 TestSyncUploadPreStagingFence revokes custody between Preflight and Submit
 and requires that no byte is staged. TestSyncUploadPreAdmissionFence revokes

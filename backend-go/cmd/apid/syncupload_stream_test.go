@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -253,12 +255,90 @@ func TestUploadWaveColdGateBudget(t *testing.T) {
 		return incumbentReply(500, ""), nil
 	})
 	item := recordedUploads(t)[0]
-	for _, want := range []int{13, 7} {
+	for _, want := range []int{12, 7} {
 		var code int
 		reads, _, writes := bill.measure(func() { code = f.post(t, item, "").Code })
 		t.Logf("cold gate HTTP %d: %d reads, %d writes", code, reads, writes)
 		if code != 202 || reads != want || writes != 0 {
 			t.Fatalf("wanted 202, %d reads, no writes", want)
+		}
+	}
+}
+
+func TestUploadWaveRampPerRequest(t *testing.T) {
+	f := openUpload(t)
+	f.wave(t, func(_ *http.Request) (*http.Response, error) { return incumbentReply(202, "incumbent"), nil })
+	item := recordedUploads(t)[0]
+	// Rollback redirects the next request, even for the same owner and bytes.
+	f.objects.afterOriginal = func() { f.ramp(t, 0) }
+	if out := f.post(t, item, ""); out.Code != 202 || out.Body.String() == "incumbent" {
+		t.Fatalf("in flight: %d %s", out.Code, out.Body)
+	}
+	if out := f.post(t, item, ""); out.Code != 202 || out.Body.String() != "incumbent" {
+		t.Fatalf("after rollback: %d %s", out.Code, out.Body)
+	}
+	f.counts(t, 1, 1)
+}
+
+// uploadDeadlineWriter maps the real handler's deadlines onto a pipe so
+// a stalled read exercises the socket timeout without waiting 28 seconds.
+type uploadDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
+	read time.Time
+}
+
+func (w *uploadDeadlineWriter) SetReadDeadline(end time.Time) error {
+	w.read = end
+	if w.conn == nil || time.Until(end) > 28*time.Second {
+		return nil
+	}
+	return w.conn.SetReadDeadline(time.Now().Add(10 * time.Millisecond))
+}
+
+func TestUploadStalledReadReleasesSlot(t *testing.T) {
+	u := synchttp.UploadDeclaration(userstail.BYOKHeaders())
+	var timedOut int
+	for i := range u.Routes {
+		u.Routes[i].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
+			func(_ context.Context, _ apix.Call, in apix.Input) (apix.Output, error) {
+				_, err := io.Copy(io.Discard, in.Upload)
+				if errors.Is(err, os.ErrDeadlineExceeded) {
+					timedOut++
+				}
+				return apix.Output{Status: 202}, err
+			}, func(out apix.Output) apix.Output { return out })
+	}
+	handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
+		ActivityHook: apitest.IgnoreActivity, UploadProxy: syncProxy(ModeRoutes)}).Handler()
+	// Three leaked slots would reject the next complete upload.
+	for i := range 4 {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v2/sync-local-files", strings.NewReader("body"))
+		req.Header.Set("Authorization", apitest.Bearer(uploadOwner))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=wal")
+		out := &uploadDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+		if i < 3 {
+			reader, writer := net.Pipe()
+			// Bound a regression where only the hour-long parent deadline is armed.
+			stop := time.AfterFunc(2*time.Second, func() {
+				if err := writer.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			req.Body, out.conn = reader, reader
+			handler.ServeHTTP(out, req)
+			stop.Stop()
+			if err := errors.Join(reader.Close(), writer.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if timedOut != i+1 || out.Code < 400 {
+				t.Fatalf("stalled read %d: %d timeouts, HTTP %d", i, timedOut, out.Code)
+			}
+		} else {
+			handler.ServeHTTP(out, req)
+			if out.Code != 202 {
+				t.Fatalf("slot unavailable: HTTP %d", out.Code)
+			}
 		}
 	}
 }
@@ -286,9 +366,12 @@ func TestUploadTransferAndAdmissionDeadlines(t *testing.T) {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/sync-local-files", strings.NewReader("body"))
 		req.Header.Set("Authorization", apitest.Bearer(uploadOwner))
 		req.Header.Set("Content-Type", "multipart/form-data; boundary=wal")
-		out := httptest.NewRecorder()
+		out := &uploadDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
 		handler.ServeHTTP(out, req)
 		cancel()
+		if !out.read.Equal(end) {
+			t.Fatalf("transfer socket deadline = %v, want %v", out.read, end)
+		}
 		if out.Code != 202 || !transfer.Equal(end) || admission.IsZero() || admission.After(end) || time.Until(admission) > 28*time.Second {
 			t.Fatalf("parent %v: status %d, transfer lost %v, admission has %v left", parent, out.Code, end.Sub(transfer), time.Until(admission))
 		}
