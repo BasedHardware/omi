@@ -150,13 +150,6 @@ Only eligible listed protected owners with `GO_BATCH_NATIVE_RECORD_ROUTE=on`
 may submit native audio to Go. The claim rechecks the epoch, reservation and
 sealed revision before writing the fence and token. Ambiguous replies retain Go custody.
 
-`GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED` defaults off. When enabled,
-externally Go-pinned uploads for registered live recordings can replay existing
-receipts after checking the exact files and current authority. A miss, batch-sync
-owner or legacy owner returns `record_capture_pending` with body-only pacing.
-Signed retry and recovery requests grant no new cross-engine custody. This
-path never seals an epoch, transfers ownership, or submits audio to Go.
-
 ### Batch projection summary custody
 
 A completed batch-live projection with a landed transcript and no summary may
