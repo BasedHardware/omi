@@ -663,8 +663,12 @@ def test_each_owner_edit_keeps_the_card_from_joins_and_undo(monkeypatch, field):
     assert run(lane, 'undo')['changed'] == {'user_edited': 1}
 
 
-def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
-    """A title retry keeps the projection service's stored dispatch binding (never shell env) and wakes it."""
+@pytest.mark.parametrize(
+    'queue, should_wake',
+    [('enrichment', True), ('projects/based-hardware/locations/us-central1/queues/enrichment', False)],
+)
+def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch, queue, should_wake):
+    """Keep the server binding and leave legacy paths for the sweep to rebind."""
     from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION, key as outbox_key
     from database.outbox_firestore import FirestoreEnrichmentOutbox
     from utils.enrichment import outbox as enrichment_outbox
@@ -675,7 +679,7 @@ def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
     ((cid, _),) = lane.conversations_of_owner().items()
     handler = f'https://backend-sync.run.app{enrichment_outbox.HANDLER_PATHS[0]}'
     server_dispatch = {
-        'queue': 'projects/based-hardware/locations/us-central1/queues/enrichment',
+        'queue': queue,
         'handler': handler,
         'audience': handler,
         'invoker_sa': 'invoker@based-hardware.iam.gserviceaccount.com',
@@ -697,7 +701,10 @@ def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
     assert command._retry_title_tx(lane.client, T.OWNER, cid, T.RUN, now) == 'enqueued'
     stored = lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, key)]
     assert stored['dispatch'] == server_dispatch and not stored.get('dormant')
-    assert len(woken) == 1 and woken[0]['task_token'] == stored['task_token']
+    if should_wake:
+        assert len(woken) == 1 and woken[0]['task_token'] == stored['task_token']
+    else:
+        assert stored['task_token'] and not woken
 
 
 @pytest.mark.parametrize(
