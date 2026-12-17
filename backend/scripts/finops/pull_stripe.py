@@ -715,6 +715,13 @@ def compute_trial_conversion_daily(
     Clamps `start` to TRIAL_SERIES_START (2026-11-08, first live daily plan_revenue_daily
     snapshot); dates before that stay absent/NULL rather than mixing a backfilled book.
     Only aggregate counts and dollar totals are emitted (no customer or subscription IDs).
+
+    One point in time for both revenue legs (Astra FinOps audit, 2026-12-17): plan_revenue_daily
+    writes the live book `summarize_book` reads from these same `subscriptions` against every
+    usage day, so day D's `mrr_usd` is as-of the pull (about D+2), while this credit is rebuilt
+    as-of the end of day D. A trial that converts between the two would be in both. A subscription
+    the book already counts as paying (`counted` and not `trialing`) is therefore never an active
+    trial on any day: its dollars are in `mrr_usd`, never also in `trial_credit_usd_day`.
     """
     start_day = max(dt.date.fromisoformat(start), dt.date.fromisoformat(TRIAL_SERIES_START))
     end_day = dt.date.fromisoformat(end)
@@ -764,6 +771,7 @@ def compute_trial_conversion_daily(
                 int(s["ended_at"]) if s.get("ended_at") is not None else None,
                 subscription_interval(s),
                 subscription_usd_monthly(s),
+                counted(s) and s["status"] != "trialing",
             )
         )
 
@@ -781,11 +789,12 @@ def compute_trial_conversion_daily(
         cohort_counts = {"month": 0, "year": 0, "other": 0}
         conv_counts = {"month": 0, "year": 0, "other": 0}
 
-        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr in parsed:
+        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr, in_book_mrr in parsed:
             is_standard = (te - ts) <= max_std_sec
 
-            # 1. Active trial at end of UTC day D (not yet canceled/ended).
-            if ts <= day_end < te:
+            # 1. Active trial at end of UTC day D (not yet canceled/ended), and not already
+            # paying in the book whose MRR is written against day D.
+            if ts <= day_end < te and not in_book_mrr:
                 if (canceled_at is None or canceled_at > day_end) and (ended_at is None or ended_at > day_end):
                     if is_standard:
                         std_counts[interval] += 1

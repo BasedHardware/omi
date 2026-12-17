@@ -963,7 +963,9 @@ trials, rolling 60-day cohort conversion rates with 7-day follow-up, and expecte
 MRR credit from `2026-11-08` onward; pre-Nov-8 stays NULL). Stored as 4 nullable
 book-wide columns on `plan_revenue_daily` (`standard_trialing_subs`,
 `long_trialing_subs`, `trial_conversion_rate`, `trial_credit_usd_day`); skipped pulls
-preserve prior values.
+preserve prior values. A subscription the same pull's book already counts as paying is
+never an active trial on any day, so a trial that converts between usage day D and the
+snapshot (about D+2) is in `mrr_usd` only, never also in `trial_credit_usd_day`.
 
 ### Spend-only backfill (SCA-5490)
 

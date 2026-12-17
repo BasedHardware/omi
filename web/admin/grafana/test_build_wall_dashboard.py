@@ -286,14 +286,14 @@ class WallV2Contract(unittest.TestCase):
         ledger_names = [c["text"] for c in ledger["columns"]]
         self.assertEqual(set(ledger_names) | legacy_names, set(COST_ORDER))
         self.assertEqual(ledger_names[:9], ["date", "GCP", "LLM", "STT", "Fees & Pinecone", "Other variable",
-                                            "Non-GCP infra", "Redis & PostHog", "Other fixed"])
+                                            "Non-GCP infra", "Product SaaS & PostHog", "Other fixed"])
         self.assertIn("Trial-adj. revenue", ledger_names)
         self.assertNotIn("GCP usage", ledger_names)
         self.assertNotIn("GCP fixed", ledger_names)
-        # Engineering tooling stays memo. Redis and PostHog are the only SaaS in the stack.
+        # Engineering tooling stays memo. Product SaaS (saas_product_runtime) and PostHog are the only SaaS in the stack.
         self.assertNotIn("SaaS & infra", COST_ORDER)
         self.assertNotIn("Engineering tooling", COST_ORDER)
-        self.assertIn("Redis & PostHog", COST_ORDER)
+        self.assertIn("Product SaaS & PostHog", COST_ORDER)
 
     def test_cost_selectors_in_grafana_match_the_recorded_run(self):
         """`verify_cost_panel_local.py` ran these exact selectors in Grafana
@@ -326,8 +326,8 @@ class WallV2Contract(unittest.TestCase):
         ledger = golden["panel"]["ledger"]["B"]["frames"][0]
         self.assertEqual(ledger["GCP"][2], None)  # the old-method day stays a gap, not $0
         self.assertEqual(ledger["GCP"][0], 2200)  # usage 900 + fixed 1300
-        self.assertEqual(ledger["Redis & PostHog"][0], 80)
-        self.assertIsNone(ledger["Redis & PostHog"][2])
+        self.assertEqual(ledger["Product SaaS & PostHog"][0], 80)
+        self.assertIsNone(ledger["Product SaaS & PostHog"][2])
         self.assertEqual(ledger["Real prod COGS"][0], 3360)
         self.assertIsNone(ledger["Real prod COGS"][2])
         self.assertEqual(ledger["Trial-adj. revenue"][2], 3600)
@@ -370,7 +370,7 @@ class WallV2Contract(unittest.TestCase):
         board = load("omi-tv-v2")
         cost = next(p for p in board["panels"] if p["title"] == "${costTitle}")
         fields = [c["selector"] for c in cost["targets"][1]["columns"]]
-        # Real Prod COGS: GCP is usage + fixed together, then Redis & PostHog.
+        # Real Prod COGS: GCP is usage + fixed together, then Product SaaS & PostHog.
         self.assertEqual(fields[1:9], ["gcp", "llm", "stt", "feesPinecone", "otherVariable",
                                        "saasInfra", "prodSaas", "otherFixed"])
         for line in ["variableTotal", "revenuePerDay", "trialAdjustedRevenuePerDay", "realProdCogs",
@@ -381,7 +381,7 @@ class WallV2Contract(unittest.TestCase):
         names = {c["selector"]: c["text"] for c in cost["targets"][1]["columns"]}
         self.assertEqual(names["gcp"], "GCP")
         self.assertEqual(names["saasInfra"], "Non-GCP infra")
-        self.assertEqual(names["prodSaas"], "Redis & PostHog")
+        self.assertEqual(names["prodSaas"], "Product SaaS & PostHog")
         self.assertEqual(names["trialAdjustedRevenuePerDay"], "Trial-adj. revenue")
         self.assertEqual(names["engineeringTooling"], "Engineering tooling (memo)")
         self.assertEqual(names["gcpOneTimeMemo"], "One-time GCP (memo)")
@@ -404,7 +404,7 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_texts
         ledger_text = help_texts()["costHelp"][0]
         for phrase in ("same usable-day rule", "Ledger unavailable", "omi_finops.spend_daily", "margin_daily", LEDGER_BASIS,
-                       "provisioned throughput", "Redis & PostHog", "trial-adjusted revenue", "Other variable", "÷ 30.44", "a gap",
+                       "provisioned throughput", "Product SaaS & PostHog", "trial-adjusted revenue", "Other variable", "÷ 30.44", "a gap",
                        "company-overhead and one-time SaaS", "cross-check", "within $0.01",
                        "Real Prod COGS", "Non-GCP infra", "one-time GCP",
                        "stacks as Other fixed, never as infra", "Software profit"):
