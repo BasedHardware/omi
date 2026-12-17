@@ -3044,6 +3044,14 @@ _add(
         },
     )
 )
+_add(
+    DriverEntry(
+        'database.wear_reactivation.get_accounts_page',
+        base={'limit': 1000},
+        domains={'after_uid': [None, UID]},
+    )
+)
+_add(DriverEntry('database.wear_reactivation.get_pendant_history', base={'uid': UID, 'rows': 5}))
 _add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
 _add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
 _add(
