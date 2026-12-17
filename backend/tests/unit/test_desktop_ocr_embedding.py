@@ -11,6 +11,8 @@ BATCH = json.dumps(
     {"requests": [{"content": {"parts": [{"text": "frame"}]}, "taskType": "RETRIEVAL_DOCUMENT"}]}
 ).encode()
 
+MACOS = {"X-Omi-Client-Platform": "macos"}
+
 
 @pytest.mark.parametrize(
     ("action", "body", "document"),
@@ -42,15 +44,15 @@ def company_paid(monkeypatch):
 
 def test_company_paid_document_embedding_is_refused(company_paid):
     with pytest.raises(HTTPException) as refused:
-        ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", BATCH)
+        ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", BATCH, MACOS)
     assert refused.value.status_code == 402
     assert refused.value.detail == {"error": "plan_gated", "reason": "cloud_ocr_embedding_disabled"}
 
 
 def test_release_probe_and_switch_on_pass(company_paid, monkeypatch):
-    ocr.refuse_company_paid_ocr_embedding(ocr.RELEASE_PROBE_UID, "batchEmbedContents", BATCH)
+    ocr.refuse_company_paid_ocr_embedding(ocr.RELEASE_PROBE_UID, "batchEmbedContents", BATCH, MACOS)
     monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
-    ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", BATCH)
+    ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", BATCH, MACOS)
 
 
 @pytest.mark.parametrize(
@@ -63,9 +65,15 @@ def test_only_this_owners_validated_byok_is_exempt(company_paid, monkeypatch, va
     if refused:
         with pytest.raises(HTTPException):
             ocr.refuse_company_paid_ocr_embedding(
-                "user-1", "embedContent", json.dumps({"taskType": "RETRIEVAL_DOCUMENT"}).encode()
+                "user-1", "embedContent", json.dumps({"taskType": "RETRIEVAL_DOCUMENT"}).encode(), MACOS
             )
     else:
         ocr.refuse_company_paid_ocr_embedding(
-            "user-1", "embedContent", json.dumps({"taskType": "RETRIEVAL_DOCUMENT"}).encode()
+            "user-1", "embedContent", json.dumps({"taskType": "RETRIEVAL_DOCUMENT"}).encode(), MACOS
         )
+
+
+@pytest.mark.parametrize("headers", [{"X-Omi-Client-Platform": "windows"}, {"X-Omi-Client-Platform": "linux"}, {}])
+def test_non_macos_document_embeddings_pass(company_paid, headers):
+    # Windows/Linux send task-title embeddings as RETRIEVAL_DOCUMENT too; only macOS OCR is separable.
+    ocr.refuse_company_paid_ocr_embedding("user-1", "batchEmbedContents", BATCH, headers)

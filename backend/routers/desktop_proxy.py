@@ -1137,7 +1137,7 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.model = model
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
-        desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body)
+        desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
         if llm_stub_enabled():
             body_text = body.decode('utf-8', errors='replace')
             telemetry.provider = 'offline_stub'

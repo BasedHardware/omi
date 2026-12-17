@@ -132,7 +132,6 @@ async def get_uid_from_mcp_api_key(
         key_id=user_data.get("key_id"),
         policy_name="mcp:read",
     )
-    feature_activity.note(user_id, MCP)
     return user_id
 
 
@@ -174,6 +173,8 @@ async def get_mcp_api_key_auth(
             db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
         )
     await _enforce_ladder_api(user_data["user_id"], response)
+    # Every REST /v1/mcp/* route authenticates here; the memory gate's MCP marker (config.on_demand_gates).
+    feature_activity.note(user_data["user_id"], MCP)
 
     return ApiKeyAuth(
         uid=user_data["user_id"],

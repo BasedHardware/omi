@@ -35,6 +35,7 @@ def make_request(
     query_string: bytes = b"",
     workload: str | None = None,
     platform: str | None = None,
+    client_platform: str | None = None,
 ) -> Request:
     sent = False
     pending = asyncio.Event()
@@ -51,6 +52,8 @@ def make_request(
         headers.append((b"x-omi-workload", workload.encode()))
     if platform is not None:
         headers.append((b"x-app-platform", platform.encode()))
+    if client_platform is not None:
+        headers.append((b"x-omi-client-platform", client_platform.encode()))
     return Request(
         {
             "type": "http",
@@ -2444,7 +2447,10 @@ async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retr
 
     with pytest.raises(HTTPException) as refused:
         await desktop_proxy._proxy(
-            make_request(_ocr_batch()), "models/gemini-embedding-001:batchEmbedContents", False, "user-1"
+            make_request(_ocr_batch(), client_platform="macos"),
+            "models/gemini-embedding-001:batchEmbedContents",
+            False,
+            "user-1",
         )
 
     assert refused.value.status_code == 402
