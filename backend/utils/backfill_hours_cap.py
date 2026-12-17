@@ -58,10 +58,12 @@ _EXEMPT_REASONS = frozenset({'marketplace_reviewer', 'release_probe', 'byok'})
 _TRUTHY = frozenset({'1', 'true', 'yes', 'on'})
 
 # The admission refresh cadence is per-minute per live session and per piece for
-# offline work; a short TTL keeps the authoritative day read from turning into a
-# Firestore hotspot without letting a capped user run far past the cap. The cache
-# holds only one in-flight value per user per day.
-_READ_TTL_SECONDS = 30.0
+# offline work; the TTL keeps the authoritative day read (one billed read per
+# hourly document, up to 24) from turning into a Firestore hotspot. The meter it
+# reads is written only after transcription finishes, so it already trails
+# admission by minutes; five minutes of cache adds at most that much to a 24-hour
+# daily cap. The cache holds only one in-flight value per user per day.
+_READ_TTL_SECONDS = 300.0
 _READ_CACHE: Dict[str, Tuple[date, float, int]] = {}
 _READ_CACHE_LIMIT = 4096
 

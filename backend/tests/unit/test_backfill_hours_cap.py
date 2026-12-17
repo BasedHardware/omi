@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
 import pytest
@@ -220,9 +221,15 @@ def test_day_read_is_short_cache(monkeypatch, plan):
         return 25 * 3600
 
     monkeypatch.setattr(day_cap, 'transcribed_seconds_for_day', read)
+    clock = [1000.0]
+    monkeypatch.setattr(day_cap, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
     assert day_cap.exhausted('uid')
+    clock[0] += day_cap._READ_TTL_SECONDS
     assert day_cap.exhausted('uid')
     assert len(calls) == 1
+    clock[0] += 1
+    assert day_cap.exhausted('uid')
+    assert len(calls) == 2
 
 
 def test_refuse_closes_only_managed_and_non_exempt(monkeypatch, plan):
