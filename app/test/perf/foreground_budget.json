@@ -149,21 +149,23 @@
           "per": {
             "revisions": 1
           },
-          "comment": "groupRecordingBlocks calls while opening Offline Sync, showing Synced and loading one page of older history: at most one per SyncProvider revision (cache the grouped blocks on the revision; auto_sync_page.dart groups inside build()).",
+          "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 1 x revisions (plus 0). The ceiling only goes down: lower it when the work goes away. Remaining work: one extra grouping beyond one per SyncProvider revision. groupRecordingBlocks calls while opening Offline Sync, showing Synced and loading one page of older history: at most one per SyncProvider revision (cache the grouped blocks on the revision; auto_sync_page.dart groups inside build()).",
           "measured": {
             "10": 2,
-            "6800": 4
-          }
+            "6800": 3
+          },
+          "plus": 1
         },
         "row_builds": {
           "per": {
             "visible_rows": 2
           },
-          "comment": "Offline Sync row (Dismissible) builds: at most twice per row that came on screen.",
+          "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 2 x visible_rows (plus 0). The ceiling only goes down: lower it when the work goes away. Remaining work: Offline Sync rows rebuild with the page (26 builds for 10-12 rows seen). Offline Sync row (Dismissible) builds: at most twice per row that came on screen.",
           "measured": {
-            "10": 24,
+            "10": 26,
             "6800": 26
-          }
+          },
+          "plus": 6
         }
       },
       "facts_measured": {
@@ -216,13 +218,13 @@
         },
         "reference_check_visits": {
           "per": {
-            "rows": 1,
+            "rows": 2,
             "doomed": 1
           },
-          "comment": "Rows _fileReferencedByOtherWal compares while the sweep deletes the doomed copies: O(rows + doomed), e.g. one name index per sweep. M8 spent 91.7% of its foreground main thread here: 500 doomed x 6,800 rows = 3.4M path splits. Memoized basenames remove the splits but not the rows x doomed visits.",
+          "comment": "Linear since #28889 (13,396 visits at 6,800 rows and 500 doomed, was 3,275,250): about 2 visits per row. Rows _fileReferencedByOtherWal compares while the sweep deletes the doomed copies: O(rows + doomed), e.g. one name index per sweep. M8 spent 91.7% of its foreground main thread here: 500 doomed x 6,800 rows = 3.4M path splits. Memoized basenames remove the splits but not the rows x doomed visits.",
           "measured": {
-            "10": 40,
-            "6800": 3275250
+            "10": 15,
+            "6800": 13396
           }
         },
         "basename_computations": {

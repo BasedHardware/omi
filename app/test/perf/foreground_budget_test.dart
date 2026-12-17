@@ -97,7 +97,8 @@ void main() {
 }
 
 /// Every way [runs] break [scenario]'s budget, one line each. A line's budget is `budget` (absolute)
-/// or `per` (the sum of factor × the run's fact, e.g. `{"visible_rows": 2}` = twice the rows seen).
+/// or `per` (the sum of factor × the run's fact, e.g. `{"visible_rows": 2}` = twice the rows seen), plus an
+/// optional constant `plus` for known debt pinned at today's count.
 List<String> foregroundFailures(Map<String, dynamic> scenario, List<ForegroundRun> runs) {
   final failures = <String>[];
   final lines = (scenario['counters'] as Map).cast<String, dynamic>();
@@ -116,12 +117,17 @@ List<String> foregroundFailures(Map<String, dynamic> scenario, List<ForegroundRu
         continue;
       }
       final per = (line['per'] as Map?)?.cast<String, dynamic>();
+      final plus = (line['plus'] as int?) ?? 0;
       final limit = per == null
           ? line['budget'] as int
-          : per.entries.fold<num>(0, (sum, e) => sum + (e.value as num) * (run.facts[e.key] ?? 0)).floor();
+          : per.entries.fold<num>(plus, (sum, e) => sum + (e.value as num) * (run.facts[e.key] ?? 0)).floor();
       if (actual > limit) {
-        final basis =
-            per == null ? '' : ' (${per.entries.map((e) => '${e.value} × ${e.key} ${run.facts[e.key]}').join(' + ')})';
+        final basis = per == null
+            ? ''
+            : ' (${[
+                for (final e in per.entries) '${e.value} × ${e.key} ${run.facts[e.key]}',
+                if (plus > 0) '$plus'
+              ].join(' + ')})';
         failures.add('$where: counters.$name = $actual, budget $limit$basis. ${line['comment']}');
       }
     }

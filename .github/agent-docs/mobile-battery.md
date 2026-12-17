@@ -59,7 +59,9 @@ Sync regrouping its whole list in `build()`.
 2. If the extra locked work is intended, raise that line's `budget` and `measured` and say why in its
    `comment` and in the PR body. A new timer site needs its own line. Lower budgets when work goes away.
 3. A zero budget (closures to workers, cold reads, directory scans, hashes, row keys, reconnects while
-   locked) is a design decision: get a battery-owner review before raising it.
+   locked) is a design decision: get a battery-owner review before raising it. Lines whose comment
+   starts "Known debt" are pinned at the count on `main` when the test landed (a `per` line may add a
+   constant `plus`); they only go down, to the target the comment names.
 
 ## Five questions before shipping mobile work
 

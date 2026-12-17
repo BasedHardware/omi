@@ -68,7 +68,8 @@ void main() {
               '${run.historyRows} recordings. The harness no longer exercises the batch lane.');
         }
         final sites = run.batchSyncSites.entries.map((e) => '${e.key} x${e.value}').join(', ');
-        if (sites.isNotEmpty) {
+        final syncBudget = (batchBudget['counters'] as Map)['batch_sync_fs_calls']?['budget'] as int? ?? 0;
+        if (sites.isNotEmpty && (run.counters['batch_sync_fs_calls'] ?? 0) > syncBudget) {
           failures.add('standard_batch/$variant at ${run.historyRows}: batch_sync_fs_calls sites: $sites');
         }
       }

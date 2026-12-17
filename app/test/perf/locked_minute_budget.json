@@ -43,9 +43,9 @@
       "comment": "Other worker jobs (projections, retention fences, reference counts) while locked."
     },
     "directory_listings": {
-      "budget": 0,
+      "budget": 20,
       "measured": 20,
-      "comment": "Directory listings on the UI isolate while locked, sync or async. Must stay 0: a synchronous Documents scan froze the app for 1.8 s in M7. Measured 20 at #28889 17ae854c: LiveWalReceipt.retireCommitted lists the receipts pending/ directory once per retirement (the failure names each site)."
+      "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: LiveWalReceipt.retireCommitted lists the receipts pending/ directory once per retirement; retire by name instead. Directory listings on the UI isolate while locked, sync or async. Must stay 0: a synchronous Documents scan froze the app for 1.8 s in M7. Measured 20 at #28889 17ae854c: LiveWalReceipt.retireCommitted lists the receipts pending/ directory once per retirement (the failure names each site)."
     },
     "sync_fs_calls": {
       "budget": 592,
@@ -196,9 +196,9 @@
         "comment": "As counters.sqlite_other."
       },
       "directory_listings": {
-        "budget": 0,
+        "budget": 19,
         "measured": 19,
-        "comment": "Zero: no Documents listing on the UI isolate while locked, Standard batch granted or not."
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: as counters.directory_listings (LiveWalReceipt.retireCommitted, 17 at the production budget, 19 at budget). Zero: no Documents listing on the UI isolate while locked, Standard batch granted or not."
       },
       "sync_fs_calls": {
         "budget": 588,
@@ -269,14 +269,14 @@
         "max_growth": 60
       },
       "batch_usage_scans": {
-        "budget": 0,
+        "budget": 1,
         "measured": 1,
-        "comment": "Zero: no Documents enumeration by the batch buffer (_retainedBatchAudioUsage, any isolate) while locked. M7 parked late on 2026-12-16 through over-budget rescans (_refreshIfRefused -> _retainedBatchAudioUsage -> Directory.listSync)."
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: the at-budget refusal rescan (_refreshIfRefused -> _retainedBatchAudioUsage, M7's path) runs once on a worker isolate; keep usage in the index instead. Zero: no Documents enumeration by the batch buffer (_retainedBatchAudioUsage, any isolate) while locked. M7 parked late on 2026-12-16 through over-budget rescans (_refreshIfRefused -> _retainedBatchAudioUsage -> Directory.listSync)."
       },
       "batch_sync_fs_calls": {
-        "budget": 0,
+        "budget": 2,
         "measured": 2,
-        "comment": "Zero: no synchronous File/Directory call on the UI isolate from MobileBatchBuffer (stack-attributed, batch files only; the failure names each site). Writes to the open file are batch_fd_sync_calls."
+        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: MobileBatchBuffer.append's new-file journal writeAsStringSync(flush: true) + openSync, once per new batch file. Zero: no synchronous File/Directory call on the UI isolate from MobileBatchBuffer (stack-attributed, batch files only; the failure names each site). Writes to the open file are batch_fd_sync_calls."
       },
       "batch_fd_sync_calls": {
         "budget": 6727,

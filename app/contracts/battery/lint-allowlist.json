@@ -124,8 +124,8 @@
     {
       "rule": "isolate-closure",
       "path": "app/lib/services/wals/native_recording_intake.dart",
-      "count": 1,
-      "reason": "Decodes the native intake receipt map; captures the stored string. Once per intake scan."
+      "count": 2,
+      "reason": "Decodes the native intake receipt map (captures the stored string) and lists the batch folder (captures its path, #28889 M8b); once each per intake scan."
     },
     {
       "rule": "isolate-closure",
@@ -270,12 +270,6 @@
       "path": "app/lib/services/account_cutover/account_cutover_blocking_gate.dart",
       "count": 1,
       "reason": "Fence refresh only while the account-cutover blocking fence is visible."
-    },
-    {
-      "rule": "periodic-without-pause",
-      "path": "app/lib/services/app_update/patch_updates.dart",
-      "count": 1,
-      "reason": "Patch check timer started by resume() and stopped by pause() from its owner's lifecycle wiring."
     },
     {
       "rule": "periodic-without-pause",
@@ -480,6 +474,12 @@
       "path": "app/lib/services/wals/mobile_batch_buffer.dart",
       "count": 7,
       "reason": "2 on a worker (listSync + lengthSync in _retainedBatchAudioUsage via offUiIsolate); 5 on the UI isolate: the writer openSync and journal writeAsStringSync per new file (locked-minute batch_sync_fs_calls, budget 0, failing), and the per-frame writeFromSync and flushSync of the append itself (budgeted as batch_fd_sync_calls)."
+    },
+    {
+      "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/native_recording_intake.dart",
+      "count": 1,
+      "reason": "Worker: the batch folder listSync runs inside offUiIsolate (_listBatchFileNames, #28889 M8b), never on the UI isolate."
     },
     {
       "rule": "ui-sync-file-io",
