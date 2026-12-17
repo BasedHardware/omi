@@ -1990,7 +1990,7 @@
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "${{ (inputs.mode == 'evidence' || inputs.mode == 'image-only') && 'ubuntu-22.04' || 'ubuntu-latest' }}"
+      "runs_on": "ubuntu-latest"
     },
     "gcp_backend_pusher.yml/deploy": {
       "budget_p50_minutes": 10,
@@ -6256,16 +6256,6 @@
               "required": "true",
               "type": "choice"
             },
-            "evidence_request": {
-              "default": "",
-              "description": "Nonsecret Release evidence request or admitted image-only proof",
-              "required": "false"
-            },
-            "evidence_request_id": {
-              "default": "",
-              "description": "Single-use Release evidence request ID; evidence mode only",
-              "required": "false"
-            },
             "expected_sha": {
               "default": "",
               "description": "Full commit SHA the checked-out tree must contain before any mutation (blank keeps the unpinned behavior; prod dispatches should pin the reviewed SHA)",
@@ -6327,12 +6317,10 @@
             },
             "mode": {
               "default": "deploy",
-              "description": "Deploy, weighted Listen canary, rollback, image-only, private-env-migrate, evidence, read-only production canary permission check, or dark listend apply/rollback",
+              "description": "Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or dark listend apply/rollback",
               "options": [
                 "deploy",
                 "rollback",
-                "evidence",
-                "image-only",
                 "private-env-migrate",
                 "canary-permissions",
                 "weighted",
