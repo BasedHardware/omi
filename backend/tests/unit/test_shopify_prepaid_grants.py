@@ -98,6 +98,7 @@ class GrantStore(StrictFirestore):
 def env(monkeypatch):
     store = GrantStore({('users', UID): {'subscription': {'plan': 'basic', 'status': 'active'}}})
     emails, credits, unlocks = [], [], []
+    resend = SimpleNamespace(status_code=200)
     monkeypatch.setattr(grants_db, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(grants_db, 'writing', lambda family, uid: nullcontext())
     monkeypatch.setattr(grants_db, 'claim_auto_check_slot', lambda uid: True)
@@ -109,7 +110,7 @@ def env(monkeypatch):
 
     def post(url, json=None, headers=None, timeout=None):
         emails.append({'url': url, 'json': json, 'headers': headers})
-        return SimpleNamespace(status_code=200, text='{}')
+        return SimpleNamespace(status_code=resend.status_code, text='{}')
 
     monkeypatch.setattr(grants.httpx, 'post', post)
     monkeypatch.setenv('RESEND_API_KEY', 're_test')
@@ -117,7 +118,7 @@ def env(monkeypatch):
     monkeypatch.setenv(grant_config.ENV, 'pilot')
     users = {UID: {'email': EMAIL.strip(), 'email_verified': True}}
     monkeypatch.setattr(grants, 'get_user_from_uid', lambda uid: users.get(uid))
-    return SimpleNamespace(store=store, emails=emails, credits=credits, unlocks=unlocks, users=users)
+    return SimpleNamespace(store=store, emails=emails, credits=credits, unlocks=unlocks, users=users, resend=resend)
 
 
 def sign(body: bytes, secret: str = SECRET) -> str:
@@ -260,25 +261,21 @@ def test_pilot_ignores_non_pilot_skus_and_on_includes_them(monkeypatch, env):
 
 
 def test_email_failure_keeps_grant_and_marks_it(monkeypatch, env):
-    working_post = grants.httpx.post
-    failed = []
-    monkeypatch.setattr(
-        grants.httpx, 'post', lambda *a, **k: failed.append(k['json']) or SimpleNamespace(status_code=500, text='boom')
-    )
+    env.resend.status_code = 500
     payload = order(item('omi-q4-free-month', 1))
     with pytest.raises(grants.WebhookError) as error:
         paid(payload)
     assert error.value.status_code == 502  # Shopify redelivers
     [grant] = env.store.grants().values()
     assert grant['status'] == 'unclaimed' and grant['email_status'] == 'failed'
-    lost_token = token_from({'json': failed[0]})
+    lost_token = token_from(env.emails[0])
 
     # Redelivery mints a fresh token, overwrites the hash and sends again.
-    monkeypatch.setattr(grants.httpx, 'post', working_post)
+    env.resend.status_code = 200
     assert paid(payload) == {'status': 'recorded', 'grants': 0}
     [(grant_id, grant)] = env.store.grants().items()
-    assert grant['email_status'] == 'sent' and len(env.emails) == 1
-    fresh_token = token_from(env.emails[0])
+    assert grant['email_status'] == 'sent' and len(env.emails) == 2
+    fresh_token = token_from(env.emails[1])
     assert fresh_token != lost_token
     assert grant['claim_token_hash'] == hashlib.sha256(fresh_token.encode()).hexdigest()
     with pytest.raises(grants.ClaimError):
@@ -287,7 +284,7 @@ def test_email_failure_keeps_grant_and_marks_it(monkeypatch, env):
 
 
 def test_redelivery_never_rotates_a_claimed_grant(monkeypatch, env):
-    monkeypatch.setattr(grants.httpx, 'post', lambda *a, **k: SimpleNamespace(status_code=500, text='boom'))
+    env.resend.status_code = 500
     payload = order(item('omi-q4-free-month', 1))
     with pytest.raises(grants.WebhookError):
         paid(payload)
