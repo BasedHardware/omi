@@ -25,8 +25,8 @@ class AdmissionFailure(StrEnum):
 class GoAdmissionUnavailable(RuntimeError):
     """No public success receipt can be issued."""
 
-    def __init__(self, message: str, *, reason: AdmissionFailure = AdmissionFailure.PREFLIGHT):
-        super().__init__(message)
+    def __init__(self, *args, reason: AdmissionFailure = AdmissionFailure.PREFLIGHT):
+        super().__init__(*args)
         self.reason = reason
 
 
