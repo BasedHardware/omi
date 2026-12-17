@@ -705,6 +705,21 @@ def _transcribe_words(
             route = route or (pre_recorded.get_prerecorded_service(language), language)
             call_language = None
     with verification_stt_deadline(deadline) if deadline is not None else nullcontext():
+        if route is not None:
+            return (
+                pre_recorded.prerecorded_from_bytes(
+                    pcm,
+                    sample_rate=SAMPLE_RATE,
+                    diarize=True,
+                    attempts=1,
+                    encoding='linear16',
+                    channels=1,
+                    language=call_language,
+                    route=route,
+                )
+                or []
+            )
+        # Only a chunked pass (or a single-language-gated call) carries a route: serial keeps its existing kwargs.
         return (
             pre_recorded.prerecorded_from_bytes(
                 pcm,
@@ -714,8 +729,6 @@ def _transcribe_words(
                 encoding='linear16',
                 channels=1,
                 language=call_language,
-                # Only a chunked pass carries a route: the serial kill-switch path calls the provider as before.
-                **({'route': route} if route is not None else {}),
             )
             or []
         )

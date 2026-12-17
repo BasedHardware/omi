@@ -208,7 +208,7 @@ def single_language_hint_for_user(uid: str | None, language: str | None, *, comp
         from database.users import get_user_transcription_preferences
 
         prefs = get_user_transcription_preferences(uid)
-        return language if isinstance(prefs, dict) and prefs.get('single_language_mode') is True else None
+        return language if prefs.get('single_language_mode') is True else None
     except Exception:
         record_fallback(
             component=component,
@@ -232,7 +232,7 @@ async def single_language_hint_for_user_async(uid: str | None, language: str | N
             run_blocking(db_executor, get_user_transcription_preferences, uid),
             timeout=SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
         )
-        return language if isinstance(prefs, dict) and prefs.get('single_language_mode') is True else None
+        return language if prefs.get('single_language_mode') is True else None
     except asyncio.TimeoutError:
         record_fallback(
             component=component,
