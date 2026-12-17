@@ -284,5 +284,81 @@ class TestGoalsToCSV(unittest.TestCase):
             os.close(orig_fd)
 
 
+    def test_api_status_scale_target_and_qualitative_filter(self):
+        achieved = {
+            "id": "g-ach",
+            "title": "Ship it",
+            "status": "achieved",
+            "goal_type": "numeric",
+            "current_value": 4,
+            "target_value": 10,
+            "is_active": False,
+        }
+        paused = {
+            "id": "g-paused",
+            "title": "Paused",
+            "status": "paused",
+            "goal_type": "numeric",
+            "current_value": 1,
+            "target_value": 10,
+            "is_active": True,
+        }
+        at_target = {
+            "id": "g-scale",
+            "title": "Scale at target",
+            "status": "focused",
+            "goal_type": "scale",
+            "metric": {"type": "scale", "current": 8, "target": 8, "min": 0, "max": 10},
+            "current_value": 8,
+            "target_value": 8,
+            "min_value": 0,
+            "max_value": 10,
+            "is_active": True,
+        }
+        qualitative = {
+            "id": "g-qual",
+            "title": "Read nightly",
+            "status": "background",
+            "goal_type": "scale",
+            "metric": None,
+            "target_value": 0,
+            "current_value": 0,
+            "min_value": 0,
+            "max_value": 10,
+            "is_active": True,
+        }
+        rows = {
+            row["id"]: row
+            for row in g2csv.build_rows(
+                {item["id"]: item for item in (achieved, paused, at_target, qualitative)}
+            )
+        }
+        self.assertEqual(rows["g-ach"]["status"], "completed")
+        self.assertEqual(rows["g-paused"]["status"], "inactive")
+        self.assertEqual(rows["g-scale"]["progress_pct"], "100.0")
+        self.assertEqual(rows["g-scale"]["status"], "completed")
+        self.assertEqual(rows["g-qual"]["goal_type"], "qualitative")
+        self.assertEqual(rows["g-qual"]["status"], "active")
+
+        completed = g2csv.build_rows({"g-ach": achieved}, status_filter="completed")
+        self.assertEqual([row["id"] for row in completed], ["g-ach"])
+        qualitative_rows = g2csv.build_rows(
+            {item["id"]: item for item in (at_target, qualitative)},
+            type_filter="qualitative",
+        )
+        self.assertEqual([row["id"] for row in qualitative_rows], ["g-qual"])
+
+    def test_umask_is_honoured(self):
+        src = self.tmp / "umask.json"
+        dest = self.tmp / "umask.csv"
+        src.write_text(json.dumps(self.sample_goals[:1]), encoding="utf-8")
+        previous = os.umask(0o077)
+        try:
+            g2csv.convert([str(src)], destination=str(dest))
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+        finally:
+            os.umask(previous)
+
+
 if __name__ == "__main__":
     unittest.main()
