@@ -184,9 +184,10 @@ overlay:
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+        PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -424,9 +425,10 @@ overlay:
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+        PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
           value: 'true'
         LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS:
@@ -948,9 +950,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -1507,9 +1510,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2043,9 +2047,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
@@ -2622,9 +2627,10 @@ overlay:
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
+          PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
             value: 'true'
           BUCKET_AUDIO_DERIVED:

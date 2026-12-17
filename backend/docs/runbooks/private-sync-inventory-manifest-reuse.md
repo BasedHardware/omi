@@ -41,8 +41,15 @@ matched serving windows. Check `omi_gcs_read_calls_avoided_total` for
 custody exclusions, admission failures and playback coverage. These are
 logical skips. Use settled billing to credit savings.
 
-For SCA-3882, Release can set `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true`
-on Pusher after custody review. This extends the lifetime from 120 to 900
+For SCA-6215, `PRIVATE_SYNC_ADMISSION_REUSE_ENABLED=false` restores the previous
+receipt and framed payload reads, fragment LISTs and Coldline decode path.
+Compare `pinned_manifest`, `admission_manifest` and `coldline_decode` avoided
+calls with actual GET/LIST rates. Count the live manifest metadata checks
+that replace per-fragment LISTs. Discovery still lists current objects and
+must reject missing or ambiguous manifests. A fresh process starts cold.
+
+Production sets `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true` on Pusher,
+Listen and the four Cloud Run services. This extends the lifetime from 120 to 900
 seconds under the same process-local 8 MiB budget. Set it to `false` for the
 120-second control. Entries expire from insertion and enter the cache only
 after media binding and gap-count validation. The lifetime applies to encoded bodies only.

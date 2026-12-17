@@ -365,11 +365,13 @@ env:
   - name: BUCKET_AUDIO_CANONICAL_REGIONAL
     value: "omi-audio-canonical-uc1"
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
-    value: "0"
+    value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "0"
+    value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
-    value: "false"
+    value: "true"
+  - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
+    value: "true"
   - name: BUCKET_AUDIO_DERIVED
     value: "omi-audio-derived-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
