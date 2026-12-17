@@ -34,7 +34,7 @@ import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:collection';
-import 'package:collection/collection.dart' show HeapPriorityQueue, equalsIgnoreAsciiCase;
+import 'package:collection/collection.dart' show HeapPriorityQueue;
 import 'dart:io';
 import 'dart:convert';
 import 'package:uuid/uuid.dart';
@@ -2788,7 +2788,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     int Function(Wal wal)? sizeOf,
     void Function(Wal wal)? onRemoved,
   }) async {
-    String nameOf(Wal wal) => wal.fileBasename.toLowerCase();
+    String nameOf(Wal wal) => walStoredFileKey(wal.fileBasename);
     final documents = (await getApplicationDocumentsDirectory()).path;
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
@@ -2862,7 +2862,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       references = <String, int>{};
       if (before != null) {
         if (!_coldScansAllowed) break;
-        final cold = await WalFileManager.coldFileReferences(names, exclude: _coldShadowKeys(before));
+        final Map<String, int> cold;
+        try {
+          cold = await WalFileManager.coldFileReferences(names, exclude: _coldShadowKeys(before));
+        } catch (e) {
+          // A failed recount stops the pass; the unlinks it already made are saved below.
+          if (gone.isEmpty) rethrow;
+          Logger.debug('Retention recount failed: $e');
+          break;
+        }
         if (!_isCurrent(generation)) break;
         if (revision != _referenceRevision) continue;
         references.addAll(cold);
