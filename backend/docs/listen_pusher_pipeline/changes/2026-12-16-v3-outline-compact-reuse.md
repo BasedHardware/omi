@@ -11,7 +11,8 @@ A v3 outline pass (`backend/utils/conversations/v3/service.py:_outlines_by_lines
 - **Growth reuse.** A stretch's stored outline is reused, re-anchored by line start times, while the stretch has
   grown less than 2x in lines and in words, by fewer than 600 words, in the same output language, and under the same
   prompt templates, `CONTEXT_VERSION` and (policy `key`) preceding conversation (`outline_reuse.prompt_key`). A prompt
-  deploy still asks again.
+  deploy still asks again, and so does any change to the lines it was paid for (a revised transcript): only an
+  append is a growth.
 - **Compact prefix.** Where `OMI_OUTLINE_CACHE_PREFIX` is on, the shared cached prefix is
   `outline.OUTLINE_CACHE_PREFIX_COMPACT` (1,052 tokens, above the 1,024-token explicit-cache floor) with the same
   output contract.

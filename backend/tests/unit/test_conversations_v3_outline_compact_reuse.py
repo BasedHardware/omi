@@ -113,6 +113,15 @@ def test_growth_fields_keep_the_paid_baseline():
     assert outline_reuse.growth_fields(group(15), ENTRIES, P)['c_lines'] == 15
 
 
+def test_growth_reuse_refuses_revised_paid_lines():
+    row = paid_row(10)
+    revised = group(12)
+    revised['lines'][3] = {**revised['lines'][3], 'text': 'word word corrected'}
+    assert outline_reuse.growth_reuse(revised, row, P) is None
+    assert outline_reuse.growth_reuse(group(12), row, P) is not None  # an append keeps the paid lines
+    assert outline_reuse.growth_reuse(group(12), {**row, 'c_head': None}, P) is None  # a row stored before the digest
+
+
 def test_growth_reuse_refuses_a_changed_prompt_or_preceding_conversation():
     assert outline_reuse.growth_reuse(group(12), paid_row(10), 'another-prompt-key') is None
     assert outline_reuse.growth_reuse(group(12), paid_row(10, prompt=None), P) is None  # a row stored before the stamp

@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # paid for, and fewer than this many words joined it.
 GROWTH_REUSE_FACTOR = 2.0
 GROWTH_REUSE_MAX_NEW_WORDS = 600
-GROWTH_FIELDS = ('c_key', 'c_lines', 'c_words', 'c_lang', 'c_prompt')
+GROWTH_FIELDS = ('c_key', 'c_lines', 'c_words', 'c_lang', 'c_prompt', 'c_head')
 
 
 def settled_entries(group, ownership):
@@ -117,6 +117,8 @@ def growth_reuse(group, row, prompt):
         return None
     if words - paid_words >= GROWTH_REUSE_MAX_NEW_WORDS:
         return None
+    if row.get('c_head') != lines_digest(lines[:paid_lines]):
+        return None  # the lines it was paid for changed (a revised transcript): only an append is a growth
     anchors = row.get('c_anchors') or []
     if len(anchors) != len(row['entries']):
         return None
@@ -145,6 +147,12 @@ def growth_reuse(group, row, prompt):
     return entries
 
 
+def lines_digest(lines):
+    """Digest of the lines an outline was paid for (start and text), so a revised transcript is never a growth."""
+    said = [[str(line['start']), line.get('text') or ''] for line in lines]
+    return hashlib.sha256(json.dumps(said, ensure_ascii=False).encode()).hexdigest()
+
+
 def growth_fields(group, entries, prompt, paid=None):
     """The growth baseline a stored row carries: the paid outline's (``paid``) when reused, else this stretch now."""
     if paid is not None and all(field in paid for field in GROWTH_FIELDS):
@@ -155,6 +163,7 @@ def growth_fields(group, entries, prompt, paid=None):
             'c_lines': len(group['lines']),
             'c_words': planner.word_count(group['lines']),
             'c_lang': group.get(outline.OUTLINE_LANGUAGE),
+            'c_head': lines_digest(group['lines']),
             'c_prompt': prompt,
         }
     return {**base, 'c_anchors': growth_anchors(group, entries)}
