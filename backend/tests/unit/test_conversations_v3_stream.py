@@ -1271,9 +1271,9 @@ async def test_summary_model_marks_only_the_background_attempt_preemptible(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('closed_hours_ago', [0, 26])
-@pytest.mark.parametrize('pass_left, expected', [(120, 110_000), (60, 55_000), (4, 0)])
+@pytest.mark.parametrize('pass_left, expected', [(162, 147_000), (120, 115_000), (60, 55_000), (54, 0), (4, 0)])
 async def test_background_summary_flex_budget_spans_the_pass(monkeypatch, closed_hours_ago, pass_left, expected):
-    """A Cloud Tasks pass bounds the summary budget (less 5s transport, at most the gateway's 110s), not the 57s
+    """A Cloud Tasks pass bounds the summary budget (less 5s transport, at most the gateway's 147s), not the 57s
     worker window, so Flex gets what the 42s Standard reserve leaves; past close + 2h nothing else bounds it."""
     from utils.conversations.v3 import models
     from utils.llm import background_flex
