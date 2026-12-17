@@ -26,8 +26,8 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 
 // ReservedSoniox submits and polls Soniox work backed by a compute reservation.
 type ReservedSoniox struct {
-	// Observe429 counts each reserved HTTP rejection before any retry.
-	Observe429 func()
+	// observe429 counts each reserved HTTP rejection before any retry.
+	observe429 func()
 	origin     string
 	key        string
 	http       *http.Client
@@ -36,8 +36,8 @@ type ReservedSoniox struct {
 }
 
 // NewReservedSoniox constructs a Soniox client for reserved calls.
-func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger) *ReservedSoniox {
-	return &ReservedSoniox{origin: sonioxOrigin, key: key, clock: clk, logger: logger, http: &http.Client{
+func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger, observe429 func()) *ReservedSoniox {
+	return &ReservedSoniox{origin: sonioxOrigin, key: key, clock: clk, logger: logger, observe429: observe429, http: &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -212,8 +212,8 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	if err != nil {
 		return unresolvedSend(ctx)
 	}
-	if resp.StatusCode == http.StatusTooManyRequests && s.Observe429 != nil {
-		s.Observe429()
+	if resp.StatusCode == http.StatusTooManyRequests && s.observe429 != nil {
+		s.observe429()
 	}
 	raw, oversized, readErr := readReply(resp)
 	if oversized || readErr != nil {

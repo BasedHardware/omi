@@ -140,12 +140,13 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger) map[session.Route]sessionVendor {
-	modulate, soniox := speech.NewReservedModulate(s.modulateKey), speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger)
+	var count429 map[session.Route]func()
 	if s.routeMetrics {
-		registerRoutes(registry, gpu, soniox, modulate)
+		count429 = registerRoutes(registry, gpu)
 	}
 	vendors := make(map[session.Route]sessionVendor)
-	vendors[session.Modulate], vendors[session.Soniox] = modulate, soniox
+	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
+	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, count429[session.Soniox])
 	return vendors
 }
 

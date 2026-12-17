@@ -8,7 +8,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -17,8 +16,7 @@ func TestRouteMetrics(t *testing.T) {
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	gpu := sessionGPU{store: store, queue: q, logger: slog.Default()}
 	reg := prometheus.NewRegistry()
-	soniox, modulate := &speech.ReservedSoniox{}, &speech.Modulate{}
-	registerRoutes(reg, &gpu, soniox, modulate)
+	count429 := registerRoutes(reg, &gpu)
 	// First admit one chunk, then submit a mixed replay/new upload population.
 	seedVendorWork(t, &gpu, []session.Route{session.Soniox})
 	seedVendorWork(t, &gpu, []session.Route{session.Soniox, session.Modulate, session.GPU})
@@ -75,7 +73,7 @@ func TestRouteMetrics(t *testing.T) {
 		t.Fatalf("in flight %v", during)
 	}
 	release()
-	modulate.Observe429()
+	count429[session.Modulate]()
 	if claimed, err := gpu.startVendor(ctx, session.Modulate, &refusedVendor{}, slots, &group); err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}

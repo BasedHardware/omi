@@ -7,7 +7,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -17,7 +16,7 @@ type routeCollector struct {
 	pending, reserved, age, leases *prometheus.Desc
 }
 
-func registerRoutes(reg *prometheus.Registry, s *sessionGPU, soniox *speech.ReservedSoniox, modulate *speech.Modulate) {
+func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]func() {
 	s.store.RegisterRouteEvents(reg)
 	desc := func(name, help string) *prometheus.Desc {
 		return prometheus.NewDesc("omi_go_batch_route_"+name, help, []string{"route"}, nil)
@@ -37,13 +36,14 @@ func registerRoutes(reg *prometheus.Registry, s *sessionGPU, soniox *speech.Rese
 	limited := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_route_http_429_total", Help: "Vendor HTTP 429 responses, including retries and polls.",
 	}, []string{"route"})
+	count429 := make(map[session.Route]func())
 	for _, route := range []session.Route{session.Soniox, session.Modulate} {
+		count429[route] = limited.WithLabelValues(string(route)).Inc
 		s.vendorSlots.WithLabelValues(string(route))
 		s.slotSeconds.WithLabelValues(string(route))
 	}
-	soniox.Observe429 = limited.WithLabelValues(string(session.Soniox)).Inc
-	modulate.Observe429 = limited.WithLabelValues(string(session.Modulate)).Inc
 	reg.MustRegister(c, s.vendorSlots, s.slotSeconds, limited)
+	return count429
 }
 
 func (c *routeCollector) Describe(ch chan<- *prometheus.Desc) {

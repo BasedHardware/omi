@@ -131,7 +131,7 @@ func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
 	defer server.Close()
 	clk := &sonioxPollClock{}
 	transport := &ReservedSoniox{origin: server.URL, key: "synthetic", http: server.Client(), clock: clk}
-	transport.Observe429 = func() { limited.Add(1) }
+	transport.observe429 = func() { limited.Add(1) }
 	a := queuetest.Admitting(t, "owner")
 	got, err := transport.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Language: "en"})
 	if limited.Load() != 3 {
@@ -158,9 +158,8 @@ func TestReservedModulateCountsOnlyHTTP429(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
 		}))
-		m := NewReservedModulate("synthetic")
+		m := NewReservedModulate("synthetic", func() { limited.Add(1) })
 		m.endpoint, m.http = server.URL, server.Client()
-		m.Observe429 = func() { limited.Add(1) }
 		_, err := m.SendReserved(t.Context(), a, Request{Audio: []byte("fixture")})
 		server.Close()
 		if err == nil {
