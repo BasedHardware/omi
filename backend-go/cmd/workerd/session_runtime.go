@@ -38,11 +38,12 @@ type sessionRuntime struct {
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
-	nativeRecord bool
-	outbox       batchfollow.SessionOutbox
-	gpu          sessionGPU
-	vendors      map[session.Route]sessionVendor
-	close        func()
+	nativeRecord      bool
+	outbox            batchfollow.SessionOutbox
+	gpu               sessionGPU
+	vendors           map[session.Route]sessionVendor
+	vendorConcurrency int
+	close             func()
 }
 
 func migrateSession(ctx context.Context, databaseURL string) error {
@@ -137,7 +138,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
@@ -241,18 +242,21 @@ func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, write
 	return outbox, nil
 }
 
+func (s *sessionRuntime) startVendors(ctx context.Context, group *sync.WaitGroup) {
+	// Both routes pin connections in the same queue pool. Either can fill
+	// the vendor budget, but together they must leave the original pool free.
+	slots := make(chan struct{}, s.vendorConcurrency)
+	for route, adapter := range s.vendors {
+		group.Go(func() { s.gpu.runVendor(ctx, route, adapter, slots) })
+	}
+}
+
 func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	if s == nil {
 		return
 	}
 	var group sync.WaitGroup
-	for route, adapter := range s.vendors {
-		group.Go(func() {
-			s.tick(ctx, logger, "vendor", time.Second, func(ctx context.Context) error {
-				return s.gpu.vendorPass(ctx, route, adapter)
-			})
-		})
-	}
+	s.startVendors(ctx, &group)
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Kun på enheten",
     "dreamReportExplainer": "Dream rydder opp i kontoen din i bakgrunnen. Det retter skrivefeil og navn som ble hørt feil i samtalene dine, slår sammen duplikater, og gjør om det du snakker om til minner og foreslåtte oppgaver.",
     "dreamReportPassExplainer": "Hver kjøring er en gjennomgang: én kontroll av det som er endret i kontoen din siden forrige gjennomgang. Du kan angre alle endringer Dream gjør i Siste endringer.",
-    "googleTasksDueDateOnly": "Oppgavene dine synkroniseres til Google Tasks-kontoen din. Google Tasks beholder forfallsdatoen, men ikke klokkeslettet, så Omis egne påminnelser varsler deg fortsatt på det tidspunktet du har angitt."
+    "googleTasksDueDateOnly": "Oppgavene dine synkroniseres til Google Tasks-kontoen din. Google Tasks beholder forfallsdatoen, men ikke klokkeslettet, så Omis egne påminnelser varsler deg fortsatt på det tidspunktet du har angitt.",
+    "phoneRecordingsPickerTitle": "Opptak på enheten",
+    "phoneRecordingsPickerHint": "Velg opptakene som skal transkriberes i skyen. Ingenting sendes før du bekrefter.",
+    "phoneRecordingsSearch": "Søk etter dag eller tidspunkt",
+    "phoneRecordingFromOmi": "Fra Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 opptak er valgt} other{{count} opptak er valgt}}",
+    "phoneRecordingsSendDuration": "Send {duration} til skyen",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 opptak til skyen?} other{Send {count} opptak til skyen?}}",
+    "storageSavedBackupsTitle": "Lagrede samtalekopier",
+    "storageSavedBackupsSubtitle": "Samtalene dine er allerede lagret. Sletter du disse kopiene på telefonen, frigjør du plass, men korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes.",
+    "storageDeleteBackups": "Slett kopier fra denne telefonen",
+    "storageDeleteBackupsTitle": "Slette {duration} med samtalekopier?",
+    "storageDeleteBackupsMessage": "De lagrede samtalene dine forblir. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes fra disse kopiene etterpå. Synkroniseringen pauser mens de slettes.",
+    "storageDeleteAllBackupsNote": "Sletter også {duration} med lagrede samtalekopier. Korte hull som transkripsjonen på enheten overså, kan ikke gjenopprettes etterpå."
 }

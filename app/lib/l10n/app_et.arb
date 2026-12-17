@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Ainult seadmes",
     "dreamReportExplainer": "Dream koristab teie kontot taustal. See parandab teie vestlustes kirjavigu ja valesti kuuldud nimesid, liidab duplikaadid ning muudab selle, millest te räägite, mälestusteks ja soovitatud ülesanneteks.",
     "dreamReportPassExplainer": "Iga käivitus on üks läbivaatus: üks kontroll selle üle, mis teie kontos on viimasest saadik muutunud. Dreami tehtud muudatusi saate tühistada jaotises Viimased muudatused.",
-    "googleTasksDueDateOnly": "Teie ülesanded sünkroonitakse teie Google Tasksi kontole. Google Tasks säilitab tähtaja, kuid mitte täpset kellaaega, seega Omi enda meeldetuletused teavitavad teid siiski teie määratud ajal."
+    "googleTasksDueDateOnly": "Teie ülesanded sünkroonitakse teie Google Tasksi kontole. Google Tasks säilitab tähtaja, kuid mitte täpset kellaaega, seega Omi enda meeldetuletused teavitavad teid siiski teie määratud ajal.",
+    "phoneRecordingsPickerTitle": "Salvestised seadmes",
+    "phoneRecordingsPickerHint": "Vali salvestised, mida pilves transkribeerida. Enne kinnitamist ei saadeta midagi.",
+    "phoneRecordingsSearch": "Otsi päeva või kellaaja järgi",
+    "phoneRecordingFromOmi": "Omilt",
+    "phoneRecordingsSelected": "{count, plural, =1{1 salvestis valitud} other{{count} salvestist valitud}}",
+    "phoneRecordingsSendDuration": "Saada {duration} pilve",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Saada 1 salvestis pilve?} other{Saada {count} salvestist pilve?}}",
+    "storageSavedBackupsTitle": "Salvestatud vestluste varukoopiad",
+    "storageSavedBackupsSubtitle": "Sinu vestlused on juba salvestatud. Nende telefonikoopiate kustutamine vabastab ruumi, kuid lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa enam taastada.",
+    "storageDeleteBackups": "Kustuta selle telefoni varukoopiad",
+    "storageDeleteBackupsTitle": "Kustutada {duration} vestluste varukoopiaid?",
+    "storageDeleteBackupsMessage": "Sinu salvestatud vestlused jäävad alles. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem nendest koopiatest taastada. Sünkroonimine peatub, kuni need kustutatakse.",
+    "storageDeleteAllBackupsNote": "Kustutab ka {duration} salvestatud vestluste varukoopiaid. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem enam taastada."
 }

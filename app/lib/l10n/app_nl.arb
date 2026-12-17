@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Alleen op apparaat",
     "dreamReportExplainer": "Dream ruimt je account op de achtergrond op. Het corrigeert typfouten en verkeerd gehoorde namen in je gesprekken, voegt duplicaten samen en zet wat je bespreekt om in herinneringen en voorgestelde taken.",
     "dreamReportPassExplainer": "Elke uitvoering is een ronde: één controle van wat er sinds de vorige keer in je account is gewijzigd. Je kunt elke wijziging die Dream aanbrengt ongedaan maken in Recente wijzigingen.",
-    "googleTasksDueDateOnly": "Je taken worden gesynchroniseerd met je Google Tasks-account. Google Tasks bewaart alleen de vervaldatum, niet de tijd, dus de eigen herinneringen van Omi waarschuwen je alsnog op de door jou ingestelde tijd."
+    "googleTasksDueDateOnly": "Je taken worden gesynchroniseerd met je Google Tasks-account. Google Tasks bewaart alleen de vervaldatum, niet de tijd, dus de eigen herinneringen van Omi waarschuwen je alsnog op de door jou ingestelde tijd.",
+    "phoneRecordingsPickerTitle": "Opnames op je apparaat",
+    "phoneRecordingsPickerHint": "Kies de opnames om in de cloud te transcriberen. Er wordt niets verzonden totdat je bevestigt.",
+    "phoneRecordingsSearch": "Zoeken op dag of tijd",
+    "phoneRecordingFromOmi": "Van Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 opname geselecteerd} other{{count} opnames geselecteerd}}",
+    "phoneRecordingsSendDuration": "Verstuur {duration} naar de cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{1 opname naar de cloud versturen?} other{{count} opnames naar de cloud versturen?}}",
+    "storageSavedBackupsTitle": "Back-ups van opgeslagen gesprekken",
+    "storageSavedBackupsSubtitle": "Je gesprekken zijn al opgeslagen. Als je deze telefoonkopieën verwijdert, maak je ruimte vrij, maar korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen niet worden hersteld.",
+    "storageDeleteBackups": "Back-ups van deze telefoon verwijderen",
+    "storageDeleteBackupsTitle": "{duration} aan gespreksback-ups verwijderen?",
+    "storageDeleteBackupsMessage": "Je opgeslagen gesprekken blijven behouden. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer uit deze kopieën worden hersteld. Tijdens het verwijderen wordt synchronisatie gepauzeerd.",
+    "storageDeleteAllBackupsNote": "Hiermee worden ook {duration} aan back-ups van opgeslagen gesprekken verwijderd. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer worden hersteld."
 }

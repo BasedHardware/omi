@@ -98,6 +98,7 @@ class PersistentIsolate {
           return;
         }
         dead.dead = true;
+        dead.exited.complete();
         if (identical(_worker, future)) _worker = null;
         for (final reply in dead.pending.toList()) {
           reply.sendPort.send(null);
@@ -125,7 +126,8 @@ class PersistentIsolate {
   }
 
   /// Stops the worker once it has answered every earlier request; [handler]
-  /// sees [stop] last. A later [request] spawns a new worker.
+  /// sees [stop] last. Completes when the worker has exited. A later [request]
+  /// spawns a new worker.
   Future<void> dispose() async {
     final pending = _worker;
     _worker = null;
@@ -138,6 +140,7 @@ class PersistentIsolate {
     }
     if (worker.dead) return;
     worker.port.send(stop);
+    await worker.exited.future; // [handler] released what it holds: callers may delete its files.
   }
 }
 
@@ -149,6 +152,7 @@ class _Worker {
   final RawReceivePort control;
   final Future<_Worker> future;
   final pending = <RawReceivePort>{};
+  final exited = Completer<void>();
   bool dead = false;
 }
 

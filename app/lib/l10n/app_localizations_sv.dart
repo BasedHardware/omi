@@ -17528,4 +17528,68 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Dina uppgifter synkroniseras till ditt Google Tasks-konto. Google Tasks behåller förfallodatumet men inte klockslaget, så Omis egna påminnelser påminner dig fortfarande vid den tidpunkt du har ställt in.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Inspelningar på enheten';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Välj vilka inspelningar som ska transkriberas i molnet. Inget skickas förrän du bekräftar.';
+
+  @override
+  String get phoneRecordingsSearch => 'Sök efter dag eller tid';
+
+  @override
+  String get phoneRecordingFromOmi => 'Från Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar valda',
+      one: '1 inspelning vald',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Skicka $duration till molnet';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Skicka $count inspelningar till molnet?',
+      one: 'Skicka 1 inspelning till molnet?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sparade säkerhetskopior av konversationer';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Dina konversationer är redan sparade. Om du raderar dessa kopior på telefonen frigörs utrymme, men korta avbrott som transkriptionen på enheten missade kan inte återställas.';
+
+  @override
+  String get storageDeleteBackups => 'Radera säkerhetskopior från den här telefonen';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Ta bort säkerhetskopior av konversationer ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Dina sparade konversationer finns kvar. Korta avbrott som transkriptionen på enheten missade kan inte återställas från dessa kopior efteråt. Synkroniseringen pausar medan de raderas.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Raderar även säkerhetskopior av sparade konversationer ($duration). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.';
+  }
 }

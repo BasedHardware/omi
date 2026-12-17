@@ -37,9 +37,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) == 1 && args[0] == "preflight" {
 		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
 	}
+	if len(args) == 1 && (args[0] == "migration-plan" || args[0] == "migrate-additive") {
+		return installSchema(ctx, args[0], os.LookupEnv, os.Stdout)
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|preflight]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
@@ -51,6 +54,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
 	startup, endStartup := context.WithTimeout(ctx, startupTimeout)
+	// Session vendors pin a Tenant connection across storage and HTTP.
+	// The concurrency limit is zero when the session runtime is disabled.
+	cfg.policy.ExtraConns = cfg.session.vendorConcurrency
 	store, err := queue.Open(startup, cfg.databaseURL, cfg.policy, kinds, metrics, clock.System{})
 	if err != nil {
 		reportQueueError(logger, "open", err)

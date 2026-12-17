@@ -1475,8 +1475,8 @@ tests/unit/test_listen_loop_metrics.py	25.0
 tests/unit/test_listen_multichannel_mix_buffer_leak.py	10.0
 tests/unit/test_listen_no_audio_close_reason.py	2.0
 tests/unit/test_listen_no_audio_observation.py	9.0
-tests/unit/test_listen_overlay_evidence.py	9.0
-tests/unit/test_listen_overlay_workflow.py	7.0
+tests/unit/test_listen_helm_argv.py	9.0
+tests/unit/test_listen_helm_dispatch.py	7.0
 tests/unit/test_listen_parity_capture.py	3.0
 tests/unit/test_listen_parity_runtime.py	13.0
 tests/unit/test_listen_persistence.py	11.0
@@ -1498,7 +1498,6 @@ tests/unit/test_listen_receiver_opus_frame_capacity.py	11.0
 tests/unit/test_listen_reconnect_continuity.py	12.0
 tests/unit/test_listen_record_close_boundary.py	13.0
 tests/unit/test_listen_registry_release.py	21.0
-tests/unit/test_listen_runtime.py	3.0
 tests/unit/test_listen_runtime_regressions.py	14.0
 tests/unit/test_listen_screen_evidence_declaration.py	11.0
 tests/unit/test_listen_session_bootstrap.py	7.0

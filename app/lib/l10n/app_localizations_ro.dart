@@ -17589,4 +17589,68 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Sarcinile tale se sincronizează cu contul tău Google Tasks. Google Tasks păstrează data scadenței, dar nu și ora, așa că memento-urile proprii ale Omi te anunță în continuare la ora pe care ai setat-o.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Înregistrări de pe dispozitiv';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Alege înregistrările de transcris în cloud. Nimic nu se trimite până când nu confirmi.';
+
+  @override
+  String get phoneRecordingsSearch => 'Caută după zi sau oră';
+
+  @override
+  String get phoneRecordingFromOmi => 'De la Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count înregistrări selectate',
+      one: '1 înregistrare selectată',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Trimite $duration în cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Trimiți $count înregistrări în cloud?',
+      one: 'Trimiți 1 înregistrare în cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Copii de rezervă ale conversațiilor salvate';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Conversațiile tale sunt deja salvate. Ștergerea acestor copii de pe telefon eliberează spațiu, dar scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate.';
+
+  @override
+  String get storageDeleteBackups => 'Șterge copiile de rezervă de pe acest telefon';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Ștergi copiile de rezervă ale conversațiilor ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Conversațiile salvate rămân. Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior din aceste copii. Sincronizarea se întrerupe temporar în timpul ștergerii.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Șterge și copiile de rezervă salvate ale conversațiilor ($duration). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.';
+  }
 }

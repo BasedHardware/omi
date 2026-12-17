@@ -120,15 +120,19 @@ async def admission_pin(uid, store=None):
         return pin
     if store is None:
         store = await run_blocking(db_executor, _default_pin_store)
-    try:
-        pin = await _continue_handback(uid, store, pin)
-    except GoCohortRefused as error:
-        logger.warning('event=go_session_admission outcome=unavailable reason=owner_draining')
-        raise GoAdmissionUnavailable('Go Batch owner is draining') from error
-    if pin.engine == 'to_python':
-        logger.warning('event=go_session_admission outcome=unavailable reason=owner_draining')
-        raise GoAdmissionUnavailable('Go Batch owner is draining')
-    return pin
+    return await resume_external_handback(uid, store, pin)
+
+
+class GoReceiptPagePending(GoAdmissionUnavailable):
+    """The epoch drained but the receipt scan has not reached an empty page."""
+
+
+def pin_unavailable_response(error, *, handback=False):
+    if isinstance(error, go_session.GoEpochDraining):
+        return sync_unavailable_response('go_epoch_draining')
+    if isinstance(error, GoReceiptPagePending):
+        return sync_unavailable_response('go_receipt_page')
+    return sync_unavailable_response('go_handback_unavailable' if handback else 'go_pin_unavailable')
 
 
 async def prior_go_response(uid, previous):
@@ -136,7 +140,7 @@ async def prior_go_response(uid, previous):
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
     status = await run_blocking(sync_executor, go_session.status, uid, previous['job_id'])
-    return start_response(status) if status else sync_unavailable_response()
+    return start_response(status) if status else sync_unavailable_response('go_status_missing')
 
 
 async def enroll_external_owner(uid, store, content_id, pin, previous, mode, policy, *, exclusions):
@@ -158,42 +162,37 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         return pin
 
 
-async def _continue_handback(uid, store, pin):
+async def resume_external_handback(uid, store, pin) -> EnginePin:
+    """Return only after the external epoch is sealed and Python owns admission."""
+    if step0_session_cohort_contains(uid):
+        raise GoAdmissionUnavailable('Protected Go Batch owner')
+    if pin.engine != 'to_python' and not external_batch_rollback_active():
+        raise GoAdmissionUnavailable('External rollback not observed')
     try:
-        current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+        if pin.engine != 'to_python':
+            pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
+        # Allow a receipt page and its empty-page proof in one upload. Each
+        # call independently checks the parked epoch and persisted cursor.
+        for _ in range(2):
+            current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+            if current.engine == 'python':
+                GO_HANDBACK.labels('complete').inc()
+                return current
     except go_session.GoEpochDraining:
         GO_HANDBACK.labels('pending').inc()
         raise
-    except GoCustodyConflict:
+    except GoCustodyConflict as error:
         batch_rollout.custody_conflict.inc()
-        raise
+        raise GoAdmissionUnavailable('Go Batch custody conflict') from error
+    except GoCohortRefused as error:
+        raise GoAdmissionUnavailable('Go Batch owner cannot hand back') from error
     except BatchPrivacyBlocked:
         raise
     except Exception:
         batch_rollout.handback_error.inc()
         raise
-    GO_HANDBACK.labels('complete' if current.engine == 'python' else 'pending').inc()
-    return current
-
-
-async def resume_external_handback(uid, store, pin):
-    try:
-        if pin.engine != 'to_python':
-            if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
-                return
-            try:
-                pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
-            except GoCustodyConflict:
-                batch_rollout.custody_conflict.inc()
-                raise
-            except GoCohortRefused:
-                raise
-            except Exception:
-                batch_rollout.handback_error.inc()
-                raise
-        await _continue_handback(uid, store, pin)
-    except (GoCohortRefused, GoAdmissionUnavailable):
-        return  # The owner still has custody; the client can retry.
+    GO_HANDBACK.labels('pending').inc()
+    raise GoReceiptPagePending('Go Batch receipt scan incomplete')
 
 
 def _submit_admitted(uid, upload, total_files, lane, journal):
@@ -212,6 +211,9 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
         if external:
             batch_rollout.go_external_submit_deadline.inc()
         return None
+    except go_session.AdmissionPrivacyBlocked:
+        # Same refusal as the Python privacy preflight. No success receipt or reroute.
+        raise BatchPrivacyBlocked('recording_privacy_changed') from None
 
 
 def _refuse_denied_recording_policy(user):
@@ -238,13 +240,18 @@ async def admit_session_upload(
     store,
     vendor_table,
     unsupported,
+    record_owned,
     user,
     content_id=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
-    if unsupported or not session_log_configured() or not session_cohort_contains(uid):
-        return sync_unavailable_response()
+    if record_owned:
+        return sync_unavailable_response('go_record_target')
+    if unsupported:
+        return sync_unavailable_response('go_unsupported_target')
+    if not session_log_configured() or not session_cohort_contains(uid):
+        return sync_unavailable_response('go_session_closed')
     route, provider, _ = select_intake_route(
         language,
         uid=uid,
@@ -314,17 +321,21 @@ async def admit_session_upload(
         if not upload:
             return covered_response()
         if not session_cohort_contains(uid):
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_cohort_closed')
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}
         if journal and not content_id:
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_content_missing')
         try:
             receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal)
-        except Exception:
+        except BatchPrivacyBlocked:
+            raise
+        except Exception as error:
             batch_rollout.go_intake_error.inc()
+            reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
     finally:
         await run_blocking(sync_executor, upload.close)

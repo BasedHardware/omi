@@ -57,7 +57,7 @@ void main() {
 
   Future<void> boot({bool sqliteOn = true, bool follow = false}) async {
     walSqliteStoreOverride = sqliteOn;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await WalFileManager.init(followDiskAuthority: follow);
   }
 
@@ -79,7 +79,7 @@ void main() {
     custodyLookupOverride = null;
     walSqliteStoreOverride = false;
     WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
@@ -320,7 +320,7 @@ void main() {
       }
 
       final small = await commitMessage(10);
-      WalFileManager.resetIndexStoreForTesting();
+      await WalFileManager.resetIndexStoreForTesting();
       for (final entity in dir.listSync()) {
         entity.deleteSync(recursive: true);
       }

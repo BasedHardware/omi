@@ -5320,5 +5320,18 @@
     "syncDetailsOnDeviceOnly": "Csak az eszközön",
     "dreamReportExplainer": "A Dream rendbe teszi a fiókodat a háttérben. Kijavítja az elírásokat és a félrehallott neveket a beszélgetéseidben, összefésüli a duplikátumokat, és azokat a témákat, amelyekről beszélsz, emlékekké és javasolt feladatokká alakítja.",
     "dreamReportPassExplainer": "Minden futás egy ellenőrző kör: egyetlen áttekintés arról, mi változott a fiókodban az előző kör óta. A Dream által végrehajtott bármilyen módosítást visszavonhatsz a Legutóbbi változásokban.",
-    "googleTasksDueDateOnly": "A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek."
+    "googleTasksDueDateOnly": "A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek.",
+    "phoneRecordingsPickerTitle": "Felvételek az eszközön",
+    "phoneRecordingsPickerHint": "Válaszd ki a felvételeket, amelyeket a felhőben kell átírni. Megerősítésig semmi nem kerül elküldésre.",
+    "phoneRecordingsSearch": "Keresés nap vagy idő szerint",
+    "phoneRecordingFromOmi": "Omi-ról",
+    "phoneRecordingsSelected": "{count, plural, =1{1 felvétel kijelölve} other{{count} felvétel kijelölve}}",
+    "phoneRecordingsSendDuration": "{duration} küldése a felhőbe",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Elküldjük az 1 felvételt a felhőbe?} other{Elküldjük a {count} felvételt a felhőbe?}}",
+    "storageSavedBackupsTitle": "Mentett beszélgetések biztonsági mentései",
+    "storageSavedBackupsSubtitle": "A beszélgetéseid már el vannak mentve. A telefonos másolatok törlése helyet szabadít fel, de az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek helyreállíthatók.",
+    "storageDeleteBackups": "Biztonsági mentések törlése erről a telefonról",
+    "storageDeleteBackupsTitle": "Töröljük a beszélgetések biztonsági mentéseit ({duration})?",
+    "storageDeleteBackupsMessage": "A mentett beszélgetések megmaradnak. Az eszközön készült átirat által kihagyott rövid kimaradt részek ezután nem lesznek helyreállíthatók ezekből a másolatokból. A szinkronizálás szünetel a törlés alatt.",
+    "storageDeleteAllBackupsNote": "Emellett a mentett beszélgetések biztonsági mentéseit is törli ({duration}). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók."
 }

@@ -17551,4 +17551,68 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Ваші завдання синхронізуються з вашим обліковим записом Google Tasks. Google Tasks зберігає дату завершення, але не час, тому власні нагадування Omi все одно сповістять вас у призначений вами час.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Записи на пристрої';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Виберіть записи для транскрибування в хмарі. Нічого не надсилатиметься, доки ви не підтвердите.';
+
+  @override
+  String get phoneRecordingsSearch => 'Пошук за днем або часом';
+
+  @override
+  String get phoneRecordingFromOmi => 'З Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Вибрано $count записів',
+      one: 'Вибрано 1 запис',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Надіслати $duration у хмару';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Надіслати $count записів у хмару?',
+      one: 'Надіслати 1 запис у хмару?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Резервні копії збережених розмов';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Ваші розмови вже збережено. Видалення цих телефонних копій звільнить місце, але короткі фрагменти, які пропустила транскрипція на пристрої, відновити не вдасться.';
+
+  @override
+  String get storageDeleteBackups => 'Видалити резервні копії з цього телефона';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Видалити $duration резервних копій розмов?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Ваші збережені розмови залишаться. Короткі фрагменти, які пропустила транскрипція на пристрої, надалі не вдасться відновити з цих копій. Під час їх видалення синхронізацію буде призупинено.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Також буде видалено $duration резервних копій збережених розмов. Короткі фрагменти, які пропустила транскрипція на пристрої, надалі відновити не вдасться.';
+  }
 }

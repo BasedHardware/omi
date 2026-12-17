@@ -17263,4 +17263,67 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       '작업은 Google Tasks 계정에 동기화됩니다. Google Tasks는 마감 날짜만 유지하고 시간은 유지하지 않으므로, 설정한 시간에는 Omi 자체 알림이 여전히 알려 줍니다.';
+
+  @override
+  String get phoneRecordingsPickerTitle => '기기에 저장된 녹음';
+
+  @override
+  String get phoneRecordingsPickerHint => '클라우드에서 텍스트로 변환할 녹음을 선택하세요. 확인 전에는 아무것도 전송되지 않습니다.';
+
+  @override
+  String get phoneRecordingsSearch => '날짜 또는 시간으로 검색';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi에서 녹음';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개 선택됨',
+      one: '녹음 1개 선택됨',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '클라우드로 $duration 보내기';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 클라우드로 보내시겠습니까?',
+      one: '녹음 1개를 클라우드로 보내시겠습니까?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => '저장된 대화 백업';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      '대화는 이미 저장되어 있습니다. 이 휴대전화 사본을 삭제하면 저장 공간이 확보되지만, 기기 내 텍스트 변환에서 놓친 짧은 구간은 복구할 수 없습니다.';
+
+  @override
+  String get storageDeleteBackups => '이 휴대전화에서 백업 삭제';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '대화 백업 $duration을(를) 삭제하시겠습니까?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      '저장된 대화는 그대로 유지됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 삭제 후 이 사본에서 복구할 수 없습니다. 삭제 중에는 동기화가 일시 중지됩니다.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return '저장된 대화 백업 $duration도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.';
+  }
 }

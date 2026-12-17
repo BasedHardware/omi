@@ -17574,4 +17574,68 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Tus tareas se sincronizan con tu cuenta de Google Tasks. Google Tasks conserva la fecha de vencimiento, pero no la hora, así que los recordatorios propios de Omi siguen avisándote a la hora que hayas configurado.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Grabaciones del dispositivo';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Elige las grabaciones para transcribir en la nube. No se enviará nada hasta que lo confirmes.';
+
+  @override
+  String get phoneRecordingsSearch => 'Buscar por día u hora';
+
+  @override
+  String get phoneRecordingFromOmi => 'De Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count grabaciones seleccionadas',
+      one: '1 grabación seleccionada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Enviar $duration a la nube';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '¿Enviar $count grabaciones a la nube?',
+      one: '¿Enviar 1 grabación a la nube?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Copias de seguridad de conversaciones guardadas';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Tus conversaciones ya están guardadas. Eliminar estas copias del teléfono libera espacio, pero los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar.';
+
+  @override
+  String get storageDeleteBackups => 'Eliminar copias de seguridad de este teléfono';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '¿Eliminar $duration de copias de seguridad de conversaciones?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Tus conversaciones guardadas se conservan. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar de estas copias más adelante. La sincronización se pausa mientras se eliminan.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'También elimina $duration de copias de seguridad de conversaciones guardadas. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar más adelante.';
+  }
 }

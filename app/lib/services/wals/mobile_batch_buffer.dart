@@ -31,11 +31,14 @@ class MobileBatchBuffer {
       this.rescanMinInterval = defaultRescanMinInterval,
       this.pendingPublishedUsage,
       DateTime Function()? now,
-      RandomAccessFile Function(File)? openWriter})
+      RandomAccessFile Function(File)? openWriter,
+      Stream<List<int>> Function(File, [int? start, int? end])? openRead})
       : _now = now ?? DateTime.now,
-        _openWriter = openWriter ?? _openAppend;
+        _openWriter = openWriter ?? _openAppend,
+        _openRead = openRead ?? _read;
 
   static RandomAccessFile _openAppend(File file) => file.openSync(mode: FileMode.append);
+  static Stream<List<int>> _read(File file, [int? start, int? end]) => file.openRead(start, end);
 
   static const defaultMaxFileSeconds = 60;
   static const defaultRescanMinInterval = Duration(minutes: 2);
@@ -81,6 +84,7 @@ class MobileBatchBuffer {
   DateTime? _pendingPublishedAt;
   final DateTime Function() _now;
   final RandomAccessFile Function(File) _openWriter;
+  final Stream<List<int>> Function(File, [int? start, int? end]) _openRead;
   RandomAccessFile? _writer;
   Wal? _wal;
   File? _journal;
@@ -496,17 +500,34 @@ class MobileBatchBuffer {
     // seal publication in the same queue. An interrupted snapshot keeps the
     // previous conservative prefix; it never supplies reclaim authority.
     final snapshot = _wal!.toJson();
+    final metadata = jsonEncode(snapshot);
     final audio = File('${directory.path}/${_wal!.filePath}');
     final prefixBytes = _wal!.storageTotalBytes;
     _pending = _pending.then((_) async {
+      final last = _checkpointed;
+      // A seal on an exact boundary repeats the checkpoint just written: the
+      // journal already holds this prefix, metadata and digest.
+      if (last != null &&
+          last.journal == journal.path &&
+          last.prefixBytes == prefixBytes &&
+          last.metadata == metadata) {
+        return;
+      }
+      _checkpointed = null;
       final tmp = File('${journal.path}.tmp');
-      snapshot['file_sha256'] = (await sha256.bind(audio.openRead(0, prefixBytes)).first).toString();
+      final digest = (await sha256.bind(_openRead(audio, 0, prefixBytes)).first).toString();
+      snapshot['file_sha256'] = digest;
       await tmp.writeAsString(jsonEncode(snapshot), flush: true);
       await tmp.rename(journal.path);
+      _checkpointed = (journal: journal.path, prefixBytes: prefixBytes, metadata: metadata, digest: digest);
     }).catchError((Object _) {
       failed = true;
     });
   }
+
+  /// The last checkpoint that reached the journal: the SHA-256 read back from
+  /// the first [prefixBytes] of its audio after flush, with the metadata it froze.
+  ({String journal, int prefixBytes, String metadata, String digest})? _checkpointed;
 
   final _pendingSeals = <Wal>[];
 
@@ -542,7 +563,16 @@ class MobileBatchBuffer {
     onSealed?.call(wal);
     var published = false;
     _pending = _pending.then((_) async {
-      wal.fileSha256 = (await sha256.bind(File('${directory.path}/${wal.filePath}').openRead()).first).toString();
+      final audio = File('${directory.path}/${wal.filePath}');
+      final checkpoint = _checkpointed;
+      // The sealing checkpoint already read this exact file back from disk.
+      // Anything else, including a failed checkpoint, rereads the whole file.
+      wal.fileSha256 = checkpoint != null &&
+              checkpoint.journal == journal.path &&
+              checkpoint.prefixBytes == wal.storageTotalBytes &&
+              await audio.length() == checkpoint.prefixBytes
+          ? checkpoint.digest
+          : (await sha256.bind(_openRead(audio)).first).toString();
       if (wal.mobileBatchHold != null) {
         try {
           final tmp = File('${journal.path}.tmp');

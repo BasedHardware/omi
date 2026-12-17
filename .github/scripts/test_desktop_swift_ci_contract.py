@@ -399,11 +399,13 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         self.assertNotIn("desktop-siri-xcode27-advisory", self.jobs["desktop-swift"])
 
     def test_merge_group_diffs_exact_queue_head_and_fails_closed(self):
-        """Queue evidence covers merge_group.base_sha..head_sha, never HEAD^."""
+        """Queue evidence, if the trigger returns, covers merge_group.base_sha..head_sha, never HEAD^."""
         workflow = _workflow_text()
         triggers = workflow.split("concurrency:", 1)[0]
-        self.assertIn("merge_group:", triggers)
-        self.assertIn("types: [checks_requested]", triggers)
+        # No ruleset requires a desktop check, so queue runs only duplicated
+        # the push run on the same SHA. The trigger stays off until one is.
+        self.assertNotRegex(triggers, r"(?m)^  merge_group:")
+        self.assertIn("push:", triggers)
 
         changes = self.jobs["changes"]
         self.assertIn('elif [ "${{ github.event_name }}" = "merge_group" ]; then', changes)

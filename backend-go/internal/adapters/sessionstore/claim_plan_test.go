@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -43,8 +44,12 @@ func TestClaimPlan(t *testing.T) {
 
 	for _, legacy := range []bool{false, true} {
 		for _, slots := range []int{1, 0} {
-			checkClaimPlan(t, s, legacy, slots)
+			checkClaimPlan(t, s, legacy, slots, 0)
 		}
+	}
+	// The aged turn runs only with backfill slots and the idle-only order.
+	for aged := 1; aged <= agedClassCount; aged++ {
+		checkClaimPlan(t, s, false, 1, aged)
 	}
 	// Two ambient chunks now share a session. Only one backfill slot
 	// is available, even though the worker has room for four chunks.
@@ -64,7 +69,7 @@ func TestClaimPlan(t *testing.T) {
 	}
 }
 
-func checkClaimPlan(t *testing.T, s *Store, legacy bool, slots int) {
+func checkClaimPlan(t *testing.T, s *Store, legacy bool, slots int, aged int) {
 	t.Helper()
 	ctx := t.Context()
 	tx, beginErr := s.pool.Begin(ctx)
@@ -79,13 +84,13 @@ func checkClaimPlan(t *testing.T, s *Store, legacy bool, slots int) {
 	if _, err := tx.Exec(ctx, "SET LOCAL work_mem='1MB'"); err != nil {
 		t.Fatal(err)
 	}
-	query := claimSQL(legacy, slots)
+	query := claimSQL(legacy, slots, aged)
 	rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) "+query,
 		session.GPU, 4, 10.0, time.Minute.Microseconds(), slots, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkClaimScans(t, rows, legacy)
+	checkClaimScans(t, rows, legacy, aged > 0)
 	// Exercise the cached plan used by long-lived worker connections.
 	if _, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode=force_generic_plan; PREPARE poll AS "+query); err != nil {
 		t.Fatal(err)
@@ -94,13 +99,13 @@ func checkClaimPlan(t *testing.T, s *Store, legacy bool, slots int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkClaimScans(t, rows, legacy)
+	checkClaimScans(t, rows, legacy, aged > 0)
 	if _, err := tx.Exec(ctx, "DEALLOCATE poll"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func checkClaimScans(t *testing.T, rows pgx.Rows, legacy bool) {
+func checkClaimScans(t *testing.T, rows pgx.Rows, legacy, aged bool) {
 	t.Helper()
 	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
@@ -110,6 +115,10 @@ func checkClaimScans(t *testing.T, rows pgx.Rows, legacy bool) {
 	t.Log(plan)
 	if strings.Contains(plan, "Sort Method: external") || strings.Contains(plan, "temp ") || strings.Contains(plan, "Seq Scan on session_chunks") {
 		t.Error("claim scanned or spilled the backlog")
+	}
+	// An aged seed must seek its class, not filter past higher classes.
+	if aged && regexp.MustCompile(`Rows Removed by Filter: \d{4,}`).MatchString(plan) {
+		t.Error("aged claim filtered past the higher classes")
 	}
 	priority := "session_claim_priority"
 	if legacy {

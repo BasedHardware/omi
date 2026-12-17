@@ -47,6 +47,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
+from diarizer.batch_pipeline_phrase_boost import biasing_for
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -67,7 +68,6 @@ from utils.batch_pipeline.diarization_gate import (
 from utils.batch_pipeline.gpu_skip_metrics import record_compacted_unassigned, record_decision, record_unit_diarization
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.dispatch_receipts import (
-    LEASES_PER_CALL as RECEIPT_LEASES_PER_CALL,
     ReceiptRefused,
 )
 from utils.batch_pipeline.source_audio import fetch_decode_failure_reason
@@ -389,6 +389,7 @@ class PipelineWorker:
         self.config = config or ProviderConfig()
         # Reject unavailable candidates, never silently select another provider.
         self.words = words_providers[self.config.words]
+        self._biasing = biasing_for(self.words)  # SCA-9157 phrase boosting; None keeps today's ASR call.
         self.diarize = diarizers[self.config.diarizer]
         self.decode, self.vad, self.persist = decode, vad, persist
         self.live_words, self.single_speaker = live_words, single_speaker
@@ -775,18 +776,15 @@ class PipelineWorker:
                 return {segment_id: '' for segment_id in required}
 
         receipts = dispatch_receipts
-        receipt_prefetch: list[str] = []
 
         def receipt_rows(batch, required):
-            """SCA-5987 PR B: split required segments into receipt-backed rows and synchronous ones.
+            """SCA-5987 PR C: split required segments into grant-backed rows and synchronous ones.
 
-            Each segment-check counts once. After a refusal or an unacknowledged route the
-            flight is synchronous: an unused receipt or a missing one counts as ``fallback``.
+            Each segment-check counts once. After a refusal the flight is synchronous: an
+            unused grant or a missing one counts as ``fallback``.
             """
             if receipts is None:
                 return set(required), {}
-            if receipts.enabled:
-                receipts.wait(required, receipts.use_age)
             sync, backed = set(), {}
             for segment_id in sorted(required):
                 outcome, sent_at = receipts.answer(segment_id)
@@ -798,16 +796,14 @@ class PipelineWorker:
                     if any(
                         w.segment_id == segment_id and w.has_context and w.context_identity != identity for w in batch
                     ):
-                        # A prefix whose provenance differs or is unknown is never receipt-covered.
+                        # A prefix whose provenance differs or is unknown is never grant-covered.
                         outcome = 'left_context_sync'
-                    elif age is not None and 0 <= age <= receipts.use_age:
+                    elif age is not None and 0 <= age <= receipts.max_age:
                         backed[segment_id] = sent_at
                         receipts.assembly('used', age)
                         continue
-                    elif age is None or not 0 <= age <= receipts.max_age:
-                        outcome = 'expired'  # already past the hard bound when assembled
                     else:
-                        outcome = 'stale'  # within the bound, but too old to offer the gate
+                        outcome = 'expired'  # already past the bound when assembled
                     if age is not None:
                         receipts.assembly(outcome, age)
                 receipts.count(outcome)
@@ -1114,18 +1110,8 @@ class PipelineWorker:
                         self.counts['reused_live'] += 1
                     else:
                         state['asr_clips'] = clips
-                        # After VAD found speech, language validation passed and live-word
-                        # reuse did not apply: only units that will reach ASR are prefetched.
-                        if receipts is not None and not item.shadow and cap_dispatch_enabled(item.owner_id, 'batch'):
-                            receipt_prefetch.append(item.segment_id)
-                            if len(receipt_prefetch) >= RECEIPT_LEASES_PER_CALL:
-                                receipts.request(receipt_prefetch)
-                                receipt_prefetch.clear()
                 except Exception as exc:
                     fail(item, exc, stage)
-            if receipts is not None and receipt_prefetch:
-                receipts.request(receipt_prefetch)
-                receipt_prefetch.clear()
 
             phase.mark('chain_vad_phase')
             # Only serial VAD may run ahead. Restore admission order before
@@ -1169,25 +1155,12 @@ class PipelineWorker:
                     # Authorization belongs immediately before ASR, after potentially
                     # slow decode/VAD and between successive microbatches. Missing
                     # policy authority is a hold, never provider permission. A row may
-                    # instead launch on a fresh speculative receipt (SCA-5987 PR B).
+                    # instead launch on a fresh lease-time grant (SCA-5987 PR C).
                     sync, backed = receipt_rows(batch, required)
                     if sync:
                         hold(admission(sync))
                     batch = [w for w in batch if w.segment_id not in held]
                     backed = {segment_id: at for segment_id, at in backed.items() if segment_id not in held}
-                if receipts is not None and receipts.enabled and index + 1 < len(batches):
-                    # Microbatch k+1's receipts are requested as microbatch k is handed off.
-                    receipts.request(
-                        sorted(
-                            required_of(
-                                [
-                                    w
-                                    for w in batches[index + 1]
-                                    if w.segment_id not in failed and w.segment_id not in held
-                                ]
-                            )
-                        )
-                    )
                 if not batch:
                     continue
 
@@ -1195,8 +1168,7 @@ class PipelineWorker:
 
                 def gate(backed=backed, handed=handed):
                     # The worker's handoff to the model, read from one monotonic sample: every
-                    # receipt-backed row still leased and at most receipts.max_age old, inclusive
-                    # (PR B's receipt bound, or PR C's grant window).
+                    # grant-backed row still leased and at most receipts.max_age old, inclusive.
                     # Nothing else runs between this sample and the model call: telemetry waits.
                     assert receipts is not None
                     now = receipts.clock()
@@ -1209,17 +1181,18 @@ class PipelineWorker:
                 def account_handoff(handed=handed):
                     # After the attempt, pass or raise: the accepted sample, never a later reading.
                     assert receipts is not None
-                    for segment_id, age in handed.items():
+                    for segment_id in handed:
                         receipts.used.add(segment_id)
                         receipts.count('used')
-                        receipts.handoff(age)
                     handed.clear()
 
                 try:
                     hypotheses = None
                     dispatch_outcomes: list[str] = []
                     while batch:
-                        launch = {'before_launch': gate} if backed else {}
+                        launch: dict[str, Any] = {'before_launch': gate} if backed else {}
+                        if self._biasing is not None:  # One vocabulary (or None) per row of this batch.
+                            launch['biasing'] = self._biasing([states[w.segment_id]['item'].owner_id for w in batch])
                         try:
                             try:
                                 with asr_spend.windows(
@@ -1320,11 +1293,11 @@ class PipelineWorker:
                     fence(segments)
 
             if receipts is not None:
-                # Every unit whose ASR launched on a receipt takes one synchronous check after
-                # ASR and before any downstream GPU work (single_speaker, packed or serial
-                # diarization and its retries), even when a later refusal disabled receipts.
-                # A grant still inside its window is carried instead and fenced again before
-                # each downstream launch (SCA-5987 PR C).
+                # Every unit whose ASR launched on a grant is fenced after ASR and before any
+                # downstream GPU work (single_speaker, serial diarization and its retries), even
+                # when a later refusal disabled grants: a grant past its window, unknown or lost
+                # takes one synchronous check; one still inside it is carried and fenced again
+                # before each downstream launch (SCA-5987 PR C).
                 post = {segment_id for segment_id in receipts.used if segment_id in states}
                 receipts.used.difference_update(post)
                 post -= failed | held

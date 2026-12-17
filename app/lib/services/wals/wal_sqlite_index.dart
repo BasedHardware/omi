@@ -158,7 +158,7 @@ Object? walSqliteWorkerHandle(Object? message) {
               : store.replaceWarm(_rows(m[2]), coldBefore, requireAuthority: m[3] as bool));
     case WalSqliteOp.ownerStamp:
       return withWalSqliteStore(
-          path, (store) => store.stampOwnerlessCold(m[2] as int, m[3] as String, exclude: _strings(m[4]).toSet()));
+          path, (store) => store.stampOwnerlessCold(m[2] as int?, m[3] as String, exclude: _strings(m[4]).toSet()));
     case WalSqliteOp.coldRows:
       return _coldRows(path, m);
     case WalSqliteOp.coldSummary:
@@ -168,9 +168,11 @@ Object? walSqliteWorkerHandle(Object? message) {
       return summarize([for (final (_, wal) in _coldRows(path, m).rows) wal]);
     case WalSqliteOp.coldReferences:
       return withWalSqliteStore(
-          path, (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(), exclude: _strings(m[4])));
+          path,
+          (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(),
+              exclude: _strings(m[4]), foldCase: m[5] as bool));
     case WalSqliteOp.fileKnown:
-      return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.byFilePath(name).isNotEmpty));
+      return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
   }
 }
 

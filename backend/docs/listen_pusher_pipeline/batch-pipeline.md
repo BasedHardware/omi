@@ -292,6 +292,14 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
+For `POST /internal/batch/session-admissions`, workerd returns a closed
+`X-Omi-Session-Rejection` tag on rejection. Only HTTP 410 tagged `privacy` or
+`deleted` maps an external sync upload to the existing `409 sync_batch_privacy_blocked`
+response. A missing or unknown tag on 410, a missing receipt, or an ambiguous
+transport failure keeps the upload retryable. Native record custody is unchanged.
+Vendor speech evidence ends at the decoded WAV duration, before the minimum
+speech check.
+
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
 `POST /internal/batch/compute/recheck` with the same lease identity. A missing
@@ -1050,6 +1058,15 @@ both residual classes, held/privacy exclusion and discovery/claim budgets must
 stay clean; see the change note for the complete ramp and rollback. Lease
 urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
+
+### Batch vendor VAD slicing
+
+`BATCH_VENDOR_VAD_SLICING_ENABLED` defaults on. Set it to `0` to send full PCM on new attempts.
+Only ordinary `unsupported_language` Soniox and Modulate units longer than five seconds use
+the union of strict speech spans padded by 4,000 samples per side at 16 kHz. The existing
+speech floor still runs first. The encrypted result keeps original clocks and acoustic evidence.
+`provider_intent.attempt_vad.sent` records sliced seconds for settlement, including redelivery.
+An absent field means the original duration for a vendor call. Local skips remain unbilled.
 
 ### Batch vendor overflow priorities
 

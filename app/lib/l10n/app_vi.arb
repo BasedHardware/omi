@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị",
     "dreamReportExplainer": "Dream dọn dẹp tài khoản của bạn trong nền. Nó sửa các lỗi đánh máy và tên bị nghe nhầm trong cuộc trò chuyện của bạn, gộp các mục trùng lặp, và biến những gì bạn trao đổi thành kỷ niệm và các nhiệm vụ được đề xuất.",
     "dreamReportPassExplainer": "Mỗi lần chạy là một lượt: một lần kiểm tra những gì đã thay đổi trong tài khoản của bạn kể từ lần trước. Bạn có thể hoàn tác bất kỳ thay đổi nào mà Dream thực hiện trong phần Thay đổi gần đây.",
-    "googleTasksDueDateOnly": "Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt."
+    "googleTasksDueDateOnly": "Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt.",
+    "phoneRecordingsPickerTitle": "Bản ghi âm trên thiết bị",
+    "phoneRecordingsPickerHint": "Chọn bản ghi âm cần chuyển thành văn bản trên đám mây. Không có gì được gửi cho đến khi bạn xác nhận.",
+    "phoneRecordingsSearch": "Tìm kiếm theo ngày hoặc thời gian",
+    "phoneRecordingFromOmi": "Từ Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Đã chọn 1 bản ghi âm} other{Đã chọn {count} bản ghi âm}}",
+    "phoneRecordingsSendDuration": "Gửi {duration} lên đám mây",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Gửi 1 bản ghi âm lên đám mây?} other{Gửi {count} bản ghi âm lên đám mây?}}",
+    "storageSavedBackupsTitle": "Bản sao lưu cuộc trò chuyện đã lưu",
+    "storageSavedBackupsSubtitle": "Các cuộc trò chuyện của bạn đã được lưu. Xóa các bản sao trên điện thoại này sẽ giải phóng dung lượng, nhưng những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục.",
+    "storageDeleteBackups": "Xóa bản sao lưu khỏi điện thoại này",
+    "storageDeleteBackupsTitle": "Xóa {duration} bản sao lưu cuộc trò chuyện?",
+    "storageDeleteBackupsMessage": "Các cuộc trò chuyện đã lưu của bạn vẫn được giữ nguyên. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục từ các bản sao này về sau. Việc đồng bộ tạm dừng trong khi xóa.",
+    "storageDeleteAllBackupsNote": "Đồng thời xóa {duration} bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau."
 }

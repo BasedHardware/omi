@@ -12,6 +12,18 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
 
+/// Tests set this to model one kind of storage; null reads the platform.
+bool? walStorageFoldsCaseOverride;
+
+/// iOS (APFS) and Android app storage are case-sensitive: names differing only in case are two
+/// files, and a reference to one never keeps the other. Only macOS's default volume folds case.
+bool get walStorageFoldsCase => walStorageFoldsCaseOverride ?? Platform.isMacOS;
+
+/// The key two stored file names share exactly when they are one file on this phone's storage.
+String walStoredFileKey(String name, {bool? foldCase}) => (foldCase ?? walStorageFoldsCase) ? name.toLowerCase() : name;
+
+bool sameStoredFile(String a, String b) => walStoredFileKey(a) == walStoredFileKey(b);
+
 /// Another writer (a headless engine, or a second foreground engine) changed a
 /// row this writer also changed. Nothing from the transaction is applied; the
 /// delta stays pending and the caller retries it.
@@ -549,14 +561,17 @@ class WalSqliteStore {
   /// that account's row (same file or device slot): only the twin's row goes, its
   /// file stays with the row that owns it, so no later stamp, load, warm promotion
   /// or JSON export can hand it to another account. Each row keeps its insertion
-  /// order. Returns the rows stamped or collapsed.
-  int stampOwnerlessCold(int coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
+  /// order. Returns the rows stamped or collapsed. A null [coldBefore] stamps every
+  /// ownerless row, warm and resident too (a sign-out the next launch completes).
+  int stampOwnerlessCold(int? coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (!authoritative) throw WalSqliteNotAuthoritative();
-      final rows = _db.select(
-          'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
-          [coldBefore]);
+      final rows = coldBefore == null
+          ? _db.select('SELECT row_key, seq, payload_json FROM wals WHERE owner_uid IS NULL')
+          : _db.select(
+              'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
+              [coldBefore]);
       final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
       final upsert = _db.prepare(_upsertSql);
@@ -585,9 +600,10 @@ class WalSqliteStore {
     });
   }
 
-  /// Cold rows naming each of [basenames] (case-folded), counted per name.
+  /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.
   /// [exclude] row keys (rows the caller already holds) do not count.
-  Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames, {Iterable<String> exclude = const []}) {
+  Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames,
+      {Iterable<String> exclude = const [], bool foldCase = true}) {
     final counts = <String, int>{};
     if (basenames.isEmpty) return counts;
     final (notExcluded, excludeArgs) = _notExcluded(exclude);
@@ -595,7 +611,7 @@ class WalSqliteStore {
         'SELECT file_path FROM wals WHERE resident=0 AND timer_start < ? AND file_path IS NOT NULL$notExcluded',
         [coldBefore, ...excludeArgs]);
     for (final row in rows) {
-      final name = (row['file_path'] as String).split('/').last.toLowerCase();
+      final name = walStoredFileKey((row['file_path'] as String).split('/').last, foldCase: foldCase);
       if (!basenames.contains(name)) continue;
       counts.update(name, (n) => n + 1, ifAbsent: () => 1);
     }
@@ -645,6 +661,12 @@ class WalSqliteStore {
 
   List<Map<String, dynamic>> byFilePath(String filePath) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE file_path=?', [filePath]));
+
+  /// Whether a row names [name] as its whole file path or as that path's basename
+  /// (a row may keep an old container's absolute path to the same file).
+  bool namesFile(String name) => _db.select(
+      "SELECT 1 FROM wals WHERE file_path=?1 OR substr(file_path, -length(?1) - 1)='/' || ?1 LIMIT 1",
+      [name]).isNotEmpty;
 
   List<Map<String, dynamic>> byConversation(String conversationId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE conversation_id=?', [conversationId]));

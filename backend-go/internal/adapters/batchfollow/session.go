@@ -3,6 +3,7 @@ package batchfollow
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"strconv"
 	"time"
@@ -79,6 +80,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		return session.SummaryDeferred, session.ErrDeleted
 	}
 	if err != nil {
+		warnSummary(ctx, err)
 		return session.SummaryDeferred, err
 	}
 	if task == nil {
@@ -104,13 +106,44 @@ func summaryWake(patch document, rowID string) (*EnrichmentTask, error) {
 	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
 }
 
+func warnSummary(ctx context.Context, err error) {
+	cause := "transaction"
+	switch {
+	case errors.Is(err, session.ErrDeleted):
+		return
+	case errors.Is(err, session.ErrInvalid):
+		cause = "missing_token"
+	case errors.Is(err, errTaskForbidden):
+		cause = "task_forbidden"
+	case errors.Is(err, errTaskUnavailable):
+		cause = "task_unavailable"
+	case errors.Is(err, ErrConfiguration):
+		cause = "task_configuration"
+	case errors.Is(err, context.DeadlineExceeded):
+		cause = "deadline"
+	case errors.Is(err, context.Canceled):
+		cause = "cancelled"
+	}
+	slog.WarnContext(ctx, "go_batch_summary", "cause", cause)
+}
+
 func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, task *EnrichmentTask, replay bool) (session.SummaryDisposition, error) {
 	if s.Tasks == nil || s.Tasks.Client == nil || !task.Dispatch.valid() {
+		slog.WarnContext(ctx, "go_batch_summary", "cause", "unconfigured")
 		return session.SummaryUnconfigured, nil
 	}
 	payload := taskPayload{Kind: "sync_reprocess", Key: task.RowID, Token: task.Token}
 	// A previous attempt may have crashed after staging but before sending.
-	if err := s.Tasks.send(ctx, a, task.Dispatch, task.Name, task.DueAt, payload); err != nil {
+	err := s.Tasks.send(ctx, a, task.Dispatch, task.Name, task.DueAt, payload)
+	// Python can promote a row to a queue outside workerd's grant. A 403
+	// confirms no wake was created there. Keep the row and its binding intact:
+	// the configured consumer claims the same token under the same lease fence.
+	if errors.Is(err, errTaskForbidden) && s.Policy.Default.valid() && s.Tasks.parent(task.Dispatch.Queue) != s.Tasks.parent(s.Policy.Default.Queue) {
+		slog.WarnContext(ctx, "go_batch_summary", "cause", "stored_dispatch_forbidden")
+		err = s.Tasks.send(ctx, a, s.Policy.Default, task.Name, task.DueAt, payload)
+	}
+	if err != nil {
+		warnSummary(ctx, err)
 		return session.SummaryDeferred, err
 	}
 	if replay {

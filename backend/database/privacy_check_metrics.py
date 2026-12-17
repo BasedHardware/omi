@@ -191,6 +191,13 @@ NEGATIVE_LOOKUPS = Counter(
     'Token-certified NOT_FOUND lookup cache outcomes',
     ['collection', 'mode', 'result'],
 )
+# A clean first scrape must expose both rollback signals. These zeroes
+# establish counter coverage only, never a denominator of completed hits.
+for _collection in ('deleted_conversations', 'conversations'):
+    NEGATIVE_LOOKUPS.labels(_collection, 'shadow', 'mismatch')
+for _family_name in FAMILIES:
+    for _reason_name in ('stale_allow', 'stale_block', 'block_reason'):
+        DECISION_MISMATCH.labels(_family_name, _reason_name)
 TTL_BOUND_SECONDS = 60.0
 MEMO_INELIGIBLE = Counter(
     'privacy_memo_ineligible_total',
@@ -666,7 +673,11 @@ def negative_lookup(collection, mode, result):
             collection if collection in {'account_deletions', 'deleted_conversations', 'conversations'} else 'other'
         )
         mode = 'shadow' if mode == 'shadow' else 'enforce'
-        result = result if result in {'hit', 'miss', 'mismatch'} else 'miss'
+        result = (
+            result
+            if result in {'hit', 'miss', 'mismatch', 'guard_trip', 'guard_unconfirmed', 'guard_fault', 'guard_disabled'}
+            else 'miss'
+        )
         NEGATIVE_LOOKUPS.labels(collection, mode, result).inc()
     except Exception:
         pass

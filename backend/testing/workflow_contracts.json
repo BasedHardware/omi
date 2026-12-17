@@ -1184,14 +1184,12 @@
       "sources": [
         ".github/workflows/gcp_backend_listen_helm.yml",
         ".github/scripts/listen_helm_env_overrides.py",
-        ".github/scripts/listen_overlay_evidence.py",
-        ".github/scripts/listen_runtime.py",
-        ".github/scripts/listen_runtime_manifest.json"
+        ".github/scripts/listen_helm_argv.py"
       ],
       "tests": [
         "tests/unit/test_listen_helm_env_overrides.py",
-        "tests/unit/test_listen_overlay_evidence.py",
-        "tests/unit/test_listen_overlay_workflow.py"
+        "tests/unit/test_listen_helm_argv.py",
+        "tests/unit/test_listen_helm_dispatch.py"
       ],
       "checks": [],
       "invariants": [

@@ -90,11 +90,6 @@
       "review_by": "2027-01-15",
       "reason": "SCA-5987 PR C kill switch: lease-grant validity window (0, 15 or 60 s) for the GPU submit recheck; 0 or unset rechecks every submit, without an image roll."
     },
-    "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": {
-      "owner": "Goal: Margin",
-      "review_by": "2027-01-15",
-      "reason": "SCA-5987 PR B kill switch: speculative write-free dispatch receipts at the ASR handoff (2.0 s bound); unset restores the serial recheck without an image roll."
-    },
     "BATCH_ADMISSION_BATCHED_RECHECK_ENABLED": {
       "owner": "Goal: Margin",
       "review_by": "2027-01-15",
@@ -682,6 +677,11 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
+    },
+    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-14",
+      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
     },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",

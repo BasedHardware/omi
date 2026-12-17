@@ -20,6 +20,13 @@ the fallback. Settings has the Mac row in both Mac arms.
 Both variants emit `$feature_flag_called` at the same eligible opportunity on the selected
 Home tab in the foreground. The separate Shown events count impressions.
 
+On builds with the AI disconnect fix, Home remembers an AI control assignment for
+that account on that installation. Forgetting the pendant keeps the fallback while
+the AI rule is active or unreadable. A confirmed off result restores the ordinary
+agent card. Unpaired users without a recorded control assignment keep the existing
+card behavior and receive no new assignment. Earlier builds did not persist AI
+control, so an upgrade alone cannot recover an earlier assignment.
+
 On builds with the Mac visibility fix, the insertion point must enter the viewport
 before either Mac arm is chosen. This also applies when the control fallback has
 zero height. A higher-priority prompt that takes the slot before it becomes visible

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:omi/utils/persistent_isolate.dart';
 // Per-isolate state: a persistent worker keeps counting, a fresh isolate starts at 1.
 int _jobsSeen = 0;
 var _stopped = false;
+String? _releaseMarker;
 
 class _Refused implements Exception {
   _Refused(this.code);
@@ -15,6 +17,11 @@ class _Refused implements Exception {
 Object? _handle(Object? message) {
   if (message == PersistentIsolate.stop) {
     _stopped = true;
+    final marker = _releaseMarker;
+    if (marker != null) {
+      sleep(const Duration(milliseconds: 200)); // A slow release, like closing a database.
+      File(marker).writeAsStringSync('released');
+    }
     return null;
   }
   return switch (message) {
@@ -24,6 +31,7 @@ Object? _handle(Object? message) {
     ['length', final List<Object?> rows] => rows.length,
     ['refuse', final int code] => throw _Refused(code),
     'exit' => Isolate.exit(),
+    ['release', final String marker] => _releaseMarker = marker,
     _ => throw ArgumentError(message),
   };
 }
@@ -84,5 +92,14 @@ void main() {
     expect(await worker.request<bool>('stopped'), isFalse, reason: 'a fresh isolate');
     expect(await worker.request<int>('count'), 1);
     expect(worker.spawnCountForTesting, 2);
+  });
+
+  test('dispose completes only after the worker has released what it holds and exited', () async {
+    final dir = await Directory.systemTemp.createTemp('persistent_isolate_');
+    addTearDown(() => dir.delete(recursive: true));
+    final marker = '${dir.path}/released';
+    await worker.request<Object?>(['release', marker]);
+    await worker.dispose();
+    expect(File(marker).existsSync(), isTrue, reason: 'a caller may delete the files the worker held');
   });
 }

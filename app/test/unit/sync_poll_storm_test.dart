@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -343,6 +344,123 @@ void main() {
     poller.validateOwner(UploadFilesResult.queued('expired'));
     await poller.fetch('job-0', fetch);
     expect(requests, 18, reason: 'a new test can poll the same job at the same time');
+  });
+
+  group('park during receipt reconciliation', () {
+    final coordinator = RecordingTransferCoordinator.instance;
+    final reconciler = SyncReconciler.instance;
+    late bool parked;
+    late List<String> surfaced;
+
+    void attach(LocalWalSyncImpl phone, {RecordingTransferDrain? drain}) {
+      parked = false;
+      surfaced = [];
+      reconciler.onBackground();
+      reconciler.attach(phone, (result) async => surfaced.addAll(result.newConversationIds));
+      coordinator.holdsBacklogForParkedUplink = () => parked;
+      coordinator.configure(
+        reconcile: reconciler.poke,
+        discover: () async {},
+        refreshPending: () async {},
+        drain: drain ?? () async => const RecordingTransferDrainResult.skipped(),
+        hasAcceptedJobs: () => phone.hasUploadedWals,
+        autoUploadEnabled: () => drain != null,
+        connectivityChanges: const Stream.empty(),
+        initiallyConnected: true,
+      );
+    }
+
+    tearDown(() {
+      coordinator.holdsBacklogForParkedUplink = null;
+      coordinator.setForeground(true);
+      coordinator.dispose();
+      reconciler.dispose();
+      ReliabilityExperiments.overrideForTesting(null);
+    });
+
+    test('a park during server cancellation holds the first status GET until unpark', () async {
+      final store = PreferencesWalServerCancelStore();
+      await store.save([const WalServerCancelTombstone(jobId: 'deleted', ownerUid: null, createdAt: 1)]);
+      final cancelling = Completer<void>();
+      final reply = Completer<SyncJobCancelResult>();
+      final reads = <String>[];
+      final phone = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          serverCancelStore: store,
+          serverCancel: (_) {
+            cancelling.complete();
+            return reply.future;
+          },
+          jobStatusFetcher: (id) async {
+            reads.add(id);
+            return const SyncJobFetch(SyncJobFetchOutcome.transient);
+          });
+      phone.testWals = [pending(0)];
+      attach(phone);
+      final pass = coordinator.wake(WakeTrigger.periodic);
+      await cancelling.future;
+      parked = true;
+      reply.complete(const SyncJobCancelResult(SyncJobCancelOutcome.alreadyProcessed));
+      await pass;
+      expect(await store.load(), isEmpty, reason: 'keep the cancellation result');
+      expect(reads, isEmpty);
+      parked = false;
+      now = now.add(LocalWalSyncImpl.reconcilePassInterval);
+      await coordinator.wake(WakeTrigger.parkedUplinkUnparked);
+      expect(reads, ['job-0'], reason: 'End and storage risk unpark before waking');
+    });
+
+    testWidgets('a receipt tick keeps the first answer but issues no next GET after parking', (tester) async {
+      ReliabilityExperiments.overrideForTesting({'receipt_check_during_drain'});
+      final drain = Completer<RecordingTransferDrainResult>();
+      final first = Completer<SyncJobFetch>();
+      final reads = <String>[];
+      final saved = <WalStatus>[];
+      final phone = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (rows) async => saved.addAll(rows.map((w) => w.status)),
+          jobStatusFetcher: (id) async {
+            reads.add(id);
+            if (id == 'job-0') return first.future;
+            return const SyncJobFetch(SyncJobFetchOutcome.transient);
+          });
+      attach(phone, drain: () => drain.future);
+      final pass = coordinator.wake(WakeTrigger.periodic);
+      await tester.pump();
+      phone.testWals = [pending(0), pending(1)];
+      now = now.add(SyncJobPoller.minimumInterval);
+      await tester.pump(SyncJobPoller.minimumInterval);
+      expect(reads, ['job-0']);
+      parked = true;
+      first.complete(SyncJobFetch(
+          SyncJobFetchOutcome.ok,
+          SyncJobStatusResponse(
+              jobId: 'job-0',
+              status: 'completed',
+              result: SyncLocalFilesResponse(newConversationIds: ['conv'], updatedConversationIds: []))));
+      drain.complete(const RecordingTransferDrainResult.skipped());
+      await tester.pump();
+      await pass;
+      expect(surfaced, ['conv']);
+      expect(saved, [WalStatus.synced, WalStatus.uploaded]);
+      expect(phone.testWals.last.jobId, 'job-1');
+      expect(reads, ['job-0'], reason: 'job-1 must wait for a later window');
+    });
+
+    for (final trigger in [WakeTrigger.manualRingUpload, WakeTrigger.parkedUplinkBurst]) {
+      test('${trigger.name} may still read receipts while parked', () async {
+        final reads = <String>[];
+        final phone = LocalWalSyncImpl(_Listener(), jobStatusFetcher: (id) async {
+          reads.add(id);
+          return const SyncJobFetch(SyncJobFetchOutcome.transient);
+        });
+        phone.testWals = [pending(0), pending(1)];
+        attach(phone);
+        parked = true;
+        await coordinator.wake(trigger);
+        expect(reads, ['job-0', 'job-1']);
+      });
+    }
   });
 
   test('50 pending jobs and five serial wakes cannot produce 250 polls', () async {

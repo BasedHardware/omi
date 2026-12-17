@@ -8,11 +8,12 @@ int walReferenceCheckVisitsForTesting = 0;
 /// every deletion of a recording goes through.
 extension _WalAccountPurge on LocalWalSyncImpl {
   /// Scans the lists in place against memoized basenames: no list copy or path split per row.
+  /// [sameStoredFile]: names differing in case are one file only on case-insensitive storage.
   bool _fileReferencedByOtherWal(Wal wal, String fileName) {
     bool names(List<Wal> list) {
       for (final other in list) {
         walReferenceCheckVisitsForTesting++;
-        if (!identical(other, wal) && other.fileBasename == fileName) return true;
+        if (!identical(other, wal) && sameStoredFile(other.fileBasename, fileName)) return true;
       }
       return false;
     }
@@ -47,7 +48,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
             _isCurrent(generation) &&
             ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
                 !deleted.contains(wal.ownerUid) &&
-                (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
+                sameStoredFile((wal.filePath ?? wal.getFileName()).split('/').last, name)),
       );
     }
     if (deleted.isNotEmpty && _coldBefore != null) {
@@ -80,10 +81,19 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     return false;
   }
 
-  /// Purges active, retired and foreign recordings owned by [uid].
+  /// Purges active, retired and foreign recordings owned by [uid], one purge at a time and never
+  /// beside a retention sweep (which stops at its next row while a purge is pending).
+  Future<int> _purgeAccountWals(String uid) {
+    _accountPurges++;
+    final previous = _purgeTail;
+    final run = _purgeAccountWalsAfter(uid, previous);
+    _purgeTail = run.then<void>((_) {}, onError: (Object _) {});
+    return run.whenComplete(() => _accountPurges--);
+  }
+
   /// Unstamped index rows count as the signed-in account's. Unindexed files
   /// need an exact receipt.
-  Future<int> _purgeAccountWals(String uid) async {
+  Future<int> _purgeAccountWalsAfter(String uid, Future<void> previous) async {
     if (uid.isEmpty) return 0;
     _deletedOwners.add(uid);
     _reconcileCurrentOwnerSync();
@@ -92,12 +102,14 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     await _cv1RepairSettled();
     // Startup may still be admitting a receipt into the index.
     await _initializationInFlight;
+    await previous;
+    await _retentionSweepInFlight?.then<void>((_) {}, onError: (Object _) {});
     if (!_isCurrent(generation)) return 0;
-    final current = _currentWalOwnerUid();
-    bool owned(Wal wal) => wal.ownerUid == uid || (wal.ownerUid == null && uid == current);
+    final ownerless = _ownerlessOwnerUid();
+    bool owned(Wal wal) => (wal.ownerUid ?? ownerless) == uid;
     if (_coldBefore != null) {
       // The account's cold history goes too: read all of it in by owner_uid.
-      await _hydrateCold(WalColdQuery(owners: [uid, if (uid == current) null]));
+      await _hydrateCold(WalColdQuery(owners: [uid, if (uid == ownerless) null]));
       if (!_isCurrent(generation)) return 0;
     }
     final doomed = [..._wals, ..._retiredWals, ..._foreignWals].where(owned).toList();
@@ -154,7 +166,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
           _isCurrent(generation) &&
           ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
               !owners.contains(wal.ownerUid) &&
-              (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
+              sameStoredFile((wal.filePath ?? wal.getFileName()).split('/').last, name)),
     );
     if (!LiveWalReceipt.purgeEnabled || !_isCurrent(generation)) {
       return (removed: removed, referenceScanIncomplete: false);

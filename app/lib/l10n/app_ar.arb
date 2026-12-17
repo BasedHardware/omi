@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "على الجهاز فقط",
     "dreamReportExplainer": "يعمل Dream على ترتيب حسابك في الخلفية. يصحح الأخطاء المطبعية والأسماء التي سُمعت خطأً في محادثاتك، ويدمج التكرارات، ويحوّل ما تتحدث عنه إلى ذكريات ومهام مقترحة.",
     "dreamReportPassExplainer": "كل تشغيل هو دورة: فحص واحد لما تغيّر في حسابك منذ الدورة السابقة. يمكنك التراجع عن أي تغيير يجريه Dream في التغييرات الأخيرة.",
-    "googleTasksDueDateOnly": "تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده."
+    "googleTasksDueDateOnly": "تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده.",
+    "phoneRecordingsPickerTitle": "التسجيلات على الجهاز",
+    "phoneRecordingsPickerHint": "اختر التسجيلات التي تريد تفريغها نصيًا في السحابة. لن يُرسل أي شيء حتى تؤكد.",
+    "phoneRecordingsSearch": "البحث حسب اليوم أو الوقت",
+    "phoneRecordingFromOmi": "من Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{تم تحديد تسجيل واحد} other{تم تحديد {count} من التسجيلات}}",
+    "phoneRecordingsSendDuration": "إرسال {duration} إلى السحابة",
+    "phoneRecordingsSendTitle": "{count, plural, =1{هل تريد إرسال تسجيل واحد إلى السحابة؟} other{هل تريد إرسال {count} من التسجيلات إلى السحابة؟}}",
+    "storageSavedBackupsTitle": "النسخ الاحتياطية للمحادثات المحفوظة",
+    "storageSavedBackupsSubtitle": "محادثاتك محفوظة بالفعل. حذف هذه النسخ من الهاتف يوفر مساحة التخزين، لكن لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز.",
+    "storageDeleteBackups": "حذف النسخ الاحتياطية من هذا الهاتف",
+    "storageDeleteBackupsTitle": "حذف {duration} من النسخ الاحتياطية للمحادثات؟",
+    "storageDeleteBackupsMessage": "تبقى محادثاتك المحفوظة كما هي. لن يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز من هذه النسخ بعد ذلك. تتوقف المزامنة مؤقتًا أثناء حذفها.",
+    "storageDeleteAllBackupsNote": "يؤدي هذا أيضًا إلى حذف {duration} من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك."
 }

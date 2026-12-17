@@ -300,6 +300,20 @@ class CheckPostHogConfig(unittest.TestCase):
             doc['feature_flags']['measured_requests_per_day'] = bad
             self.assertTrue(any('feature_flags.measured_requests_per_day' in e for e in errors(doc)), bad)
 
+    def test_warehouse_sync_frequency_is_known_and_priced(self):
+        doc = passing()
+        schema = doc['warehouse']['schemas'][0]
+        schema.update(should_sync=True, est_rows_per_run=35605, sync_frequency='7day', runs_per_month=4.3)
+        self.assertEqual(errors(doc), [])
+        weekly = check.estimate(doc)['warehouse_rows_per_month']
+        schema.update(sync_frequency='24hour', runs_per_month=30)
+        self.assertEqual(errors(doc), [])
+        self.assertAlmostEqual(check.estimate(doc)['warehouse_rows_per_month'] - weekly, 35605 * 25.7, places=0)
+        schema['runs_per_month'] = 4.3
+        self.assertOneError(doc, 'runs_per_month must be 30 for sync_frequency 24hour')
+        schema.update(sync_frequency='weekly')
+        self.assertOneError(doc, "sync_frequency 'weekly' is not one of")
+
     def test_warehouse_full_refresh_over_one_million_rows(self):
         doc = passing()
         doc['warehouse']['schemas'][0]['should_sync'] = True

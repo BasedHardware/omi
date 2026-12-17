@@ -4195,6 +4195,50 @@ void main() {
     expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
+  test('phone-only and held rows never upload on their own, so they leave the 720 threshold free', () async {
+    // Dec 2026: thousands of on-device backups of saved conversations held the count at the cap.
+    Map<String, Object?> phoneOnly(String file, {Object? conversation}) => {
+          ...row(file),
+          'status': 'miss',
+          'on_device_only': true,
+          'captured_on_device_only': true,
+          if (conversation != null) 'conversation_id': conversation,
+        };
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1500; i++) phoneOnly('backup$i.bin', conversation: 'saved$i'),
+        for (var i = 0; i < 300; i++) phoneOnly('ondevice$i.bin'),
+        for (var i = 0; i < 300; i++) {...row('held$i.bin'), 'status': 'miss', 'hold_for_user': true},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+  });
+
+  test('cloud-uploadable rows still hit the 720 threshold beside phone-only backups', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1000; i++)
+          {...row('backup$i.bin'), 'status': 'miss', 'on_device_only': true, 'conversation_id': 'saved$i'},
+        for (var i = 0; i < 718; i++) {...row('existing$i.bin'), 'status': 'miss'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
+  });
+
   test('daily cap survives a fresh ledger instance', () async {
     for (var i = 0; i < 450; i++) {
       await audio(name(now - i));

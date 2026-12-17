@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Només al dispositiu",
     "dreamReportExplainer": "Dream posa en ordre el vostre compte en segon pla. Corregeix errades tipogràfiques i noms mal sentits a les vostres converses, fusiona els duplicats i converteix allò de què parleu en records i tasques suggerides.",
     "dreamReportPassExplainer": "Cada execució és una passada: una comprovació d'allò que ha canviat al vostre compte des de l'anterior. Podeu desfer qualsevol canvi que faci Dream a Canvis recents.",
-    "googleTasksDueDateOnly": "Les vostres tasques se sincronitzen amb el vostre compte de Google Tasks. Google Tasks conserva la data de venciment, però no l'hora, de manera que els recordatoris propis d'Omi encara us avisen a l'hora que heu establert."
+    "googleTasksDueDateOnly": "Les vostres tasques se sincronitzen amb el vostre compte de Google Tasks. Google Tasks conserva la data de venciment, però no l'hora, de manera que els recordatoris propis d'Omi encara us avisen a l'hora que heu establert.",
+    "phoneRecordingsPickerTitle": "Gravacions al dispositiu",
+    "phoneRecordingsPickerHint": "Trieu les gravacions que voleu transcriure al núvol. No s'enviarà res fins que ho confirmeu.",
+    "phoneRecordingsSearch": "Cerca per dia o hora",
+    "phoneRecordingFromOmi": "D'Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 gravació seleccionada} other{{count} gravacions seleccionades}}",
+    "phoneRecordingsSendDuration": "Envia {duration} al núvol",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Enviar 1 gravació al núvol?} other{Enviar {count} gravacions al núvol?}}",
+    "storageSavedBackupsTitle": "Còpies de seguretat de converses desades",
+    "storageSavedBackupsSubtitle": "Les vostres converses ja estan desades. Suprimir aquestes còpies del telèfon allibera espai, però els breus buits que la transcripció al dispositiu va ometre no es podran recuperar.",
+    "storageDeleteBackups": "Suprimeix les còpies de seguretat d'aquest telèfon",
+    "storageDeleteBackupsTitle": "Suprimir {duration} de còpies de seguretat de converses?",
+    "storageDeleteBackupsMessage": "Les converses desades es conserven. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar d'aquestes còpies més endavant. La sincronització s'atura mentre se suprimeixen.",
+    "storageDeleteAllBackupsNote": "També suprimeix {duration} de còpies de seguretat de converses desades. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar més endavant."
 }

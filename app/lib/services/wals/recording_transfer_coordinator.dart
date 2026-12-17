@@ -253,11 +253,18 @@ class RecordingTransferCoordinator {
   int get heldDispatches => _heldDispatches;
   int _heldDispatches = 0;
 
+  bool Function() _parkHoldFor(WakeTrigger trigger) => () => !_foreground && _holdsBacklogForParkedUplink(trigger);
+
+  /// Bind the wake's authorization once, but recheck foreground and parking before each status GET.
+  bool Function()? get activeParkHold {
+    final trigger = _activeWakeTrigger;
+    return trigger == null ? null : _parkHoldFor(trigger);
+  }
+
   /// For the drain seam, immediately before it dispatches uploads: true (and counted) when the park holds
   /// the pass that owns it. Parking can begin across any await of the pass, so the drain asks at its edge.
   bool holdActiveDispatch() {
-    final trigger = _activeWakeTrigger;
-    if (trigger == null || _foreground || !_holdsBacklogForParkedUplink(trigger)) return false;
+    if (activeParkHold?.call() != true) return false;
     _heldDispatches++;
     UploadTrace.instance.noteGate('background');
     return true;
@@ -838,7 +845,7 @@ class RecordingTransferCoordinator {
         (_foreground || backlogWake);
     // The live uplink is parked so Wi-Fi can sleep across the 150 s interval. Parking can begin across any
     // await below, so every stage boundary asks again; a held pass never starts HTTP it has not started yet.
-    bool heldNow() => !_foreground && _holdsBacklogForParkedUplink(trigger);
+    final heldNow = _parkHoldFor(trigger);
     var discovered = false;
     // Skip HTTP reconcile and all background uploads (both historical and newly sealed live-capture WALs);
     // local connectivity recovery and device custody discovery still run, and all audio uploads together
