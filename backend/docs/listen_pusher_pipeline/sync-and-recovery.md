@@ -49,6 +49,21 @@ token transactionally. Existing 120s group custody leases and privacy/erasure
 checks remain authoritative for already claimed audio. See
 [coalescing scan coordination](changes/2026-11-14-coalescing-scan-leader.md).
 
+## Phone first receipt safeguards
+
+`PHONE_SYNC_FIRST_RECEIPT_ENABLED` defaults off. Only a local worker with a
+loopback Firestore emulator and a demo project can opt in. No upload route
+calls it. The worker accepts synthetic attempts only for an already bound
+recording. It updates `phone_receipts_v1` inside that recording's existing
+`pipeline_ledger` row. The recording creation time fixes the 26-hour upper
+bound on logical use. Ledger transitions and retries cannot extend it.
+Client access and census projections are unchanged.
+
+Hard deletion removes the recording and its ledger in the same transaction
+even with collection off. An unbound attempt cannot be erased by recording
+ID, so the worker rejects it and stops. See the
+[local deletion and expiry checks](changes/2026-12-17-phone-receipt-erasure.md).
+
 ## Sync storage round trips
 
 Retained server-only `open_loop_extractions` never reach the conversation

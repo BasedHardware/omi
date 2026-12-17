@@ -17,6 +17,7 @@ from database import batch_pipeline_privacy, pipeline_ledger as ledger
 from database._client import run_transactional
 from utils.observability.fallback import record_fallback
 
+FIRST_RECEIPT_ENV = 'PHONE_SYNC_FIRST_RECEIPT_ENABLED'
 MAX_ORIGINALS = 20
 MAX_SENDS = 16
 MAX_HOLES = 32
@@ -118,7 +119,7 @@ class ReceiptWorker:
     def enabled(self):
         return (
             not self._stopped.is_set()
-            and default_off('PHONE_SYNC_FIRST_RECEIPT_ENABLED')
+            and default_off(FIRST_RECEIPT_ENV)
             and pipeline_ledger_enabled()
             and self._db.project.startswith('demo-')
             and bool(re.fullmatch(r'127\.0\.0\.1:[0-9]+', self._db._emulator_host or ''))
