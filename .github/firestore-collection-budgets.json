@@ -956,6 +956,19 @@
       "reads_per_unit_budget": 2000000,
       "reads_per_day_budget": 4000000,
       "source": "SCA-9362 readback in backend/scripts/rollout/silence_loss.py. At most 8,000 pages of 250 admissions per pass, one initial pass and one settlement recheck per day. At most one masked result read per committed segment. No serving-path reads."
+    },
+    {
+      "site": "backend/database/batch_pipeline_recovery.py",
+      "expression": "f'{namespace}_queues'",
+      "collection_pattern": "batch_pipeline_*_queues",
+      "owner": "Goal: Margin",
+      "unit": "one deleted-conversation head retirement attempt on the pull path",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 300000,
+      "basis": "measured",
+      "source": "backend/utils/batch_pipeline/deleted_head.py + backend/database/batch_pipeline_recovery.py retire_deleted_head: one queue point read inside the retirement transaction, at most MAX_PER_PULL=4 attempts per pull commit, only for a head refused as conversation_deleted. Upper bound = every privacy head park: ro-prod in-cluster Prometheus increase(omi_batch_pipeline_head_parked_total{reason=\"privacy\"}[24h]) = 274,740 at 2026-12-17T23:20Z (all privacy reasons, 44 parked heads). A successful retirement removes the head, so steady state is far lower (SCA-9622).",
+      "reviewed": "2026-12-17",
+      "retention": "Read-only here: the existing batch_pipeline_*_queues documents (one per owner and priority) gain no new documents from this site. They are unlinked by the existing queue drain and the account/conversation purge paths (backend/database/batch_pipeline_purge.py); retirement detaches the dead head through that same unlink code."
     }
   ],
   "exempt": [
