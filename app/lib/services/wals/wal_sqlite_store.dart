@@ -637,6 +637,12 @@ class WalSqliteStore {
   List<Map<String, dynamic>> byFilePath(String filePath) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE file_path=?', [filePath]));
 
+  /// Whether a row names [name] as its whole file path or as that path's basename
+  /// (a row may keep an old container's absolute path to the same file).
+  bool namesFile(String name) => _db.select(
+      "SELECT 1 FROM wals WHERE file_path=?1 OR substr(file_path, -length(?1) - 1)='/' || ?1 LIMIT 1",
+      [name]).isNotEmpty;
+
   List<Map<String, dynamic>> byConversation(String conversationId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE conversation_id=?', [conversationId]));
 

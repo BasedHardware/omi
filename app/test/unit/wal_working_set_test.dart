@@ -214,6 +214,18 @@ void main() {
       expect(File('${dir.path}/$name').existsSync(), isTrue);
     });
 
+    test('native intake never takes a file A\'s cold row names by an old container path (R12 #5)', () async {
+      const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_$_t0.bin';
+      await seed([_row(0, file: '/old/Documents/$name'), for (var i = 1; i < 30; i++) _row(i)]);
+      File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
+      SharedPreferencesUtil().uid = 'owner-b';
+      final sync = await startLedger();
+      await NativeRecordingIntake(sync).scan();
+      expect(store((s) => s.byFilePath(name)), isEmpty, reason: 'never a B row');
+      expect(sync.testWals.where((w) => w.fileBasename == name), isEmpty, reason: 'nothing B could upload');
+      expect(File('${dir.path}/$name').existsSync(), isTrue);
+    });
+
     test('an eviction while a park claim is held lets no file of A default to B (R2)', () async {
       const first = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_$_t0.bin';
       const second = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_${_t0 + 60}.bin';
@@ -794,6 +806,21 @@ void main() {
             reason: 'a cold-only stamp leaves the warm rows A\'s in memory only (R1)');
         await WalFileManager.loadWals();
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
+      });
+
+      test('B\'s account deletion never purges A\'s ownerless row while A\'s stamp is pending (R12 #6)', () async {
+        // Nothing is cold: the ownerless row loads into B's foreign bucket, quarantined as A's.
+        final rows = [for (var i = 0; i < 6; i++) _row(i, owner: i == 3 ? null : _owner)];
+        await seed(rows, files: true);
+        await SharedPreferencesUtil().saveString(WalFileManager.ownerStampPendingKey, _owner);
+        SharedPreferencesUtil().uid = 'owner-b';
+        WalFileManager.failOwnerStampForTesting = true; // the launch stamp fails: the row stays ownerless
+        final asB = await startLedger();
+        await pumpEventQueue(times: 50);
+        await asB.purgeAccountWals('owner-b');
+        expect(File('${dir.path}/${rows[3].filePath}').existsSync(), isTrue, reason: 'A\'s audio, not B\'s');
+        expect(stored(rows[3]), isTrue);
+        WalFileManager.failOwnerStampForTesting = false;
       });
 
       // R1: the app dies after sign-out, before the ledger saves its warm rows' outgoing owner.

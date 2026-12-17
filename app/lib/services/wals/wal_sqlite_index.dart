@@ -170,7 +170,7 @@ Object? walSqliteWorkerHandle(Object? message) {
       return withWalSqliteStore(
           path, (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(), exclude: _strings(m[4])));
     case WalSqliteOp.fileKnown:
-      return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.byFilePath(name).isNotEmpty));
+      return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
   }
 }
 

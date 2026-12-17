@@ -99,11 +99,11 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     await previous;
     await _retentionSweepInFlight?.then<void>((_) {}, onError: (Object _) {});
     if (!_isCurrent(generation)) return 0;
-    final current = _currentWalOwnerUid();
-    bool owned(Wal wal) => wal.ownerUid == uid || (wal.ownerUid == null && uid == current);
+    final ownerless = _ownerlessOwnerUid();
+    bool owned(Wal wal) => (wal.ownerUid ?? ownerless) == uid;
     if (_coldBefore != null) {
       // The account's cold history goes too: read all of it in by owner_uid.
-      await _hydrateCold(WalColdQuery(owners: [uid, if (uid == current) null]));
+      await _hydrateCold(WalColdQuery(owners: [uid, if (uid == ownerless) null]));
       if (!_isCurrent(generation)) return 0;
     }
     final doomed = [..._wals, ..._retiredWals, ..._foreignWals].where(owned).toList();
