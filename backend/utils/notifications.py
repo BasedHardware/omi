@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import math
+import time
 import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
@@ -53,6 +54,9 @@ def _generate_tag(content: str) -> str:
 
 def _generate_notification_tag(user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None) -> str:
     """Generate a tag for notification deduplication based on content."""
+    if data and data.get('_wear_morning') == '1':
+        # Different daily tips share one notification slot on this account's phones.
+        return _generate_tag(f'{user_id}:wear_morning')
     content = f"{user_id}:{title}:{body}"
     if data:
         unique_id: str = str(data.get('action_item_id') or data.get('app_id') or data.get('type', ''))
@@ -196,13 +200,18 @@ def _build_message(
     title = cast(Any, notification).title if notification else None
     body = cast(Any, notification).body if notification else None
 
+    android = _build_android_config(tag, priority, is_data_only=(notification is None))
+    apns = _build_apns_config(tag, is_background)
+    webpush = _build_webpush_config(tag, title, body, link)
+    if data and data.get('_wear_morning') == '1':
+        # An offline phone should not receive this morning's reminder in the evening.
+        data = {k: v for k, v in data.items() if k != '_wear_morning'}
+        ttl = 3600
+        android.ttl = ttl
+        apns.headers = {**(apns.headers or {}), 'apns-expiration': str(int(time.time()) + ttl)}
+        webpush.headers = {**(webpush.headers or {}), 'TTL': str(ttl)}
     return messaging.Message(
-        token=token,
-        notification=notification,
-        data=data,
-        android=_build_android_config(tag, priority, is_data_only=(notification is None)),
-        apns=_build_apns_config(tag, is_background),
-        webpush=_build_webpush_config(tag, title, body, link),
+        token=token, notification=notification, data=data, android=android, apns=apns, webpush=webpush
     )
 
 

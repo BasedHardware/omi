@@ -1,5 +1,5 @@
 # Build context: web/admin. Reuses the lockfile, with no analytics SDK or keys.
-FROM node:22-alpine AS builder
+FROM mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -8,7 +8,7 @@ COPY jobs/omi-tv-rollup/ ./jobs/omi-tv-rollup/
 RUN npx tsc -p jobs/omi-tv-rollup/tsconfig.json
 RUN npm prune --omit=dev
 
-FROM node:22-alpine
+FROM mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules

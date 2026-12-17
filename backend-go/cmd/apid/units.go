@@ -6,12 +6,12 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
@@ -56,6 +57,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 type constructor func(*batch) (apix.Unit, error)
@@ -134,14 +137,39 @@ func (b *batch) review() (apix.Unit, error) {
 	return u, nil
 }
 
+// chats signs chat file thumbnails from Python's signed URL cache only: apid has no signer
+// (its identity lacks signBlob and the chat-files bucket), so a cache miss refuses the page
+// (503), counted from startup.
 func (b *batch) chats() (apix.Unit, error) {
 	codec := crypt.New(b.secret)
-	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec)
+	thumbs := &chatsessionstore.Thumbnails{Bucket: os.Getenv("BUCKET_CHAT_FILES")}
+	if b.redis != nil {
+		thumbs.Cache = chatsessionstore.RedisURLCache{Redis: b.redis}
+	}
+	if b.metrics != nil {
+		refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_chat_thumbnail_unsigned_total",
+			Help: "Chat history pages apid refused (503) holding a thumbnail Python's signed URL cache could not answer."})
+		if err := b.metrics.Register(refused); err != nil {
+			return apix.Unit{}, err
+		}
+		thumbs.Refused = refused.Inc
+	}
+	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec).WithThumbnails(thumbs)
 	return chatsessions.Unit(s, s), nil
 }
 
 func (b *batch) conversations() (apix.Unit, error) {
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default())
+	if b.metrics != nil && b.conversationReads == nil {
+		m, err := conversationviews.NewReadMetrics(b.metrics)
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		b.conversationReads = m
+	}
+	list := b.conversationList
+	list.Redis = homemode.RedisExists(b.redis)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
+		WithList(list, clock.System{}, b.conversationReads)
 	return conversations.Unit(views, clock.System{}), nil
 }
 
@@ -169,13 +197,15 @@ func (b *batch) goals() (apix.Unit, error) {
 }
 
 func (b *batch) insights() (apix.Unit, error) {
-	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, time.Hour)), nil
+	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, b.cursorTTL)), nil
 }
 
 func (b *batch) tasks() (apix.Unit, error) {
 	c := clock.System{}
 	u, err := stagedtasks.Unit(stagedtaskstore.New(b.docs), c)
-	if err != nil || b.mode == ModeReadOnly {
+	// Route-scoped serving wires no resolution, so a listed staged-tasks route fails the
+	// binding check at boot rather than serving without it.
+	if err != nil || b.mode == ModeReadOnly || b.mode == ModeRoutes {
 		return u, err
 	}
 	if b.mode == 0 {
@@ -186,6 +216,17 @@ func (b *batch) tasks() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return stagedtasks.WithResolution(u, s)
+}
+
+func (b *batch) userMigration() (apix.Unit, error) {
+	if b.docs == nil {
+		return userstail.MigrationUnit(nil), nil
+	}
+	if err := crypt.Check(b.secret); err != nil {
+		return apix.Unit{}, err
+	}
+	store := userstailstore.Store{Docs: b.docs, Codec: crypt.New(b.secret)}
+	return userstail.MigrationUnit(userstailstore.BatchMigration{Store: store}), nil
 }
 
 func (b *batch) userAudio() (apix.Unit, error) {

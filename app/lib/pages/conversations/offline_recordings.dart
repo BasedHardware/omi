@@ -61,13 +61,16 @@ List<OfflineRecording> groupOfflineRecordings(List<Wal> newestFirst, {required i
   return result;
 }
 
+/// The classic row reads "Uploads waiting on the server" when its newest file is an upload and every
+/// upload in it is past its confirmation window. One fresh upload keeps it transcribing.
+bool offlineRecordingAwaitsServer(OfflineRecording row) =>
+    row.first.status == WalStatus.uploaded && !row.first.serverHeld && walsAwaitServerConfirmation(row.members);
+
 /// One cache per tab. WalDerivedViews replaces its list on membership, clock
 /// or grouping changes and preserves its identity across progress ticks.
 class OfflineRecordingCache {
   List<Wal>? _source;
   List<OfflineRecording> _rows = const [];
-  int _attention = 0;
-  int get attentionCount => _attention;
   Map<RecordingSection, List<OfflineRecording>> _sections = const {};
 
   List<OfflineRecording> update(List<Wal> newestFirst, {required int nowSeconds}) {
@@ -75,9 +78,7 @@ class OfflineRecordingCache {
       _source = newestFirst;
       _rows = groupOfflineRecordings(newestFirst, nowSeconds: nowSeconds);
       _sections = {};
-      _attention = 0;
       for (final row in _rows) {
-        if (isAttentionSyncState(row.first.syncDisplayState)) _attention++;
         (_sections[_section(row.first)] ??= []).add(row);
       }
     }
@@ -102,6 +103,7 @@ class PendingAudio {
       } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
         hasWaiting = true;
         waitingSeconds += max<int>(0, w.seconds);
+        waiting.add(w);
       }
     }
   }
@@ -111,4 +113,14 @@ class PendingAudio {
   bool hasWaiting = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;
+
+  /// The recordings [waitingSeconds] counts, for a count when their length is unknown.
+  final waiting = <Wal>[];
+
+  /// [waiting] as the classic page lists recordings ([groupOfflineRecordings]), once per snapshot.
+  int waitingRecordings({required int nowSeconds}) => _waitingRecordings ??= groupOfflineRecordings(
+        List.of(waiting)..sort((a, b) => b.timerStart.compareTo(a.timerStart)),
+        nowSeconds: nowSeconds,
+      ).length;
+  int? _waitingRecordings;
 }

@@ -55,8 +55,7 @@ class PatchUpdates {
 
   void resume() {
     if (!updater.isAvailable || _timer != null) return;
-    _timer = Timer.periodic(interval, (_) => unawaited(_refresh()));
-    unawaited(_refresh());
+    _schedule();
   }
 
   void pause() {
@@ -64,16 +63,28 @@ class PatchUpdates {
     _timer = null;
   }
 
-  Future<void> _refresh() async {
-    if (_busy) return;
+  void _schedule() {
     final now = _now();
     final last = _lastCheck;
-    if (last != null && !now.isBefore(last) && now.difference(last) < interval) return;
+    if (last != null && !now.isBefore(last)) {
+      // A brief trip to the background must not restart the full interval.
+      final remaining = interval - now.difference(last);
+      if (remaining > Duration.zero) {
+        _timer = Timer(remaining, _schedule);
+        return;
+      }
+    }
+    _timer = Timer(interval, _schedule);
+    if (_busy) return;
     _lastCheck = now;
+    unawaited(_refresh(first: last == null));
+  }
+
+  Future<void> _refresh({required bool first}) async {
     _busy = true;
     try {
       await _reportCurrent();
-      if (last == null || _timer == null) return;
+      if (first || _timer == null) return;
       final status = await updater.checkForUpdate();
       if (_timer != null && status == UpdateStatus.outdated) await updater.update();
     } catch (error) {

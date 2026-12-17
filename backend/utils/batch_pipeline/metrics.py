@@ -4,6 +4,7 @@ import logging
 import math
 import threading
 import time
+import traceback
 from enum import Enum
 from functools import partial
 from typing import NamedTuple
@@ -1080,8 +1081,16 @@ class QueueMetrics:
         except Exception as error:
             self._live_ready_attempted = time.monotonic()
             self.live_ready_stale.labels(*self.scope).set(1)
+            # Identify the failing read without logging provider messages or job data.
+            frames = traceback.walk_tb(error.__traceback__)
+            sampler_line = next(
+                (line for frame, line in frames if frame.f_code.co_name == 'sample_live_ready'),
+                0,
+            )
             logging.getLogger(__name__).warning(
-                'event=batch_live_ready_sample outcome=unavailable exception_type=%s', type(error).__name__
+                'event=batch_live_ready_sample outcome=unavailable exception_type=%s sampler_line=%d',
+                type(error).__name__,
+                sampler_line,
             )
             return
         for gauge, value in zip(

@@ -1,5 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
+from config import batch_pipeline_ambient as ambient
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
@@ -25,12 +26,21 @@ import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.admission import user_curated, home_hide_reason
+from utils.conversations.pre_pairing_quarantine import (
+    QUARANTINE_EXPIRES_FIELD,
+    QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
+    QUARANTINE_REASON,
+    is_pre_pairing_quarantined,
+    should_quarantine_derived,
+    stamp_quarantine,
+)
 from utils.conversations.v3.word_floor import text_word_count
 
 import json
 import logging
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
@@ -748,7 +758,56 @@ def _notes_lost_span(existing, start, end):
     return min(end, covers) - max(start, began) < summarized / 2
 
 
-def build(uid, window, recordings, existing=None, *, allocated=None):
+def _apply_capture_time_provenance(
+    row: dict[str, Any],
+    contributing_ids: list[str],
+    recordings: Mapping[str, Mapping[str, Any]],
+    existing: Mapping[str, Any] | None,
+) -> tuple[bool, list[Mapping[str, Any]]]:
+    """Propagate or clear untrusted capture-time provenance across all contributing sources."""
+    sources = [recordings[rid] for rid in contributing_ids if rid in recordings]
+    missing_prior = any(rid not in recordings for rid in (existing or {}).get('v3_recording_ids', []))
+    all_untrusted = (
+        bool(sources)
+        and all(source.get('capture_time_trust') == 'untrusted' for source in sources)
+        and not (missing_prior and (existing or {}).get('capture_time_trust') != 'untrusted')
+    )
+    if all_untrusted:
+        row['capture_time_trust'] = 'untrusted'
+        row['clock'] = 'imported'
+        clock_runs = [
+            source.get('sync_clock_run')
+            for source in sources
+            if isinstance(source.get('sync_clock_run'), str) and source.get('sync_clock_run')
+        ]
+        expected_sources = len(sources)
+        if missing_prior and existing:
+            expected_sources += 1
+            prior_run = existing.get('sync_clock_run')
+            if isinstance(prior_run, str) and prior_run:
+                clock_runs.append(prior_run)
+        if len(clock_runs) == expected_sources and len(set(clock_runs)) == 1:
+            row['sync_clock_run'] = clock_runs[0]
+        else:
+            row.pop('sync_clock_run', None)
+    else:
+        row.pop('capture_time_trust', None)
+        row.pop('sync_clock_run', None)
+        if row.get('clock') == 'imported':
+            row.pop('clock', None)
+    return all_untrusted, sources
+
+
+def build(
+    uid,
+    window,
+    recordings,
+    existing=None,
+    *,
+    allocated=None,
+    quarantine_anchor: datetime | None = None,
+    quarantine_now: datetime | None = None,
+):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
     # Experiment end_open_conversation: a conversation its owner ended (``CUT_FIELD``, written only with the
@@ -1081,7 +1140,28 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     row['v3_recording_ids'] = list(
         dict.fromkeys([*(existing or {}).get('v3_recording_ids', []), *row['v3_recording_ids']])
     )
+    all_untrusted, contributing_sources = _apply_capture_time_provenance(
+        row, row['v3_recording_ids'], recordings, existing
+    )
+    if all_untrusted and (
+        should_quarantine_derived(row, contributing_sources, quarantine_anchor)
+        or (is_pre_pairing_quarantined(existing) and not manual_end)
+    ):
+        stamp_quarantine(row, now=quarantine_now or datetime.now(timezone.utc), existing=existing)
+    else:
+        row.pop(QUARANTINE_FIELD, None)
+        row.pop(QUARANTINE_EXPIRES_FIELD, None)
+        row.pop(QUARANTINE_HOLD_FIELD, None)
+        if row.get('home_hidden_reason') == QUARANTINE_REASON:
+            row['home_hidden'] = hidden
+            row['home_hidden_reason'] = reason
     tail_recording = recordings[lines[-1]['conversation_id']]
+    if metrics.first_summary_store(row):
+        clock = ambient.source_clock(tail_recording)
+        if clock and not manual_end:
+            row[ambient.CLOCK] = clock
+        else:
+            row.pop(ambient.CLOCK, None)
     # The recordings whose Finish cut this row: a recording-scoped cut on its tail, or a cut naming this window.
     finish_sources = [
         *(

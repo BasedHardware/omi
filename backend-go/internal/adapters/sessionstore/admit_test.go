@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -249,5 +250,83 @@ func TestAdmissionStalledPastItsDeadlineCommitsNothing(t *testing.T) {
 	}
 	if chunks, sessions, _ := rows(); chunks != 1 || sessions != 1 {
 		t.Fatalf("admitted rows = %d chunks, %d sessions", chunks, sessions)
+	}
+}
+
+func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
+	s, q := testStore(t)
+	const stall = 400 * time.Millisecond
+	s.AfterFence = func(_ context.Context, _ string) { time.Sleep(stall) }
+	const uid = "stalled-owner"
+	chunk := func(n int64) session.Chunk {
+		return session.Chunk{UID: uid, Key: session.Key(uid, float64(100+n), sha256.Sum256([]byte{byte(n)})),
+			CaptureStart: float64(100 + n), CaptureEnd: float64(101 + n), State: session.Pending, Route: session.GPU,
+			Object: session.ObjectRef{URI: "gs://test/a", Generation: 1764313201234567}}
+	}
+	admit := func(c session.Chunk, deadline time.Time) (time.Duration, error) {
+		start := time.Now()
+		err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+			_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), c.Key.UploadID(), []session.Chunk{c},
+				session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1, AcceptBy: deadline})
+			return err
+		})
+		return time.Since(start), err
+	}
+	committed := func() (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM session_chunks WHERE uid=$1", uid).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Past the fence 200 ms before its deadline, then stalled: with a live context the
+	// store commits after the deadline (a process that stalls without its context).
+	deadline := time.Now().Add(200 * time.Millisecond)
+	type result struct {
+		took time.Duration
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { took, err := admit(chunk(1), deadline); done <- result{took, err} }()
+	time.Sleep(250 * time.Millisecond)
+	if n := committed(); n != 0 {
+		t.Fatalf("an admission stalled before COMMIT is already visible (%d rows)", n)
+	}
+	r := <-done
+	if r.err != nil || r.took < stall || !time.Now().After(deadline) {
+		t.Fatalf("stalled admission = %v after %v, want a commit after the deadline", r.err, r.took)
+	}
+	if n := committed(); n != 1 {
+		t.Fatalf("committed rows = %d, want 1", n)
+	}
+	// Refused at the fence: no stall, nothing written.
+	if took, err := admit(chunk(2), time.Now().Add(-time.Second)); !errors.Is(err, session.ErrExpired) || took >= stall {
+		t.Fatalf("refused admission = %v after %v, want ErrExpired with no stall", err, took)
+	}
+	// No acceptance deadline, no fence: no stall.
+	if took, err := admit(chunk(3), time.Time{}); err != nil || took >= stall {
+		t.Fatalf("admission without a deadline = %v after %v, want no stall", err, took)
+	}
+	// The HTTP path bounds the admission context by the proof's expiry, and workerd's
+	// hook returns when it ends: a stall that outlives the proof rolls back.
+	s.AfterFence = func(ctx context.Context, _ string) {
+		select {
+		case <-time.After(stall):
+		case <-ctx.Done():
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	c := chunk(4)
+	err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		_, _, err := s.AdmitUpload(ctx, sc.Admitting(), c.Key.UploadID(), []session.Chunk{c},
+			session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1, AcceptBy: time.Now().Add(time.Second)})
+		return err
+	})
+	if err == nil {
+		t.Fatal("an admission whose context ended during the stall committed")
+	}
+	if n := committed(); n != 2 {
+		t.Fatalf("committed rows = %d, want 2 (the canceled admission rolled back)", n)
 	}
 }

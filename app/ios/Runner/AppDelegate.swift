@@ -12,6 +12,7 @@ import flutter_background_service_ios
 import klaviyo_flutter_sdk
 #endif
 import Darwin
+import os
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -236,6 +237,22 @@ final class QuickActionsIconPatcher: NSObject {
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
+      do {
+        let files = FileManager.default
+        var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: true,
+                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        result(dir.path)
+      } catch {
+        result(FlutterError(code: "journal_directory", message: nil, details: nil))
+      }
+    }
     OmiPostHogSetup.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
@@ -267,6 +284,17 @@ final class QuickActionsIconPatcher: NSObject {
           }
         }
       }
+    // Points of Interest in Power Profiler traces (SCA-9445): locked uplink park transitions and blocker
+    // changes, which a Dart Timeline event never reaches. Rare events only; nothing per packet.
+    let powerLog = OSLog(subsystem: "com.omi.power", category: .pointsOfInterest)
+    FlutterMethodChannel(name: "com.omi/power_signpost", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "event", let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let detail = args["detail"] as? String ?? ""
+      os_signpost(.event, log: powerLog, name: "omi", "%{public}@ %{public}@", name as NSString, detail as NSString)
+      result(nil)
+    }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -419,6 +447,23 @@ final class QuickActionsIconPatcher: NSObject {
           binaryMessenger: messenger
       )
       capturePolicyChannel?.setMethodCallHandler { call, result in
+          if call.method == "enterLockedPark" {
+              result(OmiBleManager.shared.enterLockedPark(call.arguments as? [String: Any] ?? [:]))
+              return
+          }
+          if call.method == "exitLockedPark" {
+              let files = OmiBatchAudioWriter.shared.exitLockedPark()
+              result(files.map { file in
+                  let receipt = file.appendingPathExtension("uploaded.json")
+                  return ["path": file.path, "receipt": (try? String(contentsOf: receipt, encoding: .utf8)) ?? ""]
+              })
+              return
+          }
+          if call.method == "claimLockedPark", let names = call.arguments as? [String] {
+              guard !OmiBatchAudioWriter.shared.lockedParkActive else { result(false); return }
+              OmiLockedParkUploader.shared.release(Set(names)) { result(true) }
+              return
+          }
           if call.method == "getRevision" {
               result(CaptureAdmissionPolicy.currentProcessRevision())
               return
@@ -789,6 +834,15 @@ final class QuickActionsIconPatcher: NSObject {
     // until the user foregrounds the app, and this is what they see then.
     sceneWindow?.rootViewController = notice
     sceneWindow?.makeKeyAndVisible()
+  }
+
+  override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                            completionHandler: @escaping () -> Void) {
+    guard identifier == OmiLockedParkUploader.identifier else {
+      super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler)
+      return
+    }
+    OmiLockedParkUploader.shared.reconnect(completionHandler)
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {

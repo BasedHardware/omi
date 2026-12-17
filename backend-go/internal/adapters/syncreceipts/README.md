@@ -14,15 +14,18 @@ the hub is not subscribed, a new wait is the transport fallback. When its connec
 every open wait is, because a wake may have been lost.
 
 `cmd/apid` constructs it for the focused `synchttp-receipts-wait` unit and passes the
-instance's drain signal. The package also holds that unit's two other read-only ports:
+instance's drain signal. The worker and API share these receipt operations.
 
 * `Lookup`, the read half of `SyncProcessor`: a `bp_go_<64 hex>` handle reads the Go Batch
   session status through the injected `Session` read (workerd's session-status query, wired
   by `cmd/apid`); every other handle is not found, so the unit reads its `sync_http_jobs`
   receipt or names it in `fallback`. It never admits, releases, finalizes a stale legacy job
   or restarts a durable Python poll.
-* `Poller`, the wake for Go Batch session handles. Workerd settles them in Postgres and
-  leaves no Redis note or wake, so one loop per instance batches every waited session handle
+* `Publish` writes the one-hour note before publishing the job ID. Workerd checks the
+  same owner rule as apid and rechecks the whole upload after commit. Transcript results
+  wait for publication. See `TestSettleWakesOnlyCommittedTerminalUploads` and
+  `TestSessionPublicationAndSummaryOnPostgresAndFirestore` in cmd/workerd.
+* `Poller` covers missed hints and older workers. One loop per instance batches every waited session handle
   into one terminal check (`sessionstore.Store.Finished`, wired by `cmd/apid`) every
   `PollEvery` (2 s), and reads nothing while no wait names one. A woken handle is then
   reread with the tenant-scoped status read.

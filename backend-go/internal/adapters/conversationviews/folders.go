@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var _ folders.Views = (*Store)(nil)
@@ -64,7 +65,7 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 	scan.Fields = []string{
 		"id", "created_at", "updated_at", "arrival_at", "recorded_start", "recorded_end", "clock",
 		"language", "apps_results", "has_photos", "record_lane_owner", "deferred", "started_at", "finished_at", "folder_id", "source", "status",
-		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
+		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "home_hidden_reason", "pre_pairing_quarantined", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
 		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
 		"user_title", "transcript_segments", "transcript_segments_compressed",
 		"sync_bridge_pending", "relevance_decision", "home_transcription_deadline_at",
@@ -80,11 +81,9 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 }
 
 type pageOptions struct {
-	pending map[string]string
-	// last receives the last scanned row, which Python's next cursor names.
-	last                                *docstore.ScanRow
-	now                                 time.Time
-	archive, hideHome, captures, folder bool
+	pending                   map[string]string
+	now                       time.Time
+	archive, hideHome, folder bool
 }
 
 func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, opts pageOptions) (conversations.Page, error) {
@@ -162,9 +161,6 @@ func (opts pageOptions) refill(previous, limit, refills int, page *conversations
 func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
 	visibleOffset := opts.archive && !opts.folder
 	for _, candidate := range rows {
-		if opts.last != nil {
-			*opts.last = candidate
-		}
 		if !visibleOffset && *skip > 0 {
 			*skip--
 			continue
@@ -219,7 +215,7 @@ func dreamDuplicate(fields map[string]any) bool {
 
 func (opts pageOptions) hidden(fields map[string]any) bool {
 	if fields["status"] == "failed" || opts.hideHome && fields["home_hidden"] == true ||
-		opts.captures && fields["v3_derived"] == true || !opts.captures && fields["recording"] == true {
+		fields["recording"] == true {
 		return true
 	}
 	if opts.archive {
@@ -232,7 +228,7 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts pageOptions, check bool) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
-	if fields["deleted"] == true || ok && merged != "" {
+	if playback.Quarantined(fields) || fields["deleted"] == true || ok && merged != "" {
 		return ErrMissing
 	}
 	if !opts.folder && opts.hidden(fields) {

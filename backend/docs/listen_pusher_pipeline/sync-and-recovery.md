@@ -74,6 +74,17 @@ the upload exceeds its 500-segment limit; continuation transport sends the
 original utterances in chunks of at most 500. This path carries local speaker
 evidence and does not run the batch GPU diarizer when cloud audio sync is off.
 
+## Import job cancellation acknowledgement
+
+`POST /v1/import/jobs/{job_id}/cancel` returns the current `ImportJobResponse` after its
+cancellation transaction. The additive `cancellation_pending` boolean defaults to false for legacy
+records. True means cancellation was accepted but the worker has not acknowledged its final
+counters. Both GET job surfaces expose the same field. Pending jobs cancel without starting a
+worker; processing jobs remain cancelled while the owning worker atomically records final counters
+and clears the boolean. This acknowledgement does not remove conversations already imported.
+A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
+settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
+
 ## Legacy sync staging and batch cleanup custody
 
 Legacy sync no longer schedules staging deletion when it creates a signed URL.
@@ -146,6 +157,26 @@ The default registry retains `modulate-velma-2` with `ramp_percent=0`, so it
 cannot enter static, cost-routed, escape, or router-error live chains. This
 withdraws the live cost trial; prerecorded transcription and batch language
 identification retain their independent Modulate configuration and endpoints.
+Modulate Velma-2 batch requests (`POST /api/velma-2-stt-batch`, both
+`utils/stt/modulate_batch.py` and `utils/stt/pre_recorded.py`) accept an
+explicit opt-in `language_hint` parameter and never derive a hint from the
+routing `language` alone (so ungated callers such as chat voice messages and
+desktop PTT stay unhinted). Only the gated callers—batch `provider_stt`,
+quarantine recovery and speech-redrive (`recovery_recognizers`, both default
+and multilingual branches), and v3 `fast_finish` (decided once per pass)—pass
+`language_hint`, resolved via `utils/stt/modulate_batch.py:single_language_hint_for_user[_async]`
+only when (1) the declared language is a verified Modulate code that batch
+Parakeet cannot serve (`config/stt_provider_policy.py:modulate_language_hint`,
+36 languages plus legacy aliases `iw->he`, `in->id`, `fil->tl`, `nb/nn->no`),
+and (2) the owner's cached transcription preference has `single_language_mode=True`
+(failing open to auto-detect with `record_fallback` on `stt_prerecorded` or
+`conversations_v3`). Parakeet-served codes (`en`, `pt`, `es`, etc.),
+multilingual users (`single_language_mode=False`), `'multi'`/`'und'`, and
+unmapped values omit the field so Velma-2 auto-detects. The Go session vendor
+path (`backend-go/cmd/workerd`, owners pinned `to_go`) applies the same two
+gates to its Velma-2 upload (`backend-go/internal/adapters/speech/language_hint.go`),
+reading `single_language_mode` under the deletion fence with a 750 ms bound and
+failing open on `omi_fallback_total{component="stt_prerecorded"}`.
 An explicit `STT_ROUTING_TARGETS_JSON` registry overrides these defaults.
 Parakeet's live RNNT model is English-only.
 Listen startup loads transcription preferences once and uses its
@@ -1266,6 +1297,14 @@ for this exact value and `recovered="false"` for all other values, including
 an absent header. The label leaves `hold_state` unchanged.
 [Change note](changes/2026-11-25-mobile-upload-hold-metric.md).
 
+For Standard mobile files the optional `X-Omi-Batch-Silence-Arm` header carries
+the original hold assignment (`control` or `treatment`) across upload attempts.
+Python batch admission records `silence_arm` and `silence_admitted_at` (Unix
+seconds) once per new non-shadow job. Missing, repeated, malformed and
+conflicting merged assignments produce `unknown`. The field is observational
+and has no authority over custody, scheduling or billing.
+[Trial reconciliation](changes/2026-12-16-silence-arm.md).
+
 The older `sync_processing_hold.upload_watermark_at` slot is unchanged and still has no producer: if
 supplied it must pass `finished_at` plus the quiet window, and a lagging value waits up to the maximum hold.
 
@@ -1432,3 +1471,20 @@ refills read only missing slots, capped at 64 extra raw rows per request.
 orphan sweep also covers rows whose durable job is terminal, rechecking the job
 and admission timestamp transactionally. Legacy unstamped rows first receive a
 server admission timestamp and wait the existing orphan age bound.
+
+### Historical batch projection
+
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
+release as historical regardless of its clock. It also applies the historical age rule to trusted
+batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
+A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
+and cards containing that speech retain the tier. Existing notes remain readable. The owner can
+request missing notes through the capped historical summary endpoint. Disable the switch only after
+closing release. It stops new stamping and leaves stored tiers intact.
+
+A builder can load an ordinary recording just before a historical append. Each paid v3 outline
+attempt checks the current tier inside its existing lease transaction, before debiting an attempt.
+This costs one masked read per distinct source in that group per attempted route. A missing or
+historical source invalidates the pass. A pass already authorized before the append can finish
+only on its earlier speech. The projection commit rejects a changed tier. A known historical
+group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).

@@ -42,12 +42,16 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
 
   Future<void> _commitIndexDelta() async {
     final delta = _indexInventory.takeDelta();
-    if (delta.isEmpty && !_forceIndexWrite) return;
+    if (delta.isEmpty && !_forceIndexWrite) {
+      _indexInventory.settle(delta);
+      return;
+    }
     _forceIndexWrite = false;
     // Capture keys at admission, never from mutable rows after an await.
     final confirmedKeys = delta.disk.map(_durableKey).toList();
     try {
       await _writeIndexDelta(delta);
+      _indexInventory.settle(delta);
       _confirmedDurableWalKeys.addAll(confirmedKeys);
     } catch (_) {
       _indexInventory.retry(delta);
@@ -59,6 +63,12 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
   Future<void> _writeIndexDelta(WalIndexDelta delta) async {
     // Hermetic tests and the kill switch take full snapshots; normal saves send deltas.
     final persist = _persistWalsOverride;
+    if (persist == null && WalFileManager.sqliteIndexActive) {
+      // wal_index.sqlite: one FULL-sync transaction per delta, no worker, no wals.json rewrite.
+      _indexInventory.sqliteWriter =
+          await WalFileManager.commitSqliteDelta(delta, _indexInventory.seedRow, _indexInventory.sqliteWriter);
+      return;
+    }
     if (persist != null || !await _deltaIndexAllowed) {
       final wals = [
         ..._retiredWals.where((w) => w.storage != WalStorage.mem),

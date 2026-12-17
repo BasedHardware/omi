@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-on-device-recordings-picker.png",
+      "platform": "mobile-ios",
+      "description": "On-device recordings picker: never-transcribed recordings by day, phone and Omi sources, nothing picked",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-on-device-recordings-search-pick.png",
+      "platform": "mobile-ios",
+      "description": "Searching a date and picking one 4-minute recording; Send shows the exact duration",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-manage-storage-saved-backups.png",
+      "platform": "mobile-ios",
+      "description": "Manage Storage: 36h of saved conversation backups apart from 2h not uploaded yet",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

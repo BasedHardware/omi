@@ -20,10 +20,11 @@ const sessionBinding = "sync_batch_session_id"
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
-	Docs  *docstore.Store
-	Codec crypt.Codec
-	Clock clock.Clock
-	Count func(path, operation string, n int)
+	Docs               *docstore.Store
+	Codec              crypt.Codec
+	Clock              clock.Clock
+	Count              func(path, operation string, n int)
+	ObserveAmbientText func(seconds float64)
 }
 
 var _ session.ConversationWriter = SessionWriter{}
@@ -263,10 +264,17 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err != nil {
 		return err
 	}
-	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans); handled {
-		return updateErr
+	// Keep observations local to the winning write attempt. A replayed
+	// revision, an abandoned transaction or a tombstone contributes nothing.
+	var added map[string]bool
+	if s.ObserveAmbientText != nil && row.Finish == nil && !row.Metadata.UntrustedCapture {
+		added = make(map[string]bool)
+	}
+	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
+		return s.observeFlush(chunks, added, updateErr)
 	}
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
+		clear(added)
 		var stored map[string]any
 		found, readErr := s.read(tx, "flush", ref, &stored)
 		if readErr != nil {
@@ -281,7 +289,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
 			return nil
 		}
-		fields, readErr := s.sessionFields(row, spans, stored)
+		fields, readErr := s.sessionFields(row, spans, stored, added)
 		if readErr != nil {
 			return readErr
 		}
@@ -291,10 +299,27 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if errors.Is(err, docstore.ErrMissing) {
 		return session.ErrDeleted
 	}
-	return err
+	return s.observeFlush(chunks, added, err)
 }
 
-func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan) (bool, error) {
+func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]bool, err error) error {
+	if err != nil || len(added) == 0 {
+		return err
+	}
+	now := s.Clock.Now()
+	for _, c := range chunks {
+		if !added["final:batch:"+string(c.Key)] || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
+			continue
+		}
+		lag := c.ReceivedAt.Sub(partTime(c.CaptureEnd))
+		if lag >= 0 && lag <= 15*time.Minute {
+			s.ObserveAmbientText(now.Sub(c.ReceivedAt).Seconds())
+		}
+	}
+	return nil
+}
+
+func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
 	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() {
 		return false, nil
@@ -304,7 +329,7 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	// so retries read current fields and recover any intervening edits.
 	fields, encodeErr := s.sessionFields(row, spans, map[string]any{
 		"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart),
-	})
+	}, added)
 	if encodeErr != nil {
 		return true, encodeErr
 	}
@@ -320,7 +345,7 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	return false, nil
 }
 
-func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any) (map[string]any, error) {
+func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool) (map[string]any, error) {
 	logical, err := decode(s.Codec, row.UID, stored)
 	if err != nil {
 		return nil, err
@@ -346,6 +371,15 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	wireSegments := make([]any, len(segments))
 	for i, segment := range segments {
 		wireSegments[i] = segment
+	}
+	if added != nil && !deliberateFinish(stored) {
+		previous := value[[]any](logical, transcriptField)
+		for _, scope := range speakerScopes(wireSegments) {
+			added[scope] = true
+		}
+		for _, scope := range speakerScopes(previous) {
+			delete(added, scope)
+		}
 	}
 	fields := map[string]any{
 		"transcript_segments": wireSegments, "started_at": clockOrigin, "finished_at": finish,

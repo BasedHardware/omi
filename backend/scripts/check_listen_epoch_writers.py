@@ -563,6 +563,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
     ),
+    'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
+        NOT_LIVE,
+        'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
+    ),
     'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
         BUMP,
         "A transaction helper that sets an in_progress row to status=completed (lifecycle.py:420-447). It requires status=='in_progress' (:421).",

@@ -94,7 +94,15 @@ enum OmiAccessoryCatalog {
 
     /// The services a discovered device advertises, as iOS hands its advertisement to the app.
     static func advertisedServices(_ advertisement: [AnyHashable: Any]?) -> [CBUUID] {
-        (advertisement?[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        let services = (advertisement?[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        // A service-data UUID can be the only evidence of a catalog service. Never override a
+        // primary match or guess between products. Overflow UUIDs are best-effort, and solicited
+        // UUIDs describe services the accessory wants from its peers.
+        guard let data = advertisement?[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] else { return services }
+        let catalog = entries.compactMap { $0.serviceUuid.map { CBUUID(string: $0) } }
+        guard !catalog.contains(where: services.contains) else { return services }
+        let matches = catalog.filter { data[$0] != nil }
+        return matches.count == 1 ? services + matches : services
     }
 
     /// The entry whose descriptor matches a discovered device's advertisement, as iOS hands it to the app:

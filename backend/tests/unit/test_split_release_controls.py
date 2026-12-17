@@ -362,7 +362,7 @@ def test_receipt_is_uploaded_before_acceptance_and_recovered_under_prod_approval
     workflow = yaml.safe_load((repo / '.github/workflows/gcp_backend.yml').read_text())
     recovery = workflow['jobs']['recover-bound-split']
     assert recovery['environment'] == 'prod'
-    assert 'prod-train' in workflow['concurrency']['group']
+    assert 'deploy-backend-cloud-run-prod' in workflow['concurrency']['group']
     assert 'refs/heads/main' in recovery['if'] and '!inputs.break_glass_lock' in recovery['if']
     download = recovery['steps'][1]['run']
     assert 'attempts/1' in download

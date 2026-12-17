@@ -8,6 +8,17 @@ extension _CaptureVoiceQuestions on CaptureController {
     const TypedEvents().emit(PendantVoiceQuestionDropped(reason: reason));
   }
 
+  // Start a 15s timeout timer for voice commands - auto-ends if user forgets to tap again
+  void _startVoiceCommandTimeout(String deviceId) {
+    _voiceCommandTimeoutTimer?.cancel();
+    _voiceCommandTimeoutTimer = _scheduling.once(const Duration(seconds: 15), () {
+      debugPrint("Voice command timeout - auto-ending session after 15s");
+      if (_voiceCommandSession != null) {
+        _endVoiceCommandSession(deviceId, autoSubmitted: true);
+      }
+    });
+  }
+
   Future<void> _processVoiceCommandBytes(
     String deviceId,
     List<List<int>> data, {
@@ -40,13 +51,6 @@ extension _CaptureVoiceQuestions on CaptureController {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.noDevice);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
       return;
-    }
-    // Acknowledge the stop gesture before codec lookup or upload. BLE must never hold up the question.
-    if (stoppedByTap) {
-      unawaited(_playSpeakerHaptic(deviceId, 1).catchError((Object error) {
-        Logger.warning('Pendant stop haptic failed: ${error.runtimeType}');
-        return false;
-      }));
     }
     late final BleAudioCodec codec;
     try {
@@ -87,6 +91,26 @@ extension _CaptureVoiceQuestions on CaptureController {
       Logger.warning('Pendant voice question failed: ${error.runtimeType}');
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
     }
+  }
+
+  Future<void> _acknowledgeButton(String deviceId, DeviceConnection? link) async {
+    // The notification already identifies the live link. A second connection lookup
+    // can block behind resume or return null while the button is still delivering taps.
+    try {
+      final sent = await _playSpeakerHaptic(deviceId, 1, link: link);
+      if (!sent) Logger.warning('Pendant button haptic was not sent');
+    } catch (error) {
+      Logger.warning('Pendant button haptic failed: ${error.runtimeType}');
+    }
+  }
+
+  Future<bool> _playSpeakerHaptic(String deviceId, int level, {DeviceConnection? link}) async {
+    if (_speakerHaptic != null) return _speakerHaptic!(deviceId, level);
+    final connection = link ?? await _ensureDeviceConnection(deviceId);
+    if (connection == null) {
+      return false;
+    }
+    return connection.performPlayToSpeakerHaptic(level);
   }
 
   Future<void> _playVoiceQuestionFailureHaptic(String deviceId) async {

@@ -396,6 +396,17 @@ def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: d
     return after_types - before_types == {"ready_for_review"} and before_types <= after_types
 
 
+def dispatch_input_settings(inputs):
+    """Keep input names and behavior when comparing manual dispatches for cost."""
+    if not isinstance(inputs, dict):
+        return inputs
+    return {
+        name: {key: value for key, value in spec.items() if key != "description"}
+        if isinstance(spec, dict) else spec
+        for name, spec in inputs.items()
+    }
+
+
 def trigger_widened(before: dict, after: dict) -> bool:
     """A conservative semantic comparison of GitHub event filters."""
     if set(after) - set(before):
@@ -403,6 +414,9 @@ def trigger_widened(before: dict, after: dict) -> bool:
     for event in set(before) & set(after):
         old = before[event] if isinstance(before[event], dict) else {}
         new = after[event] if isinstance(after[event], dict) else {}
+        if event == "workflow_dispatch" and "inputs" in old and "inputs" in new:
+            old = {**old, "inputs": dispatch_input_settings(old["inputs"])}
+            new = {**new, "inputs": dispatch_input_settings(new["inputs"])}
         for field in ("branches", "paths", "types"):
             old_values = old.get(field)
             new_values = new.get(field)
@@ -417,8 +431,16 @@ def trigger_widened(before: dict, after: dict) -> bool:
             new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else set()
             if not old_set <= new_set:
                 return True
-        if any(field not in ("branches", "paths", "types", "branches-ignore", "paths-ignore") and old.get(field) != new.get(field) for field in set(old) | set(new)):
-            return True
+        for field in set(old) | set(new):
+            if field in ("branches", "paths", "types", "branches-ignore", "paths-ignore"):
+                continue
+            old_val = old.get(field)
+            new_val = new.get(field)
+            if event == "workflow_dispatch" and field == "inputs" and isinstance(old_val, dict) and isinstance(new_val, dict):
+                old_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in old_val.items()}
+                new_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in new_val.items()}
+            if old_val != new_val:
+                return True
     return False
 
 

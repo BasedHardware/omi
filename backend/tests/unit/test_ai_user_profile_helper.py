@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
-from utils.llm import ai_user_profile
+from utils.llm import ai_user_profile, gateway_resilience, model_config
 
 
 @contextmanager
@@ -32,8 +33,10 @@ def _patch(
             captured.append(messages)
             return SimpleNamespace(content=replies[len(captured) - 1])
 
-    monkeypatch.setattr(ai_user_profile, 'get_llm', lambda feature: FakeLLM())
+    get_llm = Mock(return_value=FakeLLM())
+    monkeypatch.setattr(ai_user_profile, 'get_llm', get_llm)
     monkeypatch.setattr(ai_user_profile, 'track_usage', _fake_track_usage)
+    return get_llm
 
 
 def test_stage_prompts_keep_their_hallucination_and_merge_guards():
@@ -127,10 +130,10 @@ def test_profile_text_is_hard_capped(monkeypatch):
     assert len(result.profile_text) == ai_user_profile.MAX_PROFILE_CHARS
 
 
-def test_both_stages_bind_the_output_cap(monkeypatch):
+def test_both_stages_set_profile_timeout_and_output_cap(monkeypatch):
     captured: list[list[tuple[str, str]]] = []
     bounds: list[dict] = []
-    _patch(monkeypatch, ['- fresh fact', '- merged fact'], captured, bounds)
+    get_llm = _patch(monkeypatch, ['- fresh fact', '- merged fact'], captured, bounds)
 
     ai_user_profile.synthesize_ai_user_profile(
         'uid',
@@ -139,9 +142,16 @@ def test_both_stages_bind_the_output_cap(monkeypatch):
     )
 
     assert len(captured) == 2
+    assert get_llm.call_args_list == [call('memories', request_timeout=60.0)] * 2
     assert bounds == [{'max_tokens': ai_user_profile.MAX_OUTPUT_TOKENS}] * 2
     # The advertised ceiling must be far below the model's 65,535-token default.
     assert ai_user_profile.MAX_OUTPUT_TOKENS < 8_192
+
+
+def test_other_memories_calls_keep_background_timeout(monkeypatch):
+    monkeypatch.delenv(gateway_resilience.GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS_ENV, raising=False)
+    assert model_config.feature_request_timeout('memories') is None
+    assert gateway_resilience.gateway_transport_timeout().read == 15.0
 
 
 def test_stage1_prompt_is_bounded_for_a_full_source_dump(monkeypatch):
@@ -213,7 +223,7 @@ def test_bounded_request_refused_for_credits_raises_a_typed_outcome(monkeypatch)
             raise _InsufficientCreditsError(_OPENROUTER_402)
 
     before = ai_user_profile.INSUFFICIENT_CREDITS._value.get()
-    monkeypatch.setattr(ai_user_profile, 'get_llm', lambda feature: FakeLLM())
+    monkeypatch.setattr(ai_user_profile, 'get_llm', Mock(return_value=FakeLLM()))
     monkeypatch.setattr(ai_user_profile, 'track_usage', _fake_track_usage)
 
     with pytest.raises(ai_user_profile.ProfileSynthesisInsufficientCredits):
@@ -240,7 +250,7 @@ def test_gateway_credit_refusal_during_stage2_preserves_the_existing_profile(mon
             raise GatewayQuotaError('provider request failed: provider_402_omi_paid')
 
     llm = FakeLLM()
-    monkeypatch.setattr(ai_user_profile, 'get_llm', lambda feature: llm)
+    monkeypatch.setattr(ai_user_profile, 'get_llm', Mock(return_value=llm))
     monkeypatch.setattr(ai_user_profile, 'track_usage', _fake_track_usage)
 
     with pytest.raises(ai_user_profile.ProfileSynthesisInsufficientCredits):

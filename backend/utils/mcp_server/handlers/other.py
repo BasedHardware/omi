@@ -16,6 +16,7 @@ from database._client import db
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
+from config.llm_spend import pinecone_enabled
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -39,8 +40,11 @@ from utils.mcp_server.cursors import (
 )
 from utils.mcp_server.errors import ToolExecutionError, raise_screen_activity_index_error
 from utils.mcp_server.payloads import admitted_row_count
+from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
+
+_LEXICAL_X_POST_SCAN = 200
 
 
 def _mcp_can_read_memories(auth_context: Optional[ProductAuthorizationContext]) -> bool:
@@ -73,12 +77,20 @@ def search_x_posts(
 
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
-    matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
-    if not matches:
-        return {"posts": []}
-
-    score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
-    posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    if pinecone_enabled():
+        matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
+        if not matches:
+            return {"posts": []}
+        score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
+        posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    else:
+        # Pinecone Exit: rank the newest posts by query-term coverage (bounded read, no embedding).
+        recent = x_posts_db.get_x_posts(uid, limit=_LEXICAL_X_POST_SCAN)
+        ranked = rank_by_overlap(str(query), recent, lambda post: post.get('text'), limit=limit)
+        if not ranked:
+            return {"posts": []}
+        score_map = {str(post.get('id')): score for post, score in ranked}
+        posts = [post for post, _score in ranked]
     results: List[Dict[str, Any]] = []
     for p in posts:
         results.append(

@@ -46,6 +46,9 @@ class ImportJob(BaseModel):
 class ImportJobResponse(BaseModel):
     job_id: str
     status: ImportJobStatus
+    cancellation_pending: bool = Field(
+        default=False, description="Cancellation accepted; worker has not yet acknowledged its final counters"
+    )
     source_type: Optional[ImportSourceType] = Field(default=None, description="Which importer created the job")
     total_files: Optional[int] = None
     processed_files: Optional[int] = None

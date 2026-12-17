@@ -1,7 +1,11 @@
 """Build one wave stage's gate observation (OBS.json) from production reads.
 
 Reads only, at the `ro-prod` agent tier: the api.omi.me load-balancer request logs for the
-wave's paths over one window, and the apid pods (`kubectl get` and `kubectl top`). Prints the
+wave's paths over one window, the apid pods (`kubectl get` and `kubectl top`), for a wave with
+backend preconditions the drift names on every serving Cloud Run `backend` revision (only those
+names; a secret reference is kept as its reference), and, for a wave
+with a refusal counter (conversation reads), that counter and apid's scrape coverage from
+Managed Prometheus (the chart's `prod-omi-apid` PodMonitoring). Prints the
 observation `wave_plan.py gate` takes. Request URLs stay in memory; only counts are printed.
 
   source ~/.local/bin/gcp-agent-env.sh ro-prod
@@ -35,9 +39,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import canary
+import urlmap
 import wave_plan
 
 PROJECT = canary.CONTRACT['project']
@@ -49,6 +54,7 @@ FIELDS = ('httpRequest.requestMethod', 'httpRequest.status', 'httpRequest.latenc
           'httpRequest.requestUrl', 'resource.labels.backend_service_name')
 LOG_LAG = timedelta(minutes=5)
 PREFLIGHT = canary.CONTRACT['slo']['corsPreflight']
+BACKEND_SERVICE, BACKEND_REGION = 'backend', 'us-central1'
 
 
 def _pattern_re(pattern: str) -> re.Pattern:
@@ -56,10 +62,13 @@ def _pattern_re(pattern: str) -> re.Pattern:
 
 
 def _path_re(url_path: str) -> str:
-    """One URL-map path as a regex over the path: exact, or `prefix/*` (which excludes `prefix`)."""
+    """One URL-map path as a regex over the path: exact, a `{name}` template segment (one
+    segment), or `prefix/*` (which excludes `prefix`)."""
+    if url_path == urlmap.STATUS_POLL:
+        return url_path[1:-1]  # log_filter and aggregate anchor the path themselves
     if url_path.endswith('/*'):
         return re.escape(url_path[:-1]) + '.*'
-    return re.escape(url_path)
+    return re.sub(r'\\\{[^/]+?\\\}', '[^/]+', re.escape(url_path))
 
 
 def log_filter(w: dict, start: str, end: str) -> str:
@@ -99,6 +108,9 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     heads = {rx.pattern for _, m, rx in routes if m == 'HEAD'}
 
     def route(method: str, path: str) -> str | None:
+        # The status rule explicitly leaves HEAD on Python, even though Go accepts it.
+        if w['name'] == 'status-poll' and method != 'GET':
+            return None
         # Go's ServeMux answers HEAD on a GET route, so HEAD there belongs to the route.
         for k, m, rx in routes:
             if rx.match(path) and (method == m or (method == 'HEAD' and m == 'GET' and rx.pattern not in heads)):
@@ -106,7 +118,7 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         return None
 
     paths = [re.compile('^' + _path_re(p) + '$') for p in wave_plan.paths(w)]
-    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], canary.CONTRACT['incumbentBackendService']
+    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], wave_plan.incumbent(w).rsplit('/', 1)[-1]
     arms = {a: {'requests': 0, 'status_5xx': 0, 'no_status': 0, 'latencies': []} for a in ('canary', 'incumbent')}
     foreign = {'requests': 0, 'status_405': 0, 'status_404': 0, PREFLIGHT['countField']: 0}
     other_backends: dict = defaultdict(int)
@@ -116,6 +128,19 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         parts = urlsplit(url)
         if parts.hostname != HOST or not any(p.match(parts.path) for p in paths):
             continue
+        # P2 and D1 share a template. A healthy poll cannot satisfy the plain-read sample.
+        if w['name'] in ('P2', 'D1'):
+            query = parse_qs(parts.query, keep_blank_values=True)
+            poll = query.get('status_poll')
+            if w['name'] == 'P2' and not poll or w['name'] == 'D1' and poll == ['1']:
+                continue
+            # Keep any unexpected apid refusal visible even on an invalid poll.
+            if backend == incumbent_be and poll and poll != ['1']:
+                continue
+            if w['name'] == 'D1' and backend == incumbent_be and any(
+                    g['pattern'] == parts.path or any(p['name'] in query for p in g.get('queryParameterMatches', []))
+                    for g in w['beforePollGuards']):
+                continue
         arm = 'canary' if backend == canary_be else 'incumbent' if backend == incumbent_be else None
         if arm is None:
             other_backends[backend or '(none)'] += 1
@@ -209,8 +234,20 @@ def pods(pod_list: dict, top: str) -> tuple[list[str], dict]:
     used = [_bytes(line.split()[2]) for line in top.splitlines() if line.strip()]
     if len(used) != len(items) or len(limits) != 1:
         raise ValueError('kubectl top must cover every apid pod, under one memory limit')
+    # Creation times show a pod replaced during the window, which restarts and revisions do not
+    # (2A rollback, SCA-9167: a node scale-down swapped a pod on the same revision).
+    created = {p['metadata']['name']: p['metadata']['creationTimestamp'] for p in items}
     return revisions, {'pods': len(items), 'restarts': restarts, 'max_memory_bytes': max(used),
-                       'memory_limit_bytes': limits.pop()}
+                       'memory_limit_bytes': limits.pop(), 'created': created}
+
+
+def pods_by_revision(pod_list: dict) -> dict:
+    """apid pods per revision label, what refusal coverage must match."""
+    out = {}
+    for p in pod_list['items']:
+        rev = p['metadata']['labels'].get('omi_image_revision', '')
+        out[rev] = out.get(rev, 0) + 1
+    return out
 
 
 def _run(argv: list[str]) -> str:
@@ -228,6 +265,85 @@ def _entries(flt: str):
             yield fields
     if proc.wait():
         raise RuntimeError(f'gcloud logging read exited {proc.returncode}')
+
+
+PROM_QUERY = f'https://monitoring.googleapis.com/v1/projects/{PROJECT}/location/global/prometheus/api/v1/query'
+PROM_JOB = 'prod-omi-apid'
+
+
+def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
+    """(coverage, series, sampled, counts) PromQL for one window ending at the query time, all per
+    revision. Coverage is the fewest of the revision's apid /metrics targets up at any minute; the
+    gate compares it with the revision's pods from kubectl, so a pod with no `up` series at all
+    still counts against it (panel F3, #28725); series counts the
+    counter's exported series (apid pre-initializes them, so none means the image does not export
+    it); sampled counts the series with at least two samples, the least increase() needs to report
+    one (a series with fewer is unknown, not zero); counts are the window's refusals."""
+    sel = f'job="{PROM_JOB}",namespace="{NAMESPACE}"'
+    return (f'min_over_time((count by (revision) (up{{{sel}}} == 1))[{minutes}m:1m])',
+            f'count by (revision) (last_over_time({counter}{{{sel}}}[{minutes}m]))',
+            f'count by (revision) (count_over_time({counter}{{{sel}}}[{minutes}m]) >= 2)',
+            f'sum by (revision, route, reason) (increase({counter}{{{sel}}}[{minutes}m]))')
+
+
+def refusals(counter: str, coverage: list, series: list, sampled: list, counts: list,
+             pods_by_revision: dict | None = None) -> dict:
+    """The gate's `refusals` from four PromQL vector results and kubectl's pods per revision. A
+    revision with no coverage or series sample is absent (unknown); increase() extrapolates, so any
+    positive count rounds up."""
+    out = {'counter': counter, 'pods': dict(pods_by_revision or {}), 'scraped_targets': {}, 'series': {},
+           'sampled': {}, 'counts': {}}
+    for s in coverage:
+        out['scraped_targets'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in series:
+        out['series'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in sampled:
+        out['sampled'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in counts:
+        m, n = s['metric'], math.ceil(float(s['value'][1]))
+        out['counts'].setdefault(m.get('revision', ''), {})[f'{m.get("route", "")} {m.get("reason", "")}'] = n
+    return out
+
+
+def _prom(query: str, at: str) -> list:
+    token = _run(['gcloud', 'auth', 'print-access-token']).strip()
+    body = _run(['curl', '-sfG', '-H', f'Authorization: Bearer {token}', PROM_QUERY,
+                 '--data-urlencode', f'query={query}', '--data-urlencode', f'time={at}'])
+    data = json.loads(body)
+    if data.get('status') != 'success' or data['data']['resultType'] != 'vector':
+        raise RuntimeError('Managed Prometheus query failed')
+    return data['data']['result']
+
+
+def serving_revisions(service: dict) -> list[str]:
+    """The Cloud Run revisions with positive traffic, from `gcloud run services describe -o json`."""
+    revisions = sorted({t['revisionName'] for t in service.get('status', {}).get('traffic', [])
+                        if t.get('percent', 0) > 0 and t.get('revisionName')})
+    if not revisions:
+        raise ValueError('backend has no revision with positive traffic')
+    return revisions
+
+
+def drift_entries(revision: dict, names: list[str], secret_names: tuple = ()) -> list[dict]:
+    """Only the drift names of one revision's env, as wave_plan.backend_drift takes them: a plain
+    {name, value} (Cloud Run omits an empty value) or the {name, valueFrom} reference. No other
+    variable is kept, and no secret is read: a secret_names entry set as a plain value keeps its
+    name only (panel F2, #28730), which backend_drift reports as drift."""
+    out = []
+    for e in revision['spec']['containers'][0].get('env', []):
+        if e['name'] in names:
+            keys = ('name', 'valueFrom') if e['name'] in secret_names else ('name', 'value', 'valueFrom')
+            out.append({k: e[k] for k in keys if k in e})
+    return out
+
+
+def backend_env(names: list[str], secret_names: tuple = ()) -> dict:
+    """{revision: drift entries} for every serving `backend` revision, read now."""
+    gcloud = ['gcloud', 'run', '--project', PROJECT, '--region', BACKEND_REGION, '--format=json']
+    service = json.loads(_run([*gcloud[:2], 'services', 'describe', BACKEND_SERVICE, *gcloud[2:]]))
+    return {rev: drift_entries(json.loads(_run([*gcloud[:2], 'revisions', 'describe', rev, *gcloud[2:]])), names,
+                                 secret_names)
+            for rev in serving_revisions(service)}
 
 
 def _utc(value: str) -> datetime:
@@ -256,9 +372,21 @@ def main(argv: list[str]) -> int:
         obs = aggregate(w, args.weight, int((end - start).total_seconds() // 60),
                         _entries(log_filter(w, iso(start), iso(end))), baseline)
         kube = ['kubectl', f'--context={args.context}', '-n', NAMESPACE]
-        revisions, pod_health = pods(json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json'])),
-                                     _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
+        pod_list = json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json']))
+        revisions, pod_health = pods(pod_list, _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
         obs.update(revisions=revisions, pods=pod_health, window={'start': iso(start), 'end': iso(end)})
+        names = wave_plan.backend_env_names(w)
+        if names:
+            # Read at collection time: a backend roll during the window shows as its new revision.
+            secret_names = {n for _, pre in wave_plan.route_preconditions(w) for n in pre['backendEnv'].get('secretRefs', [])}
+            obs['backend_env'] = backend_env(names, tuple(secret_names))
+        counters = {pre['refusalCounter'] for _, pre in wave_plan.route_preconditions(w) if pre.get('refusalCounter')}
+        if len(counters) > 1:
+            raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')
+        for counter in counters:
+            minutes = int((end - start).total_seconds() // 60)
+            obs['refusals'] = refusals(counter, *(_prom(q, iso(end)) for q in refusal_queries(counter, minutes)),
+                                       pods_by_revision=pods_by_revision(pod_list))
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f'error: {exc}', file=sys.stderr)
         return 2

@@ -13,6 +13,7 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
 from utils.conversations.factory import deserialize_conversation
@@ -783,7 +784,7 @@ def search_conversations_tool(
             if query.strip():
                 record_path('keyword', len(keyword_ids), keyword_degraded)
             active_path = 'vector'
-            index_available = getattr(vector_db, 'index', None) is not None
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
             query_vector = vector_db.embeddings.embed_query(query) if index_available else None
             vector_ids = vector_db.query_vectors(
                 query=query,

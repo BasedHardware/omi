@@ -26,7 +26,7 @@ jobs:
       && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main'
       && github.repository_id == '776121034'
       && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)
-          || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252) && github.event.comment.user.type != 'Bot'
+          || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252 || github.event.comment.user.id == 106255197) && github.event.comment.user.type != 'Bot'
              && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))
       && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)
     runs-on: ubuntu-slim
@@ -52,13 +52,16 @@ jobs:
     needs: priority
     name: Request UI approval evaluation
     # Bot comments never carry an approval, and an edit only matters when it
-    # adds or removes a /approve-ui or /reject-ui command. Issue comments
-    # dispatch only for the approver IDs the resolver accepts (NIK and the actor).
+    # adds or removes a /approve-ui or /reject-ui command. Comments request an
+    # evaluation only for the approver IDs the resolver accepts (Nik, the actor
+    # and Aryan). GitHub reviews are read at every evaluation; there is no review
+    # trigger, because pull_request_review runs the PR merge ref's workflow
+    # definition with write access.
     if: >-
       !cancelled() && (github.event_name == 'merge_group'
       || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request
-          && contains(fromJSON('[43514161,9387252]'), github.event.comment.user.id)
+          && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)
           && github.event.comment.user.type != 'Bot'
           && (github.event.action != 'edited'
               || contains(github.event.comment.body, '-ui ')
@@ -71,14 +74,18 @@ jobs:
       statuses: write
     # Re-run all jobs on the standard pool if the priority pool is unavailable.
     runs-on: ${{ needs.priority.outputs.eligible == 'true' && github.run_attempt == '1' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
-    timeout-minutes: 2
+    # The request job concludes inline when no PR needs approval (bounded at 40 s
+    # before it falls back to dispatching the worker).
+    timeout-minutes: 3
     steps:
       # Both jobs need trusted code and write access to the per-head lock ref.
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/ui-author-approval.cjs
+          sparse-checkout: |
+            .github/scripts/ui-author-approval.cjs
+            .github/scripts/ui-paths.json
           sparse-checkout-cone-mode: false
       - uses: actions/github-script@v9
         with:
@@ -114,7 +121,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/ui-author-approval.cjs
+          sparse-checkout: |
+            .github/scripts/ui-author-approval.cjs
+            .github/scripts/ui-paths.json
           sparse-checkout-cone-mode: false
       - uses: actions/github-script@v9
         with:

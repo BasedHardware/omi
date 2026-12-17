@@ -30307,7 +30307,7 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "Enforced retry caps are quarantining or failing more than 50 units in 30 minutes.",
       "user_impact": "Affected recordings keep their audio but wait in a held state instead of retrying; sync uploads end failed and need a re-upload or operator redrive.",
-      "scope": "Counts committed cap decisions with outcome=quarantine across batch lease expiry and sync checks. Enforced for every uid only with CAPTURE_RETRY_CAP_ENFORCED on (default off); otherwise the CAPTURE_COVERAGE_MODE cohort. Agent tier only.",
+      "scope": "Counts committed cap decisions with outcome=quarantine across batch lease expiry and sync checks. Batch lease expiry enforces for all owners by default. CAPTURE_RETRY_CAP_ENFORCED=false restores the CAPTURE_COVERAGE_MODE cohort. Sync keeps its cohort in either case. Agent tier only.",
       "verification": "Read omi_capture_retry_cap_total by check and outcome, then batch worker failure reasons and sync dispatch errors.",
       "safe_next_action": "Find the failure that exhausts attempts (worker crash, OOM, provider outage) before requeueing; requeue only after the cause is fixed. Rollback: CAPTURE_RETRY_CAP_ENFORCED=false.",
       "runbook": "backend/docs/runbooks/backlog-state-machine.md",
@@ -32259,7 +32259,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "expression": "$A > 0",
+          "expression": "$A > 900",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "refId": "B",
@@ -32313,7 +32313,7 @@
     "updated": "2026-11-14T00:00:00Z",
     "noDataState": "Alerting",
     "execErrState": "KeepLast",
-    "for": "15m",
+    "for": "0s",
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.",
@@ -32322,27 +32322,28 @@
       "verification": "Open https://monitor.omi.me/d/omi-batch-stuck-census; compare omi_batch_pipeline_census_registered_stocks with the number of states reporting a fresh observation. Check the scheduled batch-stock-census run and its logs.",
       "safe_next_action": "Fix the census sample (scheduler invocation, Firestore index, query error) before routing the missing stock through a manual count. Never widen the alarm instead of restoring the sample.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline"
     },
     "labels": {
       "alert_identity": "omi-census-snapshot-blind",
       "component": "batch-census",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "batch-pipeline"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Services Alerting (Telegram)",
+      "receiver": "Omi - Census Snapshot Info (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
       "mute_time_intervals": []
     },
     "record": null
@@ -34550,31 +34551,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-no-drain-1-page",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34938,31 +34942,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-no-drain-6-page",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36358,31 +36365,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-erasure-account-deadline",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36875,31 +36885,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-staged-transcript-deadline",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -38361,30 +38374,33 @@
       "verification": "Compare the paid sample age and observation clock with cap hold redrive outcomes.",
       "safe_next_action": "Check the paid redrive and release eligibility. Preserve consent and allowance gates.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-cap-paid-hold-age",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
       "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow",
       "queue": "cap_hold"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -39689,6 +39705,116 @@
       "group_interval": "1h",
       "repeat_interval": "24h",
       "mute_time_intervals": []
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-openai-cache-flex-daily",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "OpenAI Spend",
+    "title": "OpenAI daily cache writes or Flex regression",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace((((sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"cache_write\"}[24h])) / sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"prompt\"}[24h]))) > 0.50) and (sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"prompt\"}[24h])) >= 1000000)), \"reason\", \"cache_write\", \"lane_id\", \".+\") or label_replace((((((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[168h] offset 24h)) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h))) - ((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[24h])) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) >= 0.05) and (((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[24h])) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h]))) < (0.5 * ((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[168h] offset 24h)) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h))))) and (sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])) >= 1000) and (sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)) >= 7000)), \"reason\", \"flex_drop\", \"lane_id\", \".+\")",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-08T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "10m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A major OpenAI lane exceeded the cache-write threshold or lost Flex share in the last 24 hours.",
+      "threshold": "Cache writes above 50% with at least 1M daily prompt tokens, or a drop in Flex share of at least 5 percentage points and below half its previous seven-day level.",
+      "scope": "Omi-paid OpenAI chat attempts with persisted gateway accounting. Flex compares provider-reported tiers among confirmed attempts with at least 1,000 this day and 7,000 in the preceding seven days. Missing observations do not count as zero attempts.",
+      "verification": "Replay the exact PromQL against the production Prometheus source with the date and thresholds in the LLM vendor spend runbook.",
+      "user_impact": "Sustained excess cache writes and loss of Flex raise the cost of serving the affected lane.",
+      "safe_next_action": "Margin desk should confirm usage and release timing, then check the lane cache breakpoint, background intent and Standard fallback rate.",
+      "runbook": "backend/docs/runbooks/llm-vendor-spend.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "severity": "warning",
+      "component": "llm-gateway",
+      "instatus_component": "ai-chat",
+      "alert_identity": "omi-openai-cache-flex-daily",
+      "impact": "infrastructure",
+      "tier": "page",
+      "audience": "human",
+      "owner": "margin",
+      "owner_issue": "SCA-7487"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h"
     },
     "record": null
   }

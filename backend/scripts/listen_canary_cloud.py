@@ -177,7 +177,7 @@ def traffic_share(snapshot, incumbent):
 
 
 def select_release(mode, enabled, snapshot):
-    active = active_backend(snapshot)
+    active = active_backend(snapshot, allow_listend=mode in ('deploy', 'rollback'))
     if mode != 'weighted':
         return RELEASES[active]
     if enabled != 'true':
@@ -594,9 +594,7 @@ def recover(entry, metrics_token, deadline):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('select', 'run', 'recover'))
-    parser.add_argument(
-        '--mode', choices=('deploy', 'rollback', 'weighted', 'image-only', 'private-env-migrate'), default='deploy'
-    )
+    parser.add_argument('--mode', choices=('deploy', 'rollback', 'weighted', 'private-env-migrate'), default='deploy')
     parser.add_argument('--argv-file', type=Path)
     args = parser.parse_args()
     metrics_token = os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN')

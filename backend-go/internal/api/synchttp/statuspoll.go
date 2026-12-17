@@ -69,15 +69,15 @@ func statusPoll(p Ports) apix.Unit {
 // workerd's session status unchanged, 404 only when the session is absent or erased, and
 // the retrying 503 for any read failure.
 func (p Ports) sessionPoll(ctx context.Context, c apix.Call, in apix.Input) output {
-	if len(in.Query("surface_open")) > 0 {
-		if _, issues := apix.QueryBool(in, "surface_open"); issues != nil {
-			return reply(422, fields{"detail": apix.Invalid(issues...).Detail})
-		}
-	}
 	// A misrouted poll reads nothing and is retried, never answered with a durable 404.
 	id := in.Path("job_id")
 	if !SessionHandle(id) {
 		return unavailable()
+	}
+	if len(in.Query("surface_open")) > 0 {
+		if _, issues := apix.QueryBool(in, "surface_open"); issues != nil {
+			return reply(422, fields{"detail": apix.Invalid(issues...).Detail})
+		}
 	}
 	o := p.throttle(ctx, c, "Sync job polling too frequent; retry later", true)
 	if p.Polled != nil {

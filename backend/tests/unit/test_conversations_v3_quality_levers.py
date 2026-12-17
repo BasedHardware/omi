@@ -102,7 +102,7 @@ def test_kill_switches_restore_legacy_paths(monkeypatch, value):
         ('human', 'Stretch 09:00 to 09:00.\n\nTranscript:\n[L1 09:00] SPEAKER_01: one two three'),
     ]
     assert outline.messages(stretch, timezone.utc, cache_prefix=True) == [
-        ('system', outline.OUTLINE_CACHE_PREFIX),
+        ('system', outline.outline_cache_prefix()),
         ('system', outline.HARD_BOUNDARY_RULE.replace('{silence_boundary}', 'Five minutes')),
         ('human', 'Transcript:\n[L1 09:00] SPEAKER_01: one two three\n\nStretch 09:00 to 09:00.'),
     ]

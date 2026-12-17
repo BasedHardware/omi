@@ -824,6 +824,40 @@ def test_wake_word_marker_reaches_discard_adjudication_without_bypassing_it(monk
     assert captured['duration_seconds'] == 5
 
 
+@pytest.mark.parametrize('param', ['conversation_cap', 'messages'])
+def test_summary_cap_settles_background_without_overwriting_notes(monkeypatch, param):
+    from utils.conversations import llm_input_dedupe
+
+    pc = process_conversation
+    conversation = _ledger_gate_conversation('summary')
+    conversation.structured = Structured(title='Prior notes')
+    original_status = conversation.status
+    rejection = openai.BadRequestError(
+        'denied',
+        response=httpx.Response(400, request=httpx.Request('POST', 'http://gateway/v1')),
+        body={'param': param},
+    )
+
+    def generate(*args, **kwargs):
+        raise rejection
+
+    def steps(uid, language, row):
+        yield
+        return llm_input_dedupe.notes(uid, row, None, generate, None)
+
+    monkeypatch.setattr(pc, '_process_conversation_steps', steps)
+    with pc.v3_service.models.notes_mode('uid'):
+        if param == 'messages':
+            with pytest.raises(openai.BadRequestError) as caught:
+                pc.process_conversation('uid', 'en', conversation)
+            assert caught.value is rejection
+        else:
+            result = pc.process_conversation('uid', 'en', conversation)
+            assert result.status == ConversationStatus.failed
+            assert result.structured.title == 'Prior notes'
+    assert conversation.status == original_status
+
+
 def test_track_usage_context_resets_after_call():
     """Verify context is properly reset after each sub-feature tracking block."""
     assert usage_tracker.get_current_context() is None

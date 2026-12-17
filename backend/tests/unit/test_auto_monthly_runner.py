@@ -14,12 +14,15 @@ os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 import asyncio  # noqa: E402
+import gzip  # noqa: E402
+import json  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
 import pytest  # noqa: E402
+import requests  # noqa: E402
 import stripe  # noqa: E402
 
 import database.auto_monthly as store  # noqa: E402
@@ -29,7 +32,7 @@ import utils.auto_monthly_push as push  # noqa: E402
 import utils.auto_monthly_runner as runner  # noqa: E402
 import utils.monthly_switch as ms  # noqa: E402
 import utils.other.auto_monthly_pushes as job  # noqa: E402
-from utils import notification_dispatch, omi_flags  # noqa: E402
+from utils import notification_dispatch, omi_flags, product_telemetry  # noqa: E402
 from tests.unit.fixtures.auto_monthly_world import (  # noqa: E402
     DAY,
     HOUR,
@@ -699,3 +702,68 @@ def test_an_unread_flag_store_is_not_published_as_off(world, monkeypatch):
     runner.timer_pass(NOW)
 
     assert store.rule_state() is True
+
+
+@pytest.mark.parametrize('case', ['control', 'paid', 'declined', 'skipped', 'offline', 'deferred'])
+def test_assignment_and_outcomes_on_the_posthog_wire(world, monkeypatch, case):
+    """Real synchronous SDK with the HTTP boundary intercepted. Stripe and push are fakes."""
+    arm = am.CONTROL if case == 'control' else am.AUTO_MONTHLY
+    world.paywall_tests.clear()
+    monkeypatch.setattr(am, 'arm_for', lambda uid: arm)
+    monkeypatch.setattr(push, 'emit_product_event', product_telemetry.emit_product_event)
+    monkeypatch.setattr(product_telemetry, '_posthog_clients', {})
+    monkeypatch.setattr(product_telemetry, '_injected_client', None)
+    monkeypatch.setenv('POSTHOG_HOST', 'https://capture.invalid')
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'phc_fixture')
+    monkeypatch.setenv('K_SERVICE', 'backend')
+    batches = []
+
+    def intercept(self, url, *, data, headers, **kwargs):
+        if case == 'offline':
+            raise requests.ConnectionError('offline')
+        batches.append((url, json.loads(gzip.decompress(data) if headers.get('Content-Encoding') == 'gzip' else data)))
+        response = requests.Response()
+        response.status_code = 200
+        return response
+
+    monkeypatch.setattr(requests.Session, 'post', intercept)
+    world.devices = 0 if case == 'skipped' else 1
+    if case == 'declined':
+        world.decline = 'insufficient_funds'
+    for _ in range(2):
+        _fail(world, 1, NOW - DAY)
+    if case == 'deferred':
+        assert _fail(world, 4, NIGHT) == 'notice_deferred'
+        monkeypatch.delenv('K_SERVICE')
+        monkeypatch.setattr(product_telemetry, '_posthog_clients', {})
+        assert _run_job(world, NIGHT + 10 * HOUR) == {'notice_sent': 1}
+        assert _run_job(world, NIGHT + 10 * HOUR + 60) is None
+    else:
+        _fail(world, 4, NOW)
+        _fail(world, 5, NOW + 3 * DAY)
+    if case == 'offline':
+        assert world.writes() == ['pause', 'charge_monthly', 'void']
+        assert len(world.stored_arms) == 1
+        return
+
+    names = {
+        'control': [],
+        'paid': ['Notice Sent', 'Paid'],
+        'declined': ['Notice Sent', 'Declined'],
+        'skipped': ['Skipped'],
+        'deferred': ['Notice Sent'],
+    }
+    rows = [row for _, body in batches for row in body['batch']]
+    assert [r['event'] for r in rows] == [f'Subscription Auto Monthly {n}' for n in ['Assigned', *names[case]]]
+    assert all(url == 'https://capture.invalid/batch/' and body['api_key'] == 'phc_fixture' for url, body in batches)
+    assert rows[0]['properties']['arm'] == arm
+    assert rows[0]['uuid'] == rows[0]['properties']['$insert_id']
+    if case == 'deferred':
+        assert rows[-1]['properties']['deferred'] is True
+    if case == 'skipped':
+        assert rows[-1]['properties']['reason'] == 'no_notice'
+    for row in rows:
+        assert row['distinct_id'] == UID
+        props = row['properties']
+        assert props['experiment'] == am.KEY and props['emitter'] == 'server'
+        assert all(raw not in json.dumps(props) for raw in (UID, 'sub_1', 'in_yearly', 'price_', 'pm_', '@'))

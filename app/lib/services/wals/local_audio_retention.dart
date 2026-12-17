@@ -107,6 +107,19 @@ class LocalAudioRetention {
     return seconds * perSecond;
   }
 
+  // Upgrades use confirmation age, never a capture-age or pressure shortcut.
+  // Even if the 2 GB target cannot be met, the seven-day floor wins.
+  static bool existingInstallEligible(Wal wal, int nowSeconds) {
+    final age = nowSeconds - wal.syncedAt;
+    return !wal.playbackCopy &&
+        deletable(wal) &&
+        wal.filePath?.endsWith('.bin') == true &&
+        age >= defaultDays * Duration.secondsPerDay &&
+        age >= confirmationGraceSeconds &&
+        !ageProtected(wal, nowSeconds) &&
+        (!wal.releasedByTranscriptOnly || age >= transcriptOnlyRetentionSeconds);
+  }
+
   /// Whether retention may ever delete [wal].
   static bool deletable(Wal wal) {
     if (wal.storage != WalStorage.disk) return false;

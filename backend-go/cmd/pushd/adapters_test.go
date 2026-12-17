@@ -35,7 +35,7 @@ func liveAppIntegrations() map[string]string {
 	}
 }
 
-func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
+func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 	t.Parallel()
 	for _, extra := range []map[string]string{{"PUSHD_SETTINGS": "fixed"}, {}} {
 		extra["PUSHD_MODE"] = "serve"
@@ -69,14 +69,19 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "pod memory limit") {
 		t.Fatalf("serve at 1000 sockets: %v", err)
 	}
+	// D1 leaves projection refresh to the rebuild job and playback reads.
+	base["FIRESTORE_PROJECT"] = prodFirestoreProject
+	base["FIRESTORE_DATABASE_ID"] = "omi-uc1"
 	base["PUSHD_MAX_SESSIONS"] = "13"
-	_, err = readConfig(liveEnv(base))
-	if err == nil {
-		t.Fatal("serve started with unported adapters")
+	cfg, err := readConfig(liveEnv(base))
+	if err != nil || cfg.mode != modeServe || cfg.adapters.custody != adapterLive {
+		t.Fatalf("valid live custody: mode %q, custody %q, error %v", cfg.mode, cfg.adapters.custody, err)
 	}
-	for _, port := range unported() {
-		if !strings.Contains(err.Error(), port) {
-			t.Errorf("refusal does not name %q: %v", port, err)
+	for _, key := range []string{"BUCKET_PRIVATE_CLOUD_SYNC", "ENCRYPTION_SECRET", producerProofCoverageKey, "FIRESTORE_DATABASE_ID"} {
+		missing := maps.Clone(base)
+		delete(missing, key)
+		if _, err := readConfig(liveEnv(missing)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("serve without %s: %v", key, err)
 		}
 	}
 }
@@ -132,10 +137,11 @@ func TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow(t *testing.T) {
 		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
 		"PUSHD_MAX_SESSIONS":                 "13",
 	})
-	for limit, memory := range map[string]bool{"": false, "536870912": false, "268435456": true} {
+	// 13 sockets fit the default 512 MiB limit but exceed 256 MiB.
+	for limit, refused := range map[string]bool{"": false, "536870912": false, "268435456": true} {
 		base["PUSHD_POD_MEMORY_LIMIT_BYTES"] = limit
 		_, err := readConfig(liveEnv(base))
-		if err == nil || strings.Contains(err.Error(), "pod memory limit") != memory {
+		if (err != nil) != refused || (err != nil && !strings.Contains(err.Error(), "pod memory limit")) {
 			t.Errorf("serve with pod limit %q: %v", limit, err)
 		}
 	}
@@ -151,6 +157,7 @@ func custodyEnv(extra map[string]string) map[string]string {
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
 		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
 		producerProofCoverageKey: "pusher,pushd",
+		"HOSTNAME":               "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
 	}
 	maps.Copy(values, extra)
 	return values
@@ -161,8 +168,7 @@ func TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey(t *testing.T) {
 	if cfg, err := readConfig(env(nil)); err != nil || cfg.adapters.custody != adapterOff {
 		t.Fatalf("custody must default off: %+v, %v", cfg.adapters, err)
 	}
-	// serve itself stays refused while ports are unported, so only the custody checks that
-	// run before that refusal can be told apart here.
+	// Each case is refused by its own custody check.
 	for name, extra := range map[string]map[string]string{
 		"custody in shadow mode":    {},
 		"custody on fixed settings": {"PUSHD_MODE": "serve", "PUSHD_SETTINGS": "fixed"},
@@ -269,7 +275,7 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Config refuses live webhooks outside serve, and serve is refused; select them directly.
+	// Select live webhooks directly to isolate their wiring from the other serve gates.
 	cfg.adapters.devWebhooks = adapterLive
 	m := newMetrics()
 	s, closeSinks, err := openSinks(t.Context(), cfg, m)
