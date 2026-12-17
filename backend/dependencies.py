@@ -19,6 +19,8 @@ from utils.api_key_families import (
 from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, run_blocking
 from utils.ladder_v1 import enforce_daily_cap
 from utils.mcp_key_telemetry import schedule_mcp_key_first_used
+from utils import feature_activity
+from config.on_demand_gates import MCP
 from config import ladder_v1 as ladder_policy
 from utils.log_sanitizer import sanitize
 from utils.observability.api_keys import record_api_key_repairs
@@ -130,6 +132,7 @@ async def get_uid_from_mcp_api_key(
         key_id=user_data.get("key_id"),
         policy_name="mcp:read",
     )
+    feature_activity.note(user_id, MCP)
     return user_id
 
 
