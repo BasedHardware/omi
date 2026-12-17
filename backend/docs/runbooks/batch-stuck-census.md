@@ -190,6 +190,28 @@ backlog. Actual billing depends on the age mix and index entries scanned.
 
 ## Responding to a breach
 
+For `omi-census-snapshot-blind`, Pipeline owns the Multica recording step when the
+silent Telegram info receiver delivers a firing. This is owner-invoked; Grafana does
+not write to Multica. From the repository root in an authenticated Multica workspace,
+run `backend/scripts/record_census_snapshot_incident.py` with `--state missing` or
+`--state stale`, `--window-start` from the alert's `startsAt`, and `--window-end` from
+its firing `endsAt` (use `ongoing` while active). Supply `--age-seconds` only when the
+age is known. For example:
+
+```bash
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing
+```
+
+The record contains only the rule UID, missing/stale state, age or `unknown`, and
+incident window. Reuse the original `startsAt` on repeat notifications: the script
+passes a stable Multica idempotency key, so retries and repeated firings for that
+incident create one comment. A later firing with a new start time creates a new
+record. Never include user IDs, transcript text, alert labels, or payload data.
+
 1. Confirm the sample is fresh: `omi_batch_pipeline_census_state_observed_at_seconds`
    for that state must be newer than 30 minutes. If it is not, fix the census
    first; do not count by hand and do not widen the alarm.

@@ -80,9 +80,35 @@ provisioner fails closed until exactly one Telegram clone is present, has its bo
 reads back `disable_notification: true`.
 
 This separate contact point is not created by the Helm chart or alert-rule export. Release
-must create and verify the clone through the protected Grafana path before applying the
-census scope. A synthetic firing test must verify the missing/stale alert and silent setting;
-the alert rule's evaluation is `for: 0s` at `$A > 900`.
+must create and verify the clone through the protected Grafana path before the next full
+alert-rules apply or census-scope apply. The provisioner reads the live contact and fails
+closed unless its token reference and silent setting are present; do not bypass that gate.
+The alert rule's evaluation is `for: 0s` at `$A > 900`.
+
+Pipeline owns the Multica record when this receiver sends a firing. This is an explicit
+owner step, not an automated Grafana-to-Multica bridge. From the repository root in an
+authenticated Multica workspace, record only the UID, snapshot state, age when known, and
+firing window:
+
+```bash
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state missing \
+  --window-start 2026-12-17T06:00:00Z \
+  --window-end ongoing
+
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing
+```
+
+Use the alert's `startsAt` for `--window-start` and its firing `endsAt`, or
+`ongoing` while it is firing. Preserve that start on every repeat notification; the CLI
+uses Multica's `--idempotency-key` so repeats for one `startsAt` reuse one record. A new
+firing start produces a new record. Do not copy labels, user identifiers, transcripts,
+payloads, chat destinations, or secrets into the record. The CLI test replays missing,
+stale, and a repeat notification and asserts exactly two records.
 
 ## Supervisor rollout (not executed by this lane)
 

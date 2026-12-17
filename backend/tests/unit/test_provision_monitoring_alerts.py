@@ -99,13 +99,14 @@ def test_census_info_contact_requires_silent_telegram_and_existing_bot_token(pro
     assert 'exactly one dedicated Telegram contact point' in provisioner.census_info_contact_error(duplicated)
 
 
-def test_census_apply_fails_closed_until_silent_info_contact_exists(provisioner, tmp_path):
+@pytest.mark.parametrize('scope', [None, 'census'])
+def test_census_apply_fails_closed_until_silent_info_contact_exists(provisioner, tmp_path, scope):
     desired = provisioner.load_rules(provisioner.RULES)
     api = FakeGrafana({})
     api.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
 
     with pytest.raises(ValueError, match='dedicated Telegram contact point'):
-        provisioner.reconcile(api, desired, backup=tmp_path / 'backup')
+        provisioner.reconcile(api, desired, backup=tmp_path / f'backup-{scope}', scope=scope)
     assert api.writes == []
 
 
