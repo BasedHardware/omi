@@ -207,6 +207,70 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
+func TestTLSCAFilePreservesKernelPathSemantics(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	rootCert, _ := selfSigned(t, root, "ca")
+	subDir := filepath.Join(root, "sub")
+	targetDir := filepath.Join(subDir, "target")
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subCert, subCAFile := selfSigned(t, subDir, "ca")
+	if err := os.Symlink(targetDir, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for name, badPath := range map[string]string{
+		"trailing_slash": root + "/ca.pem/",
+		"missing_parent": root + "/missing/../ca.pem",
+	} {
+		if _, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6378", TLS: true, TLSCA: badPath}); err == nil {
+			t.Fatalf("%s (%s): accepted invalid CA path", name, badPath)
+		}
+	}
+	symlinkParentPath := root + "/link/../ca.pem"
+	subStub := startStub(t, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{subCert}})
+	cSub, err := redisx.New(redisx.Config{Addr: subStub.addr, TLS: true, TLSCA: symlinkParentPath})
+	if err != nil {
+		t.Fatalf("symlink parent CA load: %v", err)
+	}
+	defer closeClient(t, cSub)
+	if _, err = cSub.Do(t.Context(), "PING"); err != nil {
+		t.Fatalf("symlink parent CA did not trust symlink target CA: %v", err)
+	}
+	rootStub := startStub(t, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{rootCert}})
+	cRoot, err := redisx.New(redisx.Config{Addr: rootStub.addr, TLS: true, TLSCA: symlinkParentPath})
+	if err != nil {
+		t.Fatalf("symlink parent CA load against root stub: %v", err)
+	}
+	defer closeClient(t, cRoot)
+	if _, err = cRoot.Do(t.Context(), "PING"); err == nil {
+		t.Fatal("symlink parent CA unexpectedly trusted lexical parent CA")
+	}
+	k8sDir := filepath.Join(root, "k8s")
+	dataDir := filepath.Join(k8sDir, "..2026_12_17")
+	if err = os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dataDir, "ca.pem"), []byte(readFile(t, subCAFile)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("..2026_12_17", filepath.Join(k8sDir, "..data")); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("..data/ca.pem", filepath.Join(k8sDir, "ca.pem")); err != nil {
+		t.Fatal(err)
+	}
+	cK8s, err := redisx.New(redisx.Config{Addr: subStub.addr, TLS: true, TLSCA: filepath.Join(k8sDir, "ca.pem")})
+	if err != nil {
+		t.Fatalf("k8s secret symlink CA load: %v", err)
+	}
+	defer closeClient(t, cK8s)
+	if _, err = cK8s.Do(t.Context(), "PING"); err != nil {
+		t.Fatalf("k8s secret symlink CA handshake failed: %v", err)
+	}
+}
+
 func TestTLSClientRefusesAPlainServer(t *testing.T) {
 	t.Parallel()
 	_, caFile := selfSigned(t, t.TempDir(), "server")

@@ -19,7 +19,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,13 +214,33 @@ func parseCAPool(data []byte) (*x509.CertPool, error) {
 // may carry the PEM with escaped newlines.
 func readCA(ca string) ([]byte, error) {
 	if !strings.Contains(ca, pemMarker) {
-		clean := filepath.Clean(ca)
-		return fs.ReadFile(os.DirFS(filepath.Dir(clean)), filepath.Base(clean))
+		return readCAFile(ca)
 	}
 	if !strings.Contains(ca, "\n") {
 		ca = strings.ReplaceAll(ca, `\n`, "\n")
 	}
 	return []byte(ca), nil
+}
+
+// readCAFile splits on the final separator without lexical cleaning so trailing slashes,
+// missing parent segments, and directory symlinks follow OS kernel path resolution.
+func readCAFile(ca string) ([]byte, error) {
+	if ca == "" {
+		return nil, fs.ErrInvalid
+	}
+	dir, base := ".", ca
+	if i := strings.LastIndexByte(ca, os.PathSeparator); i >= 0 {
+		if i == 0 {
+			dir = string(os.PathSeparator)
+		} else {
+			dir = ca[:i]
+		}
+		base = ca[i+1:]
+	}
+	if !fs.ValidPath(base) || base == "." {
+		return nil, fs.ErrInvalid
+	}
+	return fs.ReadFile(os.DirFS(dir), base)
 }
 
 // Close closes idle connections. Calls in flight finish and then close their connection.
