@@ -164,7 +164,7 @@ void main() {
       await world.settle();
     }
     // The entry waits for batch A's seal on disk (real file IO, outside the virtual clock).
-    for (var i = 0; i < 200 && !world.controller.lockedUplinkParkForTesting.nativeActive; i++) {
+    for (var i = 0; i < 1000 && !world.controller.lockedUplinkParkForTesting.nativeActive; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
       await world.settle();
     }

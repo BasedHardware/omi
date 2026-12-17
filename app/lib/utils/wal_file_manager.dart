@@ -94,7 +94,7 @@ class WalFileManager {
 
   /// Forgets the resolved store so the next init resolves it again.
   @visibleForTesting
-  static void resetIndexStoreForTesting() {
+  static Future<void> resetIndexStoreForTesting() {
     _ownerStampFailed = false;
     failOwnerStampForTesting = false;
     _indexStoreResolvedFor = null;
@@ -108,8 +108,7 @@ class WalFileManager {
     _coldBefore = null;
     _dropMirror();
     _invalidateIndex();
-    unawaited(_sqliteWorker.dispose());
-    unawaited(_sqliteReader.dispose());
+    return Future.wait([_sqliteWorker.dispose(), _sqliteReader.dispose()]);
   }
 
   // Custody and receipt projections of the SQLite rows. Seeded from one read,

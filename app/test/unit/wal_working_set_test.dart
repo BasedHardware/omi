@@ -89,7 +89,7 @@ void main() {
   /// A foreground launch with the store on, then [rows] as the stored index.
   Future<void> seed(List<Wal> rows, {bool files = false}) async {
     walSqliteStoreOverride = true;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await WalFileManager.init();
     expect(WalFileManager.sqliteIndexActive, isTrue);
     store((s) => s.replaceAll([for (final wal in rows) wal.toJson()]));
@@ -135,7 +135,7 @@ void main() {
     WalFileManager.warmTerminalRows = walWarmTerminalRows;
     WalFileManager.afterColdReferenceRead = null;
     WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
@@ -153,7 +153,7 @@ void main() {
     final loads = <int>[];
     var loaded = 0;
     for (var run = 0; run < 3; run++) {
-      WalFileManager.resetIndexStoreForTesting();
+      await WalFileManager.resetIndexStoreForTesting();
       await WalFileManager.init();
       final watch = Stopwatch()..start();
       loaded = (await WalFileManager.loadWals()).length;
@@ -637,7 +637,7 @@ void main() {
       await sync.stop();
       ledgers.remove(sync);
       SharedPreferencesUtil().uid = 'owner-b';
-      WalFileManager.resetIndexStoreForTesting();
+      await WalFileManager.resetIndexStoreForTesting();
       await WalFileManager.init();
       final asB = await startLedger();
       await pumpEventQueue(times: 50);
@@ -659,7 +659,7 @@ void main() {
           await sync.stop();
         }
         ledgers.clear();
-        WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.resetIndexStoreForTesting();
         await WalFileManager.init();
       }
 
@@ -739,7 +739,10 @@ void main() {
         WalFileManager.failOwnerStampForTesting = false;
         sync.clearUserData();
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'recorded before any await');
-        await pumpEventQueue(times: 50);
+        // The stamp commits on the SQLite worker, in real time (slow on a loaded CI runner).
+        for (var i = 0; i < 500 && WalFileManager.pendingOwnerStamp.isNotEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
       });

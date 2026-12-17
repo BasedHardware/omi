@@ -127,12 +127,13 @@ void main() {
     SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
     walSqliteStoreOverride = true;
     WalFileManager.warmTerminalRows = 4;
-    addTearDown(() {
+    addTearDown(() async {
       walSqliteStoreOverride = false;
       WalFileManager.warmTerminalRows = walWarmTerminalRows;
-      WalFileManager.resetIndexStoreForTesting();
+      // The workers close their SQLite files before tearDown deletes the folder.
+      await WalFileManager.resetIndexStoreForTesting();
     });
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await WalFileManager.init();
     expect(WalFileManager.sqliteIndexActive, isTrue);
     final names = [for (var i = 0; i < 12; i++) name(old - i)];
