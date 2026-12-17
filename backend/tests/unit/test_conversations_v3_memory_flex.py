@@ -180,7 +180,7 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     from utils.llm import memories as memories_llm
 
     monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
-    assert memories_llm._flex_deadline() == {}
+    assert memories_llm._flex_deadline() is None
     with memory.flex_scope(datetime.now(timezone.utc)):
-        assert memories_llm._flex_deadline() == {'request_timeout': 60.0}
-    assert memories_llm._flex_deadline() == {}
+        assert memories_llm._flex_deadline() == 60.0
+    assert memories_llm._flex_deadline() is None
