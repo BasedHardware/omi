@@ -12,6 +12,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import yaml
+
 import listend_edge as edge
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -88,6 +90,17 @@ class Upgrade(unittest.TestCase):
 
 
 class Guards(unittest.TestCase):
+    def test_manifest_runners_match_listend_helm(self):
+        def helm_pin(workflow, job):
+            jobs = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]
+            steps = jobs[job]["steps"]
+            setup, = [s for s in steps if s.get("uses", "").startswith("azure/setup-helm@")]
+            return setup["with"]["version"]
+
+        release = helm_pin("gcp_backend_listen_helm.yml", "apply-listend-dark")
+        for job in ("main-push-manifest", "hygiene"):
+            self.assertEqual(helm_pin("repo-checks.yml", job), release, job)
+
     def test_external_route_must_remain_dedicated(self):
         root = "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/"
         rules = [dict(priority=i, matchRules=[dict(fullPathMatch=path)], service=root + "incumbent")
