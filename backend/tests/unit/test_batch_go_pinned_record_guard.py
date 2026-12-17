@@ -4,7 +4,7 @@ batch-go-wire.md: a native record or WAL handoff stays on Python, and the Go
 edge answers an unsupported class under a Go pin with the existing retryable
 refusal. The base wire has no record or WAL boundary, so admitting such an
 upload as ordinary Go chunks would transcribe audio the record lane already
-owns a second time. The device keeps its WAL until the owner hands back.
+owns a second time. The device keeps its WAL until durable custody is proven.
 """
 
 import asyncio
@@ -33,8 +33,11 @@ POLICY = BatchUnitPolicy(batch_enabled=True)
 RECORD_OWNERS = ('batch_live_v1', 'batch_sync_v1', 'legacy_final_pass_v1')
 
 
-def _pinned_intake(monkeypatch, target, admitted, reads):
+def _pinned_intake(monkeypatch, target, admitted, reads, *, replay=None, previous=None):
     store = MemoryStore()
+    if previous:
+        store.rows['content', f'{OWNER}/content'] = previous
+        store.rows['conversations', f'{OWNER}/conversation'] = target
     monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
     monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
     monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
@@ -88,8 +91,8 @@ def _pinned_intake(monkeypatch, target, admitted, reads):
             client_device_id='device',
             client_platform='ios',
             routing_pin=EnginePin('go', 1),
-            record_router=record_router,
-            decode=lambda _: pytest.fail('record upload reached decoding'),
+            record_router=replay or record_router,
+            decode=None if replay else lambda _: pytest.fail('record upload reached decoding'),
             policy=POLICY,
         )
     )
@@ -182,3 +185,89 @@ def test_go_pinned_ordinary_upload_still_reaches_go_admission(client, monkeypatc
     response = _post(client, **params)
     assert response.status_code == 202, response.text
     assert len(calls) == 1 and calls[0]['routing_pin'] == EnginePin('go', 1)
+
+
+def _enable_external(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+
+
+@pytest.mark.parametrize('owner', RECORD_OWNERS)
+def test_external_record_wait_is_recording_scoped(client, monkeypatch, owner):
+    _enable_external(monkeypatch)
+    observe = router.observe_upload
+    calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': owner})
+    monkeypatch.setattr(router, 'observe_upload', observe)
+    counter = go_session_intake.RECORD_REFUSALS.labels(owner)
+    before = counter._value.get()
+    response = _post(client, conversation_id='conversation')
+    assert counter._value.get() == before + 1
+    assert response.status_code == 503
+    assert response.json()['code'] == 'record_capture_pending'
+    assert response.json()['retry_after_seconds'] > 0
+    assert 'Retry-After' not in response.headers
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_verified_go_replay_releases_lease_without_append(monkeypatch):
+    lease = router.custody_lease
+    monkeypatch.setattr(lease.lease, 'token_lease_mode', lambda: 'serve')
+    monkeypatch.setattr(lease.lease, 'token_lease_serving', lambda uid: True)
+    monkeypatch.setattr(lease.record_custody_append, 'begin', lambda *args: True)
+    finished = []
+    monkeypatch.setattr(lease.record_custody_append, 'finish', lambda *a, **kw: finished.append(kw['accepted']))
+    handle = 'bp_go_' + 'a' * 64
+    status = dict(job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
+    monkeypatch.setattr(go_session_intake.go_session, 'status', lambda *args: status)
+
+    @lease.custody_upload
+    async def replay():
+        await lease.begin_upload(OWNER, 'conversation', 'retry')
+        return await go_session_intake.prior_go_response(
+            OWNER, {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}
+        )
+
+    assert json.loads(bytes((await replay()).body)) == status
+    assert finished == [False]
+
+
+@pytest.mark.parametrize('previous', [None, {'record_content_id': 'record', 'dispatch_protocol': 'batch_v1'}])
+def test_external_target_uses_record_handler_before_generic_ack_or_go(monkeypatch, previous):
+    _enable_external(monkeypatch)
+    target = {'record_lane_owner': 'batch_live_v1'}
+    admitted = []
+    expected = JSONResponse(status_code=202, content={'job_id': 'original'})
+    route = AsyncMock(return_value=expected)
+    assert _pinned_intake(monkeypatch, target, admitted, [], replay=route, previous=previous) is expected
+    assert admitted == []
+    assert route.await_args.kwargs['loaded_conversation'] == target
+    assert route.await_args.kwargs['replay_pin'] == EnginePin('go', 1)
+
+
+@pytest.mark.parametrize('protected', [True, False])
+def test_external_switch_cannot_bypass_step_zero_or_closed_cohort(client, monkeypatch, protected):
+    _enable_external(monkeypatch)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: protected)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: protected)
+    calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': 'batch_live_v1'})
+    response = _post(client, conversation_id='conversation')
+    assert response.status_code == 503 and response.json()['code'] == 'sync_batch_unavailable'
+    assert calls == []
+
+
+def test_external_snapshot_replays_without_archive_or_go(client, monkeypatch):
+    _enable_external(monkeypatch)
+    observe = router.observe_upload
+    calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': 'batch_live_v1'})
+    monkeypatch.setattr(router, 'observe_upload', observe)
+    replay = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'original'}))
+    monkeypatch.setattr(router, 'registered_record_response', replay)
+    monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *a: pytest.fail('archived replay'))
+    response = _post(client, conversation_id='conversation')
+    assert response.status_code == 202 and response.json()['job_id'] == 'original'
+    assert calls == []
+    assert replay.await_args.kwargs['replay_pin'] == EnginePin('go', 1)
+    assert 'capture_claims' in replay.await_args.kwargs
+    assert callable(replay.await_args.kwargs['before_coverage'])
