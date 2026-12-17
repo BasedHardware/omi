@@ -190,15 +190,23 @@ func retryPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	return err
 }
 
+// purgeChunksSQL lists one page of a conversation's chunks. Each branch is
+// keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
+// across a LEFT JOIN did both and spilled to disk on every page.
+const purgeChunksSQL = `SELECT chunk_key FROM (
+	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
+	UNION
+	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
+		AND c.metadata->>'conversation_id'=$2
+) page ORDER BY chunk_key LIMIT $3`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
 	}
 	const pageSize = 16
-	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c LEFT JOIN sessions s USING (uid,session_id)
-        WHERE (s.`+matchesPurge+`) OR (c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
-            AND c.metadata->>'conversation_id'=$2) ORDER BY c.chunk_key LIMIT $3`, uid, conversation, pageSize)
+	rows, err := tx.Query(ctx, purgeChunksSQL, uid, conversation, pageSize)
 	if err != nil {
 		return false, err
 	}
