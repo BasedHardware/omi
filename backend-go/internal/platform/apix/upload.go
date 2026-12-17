@@ -4,16 +4,23 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
+// UploadScratch is an unlinked file for replaying one bounded upload.
+type UploadScratch interface {
+	io.WriteCloser
+	io.ReaderAt
+	io.Seeker
+}
+
 // UploadProxy is bound by the binary to one incumbent. The request cannot
 // choose the destination. Only the shell sees credentials and the raw wire.
 type UploadProxy struct {
 	Candidate func(*http.Request) bool
+	Scratch   func() (UploadScratch, error)
 	Handler   http.Handler
 }
 
@@ -37,15 +44,13 @@ func (x *exchange) upload(ctx context.Context) {
 	in.Length = x.r.ContentLength
 	in.Upload = http.MaxBytesReader(x.w, x.r.Body, x.m.route.Policy.MaxBodyBytes)
 	proxy := x.s.cfg.UploadProxy
-	var original *os.File
+	var original UploadScratch
 	if proxy != nil {
 		if !proxy.Candidate(x.r) {
 			x.forwardUpload(ctx, x.r.Body)
 			return
 		}
-		// Only a bounded candidate needs rewind. Unlink before the first
-		// byte so a crash cannot leave a recording on the scratch volume.
-		f, err := os.CreateTemp("", "upload-*")
+		f, err := proxy.Scratch()
 		if err != nil {
 			x.forwardUpload(ctx, x.r.Body)
 			return
@@ -55,10 +60,6 @@ func (x *exchange) upload(ctx context.Context) {
 				x.reason = ReasonUnknown
 			}
 		}()
-		if os.Remove(f.Name()) != nil {
-			x.forwardUpload(ctx, x.r.Body)
-			return
-		}
 		original = f
 		in.Upload = io.TeeReader(in.Upload, f)
 	}

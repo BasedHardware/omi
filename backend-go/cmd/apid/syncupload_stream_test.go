@@ -276,10 +276,11 @@ func TestUploadTransferAndAdmissionDeadlines(t *testing.T) {
 					return apix.Output{ForwardUpload: true}, nil
 				}, func(out apix.Output) apix.Output { return out })
 		}
-		proxy := &apix.UploadProxy{Candidate: ordinaryCandidate, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxy := syncProxy(ModeRoutes)
+		proxy.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			transfer, _ = r.Context().Deadline()
 			w.WriteHeader(http.StatusAccepted)
-		})}
+		})
 		handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
 			ActivityHook: apitest.IgnoreActivity, UploadProxy: proxy}).Handler()
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/sync-local-files", strings.NewReader("body"))
