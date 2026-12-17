@@ -975,10 +975,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get showShortConversationsDesc => 'Εμφάνιση συνομιλιών συντομότερων από το όριο';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Εμφάνιση φιλτραρισμένων συνομιλιών';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Συμπερίληψη φιλτραρισμένων συνομιλιών και συνομιλιών με θόρυβο παρασκηνίου στην αρχική οθόνη';
 
   @override
   String get shortConversationThreshold => 'Όριο Σύντομης Συνομιλίας';
@@ -17711,5 +17712,5 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Το ιστορικό σύνδεσης δεν είναι διαθέσιμο';
 }

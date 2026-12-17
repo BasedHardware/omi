@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kontrolējiet, kuras sarunas parādās jūsu sarakstā",
     "showShortConversations": "Rādīt īsas sarunas",
     "showShortConversationsDesc": "Attēlot sarunas, kas ir īsākas par slieksni",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Rādīt filtrētas sarunas",
+    "showDiscardedConversationsDesc": "Iekļaut filtrētas un fona trokšņa sarunas sākuma ekrānā",
     "shortConversationThreshold": "Īsās sarunas slieksnis",
     "shortConversationThresholdSubtitle": "Sarunas, kas ir īsākas par šo, tiks slēptas, ja vien nav iespējotas iepriekš",
     "durationThreshold": "Ilguma slieksnis",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "Dzēst {duration} sarunu dublējumu?",
     "storageDeleteBackupsMessage": "Saglabātās sarunas paliek. Īsos posmus, ko izlaida ierīces transkribēšana, pēc tam no šīm kopijām atjaunot nevarēs. Kamēr tie tiek dzēsti, sinhronizācija tiek apturēta.",
     "storageDeleteAllBackupsNote": "Tiek izdzēsti arī {duration} saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Savienojumu vēsture nav pieejama"
 }

@@ -970,10 +970,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get showShortConversationsDesc => 'Kuva künnisest lühemaid vestlusi';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Näita filtreeritud vestlusi';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Kaasa avalehele filtreeritud vestlused ja taustamüra sisaldavad vestlused';
 
   @override
   String get shortConversationThreshold => 'Lühikese vestluse künnis';
@@ -17575,5 +17576,5 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Ühenduse ajalugu pole saadaval';
 }

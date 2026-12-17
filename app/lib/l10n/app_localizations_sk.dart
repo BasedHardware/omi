@@ -973,10 +973,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get showShortConversationsDesc => 'Zobraziť konverzácie kratšie ako hranica';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Zobraziť odfiltrované konverzácie';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Zahrnúť na domovskej obrazovke odfiltrované konverzácie a konverzácie so šumom na pozadí';
 
   @override
   String get shortConversationThreshold => 'Hranica krátkej konverzácie';
@@ -17574,5 +17575,5 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'História pripojení nie je k dispozícii';
 }

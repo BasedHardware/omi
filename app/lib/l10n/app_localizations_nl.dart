@@ -972,10 +972,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get showShortConversationsDesc => 'Gesprekken korter dan de drempel weergeven';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Gefilterde gesprekken tonen';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Toon gefilterde gesprekken en gesprekken met achtergrondruis op het startscherm';
 
   @override
   String get shortConversationThreshold => 'Drempel voor korte gesprekken';
@@ -17630,5 +17631,5 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Verbindingsgeschiedenis niet beschikbaar';
 }

@@ -972,10 +972,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get showShortConversationsDesc => 'థ్రెషోల్డ్‌కు కంటే చిన్న సంభాషణలను ప్రదర్శించండి';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'ఫిల్టర్ చేసిన సంభాషణలను చూపించండి';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'హోమ్‌లో ఫిల్టర్ చేసిన మరియు నేపథ్య శబ్ద సంభాషణలను చేర్చుతుంది';
 
   @override
   String get shortConversationThreshold => 'చిన్న సంభాషణ థ్రెషోల్డ్';
@@ -17648,5 +17648,5 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'కనెక్షన్ చరిత్ర అందుబాటులో లేదు';
 }

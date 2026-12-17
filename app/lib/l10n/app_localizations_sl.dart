@@ -969,10 +969,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get showShortConversationsDesc => 'Prikaži pogovore krajše od praga';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Prikaži filtrirane pogovore';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Vključi filtrirane pogovore in pogovore s hrupom v ozadju na domovskem zaslonu';
 
   @override
   String get shortConversationThreshold => 'Prag kratke pogovora';
@@ -17604,5 +17605,5 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Zgodovina povezav ni na voljo';
 }

@@ -972,10 +972,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get showShortConversationsDesc => 'Eşik değerinden kısa konuşmaları göster';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Filtrelenen Konuşmaları Göster';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran\'a dahil et';
 
   @override
   String get shortConversationThreshold => 'Kısa Konuşma Eşiği';
@@ -17594,5 +17595,5 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
 }

@@ -972,10 +972,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get showShortConversationsDesc => 'Visa konversationer som är kortare än tröskelvärdet';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Visa filtrerade konversationer';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Inkludera filtrerade konversationer och konversationer med bakgrundsbrus på Hem';
 
   @override
   String get shortConversationThreshold => 'Kort konversationströskel';
@@ -17594,5 +17595,5 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Anslutningshistorik är inte tillgänglig';
 }

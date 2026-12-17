@@ -965,10 +965,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get showShortConversationsDesc => 'عرض المحادثات الأقصر من الحد الأدنى';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'إظهار المحادثات المُفلترة';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'تضمين المحادثات المُفلترة ومحادثات ضوضاء الخلفية في الصفحة الرئيسية';
 
   @override
   String get shortConversationThreshold => 'حد المحادثة القصيرة';
@@ -17473,5 +17473,5 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'سجل الاتصال غير متاح';
 }

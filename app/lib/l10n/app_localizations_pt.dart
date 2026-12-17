@@ -970,10 +970,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar conversas menores que o limite';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Mostrar conversas filtradas';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'Incluir conversas filtradas e com ruído de fundo na tela inicial';
 
   @override
   String get shortConversationThreshold => 'Limite de conversa curta';
@@ -17620,5 +17620,5 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Histórico de conexão indisponível';
 }

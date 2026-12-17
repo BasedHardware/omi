@@ -972,10 +972,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get showShortConversationsDesc => 'Відображати розмови коротші за поріг';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Показувати відфільтровані розмови';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'Включати відфільтровані та фонові шумові розмови на головному екрані';
 
   @override
   String get shortConversationThreshold => 'Поріг коротких розмов';
@@ -17617,5 +17617,5 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Історія підключень недоступна';
 }

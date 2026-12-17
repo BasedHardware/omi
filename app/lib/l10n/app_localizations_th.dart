@@ -967,10 +967,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get showShortConversationsDesc => 'แสดงบทสนทนาที่สั้นกว่าเกณฑ์';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'แสดงบทสนทนาที่กรองแล้ว';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'รวมบทสนทนาที่กรองแล้วและบทสนทนาที่มีเสียงรบกวนจากเบื้องหลังไว้ในหน้าหลัก';
 
   @override
   String get shortConversationThreshold => 'เกณฑ์บทสนทนาสั้น';
@@ -17494,5 +17495,5 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'ประวัติการเชื่อมต่อไม่พร้อมใช้งาน';
 }

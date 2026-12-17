@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "ನಿಮ್ಮ ಪಟ್ಟಿಯಲ್ಲಿ ಯಾವ ಸಂವಾದ ಕಾಣಿಸಬೇಕೆ ತಿ ನಿಯಂತ್ರಿಸಿ",
     "showShortConversations": "ಸಂಕ್ಷಿಪ್ತ ಸಂವಾದ ತೋರಿಸಿ",
     "showShortConversationsDesc": "ಮಾಪಕ ಕಡಿಮೆ ಸಂವಾದ ಪ್ರದರ್ಶನ",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "ಫಿಲ್ಟರ್ ಮಾಡಿದ ಸಂವಾದಗಳನ್ನು ತೋರಿಸಿ",
+    "showDiscardedConversationsDesc": "ಫಿಲ್ಟರ್ ಮಾಡಿದ ಮತ್ತು ಹಿನ್ನೆಲೆ ಶಬ್ದದ ಸಂವಾದಗಳನ್ನು ಹೋಮ್‌ನಲ್ಲಿ ಸೇರಿಸಿ",
     "shortConversationThreshold": "ಸಂಕ್ಷಿಪ್ತ ಸಂವಾದ ಮಾಪಕ",
     "shortConversationThresholdSubtitle": "ಈ ಕಡಿಮೆ ಸಂವಾದ ಮೆತುಲ್ತೆ ಅವನ ಎತ್ತು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಲಾಗುವುದಿಲ್ಲ",
     "durationThreshold": "ಅವಧಿ ಮಾಪಕ",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "{duration} ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳನ್ನು ಅಳಿಸಿ?",
     "storageDeleteBackupsMessage": "ನಿಮ್ಮ ಉಳಿಸಿದ ಸಂವಾದಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಈ ನಕಲಗಳಿಂದ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ. ಅವು ಅಳಿಸುವಾಗ ಸಿಂಕ್ ತಾತ್ಕಾಲಿಕವಾಗಿ ನಿಲ್ಲುತ್ತದೆ.",
     "storageDeleteAllBackupsNote": "ಉಳಿಸಿದ ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳ {duration} ಅನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "ಸಂಪರ್ಕ ಇತಿಹಾಸ ಲಭ್ಯವಿಲ್ಲ"
 }

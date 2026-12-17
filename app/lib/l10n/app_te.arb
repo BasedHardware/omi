@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "ఎటువంటి సంభాషణలు మీ జాబితాలో కనిపించాలో నియంత్రించండి",
     "showShortConversations": "చిన్న సంభాషణలను చూపండి",
     "showShortConversationsDesc": "థ్రెషోల్డ్‌కు కంటే చిన్న సంభాషణలను ప్రదర్శించండి",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "ఫిల్టర్ చేసిన సంభాషణలను చూపించండి",
+    "showDiscardedConversationsDesc": "హోమ్‌లో ఫిల్టర్ చేసిన మరియు నేపథ్య శబ్ద సంభాషణలను చేర్చుతుంది",
     "shortConversationThreshold": "చిన్న సంభాషణ థ్రెషోల్డ్",
     "shortConversationThresholdSubtitle": "ఇటువంటి సంభాషణలు దానిలో సంపూర్ణ సమయం విస్మరించబడుతుంది",
     "durationThreshold": "సమయ వ్యవధి థ్రెషోల్డ్",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "{duration} సంభాషణ బ్యాకప్‌లను తొలగించాలా?",
     "storageDeleteBackupsMessage": "మీ సేవ్ చేసిన సంభాషణలు అలాగే ఉంటాయి. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత ఈ కాపీల నుండి తిరిగి పొందలేము. అవి తొలగించబడుతున్న సమయంలో సింకింగ్ ఆగిపోతుంది.",
     "storageDeleteAllBackupsNote": "సేవ్ చేసిన {duration} సంభాషణ బ్యాకప్‌లను కూడా తొలగిస్తుంది. ఆన్-డివైస్ ట్రాన్స్‌క్రిప్షన్ మిస్ అయిన చిన్న అంతరాలను తర్వాత తిరిగి పొందలేము.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "కనెక్షన్ చరిత్ర అందుబాటులో లేదు"
 }

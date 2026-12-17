@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Kontrol percakapan mana yang muncul di daftar Anda",
     "showShortConversations": "Tampilkan Percakapan Pendek",
     "showShortConversationsDesc": "Tampilkan percakapan yang lebih pendek dari ambang batas",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Tampilkan Percakapan yang Difilter",
+    "showDiscardedConversationsDesc": "Menyertakan percakapan yang difilter dan percakapan dari kebisingan latar belakang di Beranda",
     "shortConversationThreshold": "Ambang Percakapan Pendek",
     "shortConversationThresholdSubtitle": "Percakapan yang lebih pendek dari ini akan disembunyikan kecuali diaktifkan di atas",
     "durationThreshold": "Ambang Durasi",
@@ -5276,5 +5276,5 @@
     "storageDeleteBackupsTitle": "Hapus {duration} cadangan percakapan?",
     "storageDeleteBackupsMessage": "Percakapan yang tersimpan tetap ada. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan dari salinan ini setelahnya. Sinkronisasi dijeda selama penghapusan berlangsung.",
     "storageDeleteAllBackupsNote": "Juga menghapus {duration} cadangan percakapan yang disimpan. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan setelahnya.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Riwayat koneksi tidak tersedia"
 }

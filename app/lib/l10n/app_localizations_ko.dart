@@ -960,10 +960,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get showShortConversationsDesc => '임계값보다 짧은 대화 표시';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => '필터링된 대화 표시';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => '홈에 필터링된 대화와 배경 소음 대화를 표시합니다';
 
   @override
   String get shortConversationThreshold => '짧은 대화 임계값';
@@ -17328,5 +17328,5 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => '연결 기록을 사용할 수 없음';
 }

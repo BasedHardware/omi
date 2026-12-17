@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "کنٹرول کریں کہ کون سی بات چیتیں آپ کی فہرست میں نظر آتی ہیں",
     "showShortConversations": "مختصر بات چیتیں دکھائیں",
     "showShortConversationsDesc": "حد سے کم بات چیتیں دکھائیں",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "فلٹر شدہ بات چیتیں دکھائیں",
+    "showDiscardedConversationsDesc": "ہوم پر فلٹر شدہ اور پس منظر شور والی بات چیتیں شامل کریں",
     "shortConversationThreshold": "مختصر بات چیت کی حد",
     "shortConversationThresholdSubtitle": "اس سے کم بات چیتیں پوشیدہ ہوں گی جب تک اوپر فعال نہ ہو",
     "durationThreshold": "مدت کی حد",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "کیا {duration} بات چیت کے بیک اپ حذف کریں؟",
     "storageDeleteBackupsMessage": "آپ کی محفوظ شدہ بات چیتیں ویسے ہی رہیں گی۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد ان کاپیوں سے دوبارہ حاصل نہیں ہو سکتے۔ حذف کیے جانے کے دوران سنکنگ رک جائے گی۔",
     "storageDeleteAllBackupsNote": "محفوظ شدہ بات چیت کے {duration} بیک اپ بھی حذف ہو جائیں گے۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد دوبارہ حاصل نہیں ہو سکتے۔",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "کنکشن کی تاریخ دستیاب نہیں ہے"
 }

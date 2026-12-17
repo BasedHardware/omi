@@ -971,10 +971,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get showShortConversationsDesc => 'Attēlot sarunas, kas ir īsākas par slieksni';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Rādīt filtrētas sarunas';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'Iekļaut filtrētas un fona trokšņa sarunas sākuma ekrānā';
 
   @override
   String get shortConversationThreshold => 'Īsās sarunas slieksnis';
@@ -17613,5 +17613,5 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Savienojumu vēsture nav pieejama';
 }

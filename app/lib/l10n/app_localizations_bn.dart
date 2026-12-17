@@ -970,10 +970,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get showShortConversationsDesc => 'থ্রেশহোল্ডের চেয়ে সংক্ষিপ্ত কথোপকথন প্রদর্শন করুন';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'ফিল্টার করা কথোপকথন দেখান';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'হোমে ফিল্টার করা এবং পটভূমির শব্দের কথোপকথন অন্তর্ভুক্ত করুন';
 
   @override
   String get shortConversationThreshold => 'সংক্ষিপ্ত কথোপকথন থ্রেশহোল্ড';
@@ -17565,5 +17565,5 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'সংযোগের ইতিহাস উপলব্ধ নয়';
 }

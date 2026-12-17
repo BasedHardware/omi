@@ -972,10 +972,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get showShortConversationsDesc => 'Показывать разговоры короче порогового значения';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Показать отфильтрованные разговоры';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Включить отфильтрованные разговоры и разговоры с фоновым шумом на главном экране';
 
   @override
   String get shortConversationThreshold => 'Порог коротких разговоров';
@@ -17630,5 +17631,5 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'История подключений недоступна';
 }

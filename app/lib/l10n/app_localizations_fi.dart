@@ -968,10 +968,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get showShortConversationsDesc => 'Näytä kynnysarvoa lyhyemmät keskustelut';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Näytä suodatetut keskustelut';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Sisällytä etusivulle suodatetut keskustelut ja taustamelua sisältävät keskustelut';
 
   @override
   String get shortConversationThreshold => 'Lyhyen keskustelun kynnysarvo';
@@ -17592,5 +17593,5 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Yhteyshistoria ei ole käytettävissä';
 }

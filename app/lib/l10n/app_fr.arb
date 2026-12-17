@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Contrôlez quelles conversations apparaissent dans votre liste",
     "showShortConversations": "Afficher les conversations courtes",
     "showShortConversationsDesc": "Afficher les conversations plus courtes que le seuil",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Afficher les conversations filtrées",
+    "showDiscardedConversationsDesc": "Inclure sur l'accueil les conversations filtrées et celles contenant du bruit de fond",
     "shortConversationThreshold": "Seuil de conversation courte",
     "shortConversationThresholdSubtitle": "Les conversations plus courtes que cela seront masquées sauf si activé ci-dessus",
     "durationThreshold": "Seuil de durée",
@@ -5276,5 +5276,5 @@
     "storageDeleteBackupsTitle": "Supprimer {duration} de sauvegardes de conversations ?",
     "storageDeleteBackupsMessage": "Vos conversations enregistrées sont conservées. Les brèves lacunes que la transcription sur l'appareil a manquées ne pourront pas être récupérées à partir de ces copies par la suite. La synchronisation est suspendue pendant la suppression.",
     "storageDeleteAllBackupsNote": "Supprime également {duration} de sauvegardes de conversations enregistrées. Les brèves lacunes que la transcription sur l'appareil a manquées ne pourront pas être récupérées par la suite.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Historique de connexion indisponible"
 }

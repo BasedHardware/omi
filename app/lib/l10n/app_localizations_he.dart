@@ -966,10 +966,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get showShortConversationsDesc => 'הצג שיחות קצרות מהסף';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'הצג שיחות מסוננות';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'הכללת שיחות מסוננות ושיחות רעש ברקע במסך הבית';
 
   @override
   String get shortConversationThreshold => 'סף שיחה קצרה';
@@ -17443,5 +17443,5 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'היסטוריית חיבורים אינה זמינה';
 }

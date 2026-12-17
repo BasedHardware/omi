@@ -298,8 +298,8 @@
     "visibilitySubtitle": "تحكم في المحادثات التي تظهر في قائمتك",
     "showShortConversations": "إظهار المحادثات القصيرة",
     "showShortConversationsDesc": "عرض المحادثات الأقصر من الحد الأدنى",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "إظهار المحادثات المُفلترة",
+    "showDiscardedConversationsDesc": "تضمين المحادثات المُفلترة ومحادثات ضوضاء الخلفية في الصفحة الرئيسية",
     "shortConversationThreshold": "حد المحادثة القصيرة",
     "shortConversationThresholdSubtitle": "سيتم إخفاء المحادثات الأقصر من هذا ما لم يتم تمكينها أعلاه",
     "durationThreshold": "حد المدة",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "حذف {duration} من النسخ الاحتياطية للمحادثات؟",
     "storageDeleteBackupsMessage": "تبقى محادثاتك المحفوظة كما هي. لن يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز من هذه النسخ بعد ذلك. تتوقف المزامنة مؤقتًا أثناء حذفها.",
     "storageDeleteAllBackupsNote": "يؤدي هذا أيضًا إلى حذف {duration} من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "سجل الاتصال غير متاح"
 }

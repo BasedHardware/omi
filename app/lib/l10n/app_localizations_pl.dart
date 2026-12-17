@@ -971,10 +971,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String get showShortConversationsDesc => 'Wyświetl rozmowy krótsze niż próg';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Pokaż odfiltrowane rozmowy';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Uwzględnij odfiltrowane rozmowy i rozmowy z szumem tła na ekranie głównym';
 
   @override
   String get shortConversationThreshold => 'Próg krótkiej rozmowy';
@@ -17632,5 +17633,5 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Historia połączeń jest niedostępna';
 }

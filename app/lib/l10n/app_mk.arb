@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "Контролирај кои разговори се појавуваат во твоја листа",
     "showShortConversations": "Покажи кратки разговори",
     "showShortConversationsDesc": "Прикажи разговори пократки од прагот",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Прикажи филтрирани разговори",
+    "showDiscardedConversationsDesc": "Вклучи ги филтрираните разговори и разговорите со позадинска бука на почетниот екран",
     "shortConversationThreshold": "Праг на кратък разговор",
     "shortConversationThresholdSubtitle": "Разговори пократки од ова ќе бидат скриени освен ако е овозможено горе",
     "durationThreshold": "Праг на траење",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "Избриши {duration} резервни копии на разговори?",
     "storageDeleteBackupsMessage": "Вашите зачувани разговори остануваат. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат од овие копии. Синхронизацијата се паузира додека тие се бришаат.",
     "storageDeleteAllBackupsNote": "Ќе се избришат и {duration} резервни копии на зачувани разговори. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Историјата на врските не е достапна"
 }

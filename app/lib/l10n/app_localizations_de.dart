@@ -977,10 +977,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get showShortConversationsDesc => 'Unterhaltungen anzeigen, die kürzer als der Schwellenwert sind';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Gefilterte Unterhaltungen anzeigen';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Gefilterte Unterhaltungen und Unterhaltungen mit Hintergrundgeräuschen auf dem Startbildschirm einbeziehen';
 
   @override
   String get shortConversationThreshold => 'Schwellenwert für kurze Unterhaltungen';
@@ -17722,5 +17723,5 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Verbindungsverlauf nicht verfügbar';
 }

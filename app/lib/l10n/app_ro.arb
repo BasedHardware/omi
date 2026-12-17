@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Controlează care conversații apar în lista ta",
     "showShortConversations": "Afișează conversații scurte",
     "showShortConversationsDesc": "Afișează conversații mai scurte decât pragul",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Afișează conversațiile filtrate",
+    "showDiscardedConversationsDesc": "Include conversațiile filtrate și cele cu zgomot de fundal pe ecranul principal",
     "shortConversationThreshold": "Prag conversații scurte",
     "shortConversationThresholdSubtitle": "Conversațiile mai scurte decât aceasta vor fi ascunse dacă nu este activată opțiunea de mai sus",
     "durationThreshold": "Prag durată",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "Ștergi copiile de rezervă ale conversațiilor ({duration})?",
     "storageDeleteBackupsMessage": "Conversațiile salvate rămân. Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior din aceste copii. Sincronizarea se întrerupe temporar în timpul ștergerii.",
     "storageDeleteAllBackupsNote": "Șterge și copiile de rezervă salvate ale conversațiilor ({duration}). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Istoricul conexiunii nu este disponibil"
 }

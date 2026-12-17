@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "Kontrolin kung aling mga pag-uusap ang lilitaw sa iyong lista",
     "showShortConversations": "Ipakita ang Short Conversations",
     "showShortConversationsDesc": "Ipakita ang mga pag-uusap na mas maikli kaysa threshold",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Ipakita ang mga Na-filter na Pag-uusap",
+    "showDiscardedConversationsDesc": "Isama ang mga na-filter at background noise na pag-uusap sa Home",
     "shortConversationThreshold": "Short Conversation Threshold",
     "shortConversationThresholdSubtitle": "Ang mga pag-uusap na mas maikli kaysa dito ay nakatagong maliban kung na-enable ang nasa itaas",
     "durationThreshold": "Duration Threshold",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "Tanggalin ang {duration} na backup ng pag-uusap?",
     "storageDeleteBackupsMessage": "Mananatili ang mga naka-save mong pag-uusap. Hindi na maibabalik mula sa mga kopyang ito ang mga maikling bahaging hindi nahuli ng on-device transcription. Hihinto muna ang pag-sync habang tinatanggal ang mga ito.",
     "storageDeleteAllBackupsNote": "Tatanggalin din nito ang {duration} na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Hindi available ang kasaysayan ng koneksyon"
 }

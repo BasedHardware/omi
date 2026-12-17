@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "নিয়ন্ত্রণ করুন কোন কথোপকথনগুলি আপনার তালিকায় উপস্থিত হয়",
     "showShortConversations": "সংক্ষিপ্ত কথোপকথন দেখান",
     "showShortConversationsDesc": "থ্রেশহোল্ডের চেয়ে সংক্ষিপ্ত কথোপকথন প্রদর্শন করুন",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "ফিল্টার করা কথোপকথন দেখান",
+    "showDiscardedConversationsDesc": "হোমে ফিল্টার করা এবং পটভূমির শব্দের কথোপকথন অন্তর্ভুক্ত করুন",
     "shortConversationThreshold": "সংক্ষিপ্ত কথোপকথন থ্রেশহোল্ড",
     "shortConversationThresholdSubtitle": "এর চেয়ে সংক্ষিপ্ত কথোপকথন উপরে সক্ষম না করলে লুকানো হবে",
     "durationThreshold": "সময়কাল থ্রেশহোল্ড",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "{duration} সময়ের কথোপকথন ব্যাকআপ মুছে ফেলুন?",
     "storageDeleteBackupsMessage": "আপনার সংরক্ষিত কথোপকথনগুলো থেকে যাবে। এই কপিগুলো মুছে ফেলার পর ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো আর উদ্ধার করা যাবে না। মুছে ফেলার সময় সিঙ্কিং সাময়িকভাবে থেমে যায়।",
     "storageDeleteAllBackupsNote": "এছাড়াও {duration} সময়ের সংরক্ষিত কথোপকথন ব্যাকআপ মুছে ফেলা হবে। ডিভাইসে ট্রান্সক্রিপশন যেসব ছোট বিরতি মিস করেছে সেগুলো পরে আর উদ্ধার করা যাবে না।",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "সংযোগের ইতিহাস উপলব্ধ নয়"
 }

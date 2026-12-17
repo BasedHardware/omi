@@ -959,10 +959,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showShortConversationsDesc => '显示短于阈值的对话';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => '显示已过滤的对话';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => '在首页包含已过滤和背景噪音的对话';
 
   @override
   String get shortConversationThreshold => '简短对话阈值';
@@ -17286,5 +17286,5 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => '连接历史不可用';
 }

@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Ελέγξτε ποιες συνομιλίες εμφανίζονται στη λίστα σας",
     "showShortConversations": "Εμφάνιση Σύντομων Συνομιλιών",
     "showShortConversationsDesc": "Εμφάνιση συνομιλιών συντομότερων από το όριο",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Εμφάνιση φιλτραρισμένων συνομιλιών",
+    "showDiscardedConversationsDesc": "Συμπερίληψη φιλτραρισμένων συνομιλιών και συνομιλιών με θόρυβο παρασκηνίου στην αρχική οθόνη",
     "shortConversationThreshold": "Όριο Σύντομης Συνομιλίας",
     "shortConversationThresholdSubtitle": "Οι συνομιλίες συντομότερες από αυτό θα αποκρύπτονται εκτός αν ενεργοποιηθούν παραπάνω",
     "durationThreshold": "Όριο Διάρκειας",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "Διαγραφή {duration} από τα αντίγραφα ασφαλείας συνομιλιών;",
     "storageDeleteBackupsMessage": "Οι αποθηκευμένες συνομιλίες σας παραμένουν. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν από αυτά τα αντίγραφα στη συνέχεια. Ο συγχρονισμός τίθεται σε παύση όσο διαγράφονται.",
     "storageDeleteAllBackupsNote": "Διαγράφει επίσης {duration} από τα αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών. Τα σύντομα κενά που έχασε η μεταγραφή στη συσκευή δεν μπορούν να ανακτηθούν στη συνέχεια.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Το ιστορικό σύνδεσης δεν είναι διαθέσιμο"
 }

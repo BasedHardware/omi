@@ -300,8 +300,8 @@
     "visibilitySubtitle": "控制哪些对话显示在列表中",
     "showShortConversations": "显示简短对话",
     "showShortConversationsDesc": "显示短于阈值的对话",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "显示已过滤的对话",
+    "showDiscardedConversationsDesc": "在首页包含已过滤和背景噪音的对话",
     "shortConversationThreshold": "简短对话阈值",
     "shortConversationThresholdSubtitle": "短于此的对话将被隐藏（除非上方已启用）",
     "durationThreshold": "时长阈值",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "删除 {duration} 的对话备份？",
     "storageDeleteBackupsMessage": "您已保存的对话不会受影响。设备端转写遗漏的短暂片段此后将无法从这些副本恢复。删除期间同步将暂停。",
     "storageDeleteAllBackupsNote": "同时删除 {duration} 的已保存对话备份。设备端转写遗漏的短暂片段此后将无法恢复。",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "连接历史不可用"
 }

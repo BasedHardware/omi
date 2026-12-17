@@ -975,10 +975,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar converses més curtes que el llindar';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Mostrar les converses filtrades';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Incloure les converses filtrades i amb soroll de fons a la pantalla d\'inici';
 
   @override
   String get shortConversationThreshold => 'Llindar de conversa curta';
@@ -17674,5 +17675,5 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'L\'historial de connexions no està disponible';
 }

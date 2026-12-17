@@ -969,10 +969,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get showShortConversationsDesc => 'Прикажи разговоре краће од прага';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Прикажи филтриране разговоре';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc =>
+      'Укључи филтриране разговоре и разговоре са позадинском буком на почетном екрану';
 
   @override
   String get shortConversationThreshold => 'Праг кратког разговора';
@@ -17586,5 +17587,5 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Историја повезивања није доступна';
 }

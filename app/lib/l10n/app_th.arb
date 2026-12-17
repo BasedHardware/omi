@@ -298,8 +298,8 @@
     "visibilitySubtitle": "ควบคุมว่าบทสนทนาใดจะปรากฏในรายการของคุณ",
     "showShortConversations": "แสดงบทสนทนาสั้น",
     "showShortConversationsDesc": "แสดงบทสนทนาที่สั้นกว่าเกณฑ์",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "แสดงบทสนทนาที่กรองแล้ว",
+    "showDiscardedConversationsDesc": "รวมบทสนทนาที่กรองแล้วและบทสนทนาที่มีเสียงรบกวนจากเบื้องหลังไว้ในหน้าหลัก",
     "shortConversationThreshold": "เกณฑ์บทสนทนาสั้น",
     "shortConversationThresholdSubtitle": "บทสนทนาที่สั้นกว่านี้จะถูกซ่อนเว้นแต่จะเปิดใช้งานด้านบน",
     "durationThreshold": "เกณฑ์ระยะเวลา",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "ลบข้อมูลสำรองบทสนทนา {duration} หรือไม่",
     "storageDeleteBackupsMessage": "บทสนทนาที่บันทึกไว้ของคุณจะยังอยู่ครบถ้วน แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนจากสำเนาเหล่านี้ได้อีก การซิงค์จะหยุดชั่วคราวระหว่างการลบ",
     "storageDeleteAllBackupsNote": "จะลบข้อมูลสำรองบทสนทนาที่บันทึกไว้ {duration} ด้วย ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้อีกต่อไป",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "ประวัติการเชื่อมต่อไม่พร้อมใช้งาน"
 }

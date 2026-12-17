@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "कोण संभाषण आपल्या सूचीमध्ये दिसतात हे नियंत्रण करा",
     "showShortConversations": "लघु संभाषण दाखवा",
     "showShortConversationsDesc": "मर्यादेपेक्षा लहान संभाषण प्रदर्शित करा",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "फिल्टर केलेली संभाषणे दाखवा",
+    "showDiscardedConversationsDesc": "फिल्टर केलेली आणि पार्श्वभूमी आवाजाची संभाषणे होमवर समाविष्ट करा",
     "shortConversationThreshold": "लघु संभाषण मर्यादा",
     "shortConversationThresholdSubtitle": "या मर्यादेपेक्षा लहान संभाषण लपवल्या जातील जोपर्यंत वरील सक्षम नाही",
     "durationThreshold": "अवधान मर्यादा",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "{duration} चे संभाषण बॅकअप हटवू?",
     "storageDeleteBackupsMessage": "तुमची सेव्ह केलेली संभाषणे तशीच राहतील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर या कॉपींमधून पुन्हा मिळवता येणार नाहीत. हे हटवताना सिंक थांबते.",
     "storageDeleteAllBackupsNote": "सेव्ह केलेल्या संभाषण बॅकअपचे {duration} देखील हटवले जातील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर पुन्हा मिळवता येणार नाहीत.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "कनेक्शन इतिहास उपलब्ध नाही"
 }

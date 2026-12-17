@@ -971,10 +971,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar conversaciones más cortas que el umbral';
 
   @override
-  String get showDiscardedConversations => 'Show Filtered Conversations';
+  String get showDiscardedConversations => 'Mostrar conversaciones filtradas';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include filtered and background-noise conversations on Home';
+  String get showDiscardedConversationsDesc => 'Incluir en Inicio las conversaciones filtradas y con ruido de fondo';
 
   @override
   String get shortConversationThreshold => 'Umbral de conversación corta';
@@ -17640,5 +17640,5 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
+  String get diagnosticsHistoryUnavailable => 'Historial de conexión no disponible';
 }

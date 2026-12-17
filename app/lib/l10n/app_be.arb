@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "Кантраляйце, якія размовы з'яўляюцца ў вашым спісе",
     "showShortConversations": "Паказаць коротка размовы",
     "showShortConversationsDesc": "Паказаць размовы, карацейшыя за парог",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Паказаць адфільтраваныя размовы",
+    "showDiscardedConversationsDesc": "Уключыць адфільтраваныя размовы і размовы з фонавым шумам на галоўным экране",
     "shortConversationThreshold": "Парог коротка размоў",
     "shortConversationThresholdSubtitle": "Размовы, карацейшыя за гэта, будуць схованы, хіба што ўключаны вышэй",
     "durationThreshold": "Парог тычаса",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "Выдаліць {duration} рэзервовых копій размоў?",
     "storageDeleteBackupsMessage": "Вашы захаваныя размовы застануцца. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, пасля ўжо нельга будзе аднавіць з гэтых копій. Падчас выдалення сінхранізацыя прыпыняецца.",
     "storageDeleteAllBackupsNote": "Таксама выдаляе {duration} рэзервовых копій захаваных размоў. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо нельга будзе аднавіць.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Гісторыя падключэння недаступная"
 }

@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Bepaal welke gesprekken in je lijst verschijnen",
     "showShortConversations": "Korte gesprekken tonen",
     "showShortConversationsDesc": "Gesprekken korter dan de drempel weergeven",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "Gefilterde gesprekken tonen",
+    "showDiscardedConversationsDesc": "Toon gefilterde gesprekken en gesprekken met achtergrondruis op het startscherm",
     "shortConversationThreshold": "Drempel voor korte gesprekken",
     "shortConversationThresholdSubtitle": "Gesprekken korter dan dit worden verborgen tenzij hierboven ingeschakeld",
     "durationThreshold": "Duurdrempel",
@@ -5241,5 +5241,5 @@
     "storageDeleteBackupsTitle": "{duration} aan gespreksback-ups verwijderen?",
     "storageDeleteBackupsMessage": "Je opgeslagen gesprekken blijven behouden. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer uit deze kopieën worden hersteld. Tijdens het verwijderen wordt synchronisatie gepauzeerd.",
     "storageDeleteAllBackupsNote": "Hiermee worden ook {duration} aan back-ups van opgeslagen gesprekken verwijderd. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer worden hersteld.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "Verbindingsgeschiedenis niet beschikbaar"
 }

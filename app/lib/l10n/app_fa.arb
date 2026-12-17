@@ -1099,8 +1099,8 @@
     "visibilitySubtitle": "کنترل کنید کدام گفتگوها در لیست شما نمایش داده شوند",
     "showShortConversations": "نمایش گفتگوهای کوتاه",
     "showShortConversationsDesc": "نمایش گفتگوهای کوتاه‌تر از آستانه",
-    "showDiscardedConversations": "Show Filtered Conversations",
-    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
+    "showDiscardedConversations": "نمایش گفتگوهای فیلترشده",
+    "showDiscardedConversationsDesc": "نمایش گفتگوهای فیلترشده و نویز پس‌زمینه در صفحه اصلی",
     "shortConversationThreshold": "آستانه گفتگوی کوتاه",
     "shortConversationThresholdSubtitle": "گفتگوهای کوتاه‌تر از این مخفی خواهند شد مگر اینکه بالا فعال باشند",
     "durationThreshold": "آستانه مدت‌زمان",
@@ -12715,5 +12715,5 @@
     "storageDeleteBackupsTitle": "حذف {duration} نسخه پشتیبان گفتگو؟",
     "storageDeleteBackupsMessage": "گفتگوهای ذخیره‌شده شما باقی می‌مانند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً از این نسخه‌ها قابل بازیابی نیستند. تا زمان حذف آن‌ها، همگام‌سازی متوقف می‌ماند.",
     "storageDeleteAllBackupsNote": "این عمل همچنین {duration} نسخه پشتیبان گفتگوهای ذخیره‌شده را حذف می‌کند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً قابل بازیابی نیستند.",
-    "diagnosticsHistoryUnavailable": "Connection history unavailable"
+    "diagnosticsHistoryUnavailable": "سابقه اتصال در دسترس نیست"
 }
