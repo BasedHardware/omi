@@ -193,8 +193,12 @@ def user_vocabulary(
     component: str,
     shared_seed: bool = False,
     include_memory: bool = True,
+    strict: bool = False,
 ) -> UserVocabulary:
     """Read every vocabulary source once; a failed source degrades to the others.
+
+    ``strict`` raises a failed source's error instead, for callers that cache the result
+    (an empty degraded read must never be stored as the user's real vocabulary).
 
     ``preferences`` is the caller's already-read ``transcription_preferences.vocabulary``.
     Explicit terms and memory nouns are always read fresh, so a rejected or locked
@@ -211,6 +215,8 @@ def user_vocabulary(
         try:
             sources.append(read() or [])
         except Exception:
+            if strict:
+                raise
             record_fallback(
                 component=component,
                 from_mode='known_spellings',
