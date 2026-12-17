@@ -54,8 +54,7 @@ def transitions(name):
     return backlog_metrics.TERMINAL_TRANSITIONS.labels(name)._value.get()
 
 
-# Defaults by the lead2 rule (64b2fa): ON only where a class just cuts wasted
-# work or retries; OFF where it changes custody, settle or expiry semantics.
+# The class 1 default changed on 2026-12-16. Held re-drive resets remain opt-in.
 EXPECTED_DEFAULTS = {
     sm.RETRY_CAP_SWITCH: True,
     sm.HELD_REDRIVE_COUNTER_SWITCH: True,

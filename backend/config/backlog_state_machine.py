@@ -2,9 +2,9 @@
 
 Each class has its own switch in config/policy/kill_switches.py, parsed
 with trimming and case folding: only ``true`` is on; other set values fail
-closed, and unset uses the batch defaults below. Defaults follow the lead2 rule (64b2fa): ON only where a class just
-cuts wasted work or retries, OFF where it changes custody, settle or expiry
-semantics. Class 1/3 rollback stops new enforcement/resets; telemetry rollback preserves custody.
+closed, and unset uses the batch defaults below. The 2026-12-16 class 1 approval
+supersedes 64b2fa for retained lease-expiry quarantine only.
+Class 1/3 rollback stops new enforcement/resets; telemetry rollback preserves custody.
 
 - ``CAPTURE_RETRY_CAP_ENFORCED`` (class 1, default ON): the batch lease-expiry
   retry cap ends work (retained quarantine) for every uid, not only the
