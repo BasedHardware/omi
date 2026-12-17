@@ -252,6 +252,10 @@ async def admit_session_upload(
         return sync_unavailable_response('go_unsupported_target')
     if not session_log_configured() or not session_cohort_contains(uid):
         return sync_unavailable_response('go_session_closed')
+    if content_id and not seed.conversation_id and not step0_session_cohort_contains(uid):
+        previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        if previous is not None:
+            return start_response(previous)
     route, provider, _ = select_intake_route(
         language,
         uid=uid,

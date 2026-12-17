@@ -55,6 +55,9 @@ async def _sync_upload(monkeypatch, uid, store, owner):
         if method == 'GET':
             assert path.endswith('/' + posts[0])
             return {'job_id': posts[0], 'status': 'completed'}
+        if path == '/internal/batch/session-receipt':
+            assert json.loads(body) == {'epoch': 7, 'content_id': sync_content}
+            return {'version': 1, **json.loads(body), 'receipt': None}
         assert path == go_session.ADMISSION_PATH
         wire = json.loads(body)
         assert wire['content_id'] == sync_content and 'kind' not in wire

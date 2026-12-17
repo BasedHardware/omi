@@ -252,17 +252,8 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 			return nil, time.Time{}, err
 		}
 	}
-	// Shift the whole decoded batch together so clock skew cannot stretch
-	// an interval or change ordering. The content HMAC covers the raw names.
-	var latest float64
-	for _, chunk := range input {
-		latest = max(latest, chunk.CaptureStart+chunk.Duration)
-	}
-	if skew := latest - float64(b.Received.UnixMicro())/1e6; skew > 0 {
-		for i := range input {
-			input[i].CaptureStart -= skew
-		}
-	}
+	// Capture time is part of session.Key. Python preserves the decoded
+	// timestamp even when the recording ends after receipt.
 	deadline := s.Clock.Now().Add(25 * time.Second)
 	if requestEnd, ok := ctx.Deadline(); ok && requestEnd.Before(deadline) {
 		deadline = requestEnd

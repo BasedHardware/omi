@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -438,4 +439,32 @@ func TestSyncUploadCustodyBoundaries(t *testing.T) {
 			f.counts(t, 0, 0)
 		})
 	}
+}
+
+func TestPythonCommitLostResponseThenApidRetry(t *testing.T) {
+	f := openUpload(t)
+	item := recordedUploads(t)[0]
+	// Python's wave output for the PCM fixture, passed through workerd's intake
+	// without an apid original generation.
+	wav, err := base64.StdEncoding.DecodeString("UklGRiwAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQgAAAD//yIAyAC7/Q==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := session.Key(uploadOwner, 1800000000, sha256.Sum256(wav))
+	engine := session.Intake{Queue: f.b.jobs, Store: sessionstore.New(f.b.audioPool, f.b.jobs), Objects: f.objects}
+	meta, err := json.Marshal(session.Metadata{EngineEpoch: 2, PrivacyGeneration: 1, Language: "multi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.AdmitUpload(t.Context(), uploadOwner, []session.Audio{{Bytes: wav, Duration: 0.00025, CaptureStart: 1800000000, Metadata: meta, Route: session.GPU}},
+		session.UploadDetails{Files: 1, Lane: "backfill", ContentID: item.Content, EngineEpoch: 2, Keys: []session.IdempotencyKey{key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := f.objects.attempts
+	out := f.post(t, item, "")
+	if out.Code != 202 || !strings.Contains(out.Body.String(), fmt.Sprint(item.Start["job_id"])) || attempts != f.objects.attempts {
+		t.Fatalf("retry status %d, additional stages %d", out.Code, f.objects.attempts-attempts)
+	}
+	f.counts(t, 1, 1)
 }

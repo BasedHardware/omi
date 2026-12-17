@@ -109,6 +109,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+sessionAdmissionPath, edge.authFunded(edge.admit))
+	mux.Handle("POST /internal/batch/session-receipt", edge.auth(edge.receipt))
 	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {

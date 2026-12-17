@@ -292,6 +292,13 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
+Before decoding a targetless external WAL, backend-sync uses the existing owner proof
+to POST its epoch and content HMAC to `/internal/batch/session-receipt`. Only a
+version 1 reply echoing both keys with a null receipt permits decode. A committed
+receipt supplies the original job handle. A sealed epoch or failed read is retryable.
+Install workerd with this read before updating backend-sync. Capture starts in the
+chunk keys come from the WAL and never depend on request arrival time.
+
 For `POST /internal/batch/session-admissions`, workerd returns a closed
 `X-Omi-Session-Rejection` tag on rejection. Only HTTP 410 tagged `privacy` or
 `deleted` maps an external sync upload to the existing `409 sync_batch_privacy_blocked`
