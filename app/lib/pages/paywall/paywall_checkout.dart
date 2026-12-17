@@ -29,6 +29,9 @@ abstract final class PaywallCheckout {
   /// Stripe's page, which stays open until the reader leaves it.
   static const singleOfferSources = {'free_minutes_warning'};
 
+  /// [superwallPaywall]: a Superwall paywall started this checkout (sent to the server as
+  /// `superwall_paywall`); every other opener leaves it false. [onCheckoutSession] gets the Stripe
+  /// Checkout session id when a Checkout page is about to open.
   static Future<PaywallCheckoutOutcome> start(
     BuildContext context, {
     required String priceId,
@@ -39,6 +42,8 @@ abstract final class PaywallCheckout {
     int? trialDays,
     String? currency,
     String? promotionCode,
+    bool superwallPaywall = false,
+    void Function(String sessionId)? onCheckoutSession,
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
@@ -83,7 +88,11 @@ abstract final class PaywallCheckout {
     PlatformManager.instance.analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
     try {
       final session = await provider.createUserCheckoutSession(
-          priceId: priceId, trialDays: trialDays, currency: currency, promotionCode: promotionCode);
+          priceId: priceId,
+          trialDays: trialDays,
+          currency: currency,
+          promotionCode: promotionCode,
+          superwallPaywall: superwallPaywall);
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
       if (session != null && session['error'] == true) {
         // Checkout's 409 is an existing subscription, not a pending cancellation.
@@ -123,6 +132,8 @@ abstract final class PaywallCheckout {
         report(l10n.couldNotProcessSubscription, error: true);
         return PaywallCheckoutOutcome.failed;
       }
+      final sessionId = session['session_id'];
+      if (sessionId is String && sessionId.isNotEmpty) onCheckoutSession?.call(sessionId);
       final completed = await routeToPage(
           context,
           PaymentWebViewPage(
