@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.redis_pager_route import CENSUS_INFO_RECEIVER
+
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/provision_monitoring_alerts.py'
 
 
@@ -36,7 +38,16 @@ class FakeGrafana:
         self.live = copy.deepcopy(rules)
         self.writes = []
         self.ignore_writes = False
-        self.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+        self.contacts = [
+            {'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'},
+            {
+                'name': CENSUS_INFO_RECEIVER,
+                'type': 'telegram',
+                'disableResolveMessage': False,
+                'settings': {'disable_notification': True},
+                'secureFields': {'bottoken': True},
+            },
+        ]
         self.policies = None
         self.before_write = None
 
@@ -70,6 +81,32 @@ class FakeGrafana:
             else:
                 raise AssertionError(f'unexpected provisioning method {method}')
         return body
+
+
+def test_census_info_contact_requires_silent_telegram_and_existing_bot_token(provisioner):
+    contact = copy.deepcopy(FakeGrafana({}).contacts[1])
+    assert provisioner.census_info_contact_error([contact]) is None
+
+    visible = copy.deepcopy(contact)
+    visible['settings']['disable_notification'] = False
+    assert 'disable_notification=true' in provisioner.census_info_contact_error([visible])
+
+    tokenless = copy.deepcopy(contact)
+    tokenless['secureFields']['bottoken'] = False
+    assert 'authorized bot-token reference' in provisioner.census_info_contact_error([tokenless])
+
+    duplicated = [copy.deepcopy(contact), copy.deepcopy(contact)]
+    assert 'exactly one dedicated Telegram contact point' in provisioner.census_info_contact_error(duplicated)
+
+
+def test_census_apply_fails_closed_until_silent_info_contact_exists(provisioner, tmp_path):
+    desired = provisioner.load_rules(provisioner.RULES)
+    api = FakeGrafana({})
+    api.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+
+    with pytest.raises(ValueError, match='dedicated Telegram contact point'):
+        provisioner.reconcile(api, desired, backup=tmp_path / 'backup')
+    assert api.writes == []
 
 
 def test_read_only_check_detects_paused_and_timing_drift_without_writes(provisioner):

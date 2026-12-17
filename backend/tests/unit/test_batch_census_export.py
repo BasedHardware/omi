@@ -518,14 +518,13 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
     )
     assert rule['data'][1]['model']['expression'] == '$A > 900'
     assert rule['for'] == '0s' and rule['isPaused'] is False
-    assert rule['labels']['severity'] == 'critical'
-    assert rule['labels']['tier'] == 'page'
-    assert rule['labels']['audience'] == 'human'
-    assert rule['labels']['owner'] == 'batch-pipeline'
-    assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert rule['labels']['severity'] == 'warning'
+    assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+    assert rule['labels']['owner'] == 'goal-pipeline'
+    assert rule['notification_settings']['receiver'] == module.CENSUS_INFO_RECEIVER
     assert rule['notification_settings']['group_wait'] == '30s'
-    assert rule['notification_settings']['group_interval'] == '5m'
-    assert rule['notification_settings']['repeat_interval'] == '4h'
+    assert rule['notification_settings']['group_interval'] == '1h'
+    assert rule['notification_settings']['repeat_interval'] == '24h'
     assert rule['notification_settings']['mute_time_intervals'] == []
     assert 'paging_target' not in rule['labels']
 
@@ -540,7 +539,9 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        if rule['labels']['component'] == 'queue-flow':
+        if rule['uid'] == module.SNAPSHOT_BLIND_UID:
+            receiver = module.CENSUS_INFO_RECEIVER
+        elif rule['labels']['component'] == 'queue-flow':
             receiver = (
                 'Omi - Goal Pipeline (Telegram)'
                 if rule['uid'] in module.QUEUE_SILENT_UIDS

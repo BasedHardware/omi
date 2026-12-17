@@ -49,6 +49,8 @@ REDIS_PAGER_TARGET = 'prod-serving-redis'
 REDIS_PAGER_RECEIVER = 'Omi - Redis phone wake'
 REDIS_CONTACT_UID = 'omi-redis-phone-wake'
 TELEGRAM_RECEIVER = 'Omi - Services Alerting (Telegram)'
+CENSUS_INFO_UID = 'omi-census-snapshot-blind'
+CENSUS_INFO_RECEIVER = 'Omi - Census Snapshot Info (Telegram)'
 PUBLISHER_PATH = '/v1/publish/grafana-redis'
 CONTACT_POINTS_PATH = '/api/v1/provisioning/contact-points'
 POLICIES_PATH = '/api/v1/provisioning/policies'
@@ -59,7 +61,9 @@ def rule_route_error(uid: str, rule: dict) -> str | None:
     if not isinstance(labels, dict) or labels.get('alert_identity') != uid or rule.get('uid') != uid:
         return f'{uid}: invalid alert_identity or UID'
     pilot = uid == REDIS_PAGER_UID
-    expected = REDIS_PAGER_RECEIVER if pilot else TELEGRAM_RECEIVER
+    snapshot_info = uid == CENSUS_INFO_UID
+    expected = REDIS_PAGER_RECEIVER if pilot else (CENSUS_INFO_RECEIVER if snapshot_info else TELEGRAM_RECEIVER)
+    settings = rule.get('notification_settings')
     if uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
         critical = uid in QUEUE_PAGE_INSTANCES and uid not in QUEUE_SILENT_UIDS
         silent = uid in QUEUE_SILENT_UIDS
@@ -81,11 +85,43 @@ def rule_route_error(uid: str, rule: dict) -> str | None:
                 return f'{uid}: silent queue alert must use omi-tier-silent'
         elif (rule.get('notification_settings') or {}).get('mute_time_intervals'):
             return f'{uid}: queue receiver is muted'
-    settings = rule.get('notification_settings')
+    if snapshot_info:
+        if (
+            labels.get('tier') != 'agent'
+            or labels.get('audience') != 'agent'
+            or labels.get('severity') != 'warning'
+            or labels.get('owner') != 'goal-pipeline'
+        ):
+            return f'{uid}: census info alert must be an agent-tier warning owned by Pipeline'
+        if labels.get('paging_target') is not None:
+            return f'{uid}: census info alert must not declare a paging_target'
+        if not isinstance(settings, dict) or settings.get('mute_time_intervals'):
+            return f'{uid}: census info alert must route without a Grafana mute'
     if not isinstance(settings, dict) or settings.get('receiver') != expected:
         return f'{uid}: unexpected notification receiver (expected {expected})'
     if pilot and labels.get('paging_target') != REDIS_PAGER_TARGET:
         return f'{uid}: invalid paging_target (expected {REDIS_PAGER_TARGET})'
+    return None
+
+
+def census_info_contact_error(contacts: object) -> str | None:
+    """Require the separate, silent Telegram clone without exposing its secret settings."""
+    points = (
+        [point for point in contacts if isinstance(point, dict) and point.get('name') == CENSUS_INFO_RECEIVER]
+        if isinstance(contacts, list)
+        else []
+    )
+    if len(points) != 1 or points[0].get('type') != 'telegram':
+        return 'census info requires exactly one dedicated Telegram contact point'
+    point = points[0]
+    if point.get('disableResolveMessage') is True:
+        return 'census info Telegram contact point must keep resolve notifications enabled'
+    settings = point.get('settings')
+    if not isinstance(settings, dict) or settings.get('disable_notification') is not True:
+        return 'census info Telegram contact point must set disable_notification=true'
+    secure_fields = point.get('secureFields')
+    if not isinstance(secure_fields, dict) or secure_fields.get('bottoken') is not True:
+        return 'census info Telegram contact point must retain its authorized bot-token reference'
     return None
 
 

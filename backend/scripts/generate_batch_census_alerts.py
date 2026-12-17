@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / 'backend'))
 
 from config.queue_flow import HOLDS
 from paging.queue_routes import QUEUE_OWNER_RECEIVER, QUEUE_SILENT_UIDS
+from scripts.redis_pager_route import CENSUS_INFO_RECEIVER
 from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _stock
 
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
@@ -326,6 +327,15 @@ def rules() -> list[dict]:
         'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
         threshold=SNAPSHOT_FRESH_SECONDS,
         pending='0s',
+    )
+    snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
+    snapshot_blind['annotations'].update(owner='Pipeline')
+    snapshot_blind['notification_settings'].update(
+        receiver=CENSUS_INFO_RECEIVER,
+        group_wait='30s',
+        group_interval='1h',
+        repeat_interval='24h',
+        mute_time_intervals=[],
     )
     rendered.append(snapshot_blind)
     rendered.append(

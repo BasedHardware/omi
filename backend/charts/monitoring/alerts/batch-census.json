@@ -3736,27 +3736,28 @@
       "verification": "Open https://monitor.omi.me/d/omi-batch-stuck-census; compare omi_batch_pipeline_census_registered_stocks with the number of states reporting a fresh observation. Check the scheduled batch-stock-census run and its logs.",
       "safe_next_action": "Fix the census sample (scheduler invocation, Firestore index, query error) before routing the missing stock through a manual count. Never widen the alarm instead of restoring the sample.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline"
     },
     "labels": {
       "alert_identity": "omi-census-snapshot-blind",
       "component": "batch-census",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "batch-pipeline"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Services Alerting (Telegram)",
+      "receiver": "Omi - Census Snapshot Info (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
       "mute_time_intervals": []
     },
     "record": null

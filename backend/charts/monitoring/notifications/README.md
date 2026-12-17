@@ -24,10 +24,10 @@ a rule). Critical: wait 30s, group interval 5m, repeat 4h. Warning **and ticket*
 wait 5m, group interval 1h, repeat 24h. This is a per-rule digest, not a global
 hourly report: changing groups can notify hourly, a new alertname gets its own
 initial notification, and resolved-before-wait groups may never notify. Critical
-severity changes retain immediate paging. No severity or evaluation is changed.
-The shared contact remains audible: batching reduces interruptions but does not
-promise silent warnings. A separate silent contact needs an operator decision
-and a secret-bearing contact clone; it is outside this slice.
+severity retains immediate paging. The shared contact remains audible: batching
+reduces interruptions but does not promise silent warnings. The only severity and
+receiver exception is the approved census exporter-loss route described below;
+it leaves the shared contact untouched.
 
 `telegram.tmpl` is a Grafana Go notification template group. Apply
 `telegram-settings.json` to the existing Telegram receiver settings, preserving
@@ -68,6 +68,22 @@ Recovered: 3 instance(s).
 Rule: https://monitor.omi.me/alerting/grafana/test/view
 ```
 
+## Census exporter-loss info
+
+`omi-census-snapshot-blind` uses the dedicated receiver `Omi - Census Snapshot Info (Telegram)`.
+Create it by duplicating the existing Telegram integration through Grafana's protected
+contact-point workflow. Preserve its authorized bot-token reference, chat destination and
+thread settings; apply `telegram-census-info-settings.json` to the clone. That profile sets
+`disable_notification: true`. Do not edit the shared `Omi - Services Alerting (Telegram)`
+receiver, export secure fields, or commit any token or destination value. The census alert
+provisioner fails closed until exactly one Telegram clone is present, has its bot token, and
+reads back `disable_notification: true`.
+
+This separate contact point is not created by the Helm chart or alert-rule export. Release
+must create and verify the clone through the protected Grafana path before applying the
+census scope. A synthetic firing test must verify the missing/stale alert and silent setting;
+the alert rule's evaluation is `for: 0s` at `$A > 900`.
+
 ## Supervisor rollout (not executed by this lane)
 
 Use the already-authorized provisioning identity through the documented protected
@@ -103,6 +119,12 @@ all secret/destination fields, paste the three settings in `telegram-settings.js
 and leave resolved messages enabled. Preview and send synthetic critical, warning,
 multi-instance and resolved tests to an approved test destination first. Do not
 send a synthetic page to the prod room without the operator's approval.
+
+For the census exception, duplicate the existing integration as
+`Omi - Census Snapshot Info (Telegram)` and apply `telegram-census-info-settings.json`
+to the duplicate only. Preserve the existing authorized bot-token reference and destination;
+the shared receiver remains unchanged. Confirm the new contact point reads back its bot token
+as present and `disable_notification: true` before running a census-scope apply.
 
 Update **existing live rules only** via provisioning PUT; do not activate the
 committed-but-absent/pending Soniox rules. Compare the fleet export first and
