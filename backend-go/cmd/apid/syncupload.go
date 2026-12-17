@@ -32,6 +32,9 @@ import (
 )
 
 func (b *batch) openUploads(ctx context.Context) error {
+	if b.mode == ModeRoutes && (os.Getenv("OMI_ENV_STAGE") != "prod" || os.Getenv("FIRESTORE_EMULATOR_HOST") != "") {
+		return errors.New("the upload incumbent is production only")
+	}
 	if err := b.openQueue(ctx, true); err != nil {
 		return err
 	}
@@ -111,7 +114,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	owners := sessionstore.ExternalOwners{Docs: b.docs, Sessions: store, Clock: clock.System{}, Stage: stage,
 		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
 	batchEnabled := os.Getenv("BATCH_PIPELINE_ENABLED") == "true"
-	intake := &syncintake.Store{
+	intake := &syncintake.Store{OrdinaryOnly: b.mode == ModeRoutes,
 		Waits:        syncintake.NewWaitPolicy(b.redis, os.LookupEnv),
 		ProtectedUID: protected, Enabled: b.uploadReady && batchEnabled && owners.AccountWriterEnabled,
 		CheckRamp: sessionstore.CheckExternalRamp, Handback: owners.Handback,
@@ -141,11 +144,15 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return intake, synchttp.Ports{RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
+	return intake, synchttp.Ports{OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
 }
 
 func uploadLimits(s *syncintake.Store) error {
 	env := func(name string) string { return strings.ToLower(strings.TrimSpace(os.Getenv(name))) }
+	switch env("SYNC_DECODE_FAILURE_TERMINAL_REFUSAL") {
+	case "false", "0", "off":
+		s.RetryDecodeFailure = s.OrdinaryOnly
+	}
 	mode := env("SYNC_LEDGER_FENCE_MODE")
 	s.Standby = mode != "" && mode != "active" && mode != "legacy"
 	if _, set := os.LookupEnv("SYNC_BACKFILL_ENABLED"); set {

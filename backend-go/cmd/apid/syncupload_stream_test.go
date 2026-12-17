@@ -3,20 +3,31 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestUploadAuthBeforeRead(t *testing.T) {
@@ -50,6 +61,15 @@ func TestUploadPeakRSS(t *testing.T) {
 	const prefix = "--wal\r\nContent-Disposition: form-data; name=\"files\"; filename=\"audio_pcm16_16000_1800000000.bin\"\r\n\r\n"
 	const suffix = "\r\n--wal--\r\n"
 	const size = 200 << 20
+	var sent atomic.Int32
+	f.wave(t, func(req *http.Request) (*http.Response, error) {
+		n, err := io.Copy(io.Discard, req.Body)
+		if n != req.ContentLength || err != nil {
+			t.Error("truncated forwarding")
+		}
+		sent.Add(1)
+		return incumbentReply(413, "Historical sync"), nil
+	})
 	start := make(chan struct{})
 	var group sync.WaitGroup
 	for range 3 {
@@ -69,6 +89,9 @@ func TestUploadPeakRSS(t *testing.T) {
 	}
 	close(start)
 	group.Wait()
+	if sent.Load() != 3 {
+		t.Fatal("expected three complete requests to incumbent")
+	}
 	var usage syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
 		t.Fatal(err)
@@ -80,5 +103,156 @@ func TestUploadPeakRSS(t *testing.T) {
 	t.Logf("peak RSS for 3 concurrent 200 MiB uploads: %d MiB", peak>>20)
 	if peak >= 1<<30 {
 		t.Fatal("upload RSS exceeds pod limit")
+	}
+}
+
+type uploadTransport func(*http.Request) (*http.Response, error)
+
+func (fn uploadTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func incumbentReply(code int, body string) *http.Response {
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"X-Omi-Wal-Coverage": {"pass-through"}}}
+}
+
+func (f *uploads) wave(t *testing.T, send uploadTransport) {
+	t.Helper()
+	f.b.mode = ModeRoutes
+	u, err := f.b.uploadUnit(clock.Fixed{T: time.Unix(1800000100, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := syncProxy(ModeRoutes)
+	handler, ok := proxy.Handler.(*httputil.ReverseProxy)
+	if !ok {
+		t.Fatal("missing upload proxy")
+	}
+	handler.Transport = send
+	f.b.markers, err = deletionmarkercache.New(f.db.Store, nil, "demo-upload", "", time.Second, clock.System{}, prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = apitest.Open(t, u, apitest.Deps{Gate: f.b, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity, UploadProxy: proxy}).Handler()
+}
+
+func TestUploadWaveRoutesBeforeMutation(t *testing.T) {
+	item := recordedUploads(t)[0]
+	f := openUpload(t)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for name, raw := range item.Files {
+		file, err := writer.CreateFormFile("files", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = file.Write(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key, query string
+		code       int
+		response   string
+	}{
+		{"X-BYOK-OpenAI", "", 403, "byok"},
+		{"X-Omi-Phone-First", "", 202, "kept_on_device"},
+		{"X-Omi-Phone-First", "", 429, "cloud_admission_refused"},
+		{"X-Omi-Sync-Capture-Manifest", "", 202, "manifest"},
+		{"X-Omi-Capture-Evidence", "", 202, "evidence"},
+		{"X-Omi-Upload-Journal-Recovery", "", 202, "journal"},
+		{"X-Omi-Wal-Coverage-Recovery", "", 202, "recovery"},
+		{"", "recording_session_id=abc", 503, "record_capture_pending"},
+		{"", "conversation_id=a%2Fb&conversation_id=", 202, "target"},
+		{"", "repair_job_id=", 202, "repair"},
+		{"", "", 202, "prior"},
+	} {
+		if tc.response == "prior" {
+			f.put(t, "users/"+uploadOwner+"/sync_content_ledger/"+item.Content, map[string]any{"status": "completed"})
+		}
+		calls := 0
+		f.wave(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			raw, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(raw, body.Bytes()) || r.URL.RawQuery != tc.query ||
+				r.URL.Host != "backend-sync-hhibjajaja-uc.a.run.app" || r.URL.Path != "/v2/sync-local-files" ||
+				r.Header.Get("Authorization") != apitest.Bearer(uploadOwner) || tc.key != "" && r.Header.Get(tc.key) != "test" {
+				t.Error("incumbent request changed")
+			}
+			return incumbentReply(tc.code, tc.response), nil
+		})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v2/sync-local-files", bytes.NewReader(body.Bytes()))
+		req.URL.RawQuery = tc.query
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("Authorization", apitest.Bearer(uploadOwner))
+		if tc.key != "" {
+			req.Header.Set(tc.key, "test")
+		}
+		out := httptest.NewRecorder()
+		f.handler.ServeHTTP(out, req)
+		if calls != 1 || out.Code != tc.code || out.Body.String() != tc.response || out.Header().Get("X-Omi-Wal-Coverage") != "pass-through" || f.objects.attempts != 0 {
+			t.Errorf("%s: status %d, forwarded %d, staged %d", tc.response, out.Code, calls, f.objects.attempts)
+		}
+	}
+	f.counts(t, 0, 0)
+}
+
+func TestUploadWaveOwnerAndDecode(t *testing.T) {
+	item := recordedUploads(t)[0]
+	for _, name := range []string{"established", "python", "to_go", "to_python", "byok", "staging-error", "terminal", "retry"} {
+		t.Run(name, func(t *testing.T) {
+			f := openUpload(t)
+			input := item
+			want, forward := 202, false
+			switch name {
+			case "python", "to_go", "to_python":
+				f.put(t, fmt.Sprintf("batch_pipeline_prod_owners/%x", sha256.Sum256([]byte(uploadOwner))), map[string]any{"batch_engine": name, "go_batch_external": name != "python", "batch_engine_epoch": 2})
+				forward = true
+			case "byok":
+				f.put(t, "users/"+uploadOwner, map[string]any{"byok": map[string]any{"active": true}})
+				forward = true
+			case "staging-error":
+				f.objects.fail = 1
+				want = 503
+			case "terminal", "retry":
+				input = fixture(t, "torn")
+				want = 400
+				if name == "retry" {
+					t.Setenv("SYNC_DECODE_FAILURE_TERMINAL_REFUSAL", " OFF ")
+					want = 503
+				}
+			}
+			n := 0
+			f.wave(t, func(_ *http.Request) (*http.Response, error) { n++; return incumbentReply(202, "incumbent"), nil })
+			out := f.post(t, input, "")
+			if out.Code != want || (n == 1) != forward || n > 1 || forward && f.objects.attempts != 0 ||
+				strings.Contains(out.Body.String(), "audio_decode_failed") != (want == 400) {
+				t.Fatalf("status %d, forwarded %d, staged %d", out.Code, n, f.objects.attempts)
+			}
+			if name == "established" {
+				f.counts(t, 1, 1)
+			} else {
+				f.counts(t, 0, 0)
+			}
+		})
+	}
+}
+
+func TestUploadWaveColdGateBudget(t *testing.T) {
+	var bill firestoreBill
+	f := openUploadOn(t, docstoretest.OpenAccounted(t, bill.accounting()))
+	f.wave(t, func(_ *http.Request) (*http.Response, error) {
+		t.Error("ordinary upload forwarded")
+		return incumbentReply(500, ""), nil
+	})
+	item := recordedUploads(t)[0]
+	for _, want := range []int{13, 7} {
+		var code int
+		reads, _, writes := bill.measure(func() { code = f.post(t, item, "").Code })
+		t.Logf("cold gate HTTP %d: %d reads, %d writes", code, reads, writes)
+		if code != 202 || reads != want || writes != 0 {
+			t.Fatalf("wanted 202, %d reads, no writes", want)
+		}
 	}
 }

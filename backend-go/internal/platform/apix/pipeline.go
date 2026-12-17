@@ -157,26 +157,7 @@ func (x *exchange) run(request context.Context) {
 	x.connectionDeadline(ctx, writeGrace)
 
 	if policy.StreamUpload {
-		select {
-		case x.m.uploads <- struct{}{}:
-			defer func() { <-x.m.uploads }()
-		default:
-			x.write(fromRules(rules.GateUnavailable()))
-			return
-		}
-		if refusal := x.admit(ctx, nil); refusal != nil {
-			x.write(x.orInterrupted(ctx, *refusal))
-			return
-		}
-		in := x.input(nil)
-		in.Upload = http.MaxBytesReader(x.w, x.r.Body, policy.MaxBodyBytes)
-		in.Length = x.r.ContentLength
-		out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
-		if err != nil {
-			x.write(x.classify(ctx, err))
-			return
-		}
-		x.serve(request, out)
+		x.upload(ctx)
 		return
 	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)

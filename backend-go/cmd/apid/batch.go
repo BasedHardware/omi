@@ -172,7 +172,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err

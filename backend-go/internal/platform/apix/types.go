@@ -126,6 +126,8 @@ type Input struct {
 
 // Output is a handler's response.
 type Output struct {
+	// ForwardUpload is valid only before the first custody effect.
+	ForwardUpload bool
 	// Status is the HTTP status; zero means 200.
 	Status int
 	// Body is marshalled with encoding/json; nil means no body.

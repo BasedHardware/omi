@@ -24,6 +24,7 @@ import (
 
 // Store composes workerd's stores without introducing a second admission ledger.
 type Store struct {
+	OrdinaryOnly, RetryDecodeFailure bool
 	Artifacts                        RecordArtifacts
 	Waits                            WaitPolicy
 	Docs                             *docstore.Store
@@ -125,6 +126,8 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	var h handback
 	var refused *api.RefusedError
 	switch {
+	case errors.Is(err, api.ErrIncumbent):
+		return api.Status{}, api.ErrIncumbent
 	case errors.As(err, &h):
 		return api.Status{}, s.resume(ctx, c, h)
 	case errors.As(err, &refused):
@@ -132,6 +135,9 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, api.ErrPrivacyBlocked):
 		return api.Status{}, api.ErrPrivacyBlocked
 	case errors.Is(err, api.ErrDecodeFailed):
+		if s.RetryDecodeFailure {
+			return api.Status{}, api.ErrUnavailable
+		}
 		return api.Status{}, api.ErrDecodeFailed
 	case err != nil:
 		return api.Status{}, api.ErrUnavailable
@@ -205,6 +211,11 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 // also decodes and enrolls here, and reads again before its epoch stages.
 func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
 	auth, err := s.admit(ctx, a, b)
+	// The only handoff point under the barriers. No SQL admission, owner
+	// transition, decode or object creation has run, even on an uncertain read.
+	if s.OrdinaryOnly && !errors.Is(err, api.ErrPrivacyBlocked) && (err != nil || auth.epoch <= 0) {
+		return authority{}, nil, api.ErrIncumbent
+	}
 	if err != nil || auth.epoch > 0 {
 		return auth, nil, err
 	}

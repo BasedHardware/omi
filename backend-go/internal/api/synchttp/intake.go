@@ -46,13 +46,7 @@ func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, 
 				case route.Method == probeMethod:
 					return p.uploadProbe(ctx, c, in, intake)
 				case route.Pattern == local:
-					select {
-					case processing <- struct{}{}:
-						defer func() { <-processing }()
-					case <-ctx.Done():
-						return output{}, ctx.Err()
-					}
-					return p.receive(ctx, c, in, false, intake), nil
+					return p.processUpload(ctx, c, in, intake, processing)
 				default:
 					return p.serve(ctx, c, in, route.Method, route.Pattern), nil
 				}
@@ -70,7 +64,8 @@ func UploadDeclaration(byokHeaders []string) apix.Unit {
 	probe.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	upload := routePolicy("POST", local)
 	upload.StreamUpload = true
-	upload.MaxBodyBytes = 20*maxPart + (1 << 20)
+	upload.MaxBodyBytes = 1000*maxPart + (1 << 20)
+	upload.Headers = append(upload.Headers, "X-Omi-Phone-First")
 	upload.Headers = append(upload.Headers, byokHeaders...)
 	probe.Headers = append(probe.Headers, byokHeaders...)
 	return apix.Unit{Name: UploadName, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{
@@ -170,6 +165,9 @@ func (p Ports) submitUpload(ctx context.Context, c apix.Call, b Batch, files []c
 
 func submitted(ctx context.Context, c apix.Call, b Batch, raw [][]byte, intake UploadIntake) output {
 	s, err := intake.Submit(ctx, c, b, raw)
+	if errors.Is(err, ErrIncumbent) {
+		return output{ForwardUpload: true}
+	}
 	if refused := (*RefusedError)(nil); errors.As(err, &refused) {
 		if o := policyResult(refused.Admission, &b); o.Status != 0 {
 			return o
@@ -183,4 +181,53 @@ func submitted(ctx context.Context, c apix.Call, b Batch, raw [][]byte, intake U
 		return workerError(ErrUnavailable)
 	}
 	return start(s, false)
+}
+
+// The upload wave excludes all query and special-header shapes in the shell.
+// A multipart or policy exception is Python's to interpret. No discovery,
+// enrollment, recovery, or Record settlement runs on this path.
+func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) output {
+	forward := output{ForwardUpload: true}
+	files, o := parts(in, false)
+	if o.Status != 0 || len(files) > 20 {
+		return forward
+	}
+	count := len(files)
+	files = canonical(files)
+	if len(files) != count || !withinBounds(files) {
+		return forward
+	}
+	b := Batch{Received: p.Clock.Now(), Device: device(in)}
+	if o = validate(files, &b, float64(b.Received.UnixMicro())/1e6, false); o.Status != 0 {
+		return forward
+	}
+	claims := make([]Claim, len(files))
+	raw := make([][]byte, len(files))
+	for i, f := range files {
+		if strings.Contains(f.Name, "_clke") || f.Timestamp < 1704067200 {
+			return forward
+		}
+		claims[i] = Claim{Name: f.Name, SHA256: f.SHA256}
+		raw[i] = f.data
+		b.Files = append(b.Files, f.File)
+	}
+	b.ContentID = p.identity(c.Tenant(), claims)
+	admission, err := intake.Preflight(ctx, c, b)
+	if err != nil || admission.Refuses(b) {
+		return forward
+	}
+	return submitted(ctx, c, b, raw, intake)
+}
+
+func (p Ports) processUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake, processing chan struct{}) (output, error) {
+	select {
+	case processing <- struct{}{}:
+		defer func() { <-processing }()
+	case <-ctx.Done():
+		return output{}, ctx.Err()
+	}
+	if p.OrdinaryOnly {
+		return p.ordinaryUpload(ctx, c, in, intake), nil
+	}
+	return p.receive(ctx, c, in, false, intake), nil
 }

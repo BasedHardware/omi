@@ -154,6 +154,9 @@ func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, 
 		}
 	}
 	if b.Lane == "backfill" && plan == "unlimited_v2" && s.BackfillLimit > 0 {
+		if s.OrdinaryOnly {
+			return api.ErrUnavailable
+		}
 		return s.checkDay(tx, uid, b, p)
 	}
 	return nil
@@ -209,6 +212,10 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
 	epoch, ok := owner["batch_engine_epoch"].(int64)
 	engine, pinned := owner["batch_engine"]
 	external := owner["go_batch_external"] == true && ok && epoch > 0 && epoch < math.MaxInt64
+	established := engine == "go" && external
+	if s.OrdinaryOnly && !established {
+		return authority{}, api.ErrUnavailable
+	}
 	if engine == "to_python" && external {
 		return authority{epoch: epoch, handback: true}, nil
 	}

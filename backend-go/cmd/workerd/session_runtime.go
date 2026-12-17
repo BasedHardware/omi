@@ -108,13 +108,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
-	mux.Handle("POST "+sessionAdmissionPath, edge.authFunded(edge.admit))
-	mux.Handle("POST /internal/batch/session-receipt", edge.auth(edge.receipt))
-	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
-	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
-	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
-	}))
+	edge.registerSessionRoutes(mux)
 	mux.Handle(batchComputePath, compute.routes())
 	registerSessionPrivacy(mux, batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
@@ -319,4 +313,14 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
+}
+
+func (s sessionHTTP) registerSessionRoutes(mux *http.ServeMux) {
+	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
+	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
+	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
+	}))
 }

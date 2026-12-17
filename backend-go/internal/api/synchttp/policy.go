@@ -32,6 +32,7 @@ type PortError string
 
 // Port failures have closed meanings and never expose upstream error strings.
 const (
+	ErrIncumbent      PortError = "incumbent upload"
 	ErrPrivacyBlocked PortError = "privacy blocked"
 	ErrDecodeFailed   PortError = "audio decode failed"
 	ErrUnavailable    PortError = "batch unavailable"
