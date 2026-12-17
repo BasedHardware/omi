@@ -144,6 +144,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Future<double?> _writeLevel(double value, {required bool brightness, bool preview = false}) async {
     final deviceId = context.read<DeviceProvider>().pairedDevice?.id;
     var attemptedWrite = false;
+    var reportedError = false;
     int? actual;
     try {
       final connection = deviceId == null ? null : await ServiceManager.instance().device.ensureConnection(deviceId);
@@ -158,10 +159,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
         }
       }
     } catch (_) {
-      // Handled below based on whether a write was attempted and confirmed.
+      if (!preview && mounted) {
+        reportedError = true;
+        OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+      }
     }
     if (preview || !mounted) return null;
-    if (actual != value.round()) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+    if (!reportedError && actual != value.round()) {
+      OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+    }
     if (actual != null) {
       setState(() {
         if (brightness) {

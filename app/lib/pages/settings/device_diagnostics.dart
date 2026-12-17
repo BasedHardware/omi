@@ -86,6 +86,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   void initState() {
     super.initState();
     PlatformManager.instance.analytics.track('Diagnostics Opened');
+    // omi-perf-allow: unselected-provider-listener -- _connectionChanged returns immediately when _connected == _isConnected
     _device = context.read<DeviceProvider>()..addListener(_connectionChanged);
     _connected = _isConnected;
     _loadAll();

@@ -198,7 +198,9 @@ class OnDeviceSettingsView extends StatelessWidget {
                       value: settings.enabled,
                       onChanged: (value) {
                         unawaited(() async {
-                          await controller.updateSettings(settings.copyWith(enabled: value, saveLiveHours: false));
+                          await controller.updateSettings(
+                            settings.copyWith(enabled: value, saveLiveHours: value ? settings.saveLiveHours : false),
+                          );
                           if (!context.mounted || !value) return;
                           final model = controller.model;
                           if (!model.engineResolved) await model.refresh();
