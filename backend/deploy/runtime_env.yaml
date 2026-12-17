@@ -21,6 +21,9 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          OMI_FALLBACK_STT_ZERO_BASELINE:
+            value: '1'
+            category: ops_kill
           LIVE_PRIVACY_LEASE:
             value: shadow
             category: ops_kill
@@ -3049,6 +3052,9 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          OMI_FALLBACK_STT_ZERO_BASELINE:
+            value: '1'
+            category: ops_kill
           LIVE_PRIVACY_LEASE:
             value: shadow
             category: ops_kill

@@ -517,6 +517,10 @@ env:
     value: "http://prod-omi-llm-gateway.prod-omi-backend.svc.cluster.local:8080"
   - name: OMI_ENV_STAGE
     value: "prod"
+  # Zero-baseline omi_fallback_total STT matrix for the listen alerts; only listen
+  # builds it (utils/observability/fallback.py). Remove to drop it here too.
+  - name: OMI_FALLBACK_STT_ZERO_BASELINE
+    value: "1"
   - name: OMI_LLM_GATEWAY_FEATURE_MODE
     value: "gateway"
   # Cached-evidence shadow only; authoritative grouping stays incumbent.
