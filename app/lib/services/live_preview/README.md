@@ -15,6 +15,8 @@ The server grants it on `service_status` `ready` / `mobile_batch_admission` with
 `local_preview: true` and `mobile_standard_batch: true`. The grant is
 socket-scoped: close, reconnect and account change clear it until re-granted,
 and it rides `MobileStandardBatch.authorize` (same two-minute expiry).
+A legacy `mobile_standard_batch: true` without `local_preview: true` leaves
+audio on the ordinary socket and safety WAL path.
 
 A client asks only when its routing can journal pendant audio: an Omi pendant
 on an Opus codec, auto-sync on, no Transcribe Later, no custom STT, not kept on
