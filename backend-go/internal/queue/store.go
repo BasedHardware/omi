@@ -62,7 +62,7 @@ func Open(
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	main.MaxConns = pg.Int32(cfg.Workers + mainPoolSpare)
+	main.MaxConns = pg.Int32(cfg.Workers + mainPoolSpare + cfg.ExtraConns)
 	main.BeforeConnect = cfg.BeforeConnect
 	main.ConnConfig.RuntimeParams["statement_timeout"] = "15000"
 	main.ConnConfig.RuntimeParams["lock_timeout"] = "12000"

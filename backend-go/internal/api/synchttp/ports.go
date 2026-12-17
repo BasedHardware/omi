@@ -170,6 +170,7 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
+	RecordLog func(string)
 	Store     Metadata
 	Cache     Cache
 	Blobs     BlobStager

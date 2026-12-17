@@ -225,7 +225,10 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
         text = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text(encoding="utf-8")
         for old, new, diagnostic in (
             ("      control_sha:\n", "      renamed_control_sha:\n", "must expose the optional control_sha string input"),
-            (CHECKER.LISTEN_PINNED_CHECKOUT, CHECKER.LISTEN_PINNED_CHECKOUT.replace("'main'", "github.sha"),
+            # SCA-9487: a blank control_sha must not fall back to moving main for prod.
+            (CHECKER.LISTEN_PINNED_CHECKOUT,
+             "ref: ${{ inputs.control_sha != '' && github.sha || "
+             "(github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch) }}",
              "must pin the dispatch checkout and verify exact control before deployment"),
             (CHECKER.LISTEN_LEGACY_ANCESTRY, 'if [[ "$EXPECTED_SHA" != "$CHECKED_OUT_SHA" ]]; then',
              "must retain expected_sha containment for legacy admission"),

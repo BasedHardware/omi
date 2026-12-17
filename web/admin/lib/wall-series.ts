@@ -1504,7 +1504,7 @@ function ledgerMarginFrames(
   for (const l of ledger?.lines ?? [])
     dayLines.set(l.day, [...(dayLines.get(l.day) ?? []), l]);
   return Array.from(settled.entries()).map(([day, plans]) => {
-    // Real Prod COGS adds memo Redis and PostHog on top of all-in, spread by
+    // Real Prod COGS adds memo Product SaaS and PostHog on top of all-in, spread by
     // each segment's share of all-in. Dollars already inside all-in stay put.
     const extra = memoProdSaasUsd(dayLines.get(day) ?? []);
     const allInCents = Array.from(plans.values()).reduce(

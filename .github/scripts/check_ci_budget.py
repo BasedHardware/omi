@@ -396,6 +396,17 @@ def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: d
     return after_types - before_types == {"ready_for_review"} and before_types <= after_types
 
 
+def dispatch_input_settings(inputs):
+    """Keep input names and behavior when comparing manual dispatches for cost."""
+    if not isinstance(inputs, dict):
+        return inputs
+    return {
+        name: {key: value for key, value in spec.items() if key != "description"}
+        if isinstance(spec, dict) else spec
+        for name, spec in inputs.items()
+    }
+
+
 def trigger_widened(before: dict, after: dict) -> bool:
     """A conservative semantic comparison of GitHub event filters."""
     if set(after) - set(before):
@@ -403,6 +414,9 @@ def trigger_widened(before: dict, after: dict) -> bool:
     for event in set(before) & set(after):
         old = before[event] if isinstance(before[event], dict) else {}
         new = after[event] if isinstance(after[event], dict) else {}
+        if event == "workflow_dispatch" and "inputs" in old and "inputs" in new:
+            old = {**old, "inputs": dispatch_input_settings(old["inputs"])}
+            new = {**new, "inputs": dispatch_input_settings(new["inputs"])}
         for field in ("branches", "paths", "types"):
             old_values = old.get(field)
             new_values = new.get(field)

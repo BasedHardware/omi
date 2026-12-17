@@ -32,7 +32,7 @@ func TestSplitNativeRecording(t *testing.T) {
 			want := []string{"Part1.", "Part2.", "Part3.", "Part4.", "Part5.", "Part6.", "Part7."}
 			f.admitSplitRecording(len(want), tc.lateParts)
 			if tc.load {
-				// Same owner, different session. Its old chunk must remain idle-only.
+				// Same owner, different session. Its old chunk waits for an aged turn.
 				f.admitOtherClip(recordCapture-3600, false)
 			}
 			loadStart := float64(time.Now().Unix() - 120)
@@ -54,9 +54,10 @@ func TestSplitNativeRecording(t *testing.T) {
 					break
 				}
 			}
+			// Steady fresh arrivals cannot starve it: an aged turn claims it once.
 			if tc.load && f.count(`SELECT count(*) FROM session_chunks WHERE kind='external_upload'
-				AND metadata->>'fresh'='false' AND state='pending' AND attempts=0`) != 1 {
-				t.Fatal("an unrelated late chunk used foreground capacity")
+				AND metadata->>'fresh'='false' AND state<>'pending' AND attempts=1`) != 1 {
+				t.Fatal("an unrelated late chunk starved behind fresh arrivals")
 			}
 			// Bind, then publish after the ordinary debounce, including partial results.
 			target := sessionprivacy.PublicationTarget{UID: f.uid, ID: f.sid}

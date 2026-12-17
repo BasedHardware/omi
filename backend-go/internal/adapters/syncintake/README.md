@@ -64,3 +64,32 @@ TestRetryFastAPI runs the selected PUT against Redis and the Firestore
 emulator. TestWaitPolicy covers the default switches and invalid cohorts.
 Regenerate the synthetic captures from backend/ with
 `OMI_ENV_STAGE=local PROVIDER_MODE=offline PYTHONPATH=. ENCRYPTION_SECRET=omi_test_secret_0123456789abcdef0123 SYNC_CONTENT_ID_SECRET=synthetic-test-key .venv/bin/python ../backend-go/internal/adapters/syncintake/testdata/record_retry.py`.
+
+## Registered Record uploads
+
+A named POST looks up its existing dispatcher before ordinary session
+enrollment. A conversation memo is advisory and can repeat only the two
+conversation-wide waits when handoff is disabled and no handoff is present.
+Coverage memos bind every job field, filename and byte. A hit never renews
+its TTL. Record waits pace just one upload through the response body. A
+Retry-After header would pause unrelated uploads on shipped clients.
+
+TestRecordFastAPI, TestRecordPCMAndMemo, TestRecordFences,
+TestRecordDuplicateReplay and TestRecordEnvelope use the Firestore and
+Redis emulators. The artifact fixture serves Python-sealed PCM on loopback.
+Regenerate post.json using the retry fixture command above with
+`record_post.py` in place of `record_retry.py`. The fixture records the
+FastAPI response helpers and Python keys, not a production trace.
+
+Only a committed native record with proven sample coverage can gain a
+new content alias. Envelope settlement requires an already accepted,
+owner-bound all-file bundle. The transaction rereads the owner, gates,
+privacy generation, record and job versions, retains originals, and
+releases only still-pending charges. An absent or inconsistent ledger
+leaves the bundle pending. Neither proof enqueues a provider job.
+
+Keep the Python route for first-time original handoff, recovery and gap
+fill, source-position or packet proof, retained formats requiring an
+unsupported decoder, and legacy ownership changes. No routing is enabled
+here. Record artifact reads require BUCKET_BATCH_PIPELINE and a matching
+encrypted, generation-pinned reference.

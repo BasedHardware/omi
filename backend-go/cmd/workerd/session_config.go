@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
@@ -17,6 +18,7 @@ type sessionConfig struct {
 	modulateKey, sonioxKey            string
 	byok, nativeRecord                bool
 	disableAmbientIdleOnly            bool
+	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
 }
 
@@ -31,6 +33,15 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil
+	}
+	// Calibrated to backend/config/batch_pipeline_vendor_health.py DEFAULT_MAX_IN_FLIGHT['soniox'] = 6:
+	// prod runs 2 replicas with maxSurge=1 (at most 3 pods during roll), so 3 x 2 = 6 fleet-wide.
+	s.vendorConcurrency = 2
+	if raw, ok := lookup("GO_BATCH_VENDOR_CONCURRENCY"); ok {
+		s.vendorConcurrency, err = strconv.Atoi(raw)
+		if err != nil || s.vendorConcurrency < 1 || s.vendorConcurrency > 32 {
+			return errors.New("GO_BATCH_VENDOR_CONCURRENCY must be an integer between 1 and 32")
+		}
 	}
 	if err = s.receipts.read(lookup); err != nil {
 		return err

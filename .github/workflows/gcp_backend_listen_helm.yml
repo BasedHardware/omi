@@ -260,7 +260,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          ref: ${{ inputs.control_sha != '' && github.sha || (github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch) }}
+          ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || github.event.inputs.branch }}
           fetch-depth: 0
 
       - name: Verify exact listen control SHA
