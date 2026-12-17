@@ -10,6 +10,8 @@ import pytest
 from google.cloud.firestore_v1.types import Document, Write
 
 from database import conversation_read_cache as cache
+
+REAL_EPOCH = cache._epoch  # pyright: ignore[reportPrivateUsage]
 from database import conversations as conversations_db
 from database import firestore_write_probe as probe
 
@@ -22,8 +24,14 @@ def fresh(monkeypatch):
     monkeypatch.delenv(cache.ENV, raising=False)
     monkeypatch.delenv(cache.TTL_ENV, raising=False)
     monkeypatch.setattr(probe, '_installed', True)
+    monkeypatch.setattr(cache, '_epoch', lambda uid, cid: EPOCH[(uid, cid)] if (uid, cid) in EPOCH else 'n:0')
+    EPOCH.clear()
     yield
     cache.clear()
+
+
+# The cross-instance Redis epoch each test sees (database.conversation_epoch); 'n:0' unless set; None is unreadable.
+EPOCH: dict = {}
 
 
 @pytest.fixture
@@ -45,7 +53,9 @@ def firestore(monkeypatch):
 
 
 def counts():
-    return {r: cache.READS.labels(r)._value.get() for r in ('hit', 'miss', 'fenced', 'off')}  # pyright: ignore
+    return {
+        r: cache.READS.labels(r)._value.get() for r in ('hit', 'miss', 'fenced', 'unfenced', 'off')
+    }  # pyright: ignore
 
 
 def read(mode: bool | str = True):
@@ -228,6 +238,45 @@ def test_off_every_read_reaches_firestore(firestore, monkeypatch, arrange):
     conversations_db.get_conversation('u', 'c', cache=True)
     assert firestore.reads == 2
     assert moved(before) == {'off': 2}
+
+
+def test_a_delete_on_another_instance_ends_the_hit(firestore):
+    """Panel F1: instance B deletes (bumping the epoch); instance A's next display read goes to Firestore."""
+    read()
+    EPOCH[('u', 'c')] = 'n:1'  # conversation_epoch bumped by the delete on another instance
+    firestore.row = None
+    assert conversations_db.get_conversation('u', 'c', cache=True) is None
+    assert firestore.reads == 2
+
+
+@pytest.mark.parametrize('state', ['pending', 'error'])
+def test_an_unreadable_or_pending_epoch_never_hits_or_stores(firestore, monkeypatch, state):
+    from database import conversation_epoch
+
+    def observe(uid, cid):
+        return conversation_epoch.EpochObservation(value='n:0', **{state: True})
+
+    read()  # stored under the healthy epoch 'n:0'
+    monkeypatch.setattr(cache, '_epoch', REAL_EPOCH)
+    monkeypatch.setattr(conversation_epoch, 'observe', observe)
+    before = counts()
+    read()
+    read()
+    assert firestore.reads == 3
+    assert moved(before) == {'unfenced': 2}
+
+
+def test_a_redis_failure_reads_firestore(firestore, monkeypatch):
+    from database import conversation_epoch
+
+    def down(uid, cid):
+        raise ConnectionError('redis down')
+
+    monkeypatch.setattr(cache, '_epoch', REAL_EPOCH)
+    monkeypatch.setattr(conversation_epoch, 'observe', down)
+    read()
+    read()
+    assert firestore.reads == 2
 
 
 def test_only_get_routes_opt_in():
