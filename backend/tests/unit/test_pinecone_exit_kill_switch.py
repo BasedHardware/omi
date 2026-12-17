@@ -173,20 +173,28 @@ def test_lexical_action_item_search_reads_newest_first_with_legacy_rows(monkeypa
     ]
     calls = []
 
+    # A full open bucket cannot crowd out recent completed rows: they come from their own read.
+    done_rows = [
+        {'id': 'a4', 'description': 'Finish budget review slides', 'completed': True},
+        {'id': 'a5', 'description': 'Budget review sign-off', 'completed': True},
+    ]
+
     def get_action_items(uid, **kwargs):
         calls.append((uid, kwargs))
-        return list(rows)
+        return list(done_rows if kwargs.get('completed') else rows)
 
     monkeypatch.setattr(action_item_lexical_search.action_items_db, 'get_action_items', get_action_items)
 
     ids = action_item_lexical_search.lexical_search_action_item_ids('u', 'budget review', limit=10)
 
-    assert ids == ['a1', 'legacy', 'a4']
-    ((uid, kwargs),) = calls
+    assert ids == ['a1', 'legacy', 'a4', 'a5']
+    (_, open_kwargs), (_, done_kwargs) = calls
     # start_date selects the indexed created_at-descending read; the probe keeps legacy open rows.
-    assert uid == 'u' and kwargs['limit'] == 150 and kwargs['probe_filtered_legacy'] is True
-    assert 'completed' not in kwargs
-    assert timedelta(days=364) < NOW - kwargs['start_date'] < timedelta(days=366)
+    assert open_kwargs['limit'] == 100 and open_kwargs['probe_filtered_legacy'] is True
+    assert 'completed' not in open_kwargs
+    assert done_kwargs['completed'] is True and done_kwargs['limit'] == 50
+    for kwargs in (open_kwargs, done_kwargs):
+        assert timedelta(days=364) < NOW - kwargs['start_date'] < timedelta(days=366)
 
 
 def test_action_item_search_routes_use_lexical_ids(monkeypatch, pinecone_off):
