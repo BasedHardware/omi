@@ -92,27 +92,19 @@ def next_month(month: str) -> str:
 # Writes and storage have no Prometheus series in this repo, so they stay on the
 # invoice fallback whenever read-unit telemetry is absent or not positive.
 PINECONE_USD_PER_MILLION_RU = 16
-PINECONE_READ_UNITS_SERIES = 'd_pinecone_read_units'
+PINECONE_GMP_READ_UNITS_SERIES = 'd_gmp_pinecone_read_units'
+PINECONE_LOCAL_READ_UNITS_SERIES = 'd_pinecone_read_units'
 
 
-def pinecone_read_units_by_day(prom: dict | None) -> dict[str, float]:
-    """Positive daily read units from pull_prometheus's artifact. Anything unusable is {}.
-
-    The bucket at time T carries increase(...[1d]) over usage day T-1. A missing series,
-    a failed query, a non-finite sample or a non-positive total leaves that day out so
-    the caller keeps the Mercury invoice carry.
-    """
-    if not isinstance(prom, dict):
-        return {}
-    daily = prom.get('daily')
-    entry = daily.get(PINECONE_READ_UNITS_SERIES) if isinstance(daily, dict) else None
+def _parse_daily_units_entry(entry: dict | None) -> tuple[bool, dict[str, float]]:
+    """Parse one `pull_prometheus.py` daily entry into (ok, {usage_day: positive_units})."""
     result = entry.get('result') if isinstance(entry, dict) else None
     if not isinstance(result, dict) or result.get('status') != 'success':
-        return {}
+        return False, {}
     data = result.get('data')
     series = data.get('result') if isinstance(data, dict) else None
     if not isinstance(series, list):
-        return {}
+        return False, {}
     totals: dict[str, float] = {}
     for item in series:
         values = item.get('values') if isinstance(item, dict) else None
@@ -130,7 +122,33 @@ def pinecone_read_units_by_day(prom: dict | None) -> dict[str, float]:
             if not math.isfinite(units) or units <= 0:
                 continue
             totals[day] = totals.get(day, 0.0) + units
-    return {day: units for day, units in totals.items() if units > 0 and math.isfinite(units)}
+    return True, {day: units for day, units in totals.items() if units > 0 and math.isfinite(units)}
+
+
+def pinecone_read_units_by_day(prom: dict | None) -> dict[str, float]:
+    """Positive daily read units combining disjoint Cloud Run (GMP) and GKE (local) series.
+
+    Cloud Run holds the primary Pinecone query volume and exports only to GMP
+    (`d_gmp_pinecone_read_units`, cluster="__run__"). Fail closed to {} whenever the GMP
+    Cloud Run query is missing or errored so a partial local-only series never replaces
+    the invoice carry with a fraction of real usage. When GMP succeeds with positive units
+    on a day, any disjoint local GKE units (`cluster!="__run__"`) on that day are added.
+    """
+    if not isinstance(prom, dict):
+        return {}
+    daily = prom.get('daily')
+    if not isinstance(daily, dict):
+        return {}
+    gmp_ok, gmp_totals = _parse_daily_units_entry(daily.get(PINECONE_GMP_READ_UNITS_SERIES))
+    if not gmp_ok or not gmp_totals:
+        return {}
+    local_ok, local_totals = _parse_daily_units_entry(daily.get(PINECONE_LOCAL_READ_UNITS_SERIES))
+    combined = dict(gmp_totals)
+    if local_ok:
+        for day, units in local_totals.items():
+            if day in combined:
+                combined[day] += units
+    return combined
 
 
 def pinecone_usage_price(units: float) -> tuple[float, str]:
@@ -480,14 +498,13 @@ def assemble(
         prepaid = basis['adjustments']['prepaid_run_rate']
         run_days = int(prepaid['days'])
         pinecone_cash = {d: by_vendor[d, 'pinecone'] for d in days(cash['start'], cash['end'])}
-        # Pinecone uses one canonical source ('pinecone') so Prometheus RU pricing and
+        # Pinecone uses one canonical source ('pinecone') so GMP+GKE RU pricing and
         # monthly invoice reconciliation can never double-count the same day under two
         # sources or disturb `source='prometheus'` Modulate rows. Closed months take the
-        # posted covering invoice; open months take Prometheus RU ($16/M) when present,
-        # falling back to interim carry only on `dates` so later daily runs never
-        # overwrite earlier measured RU days.
+        # posted covering invoice; every open-month day in `window` takes measured RU
+        # ($16/M, pulled across the full open month by pull_prometheus.py) when positive,
+        # falling back to interim invoice carry whenever RU telemetry is absent.
         pinecone_units = pinecone_read_units_by_day(read(raw, 'prom_stt_7d.json'))
-        prometheus_days = set(dates)
         for day in window:
             # Memo cash: tooling and seats, outside both margins (rulings b, c).
             for vendor, line in (('anthropic', 'saas_anthropic_seats'), ('xai', 'xai'), ('replicate', 'replicate')):
@@ -514,7 +531,7 @@ def assemble(
                 if units > 0:
                     ru_priced = pinecone_usage_price(units)
                     add(day, 'pinecone', 'pinecone', 'measured', ru_priced[0], ru_priced[1])
-                elif day in prometheus_days and priced is not None:
+                elif priced is not None:
                     add(day, 'pinecone', 'pinecone', 'estimate', priced[0], priced[1])
 
     fees = read(raw, 'stripe_fee_daily.json', {})

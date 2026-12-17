@@ -1399,27 +1399,42 @@ def test_firestore_backup_restore_drill_matches_as_a_dated_app_engine_sku(tmp_pa
     assert "sku.description LIKE 'Cloud Firestore Backup Restore Operation (named databases) Iowa'" in predicate
 
 
-def _prom_read_units(day: str, units: str, status: str = 'success') -> dict:
+def _prom_read_units(
+    day: str,
+    gmp_units: str,
+    *,
+    local_units: str | None = None,
+    gmp_status: str = 'success',
+    local_status: str = 'success',
+) -> dict:
     bucket = int((dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)).timestamp())
-    return {
-        'daily': {
-            'd_pinecone_read_units': {
-                'query': 'sum(increase(omi_pinecone_read_units_total[1d]))',
-                'datasource': 'prometheus',
-                'result': {
-                    'status': status,
-                    'data': {'result': [{'metric': {}, 'values': [[bucket, units]]}]},
-                },
-            }
+    daily = {
+        'd_gmp_pinecone_read_units': {
+            'query': 'sum(increase(omi_pinecone_read_units_total{project_id="based-hardware",cluster="__run__"}[1d]))',
+            'datasource': 'gmp-cloud-run',
+            'result': {
+                'status': gmp_status,
+                'data': {'result': [{'metric': {}, 'values': [[bucket, gmp_units]]}]},
+            },
         }
     }
+    if local_units is not None:
+        daily['d_pinecone_read_units'] = {
+            'query': 'sum(increase(omi_pinecone_read_units_total{cluster!="__run__"}[1d]))',
+            'datasource': 'prometheus',
+            'result': {
+                'status': local_status,
+                'data': {'result': [{'metric': {}, 'values': [[bucket, local_units]]}]},
+            },
+        }
+    return {'daily': daily}
 
 
 def test_pinecone_read_units_ignore_failures_and_non_positive_samples(modules):
     parsed = modules.assemble.pinecone_read_units_by_day(
         {
             'daily': {
-                'd_pinecone_read_units': {
+                'd_gmp_pinecone_read_units': {
                     'result': {
                         'status': 'success',
                         'data': {
@@ -1437,15 +1452,26 @@ def test_pinecone_read_units_ignore_failures_and_non_positive_samples(modules):
                             ]
                         },
                     }
-                }
+                },
+                'd_pinecone_read_units': {
+                    'result': {
+                        'status': 'success',
+                        'data': {'result': [{'values': [[86400, '250000']]}]},
+                    }
+                },
             }
         }
     )
-    # Bucket 86400 is 1970-01-02T00:00:00Z, usage day 1970-01-01. 2.0M RU x $16/M = $32.
-    assert parsed == {'1970-01-01': 2_000_000}
-    assert modules.assemble.pinecone_usage_price(2_000_000)[0] == pytest.approx(32)
+    # Bucket 86400 is 1970-01-02T00:00:00Z, usage day 1970-01-01. 2.25M RU (2.0M GMP + 0.25M local) x $16/M = $36.
+    assert parsed == {'1970-01-01': 2_250_000}
+    assert modules.assemble.pinecone_usage_price(2_250_000)[0] == pytest.approx(36)
     assert modules.assemble.pinecone_read_units_by_day(None) == {}
-    assert modules.assemble.pinecone_read_units_by_day(_prom_read_units(DAY, '100', status='error')) == {}
+    assert modules.assemble.pinecone_read_units_by_day(_prom_read_units(DAY, '100', gmp_status='error')) == {}
+    # Partial local-only series with GMP failed/missing fails closed to {} so carry is kept (F3).
+    assert (
+        modules.assemble.pinecone_read_units_by_day(_prom_read_units(DAY, '0', local_units='50000', gmp_status='error'))
+        == {}
+    )
 
 
 def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modules, tmp_path):
@@ -1456,12 +1482,12 @@ def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modul
         dict(date='2026-10-06', vendor='pinecone', category='saas', amount_usd='930', transaction_count=1)
     )
     write(raw / 'mercury_vendor_spend_daily.json', cash)
-    write(raw / 'prom_stt_7d.json', _prom_read_units(DAY, '1600000'))
+    write(raw / 'prom_stt_7d.json', _prom_read_units(DAY, '1600000', local_units='400000'))
     artifact = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
     rows = [r for r in artifact['rows'] if r['date'] == DAY and r['line'] == 'pinecone']
     assert len(rows) == 1
     assert rows[0]['source'] == 'pinecone' and rows[0]['status'] == 'measured'
-    assert rows[0]['usd'] == pytest.approx(1_600_000 * 16 / 1_000_000)
+    assert rows[0]['usd'] == pytest.approx(2_000_000 * 16 / 1_000_000)
     assert rows[0]['in_margin_basis'] is True and rows[0]['in_all_in'] is True
     assert DAY in artifact['scopes']['pinecone']
     assert not any(r['line'] == 'pinecone' and r['source'] in ('mercury', 'prometheus') for r in artifact['rows'])
@@ -1474,9 +1500,9 @@ def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modul
     assert invoice[0]['usd'] == pytest.approx(930 / 30)
     assert not any(r['line'] == 'pinecone' and r['source'] in ('mercury', 'prometheus') for r in fallback['rows'])
 
-    # Next day run: an earlier open-month day (DAY) outside the new day's Prom window is NOT
-    # re-emitted under interim carry, so yesterday's measured RU row stays intact (no double-count
-    # and no overwrite) until the covering monthly invoice posts.
+    # Next day run (F2): every open-month day in `window` keeps coverage — earlier open-month days
+    # with GMP RU telemetry keep measured RU pricing, and days without GMP telemetry fall back to
+    # the interim invoice carry instead of being silently dropped.
     next_day = '2026-11-05'
     cash2 = json.loads((raw / 'mercury_vendor_spend_daily.json').read_text())
     cash2['end'] = next_day
@@ -1484,12 +1510,41 @@ def test_pinecone_prices_positive_read_units_and_falls_back_to_the_invoice(modul
         dict(date=next_day, vendor='unmapped', category='unmapped', amount_usd='0', transaction_count=0)
     )
     write(raw / 'mercury_vendor_spend_daily.json', cash2)
-    write(raw / 'prom_stt_7d.json', _prom_read_units(next_day, '2000000'))
+    b_day = int((dt.datetime.fromisoformat(DAY).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)).timestamp())
+    b_next = int(
+        (dt.datetime.fromisoformat(next_day).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)).timestamp()
+    )
+    write(
+        raw / 'prom_stt_7d.json',
+        {
+            'daily': {
+                'd_gmp_pinecone_read_units': {
+                    'datasource': 'gmp-cloud-run',
+                    'result': {
+                        'status': 'success',
+                        'data': {'result': [{'metric': {}, 'values': [[b_day, '1500000'], [b_next, '2000000']]}]},
+                    },
+                }
+            }
+        },
+    )
     nxt = modules.assemble.assemble(raw, tmp_path / 'next', next_day, next_day, next_day)
-    assert not any(r['date'] == DAY and r['line'] == 'pinecone' for r in nxt['rows'])
-    assert DAY not in nxt['scopes'].get('pinecone', [])
-    nxt_rows = [r for r in nxt['rows'] if r['date'] == next_day and r['line'] == 'pinecone']
-    assert len(nxt_rows) == 1 and nxt_rows[0]['usd'] == pytest.approx(2_000_000 * 16 / 1_000_000)
+    by_day = {r['date']: r for r in nxt['rows'] if r['line'] == 'pinecone'}
+    assert set(by_day) == {DAY, next_day}
+    assert by_day[DAY]['status'] == 'measured' and by_day[DAY]['usd'] == pytest.approx(1_500_000 * 16 / 1_000_000)
+    assert by_day[next_day]['status'] == 'measured' and by_day[next_day]['usd'] == pytest.approx(
+        2_000_000 * 16 / 1_000_000
+    )
+
+    # Without GMP data for earlier open-month DAY, DAY still gets the interim invoice carry (never dropped).
+    write(raw / 'prom_stt_7d.json', _prom_read_units(next_day, '2000000'))
+    nxt_carry = modules.assemble.assemble(raw, tmp_path / 'next_carry', next_day, next_day, next_day)
+    by_day_carry = {r['date']: r for r in nxt_carry['rows'] if r['line'] == 'pinecone'}
+    assert set(by_day_carry) == {DAY, next_day}
+    assert by_day_carry[DAY]['status'] == 'estimate' and by_day_carry[DAY]['usd'] == pytest.approx(930 / 30)
+    assert by_day_carry[next_day]['status'] == 'measured' and by_day_carry[next_day]['usd'] == pytest.approx(
+        2_000_000 * 16 / 1_000_000
+    )
 
 
 def test_monthly_software_profit_view_keeps_prior_columns_and_medians_seven_days(modules):
