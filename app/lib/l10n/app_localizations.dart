@@ -30686,6 +30686,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi Pro is active until {date}.'**
   String shopifyClaimSuccess(String date);
+
+  /// Small text link at the bottom of the onboarding 'Where did you hear about Omi?' step, shown only to people without a paid plan. Tapping it opens a sheet to type the code from their Omi order email that unlocks the Omi Pro plan included with the purchase. 'Omi Pro' is the plan name; keep it untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Did your Omi come with Omi Pro? Enter code'**
+  String get onboardingEnterProCode;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

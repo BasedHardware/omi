@@ -5284,5 +5284,6 @@
     "shopifyClaimRevoked": "Bu teklif artık mevcut değil.",
     "shopifyClaimInvalid": "Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.",
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
-    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif."
+    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

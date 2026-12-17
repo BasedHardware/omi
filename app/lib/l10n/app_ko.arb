@@ -5249,5 +5249,6 @@
     "shopifyClaimRevoked": "이 혜택은 더 이상 사용할 수 없습니다.",
     "shopifyClaimInvalid": "이 링크는 유효하지 않습니다. 주문 이메일에서 원래 링크를 확인하세요.",
     "shopifyClaimFailed": "Omi Pro 수령에 실패했습니다. 다시 시도해 주세요.",
-    "shopifyClaimSuccess": "Omi Pro는 {date}까지 활성 상태입니다."
+    "shopifyClaimSuccess": "Omi Pro는 {date}까지 활성 상태입니다.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

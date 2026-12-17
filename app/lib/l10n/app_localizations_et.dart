@@ -17604,4 +17604,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro kehtib kuni $date.';
   }
+
+  @override
+  String get onboardingEnterProCode => 'Did your Omi come with Omi Pro? Enter code';
 }

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
@@ -58,6 +61,10 @@ Future<void> _open(WidgetTester tester,
 void main() {
   for (final enabled in [true, false]) {
     testWidgets('empty restore points to order email, code entry enabled=$enabled', (tester) async {
+      // The order-email hint is for phones that paired an Omi.
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: 0));
       await _open(tester,
           usage: _FreeUsage(enabled),
           checkout: (_, __, ___) async => PaywallCheckoutOutcome.cancelled,

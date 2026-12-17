@@ -12723,5 +12723,6 @@
     "shopifyClaimRevoked": "ఈ ఆఫర్ ఇకపై అందుబాటులో లేదు.",
     "shopifyClaimInvalid": "ఈ లింక్ చెల్లదు. ఒరిజినల్ లింక్ కోసం మీ ఆర్డర్ ఇమెయిల్‌ను చెక్ చేయండి.",
     "shopifyClaimFailed": "Omi Proను క్లెయిమ్ చేయడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి.",
-    "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది."
+    "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

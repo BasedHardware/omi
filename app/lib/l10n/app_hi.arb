@@ -5249,5 +5249,6 @@
     "shopifyClaimRevoked": "यह ऑफ़र अब उपलब्ध नहीं है।",
     "shopifyClaimInvalid": "यह लिंक अमान्य है। मूल लिंक के लिए अपना ऑर्डर ईमेल देखें।",
     "shopifyClaimFailed": "Omi Pro को क्लेम नहीं किया जा सका। कृपया पुनः प्रयास करें।",
-    "shopifyClaimSuccess": "Omi Pro {date} तक सक्रिय है।"
+    "shopifyClaimSuccess": "Omi Pro {date} तक सक्रिय है।",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

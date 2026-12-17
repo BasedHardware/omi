@@ -5249,5 +5249,6 @@
     "shopifyClaimRevoked": "Tämä tarjous ei ole enää saatavilla.",
     "shopifyClaimInvalid": "Tämä linkki ei kelpaa. Etsi alkuperäinen linkki tilauksen sähköpostista.",
     "shopifyClaimFailed": "Omi Pro:n lunastus epäonnistui. Yritä uudelleen.",
-    "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti."
+    "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

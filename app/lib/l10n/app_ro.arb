@@ -5249,5 +5249,6 @@
     "shopifyClaimRevoked": "Această ofertă nu mai este disponibilă.",
     "shopifyClaimInvalid": "Acest link este invalid. Verifică e-mailul comenzii pentru linkul original.",
     "shopifyClaimFailed": "Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.",
-    "shopifyClaimSuccess": "Omi Pro este activ până pe {date}."
+    "shopifyClaimSuccess": "Omi Pro este activ până pe {date}.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

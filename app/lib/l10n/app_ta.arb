@@ -12723,5 +12723,6 @@
     "shopifyClaimRevoked": "இந்தச் சலுகை இனி கிடைக்காது.",
     "shopifyClaimInvalid": "இந்த இணைப்பு செல்லுபடியாகாது. அசல் இணைப்பை உங்கள் ஆர்டர் மின்னஞ்சலில் பார்க்கவும்.",
     "shopifyClaimFailed": "Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.",
-    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது."
+    "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

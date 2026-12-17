@@ -12723,5 +12723,6 @@
     "shopifyClaimRevoked": "Гэтая прапанова больш недаступная.",
     "shopifyClaimInvalid": "Гэта спасылка недзейная. Знайдзіце арыгінальную спасылку ў лісце аб замове.",
     "shopifyClaimFailed": "Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.",
-    "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}."
+    "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

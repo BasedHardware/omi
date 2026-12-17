@@ -5249,5 +5249,6 @@
     "shopifyClaimRevoked": "Tawaran ini tidak lagi tersedia.",
     "shopifyClaimInvalid": "Pautan ini tidak sah. Semak e-mel pesanan anda untuk pautan asal.",
     "shopifyClaimFailed": "Gagal menuntut Omi Pro. Sila cuba lagi.",
-    "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}."
+    "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}.",
+    "onboardingEnterProCode": "Did your Omi come with Omi Pro? Enter code"
 }

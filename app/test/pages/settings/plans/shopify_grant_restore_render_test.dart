@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
@@ -29,6 +30,8 @@ void main() {
       buildSignature: '',
     );
     await SharedPreferencesUtil.init();
+    // The order-email hint is for phones that paired an Omi.
+    await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: 0));
     PlatformManager.initializeForLocalHarness();
   });
 

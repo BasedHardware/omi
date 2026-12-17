@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
@@ -397,6 +398,13 @@ void showRestoreNoPlanFeedback(BuildContext context) {
   final refusal = usage.lastPlayRestoreRefusal;
   if (refusal != null) {
     OmiFeedback.error(context, playRefusalMessage(l10n, refusal));
+    return;
+  }
+  // The order-email hint is for Omi owners (a Pro plan can come with an Omi order); a phone that
+  // never paired an Omi gets the plain answer.
+  final prefs = SharedPreferencesUtil();
+  if (prefs.btDevice.id.isEmpty && prefs.btDevices.isEmpty) {
+    OmiFeedback.info(context, l10n.freePlan);
     return;
   }
   final canRedeem = usage.canRedeemPrepaidCode;
