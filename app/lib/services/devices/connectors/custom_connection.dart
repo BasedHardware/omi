@@ -41,6 +41,8 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     // the previous session's listeners so each notification is handled once.
     await _controlSub?.cancel();
     await _audioSub?.cancel();
+    // Cleared so startAudioSubscription subscribes again on this connect.
+    _audioSub = null;
     _controlSub = transport.getCharacteristicStream(serviceUuid, controlCharacteristicUuid).listen((data) {
       final response = parseResponse(data);
 

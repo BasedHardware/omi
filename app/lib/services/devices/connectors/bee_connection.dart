@@ -106,6 +106,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
   /// [connect] is running. It runs the handshake itself once the link is up, so
   /// a link that comes up during it must not start a second one.
+  bool _inConnect = false;
 
   BeeDeviceConnection(super.device, super.transport);
 
@@ -361,6 +362,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     super.onPhysicalConnectionEstablished();
     if (!_setupStarted) return;
     _resetSession();
+    // A reconnect through connect() (a saved device's forced reconnect) brings
+    // the link up inside it; connect() runs the handshake, so don't run two at
+    // once on the same control channel.
+    if (_inConnect) return;
     final epoch = connectionEpoch;
     // Not inside the transport's state callback: the handshake writes to the link.
     unawaited(Future<void>.microtask(() => _finishSetup(epoch)));
@@ -383,11 +388,16 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
-    await BeeKeyStore.warmUp(device.id);
-    await super.connect(onConnectionStateChanged: onConnectionStateChanged);
-    await _queryFirmwareVersion();
-    if (_cachedFirmwareVersion != null) {
-      device = device.copyWith(firmwareRevision: _cachedFirmwareVersion);
+    _inConnect = true;
+    try {
+      await BeeKeyStore.warmUp(device.id);
+      await super.connect(onConnectionStateChanged: onConnectionStateChanged);
+      await _queryFirmwareVersion();
+      if (_cachedFirmwareVersion != null) {
+        device = device.copyWith(firmwareRevision: _cachedFirmwareVersion);
+      }
+    } finally {
+      _inConnect = false;
     }
     // Read the epoch after the firmware query, so a link that dropped and came
     // back during the query still gets its handshake.

@@ -567,6 +567,27 @@ void main() {
       expect(status(), BeeEncryptionStatus.ready);
     });
 
+    test('a forced reconnect through connect() runs one handshake, not two', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
+      final t = _FakeBeeTransport(sealed: true, upOnConnect: true);
+      transport = t;
+      conn = BeeDeviceConnection(BtDevice(id: id, name: 'Bee', type: DeviceType.bee, rssi: -40), t);
+      await conn.connect();
+      expect(t.writes.where((c) => c == beeCmdGetSessionNonce), hasLength(1));
+
+      // The link drops and a saved device's reconnect calls connect() again on
+      // this object; the link comes up inside that call.
+      t.emit(DeviceTransportState.disconnected);
+      t.writes.clear();
+      await conn.connect();
+      await pumpEventQueue();
+      expect(t.writes.where((c) => c == beeCmdGetSecureIds), hasLength(1));
+      expect(t.writes.where((c) => c == beeCmdGetSessionNonce), hasLength(1));
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
     test('firmware before 0.6.1 skips the handshake', () async {
       connectTo(_FakeBeeTransport(sealed: false));
       expect(await run('0.6.0'), isTrue);

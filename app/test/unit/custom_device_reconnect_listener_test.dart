@@ -8,9 +8,14 @@ import 'package:omi/services/devices/connectors/plaud_connection.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
 /// A transport that, like NativeBleTransport across a link drop, hands out the
-/// same characteristic stream on every call and counts its live listeners.
+/// same characteristic stream on every call and counts its live listeners. Like
+/// NativeBleTransport it reports the link up when connect() succeeds.
 class _ListenerCountingTransport extends DeviceTransport {
   final Map<String, int> liveListeners = {};
+  final StreamController<DeviceTransportState> _state = StreamController<DeviceTransportState>.broadcast();
+
+  /// The link drops, as it does before a saved device's forced reconnect.
+  void dropLink() => _state.add(DeviceTransportState.disconnected);
 
   int get totalLiveListeners => liveListeners.values.fold(0, (a, b) => a + b);
 
@@ -18,7 +23,7 @@ class _ListenerCountingTransport extends DeviceTransport {
   String get deviceId => 'reconnect-test-device';
 
   @override
-  Future<void> connect() async {}
+  Future<void> connect() async => _state.add(DeviceTransportState.connected);
 
   @override
   Future<void> disconnect() async {}
@@ -47,17 +52,20 @@ class _ListenerCountingTransport extends DeviceTransport {
   Future<void> writeCharacteristic(String s, String c, List<int> d) async {}
 
   @override
-  Stream<DeviceTransportState> get connectionStateStream => const Stream.empty();
+  Stream<DeviceTransportState> get connectionStateStream => _state.stream;
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async => _state.close();
 }
 
 /// The saved-pendant reconnect path (DeviceService.ensureConnection with force)
 /// calls connect() again on the existing connection after the link dropped.
-Future<void> _reconnect(DeviceConnection connection) async {
+Future<void> _reconnect(DeviceConnection connection, _ListenerCountingTransport transport) async {
   await connection.connect();
+  transport.dropLink();
+  await pumpEventQueue();
   await connection.connect();
+  await pumpEventQueue();
 }
 
 void main() {
@@ -68,11 +76,13 @@ void main() {
       transport,
     );
 
-    await _reconnect(connection);
+    await _reconnect(connection, transport);
 
     expect(transport.liveListeners.length, 2, reason: 'control and audio characteristics');
     expect(transport.liveListeners.values, everyElement(1));
-  }, timeout: const Timeout(Duration(seconds: 30)));
+    // This transport never answers, so each connect() waits out the firmware
+    // query and every secure-ID ask before it gives up and subscribes to audio.
+  }, timeout: const Timeout(Duration(seconds: 90)));
 
   test('Plaud reconnect keeps one notification listener', () async {
     final transport = _ListenerCountingTransport();
@@ -81,7 +91,7 @@ void main() {
       transport,
     );
 
-    await _reconnect(connection);
+    await _reconnect(connection, transport);
 
     expect(transport.totalLiveListeners, 1);
   }, timeout: const Timeout(Duration(seconds: 30)));
