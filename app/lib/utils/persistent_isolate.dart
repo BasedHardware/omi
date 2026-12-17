@@ -154,9 +154,12 @@ class _Worker {
 void _workerMain((SendPort, Isolate) start) {
   final (control, parent) = start;
   final requests = RawReceivePort(null, 'PersistentIsolate.requests');
-  sendWhenParentExits(parent, requests.sendPort);
+  final stopWatching = sendWhenParentExits(parent, requests.sendPort);
   requests.handler = (Object? message) {
-    if (message == parentExitedMessage) Isolate.exit();
+    if (message == parentExitedMessage) {
+      stopWatching();
+      Isolate.exit();
+    }
     final (work, reply) = message as (Object? Function(), SendPort);
     Object? result;
     try {
