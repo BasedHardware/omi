@@ -1357,12 +1357,14 @@ class QuarantineRecovery:
 
         The position names its owner scope; a different scope starts from its first owner and row.
         """
-        scope = [None] if ALL_OWNERS in owners else sorted(owners)
-        scope_key = hashlib.sha256(','.join(sorted(owners)).encode()).hexdigest()[:16]
+        listed = [ALL_OWNERS] if ALL_OWNERS in owners else sorted(set(owners))
+        scope = [None] if listed == [ALL_OWNERS] else listed
+        scope_key = hashlib.sha256(','.join(listed).encode()).hexdigest()[:16]
         index, after = 0, None
         if isinstance(stored, dict) and stored.get('scope') == scope_key and type(stored.get('index')) is int:
-            if 0 <= stored['index'] < len(scope) and (stored.get('id') is None or isinstance(stored['id'], str)):
-                index, after = stored['index'], stored.get('id')
+            stored_id = stored.get('id')
+            if 0 <= stored['index'] < len(scope) and (stored_id is None or (isinstance(stored_id, str) and stored_id)):
+                index, after = stored['index'], stored_id
         rows = []
         for _ in range(min(len(scope), WINDOW_PAGES_PER_PASS)):
             want = limit - len(rows)
