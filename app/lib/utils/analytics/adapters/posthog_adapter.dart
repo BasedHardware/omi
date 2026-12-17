@@ -370,11 +370,22 @@ class PostHogAnalyticsAdapter
   @override
   void registerSuperProperties(Map<String, Object> properties) {
     if (!_initialized) return;
+    final features = properties.keys.where((k) => k.startsWith(r'$feature/')).toList();
+    if (features.isNotEmpty) {
+      // Write-ahead ledger: persist `$feature/*` keys before calling SDK register()
+      // so a crash between registration and persistence can never leave an untracked key.
+      _background(() async {
+        final persisted = await _rememberFeatureSuperKeys(features);
+        for (final entry in properties.entries) {
+          if (!persisted && entry.key.startsWith(r'$feature/')) continue;
+          await Posthog().register(entry.key, entry.value);
+        }
+      });
+      return;
+    }
     for (final entry in properties.entries) {
       _background(() => Posthog().register(entry.key, entry.value));
     }
-    final features = properties.keys.where((k) => k.startsWith(r'$feature/'));
-    if (features.isNotEmpty) unawaited(_rememberFeatureSuperKeys(features));
   }
 
   Future<void> _activateFeatureSuperKeysLedger() async {
@@ -386,12 +397,14 @@ class PostHogAnalyticsAdapter
     } catch (_) {}
   }
 
-  Future<void> _rememberFeatureSuperKeys(Iterable<String> keys) async {
+  Future<bool> _rememberFeatureSuperKeys(Iterable<String> keys) async {
     try {
       final preferences = await SharedPreferences.getInstance();
       final saved = {...?preferences.getStringList(_featureSuperKeysPref), ...keys};
-      await preferences.setStringList(_featureSuperKeysPref, saved.toList());
-    } catch (_) {}
+      return await preferences.setStringList(_featureSuperKeysPref, saved.toList());
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
