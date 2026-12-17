@@ -81,7 +81,7 @@ class LockedMinuteRun {
 /// pendant streaming at [packetsPerSecond], the live conversation route open;
 /// a foreground warm-up of [foreground], then the app paused for [locked].
 ///
-/// With [standardBatch] the server grants local preview on connect and answers
+/// With [standardBatch] the server grants local preview on ready and answers
 /// every client lease renewal, as backend `routers/listen/receiver.py` does, and
 /// the buffer is wired as `capture_composition.dart` wires it: its budget counts
 /// batch audio the index holds unacknowledged, and sealed files publish into the
@@ -286,7 +286,8 @@ Future<LockedMinuteRun> _run(
     }
 
     if (standardBatch) {
-      // Keep the same five seconds of ordinary WAL traffic before admitting local preview.
+      // The first client-state reply can admit the journal after one second, before
+      // the explicit ready message at five seconds.
       const beforeGrant = Duration(seconds: 5);
       await stream(beforeGrant, (_) {});
       expect(world.localPreviewRequests.last, isTrue, reason: 'The batch socket must request local preview');

@@ -151,7 +151,7 @@
     }
   },
   "standard_batch": {
-    "comment": "The same locked 10 minutes with Standard batch granted (locked_minute_budget_test.dart, second test): the server grants local preview on connect and renewal to authorize the batch journal (#27139); the buffer is wired as capture_composition.dart wires it. Two variants, each at 10 and 6,800 recordings: production_budget (256 MiB) and at_budget (256 KiB, so the batch audio waiting for upload while parked reaches the budget and frames are refused). Every line holds for both variants; budget = measured + 10% unless a zero line.",
+    "comment": "The same locked 10 minutes with Standard batch granted (locked_minute_budget_test.dart, second test): the server grants local preview in client-state replies and the ready message to authorize the batch journal (#27139); the buffer is wired as capture_composition.dart wires it. Two variants, each at 10 and 6,800 recordings: production_budget (256 MiB) and at_budget (256 KiB, so the batch audio waiting for upload while parked reaches the budget and frames are refused). Every line holds for both variants; budget = measured + 10% unless a zero line.",
     "counters": {
       "isolate_messages": {
         "budget": 202,
