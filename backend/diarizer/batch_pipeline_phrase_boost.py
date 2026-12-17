@@ -439,6 +439,14 @@ class OwnerVocabularies:
                 logger.warning('event=batch_asr_phrase_boost_prepare_failed exception_type=%s', type(exc).__name__)
 
 
+def biasing_for(words) -> Callable[[Sequence[str]], list[Vocabulary | None]] | None:
+    """Row-aligned vocabularies for a words provider with an armed boost; None leaves its ASR call unchanged."""
+    vocabularies = getattr(words, 'vocabularies', None)
+    if not isinstance(vocabularies, OwnerVocabularies):
+        return None
+    return lambda owners: [vocabularies.of(owner_id) for owner_id in owners]
+
+
 def install(model, *, cuda_graphs: bool, capacity=CAPACITY, build_tree=None) -> tuple[PhraseBoost, BiasingIdsProxy]:
     """Reserve, proxy and arm the single per-stream-biasing decoder ``pin_parakeet_decoding`` built.
 

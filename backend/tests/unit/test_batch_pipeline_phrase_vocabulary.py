@@ -20,7 +20,7 @@ from tests.unit.test_batch_admission_stage_metric_is_scraped import (
     _keep_regexes,  # pyright: ignore[reportPrivateUsage]
 )
 from tests.unit.test_batch_pipeline_admission import setup, tokens
-from tests.unit.test_batch_pipeline_phrase_boost import FakeBiasingASR, armed, vocab
+from tests.unit.test_batch_pipeline_phrase_boost import FakeBiasingASR, armed
 from tests.unit.test_batch_pipeline_worker import item, setup_worker
 from utils.batch_pipeline import admission, admission_vocabulary as av, compute_client
 from utils.batch_pipeline.contracts import LeasedWork
@@ -334,13 +334,9 @@ def test_offered_vocabulary_is_prepared_then_boosts_only_its_owners_row(monkeypa
 
 
 class BoostedWords:
-    def __init__(self, known):
+    def __init__(self):
         self.vocabularies = pb.OwnerVocabularies(lambda vocabulary: None)
-        self.known = known
         self.biasing = []
-
-    def vocabulary_of(self, owner_id):
-        return self.known.get(owner_id)
 
     def transcribe_batch(self, samples, biasing=None):
         self.biasing.append(biasing)
@@ -348,8 +344,10 @@ class BoostedWords:
 
 
 def test_asr_call_site_passes_one_vocabulary_per_row_for_mixed_owners():
-    alice = vocab('owner-long')
-    words = BoostedWords({'owner-long': alice})
+    words = BoostedWords()
+    words.vocabularies.offer({'owner-long': ('h-long', ('Vesper Line',))})
+    alice = words.vocabularies.of('owner-long')
+    assert alice is not None
     worker, *_ = setup_worker(words_providers={'parakeet': words})
     worker.process_batch([item('long', 4), item('short', 2)])
     # Rows are length-sorted: short (unboosted) first, then long.
@@ -368,3 +366,8 @@ def test_vocabulary_counter_survives_the_backend_integration_keep_rule():
     name = av.VOCABULARY._name + '_total'  # pyright: ignore[reportPrivateUsage]
     assert name == 'omi_batch_pipeline_admission_vocabulary_total'
     assert any(re.fullmatch(regex, name) for regex in regexes)
+
+
+def test_biasing_for_requires_a_real_owner_registry():
+    assert pb.biasing_for(SimpleNamespace(vocabularies=object())) is None
+    assert pb.biasing_for(SimpleNamespace()) is None
