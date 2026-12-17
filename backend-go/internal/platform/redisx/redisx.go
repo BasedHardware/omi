@@ -75,19 +75,25 @@ type Config struct {
 	// TLS dials every connection over verified TLS 1.2+, checking the certificate against
 	// the Addr host. Off by default: plain TCP.
 	TLS bool
-	// TLSCAFile is a PEM bundle that replaces the system roots when TLS is on. New fails if
-	// it cannot be read or holds no certificate.
-	TLSCAFile string
+	// TLSCA is an inline PEM bundle or the path of one. When TLS is on it replaces the
+	// system roots. New fails if it cannot be read or holds no certificate.
+	TLSCA string
 }
 
-// TLSFromEnv reads Python's REDIS_DB_TLS (1, true, yes or on, any case) and
-// REDIS_DB_TLS_CA_CERT. Unset or anything else is off.
-func TLSFromEnv(getenv func(string) string) (enabled bool, caFile string) {
-	switch strings.ToLower(strings.TrimSpace(getenv("REDIS_DB_TLS"))) {
+const pemMarker = "-----BEGIN CERTIFICATE-----"
+
+// TLSFromEnv reads Python's REDIS_DB_TLS and REDIS_DB_TLS_CA_CERT. On is 1, true, yes or
+// on; off is unset, blank, 0, false, no or off (any case). Anything else is an error, so a
+// typo never dials plain TCP.
+func TLSFromEnv(getenv func(string) string) (enabled bool, ca string, err error) {
+	switch v := strings.ToLower(strings.TrimSpace(getenv("REDIS_DB_TLS"))); v {
 	case "1", "true", "yes", "on":
-		return true, strings.TrimSpace(getenv("REDIS_DB_TLS_CA_CERT"))
+		return true, strings.TrimSpace(getenv("REDIS_DB_TLS_CA_CERT")), nil
+	case "", "0", "false", "no", "off":
+		return false, "", nil
+	default:
+		return false, "", fmt.Errorf("redisx: REDIS_DB_TLS must be 1/true/yes/on or 0/false/no/off, got %q", v)
 	}
-	return false, ""
 }
 
 // Client is a pooled Redis connection. It is safe for concurrent use.
@@ -143,23 +149,35 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// clientTLS builds the TLS settings once so a bad CA file fails New, not every call.
+// clientTLS builds the TLS settings once so a bad CA fails New, not every call.
 func clientTLS(cfg Config, host string) (*tls.Config, error) {
 	if !cfg.TLS {
 		return nil, nil
 	}
 	tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
-	if cfg.TLSCAFile != "" {
-		pem, err := os.ReadFile(cfg.TLSCAFile)
+	if cfg.TLSCA != "" {
+		pem, err := readCA(cfg.TLSCA)
 		if err != nil {
 			return nil, fmt.Errorf("redisx: read TLS CA file: %w", err)
 		}
 		tc.RootCAs = x509.NewCertPool()
 		if !tc.RootCAs.AppendCertsFromPEM(pem) {
-			return nil, errors.New("redisx: TLS CA file holds no PEM certificate")
+			return nil, errors.New("redisx: TLS CA holds no PEM certificate")
 		}
 	}
 	return tc, nil
+}
+
+// readCA returns an inline PEM as is, or reads the file it names. A single-line env var
+// may carry the PEM with escaped newlines.
+func readCA(ca string) ([]byte, error) {
+	if !strings.Contains(ca, pemMarker) {
+		return os.ReadFile(ca)
+	}
+	if !strings.Contains(ca, "\n") {
+		ca = strings.ReplaceAll(ca, `\n`, "\n")
+	}
+	return []byte(ca), nil
 }
 
 // Close closes idle connections. Calls in flight finish and then close their connection.

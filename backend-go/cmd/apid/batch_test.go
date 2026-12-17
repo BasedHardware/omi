@@ -501,4 +501,8 @@ func TestRedisTLSFollowsPythonEnv(t *testing.T) {
 	if err := new(batch).openSelected(t.Context(), options{}, selected, apix.Authenticators{}); err == nil || !strings.Contains(err.Error(), "TLS CA") {
 		t.Fatalf("TLS with a missing CA file: %v", err)
 	}
+	t.Setenv("REDIS_DB_TLS", "treu")
+	if err := new(batch).openSelected(t.Context(), options{}, selected, apix.Authenticators{}); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
+	}
 }

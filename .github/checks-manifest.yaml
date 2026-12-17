@@ -309,6 +309,11 @@ checks:
     triggers: ["plugins/db.py", "plugins/test_db_credential_store.py", "plugins/scripts/backfill_plugin_credentials.py", "plugins/requirements.txt", "backend/utils/staging_fence.py", "scripts/run-plugin-credential-store-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8460: Notion, Zapier and Multion credentials move from Redis-only to Firestore; the rev-stamped Lua mirror, adoption of Redis-only writes (old-revision drain, kill switch), failed-revoke and reversed-mirror repair, the Zapier compare-and-swap and the rollback gate must hold so no user is disconnected or re-authorized"
+  - id: plugin-redis-tls-tests
+    command: ["bash", "scripts/run-plugin-redis-tls-tests.sh"]
+    triggers: ["plugins/db.py", "plugins/redis_tls.py", "plugins/test_redis_tls.py", "plugins/requirements.txt", "scripts/run-plugin-redis-tls-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "REDIS_DB_TLS must stay plain TCP when off, refuse unknown values instead of falling back to plain TCP, and, when a CA is set (inline PEM or file), trust only that CA in a real loopback handshake"
   - id: plugin-db-transcript-segments-tests
     command: ["python3", "plugins/test_db_transcript_segments.py"]
     triggers: ["plugins/db.py", "plugins/test_db_transcript_segments.py"]

@@ -27,17 +27,28 @@ import (
 func TestTLSFromEnvIsOffUnlessTruthy(t *testing.T) {
 	t.Parallel()
 	for value, want := range map[string]bool{
-		"": false, "  ": false, "false": false, "0": false, "no": false, "off": false, "tls": false,
+		"": false, "  ": false, "false": false, "FALSE": false, "0": false, "no": false, " Off ": false,
 		"true": true, "TRUE": true, " True ": true, "1": true, "yes": true, "on": true,
 	} {
 		env := map[string]string{"REDIS_DB_TLS": value, "REDIS_DB_TLS_CA_CERT": " /etc/redis/ca.pem "}
-		on, ca := redisx.TLSFromEnv(func(k string) string { return env[k] })
-		if on != want || (on && ca != "/etc/redis/ca.pem") || (!on && ca != "") {
-			t.Errorf("REDIS_DB_TLS=%q: on=%v ca=%q", value, on, ca)
+		on, ca, err := redisx.TLSFromEnv(func(k string) string { return env[k] })
+		if err != nil || on != want || (on && ca != "/etc/redis/ca.pem") || (!on && ca != "") {
+			t.Errorf("REDIS_DB_TLS=%q: on=%v ca=%q err=%v", value, on, ca, err)
 		}
 	}
-	if on, ca := redisx.TLSFromEnv(func(string) string { return "" }); on || ca != "" {
-		t.Errorf("unset: on=%v ca=%q", on, ca)
+	if on, ca, err := redisx.TLSFromEnv(func(string) string { return "" }); on || ca != "" || err != nil {
+		t.Errorf("unset: on=%v ca=%q err=%v", on, ca, err)
+	}
+}
+
+func TestTLSFromEnvRefusesAnUnknownValue(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"tls", "treu", "enable", "2", "y", "required"} {
+		env := map[string]string{"REDIS_DB_TLS": value}
+		on, ca, err := redisx.TLSFromEnv(func(k string) string { return env[k] })
+		if err == nil || on || ca != "" || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+			t.Errorf("REDIS_DB_TLS=%q: on=%v ca=%q err=%v", value, on, ca, err)
+		}
 	}
 }
 
@@ -48,13 +59,16 @@ func TestNewFailsClosedOnAnUnusableCAFile(t *testing.T) {
 	if err := os.WriteFile(notPEM, []byte("not a certificate"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, path := range map[string]string{"missing": filepath.Join(dir, "missing.pem"), "no PEM": notPEM} {
-		if c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6379", TLS: true, TLSCAFile: path}); err == nil || c != nil {
-			t.Errorf("%s CA file: client %v, err %v", name, c, err)
+	for name, ca := range map[string]string{
+		"missing file": filepath.Join(dir, "missing.pem"), "file without PEM": notPEM,
+		"broken inline PEM": "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n",
+	} {
+		if c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6379", TLS: true, TLSCA: ca}); err == nil || c != nil {
+			t.Errorf("%s: client %v, err %v", name, c, err)
 		}
 	}
-	// The CA file is only read when TLS is on.
-	c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6379", TLSCAFile: filepath.Join(dir, "missing.pem")})
+	// The CA is only read when TLS is on.
+	c, err := redisx.New(redisx.Config{Addr: "127.0.0.1:6379", TLSCA: filepath.Join(dir, "missing.pem")})
 	if err != nil {
 		t.Fatalf("TLS off: %v", err)
 	}
@@ -84,7 +98,7 @@ func TestTLSHandshakeVerifiesTheServer(t *testing.T) {
 	_, otherCA := selfSigned(t, dir, "other")
 	stub := startStub(t, &tls.Config{Certificates: []tls.Certificate{cert}})
 
-	c, err := redisx.New(redisx.Config{Addr: stub.addr, Username: "default", Password: "pw", TLS: true, TLSCAFile: caFile})
+	c, err := redisx.New(redisx.Config{Addr: stub.addr, Username: "default", Password: "pw", TLS: true, TLSCA: caFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +116,8 @@ func TestTLSHandshakeVerifiesTheServer(t *testing.T) {
 	// No AUTH or command leaves the client before the certificate checks out.
 	for name, cfg := range map[string]redisx.Config{
 		"system roots": {Addr: stub.addr, Password: "pw", TLS: true},
-		"other CA":     {Addr: stub.addr, Password: "pw", TLS: true, TLSCAFile: otherCA},
+		"other CA":     {Addr: stub.addr, Password: "pw", TLS: true, TLSCA: otherCA},
+		"other inline": {Addr: stub.addr, Password: "pw", TLS: true, TLSCA: readFile(t, otherCA)},
 		"plain client": {Addr: stub.addr, Password: "pw", DialTimeout: 500 * time.Millisecond, CallTimeout: time.Second},
 	} {
 		c, err := redisx.New(cfg)
@@ -120,11 +135,46 @@ func TestTLSHandshakeVerifiesTheServer(t *testing.T) {
 	}
 }
 
+func TestTLSHandshakeWithAnInlinePEM(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cert, caFile := selfSigned(t, dir, "server")
+	stub := startStub(t, &tls.Config{Certificates: []tls.Certificate{cert}})
+	inline := readFile(t, caFile)
+	// Literal newlines, and the escaped form a single-line env var carries.
+	for name, ca := range map[string]string{"literal": inline, "escaped": strings.ReplaceAll(strings.TrimSpace(inline), "\n", `\n`)} {
+		c, err := redisx.New(redisx.Config{Addr: stub.addr, Password: "pw", TLS: true, TLSCA: ca})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		v, err := c.Do(t.Context(), "PING")
+		closeClient(t, c)
+		if err != nil || v.Str != "PONG" {
+			t.Fatalf("%s inline PEM PING: %+v, %v", name, v, err)
+		}
+	}
+	if got := stub.seen(); strings.Join(got, ",") != "AUTH,PING,AUTH,PING" {
+		t.Fatalf("inline PEM commands: %q", got)
+	}
+	if v := stub.version(); v < tls.VersionTLS12 {
+		t.Fatalf("negotiated TLS version %x", v)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestTLSClientRefusesAPlainServer(t *testing.T) {
 	t.Parallel()
 	_, caFile := selfSigned(t, t.TempDir(), "server")
 	stub := startStub(t, nil)
-	c, err := redisx.New(redisx.Config{Addr: stub.addr, Password: "pw", TLS: true, TLSCAFile: caFile,
+	c, err := redisx.New(redisx.Config{Addr: stub.addr, Password: "pw", TLS: true, TLSCA: caFile,
 		DialTimeout: 500 * time.Millisecond, CallTimeout: time.Second})
 	if err != nil {
 		t.Fatal(err)

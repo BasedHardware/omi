@@ -15,10 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import redis
-
 from config import live_stt_state
-from database.redis_connection import redis_tls_kwargs, redis_username_kwargs
+from database.redis_connection import create_shared_redis_client, redis_tls_kwargs, redis_username_kwargs
 
 PROVIDERS = ('modulate', 'soniox', 'deepgram', 'parakeet')
 MAX_SCORE_KEYS = 1000
@@ -38,7 +36,7 @@ def main() -> int:
         parser.error(f'credential env is required for {args.provider}')
     if not os.getenv('REDIS_DB_HOST'):
         parser.error('REDIS_DB_HOST is required')
-    client = redis.Redis(
+    client = create_shared_redis_client(
         host=os.environ['REDIS_DB_HOST'],
         port=int(os.getenv('REDIS_DB_PORT', '6379')),
         password=os.getenv('REDIS_DB_PASSWORD'),

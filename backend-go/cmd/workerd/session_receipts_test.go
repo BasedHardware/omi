@@ -100,4 +100,9 @@ func TestReceiptRedisTLSFollowsPythonEnv(t *testing.T) {
 	if err := on.read(envLookup(env)); err != nil || !on.tls || on.tlsCA != "/etc/redis/ca.pem" {
 		t.Fatalf("TLS receipts = %+v, %v", on, err)
 	}
+	env["REDIS_DB_TLS"] = "tls"
+	var bad receiptConfig
+	if err := bad.read(envLookup(env)); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
+	}
 }

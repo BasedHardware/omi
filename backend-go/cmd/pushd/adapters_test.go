@@ -372,12 +372,16 @@ func TestLiveRedisTLSFollowsPythonEnv(t *testing.T) {
 	t.Parallel()
 	base := map[string]string{"REDIS_DB_PORT": "6380", "REDIS_DB_PASSWORD": "pw"}
 	cfg, err := readConfig(liveEnv(base))
-	if err != nil || cfg.adapters.redis.TLS || cfg.adapters.redis.TLSCAFile != "" {
+	if err != nil || cfg.adapters.redis.TLS || cfg.adapters.redis.TLSCA != "" {
 		t.Fatalf("default redis = %+v, %v", cfg.adapters.redis, err)
 	}
 	maps.Copy(base, map[string]string{"REDIS_DB_TLS": "true", "REDIS_DB_TLS_CA_CERT": "/etc/redis/ca.pem"})
 	cfg, err = readConfig(liveEnv(base))
-	if err != nil || !cfg.adapters.redis.TLS || cfg.adapters.redis.TLSCAFile != "/etc/redis/ca.pem" {
+	if err != nil || !cfg.adapters.redis.TLS || cfg.adapters.redis.TLSCA != "/etc/redis/ca.pem" {
 		t.Fatalf("TLS redis = %+v, %v", cfg.adapters.redis, err)
+	}
+	base["REDIS_DB_TLS"] = "2"
+	if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
 	}
 }

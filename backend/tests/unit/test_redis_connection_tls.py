@@ -6,6 +6,7 @@ import ipaddress
 import socket
 import ssl
 import threading
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -22,9 +23,15 @@ from utils.stt import demand_presence, live_health
 
 BACKEND = Path(__file__).resolve().parents[2]
 TLS_ENVS = ('REDIS_DB_TLS', 'REDIS_DB_TLS_CA_CERT', 'PROACTIVITY_REDIS_TLS', 'PROACTIVITY_REDIS_TLS_CA_CERT')
-OFF = pytest.mark.parametrize('value', [None, '', '  ', 'false', 'False', '0', 'no', 'off'])
+OFF = pytest.mark.parametrize('value', [None, '', '  ', 'false', 'False', '0', 'no', 'off', ' OFF '])
 ON = pytest.mark.parametrize('value', ['true', 'TRUE', ' True ', '1', 'yes', 'on'])
-VERIFIED = {'ssl': True, 'ssl_cert_reqs': 'required', 'ssl_check_hostname': True}
+INVALID = pytest.mark.parametrize('value', ['treu', 'tls', 'enable', '2', 'y', 'required'])
+VERIFIED = {
+    'ssl': True,
+    'ssl_cert_reqs': 'required',
+    'ssl_check_hostname': True,
+    'ssl_min_version': ssl.TLSVersion.TLSv1_2,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -35,8 +42,12 @@ def redis_env(monkeypatch):
     monkeypatch.setenv('REDIS_DB_PORT', '13151')
     monkeypatch.setattr(redis_connection, '_sync_pools', {})
     proactivity_redis._client.cache_clear()
+    redis_connection.tls_client_context.cache_clear()
+    redis_connection._ca_kwargs.cache_clear()
     yield
     proactivity_redis._client.cache_clear()
+    redis_connection.tls_client_context.cache_clear()
+    redis_connection._ca_kwargs.cache_clear()
 
 
 def _set(monkeypatch, name, value):
@@ -86,14 +97,79 @@ def test_truthy_selects_verified_ssl_connections(monkeypatch, value):
     assert 'ssl' not in async_client.connection_pool.connection_kwargs
 
 
-def test_ca_cert_path_is_passed_only_when_set(monkeypatch):
+@INVALID
+def test_unknown_flag_values_refuse_instead_of_plain_tcp(monkeypatch, value):
+    monkeypatch.setenv('REDIS_DB_TLS', value)
+    with pytest.raises(redis_connection.RedisTLSConfigError, match='REDIS_DB_TLS'):
+        redis_connection.redis_tls_kwargs()
+    with pytest.raises(redis_connection.RedisTLSConfigError):
+        redis_connection.redis_connection_kwargs()
+    with pytest.raises(redis_connection.RedisTLSConfigError):
+        redis_connection.create_bounded_redis_client(0.1)
+    assert redis_connection._sync_pools == {}
+    monkeypatch.setenv('PROACTIVITY_REDIS_HOST', 'v2.example')
+    monkeypatch.delenv('REDIS_DB_TLS')
+    monkeypatch.setenv('PROACTIVITY_REDIS_TLS', value)
+    with pytest.raises(redis_connection.RedisTLSConfigError, match='PROACTIVITY_REDIS_TLS'):
+        proactivity_redis.get_client()
+
+
+def test_ca_cert_path_is_passed_only_when_set(monkeypatch, certs):
     monkeypatch.setenv('REDIS_DB_TLS', 'true')
     monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', '  ')
     assert 'ssl_ca_certs' not in redis_connection.redis_tls_kwargs()
-    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', '/etc/redis/ca.pem')
-    assert redis_connection.redis_tls_kwargs() == {**VERIFIED, 'ssl_ca_certs': '/etc/redis/ca.pem'}
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', f' {certs[0]} ')
+    assert redis_connection.redis_tls_kwargs() == {**VERIFIED, 'ssl_ca_certs': str(certs[0])}
     bounded = redis_connection.create_bounded_redis_client(0.1)
-    assert bounded.connection_pool.connection_kwargs['ssl_ca_certs'] == '/etc/redis/ca.pem'
+    assert bounded.connection_pool.connection_kwargs['ssl_ca_certs'] == str(certs[0])
+
+
+@pytest.mark.parametrize('escaped', [False, True])
+def test_inline_pem_is_passed_as_ca_data(monkeypatch, certs, escaped):
+    pem = certs[0].read_text()
+    monkeypatch.setenv('REDIS_DB_TLS', 'on')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', pem.strip().replace('\n', '\\n') if escaped else pem)
+    kwargs = redis_connection.redis_tls_kwargs()
+    assert 'ssl_ca_certs' not in kwargs
+    assert kwargs['ssl_ca_data'].strip() == pem.strip()
+
+
+@pytest.mark.parametrize(
+    'ca',
+    ['missing', 'not-pem-file', '-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----'],
+)
+def test_unusable_ca_refuses_at_configuration(monkeypatch, tmp_path, ca):
+    if ca == 'missing':
+        ca = str(tmp_path / 'missing.pem')
+    elif ca == 'not-pem-file':
+        (tmp_path / 'not.pem').write_text('not a certificate')
+        ca = str(tmp_path / 'not.pem')
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', ca)
+    with pytest.raises(redis_connection.RedisTLSConfigError, match='REDIS_DB_TLS_CA_CERT'):
+        redis_connection.redis_tls_kwargs()
+    # Off never reads the CA.
+    monkeypatch.setenv('REDIS_DB_TLS', 'false')
+    assert redis_connection.redis_tls_kwargs() == {}
+
+
+def test_custom_ca_context_holds_only_that_ca(monkeypatch, certs):
+    calls = []
+    for name in ('load_default_certs', 'set_default_verify_paths'):
+        original = getattr(ssl.SSLContext, name)
+        monkeypatch.setattr(
+            ssl.SSLContext, name, lambda self, *a, _n=name, _o=original, **k: (calls.append(_n), _o(self, *a, **k))[1]
+        )
+    context = redis_connection.tls_client_context(str(certs[0]))
+    assert calls == []
+    assert len(context.get_ca_certs()) == 1
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+    redis_connection.tls_client_context(cadata=certs[0].read_text())
+    assert calls == []
+    # Without a custom CA the system roots apply.
+    redis_connection.tls_client_context()
+    assert 'load_default_certs' in calls
 
 
 def test_ssl_connections_keep_the_maxclients_retry():
@@ -128,16 +204,16 @@ def _proactivity_call(monkeypatch):
     return factory.call_args.kwargs
 
 
-def test_proactivity_host_uses_only_its_own_tls(monkeypatch):
+def test_proactivity_host_uses_only_its_own_tls(monkeypatch, certs):
     monkeypatch.setenv('REDIS_DB_TLS', 'true')
     assert not any(name.startswith('ssl') for name in _proactivity_call(monkeypatch))
     proactivity_redis._client.cache_clear()
     monkeypatch.setenv('PROACTIVITY_REDIS_TLS', 'true')
-    monkeypatch.setenv('PROACTIVITY_REDIS_TLS_CA_CERT', '/etc/redis/v2.pem')
+    monkeypatch.setenv('PROACTIVITY_REDIS_TLS_CA_CERT', str(certs[0]))
     kwargs = _proactivity_call(monkeypatch)
     assert {name: kwargs[name] for name in kwargs if name.startswith('ssl')} == {
         **VERIFIED,
-        'ssl_ca_certs': '/etc/redis/v2.pem',
+        'ssl_ca_certs': str(certs[0]),
     }
 
 
@@ -175,15 +251,35 @@ def _probe():
     return module
 
 
-def test_probe_stays_plain_unless_enabled(monkeypatch):
-    probe = _probe()
-    assert probe.tls_kwargs() == {'ssl': False}
-    monkeypatch.setenv('REDIS_DB_TLS', 'false')
-    assert probe.tls_kwargs() == {'ssl': False}
+@OFF
+def test_probe_stays_plain_unless_enabled(monkeypatch, value):
+    _set(monkeypatch, 'REDIS_DB_TLS', value)
+    assert _probe().tls_context() is None
+
+
+@ON
+def test_probe_enables_verified_tls(monkeypatch, certs, value):
+    _set(monkeypatch, 'REDIS_DB_TLS', value)
+    context = _probe().tls_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+    for ca in (str(certs[0]), certs[0].read_text(), certs[0].read_text().strip().replace('\n', '\\n')):
+        monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', ca)
+        assert len(_probe().tls_context().get_ca_certs()) == 1
+
+
+@INVALID
+def test_probe_refuses_unknown_flag_values(monkeypatch, value):
+    monkeypatch.setenv('REDIS_DB_TLS', value)
+    with pytest.raises(ValueError, match='REDIS_DB_TLS'):
+        _probe().tls_context()
+
+
+def test_probe_refuses_an_unusable_ca(monkeypatch, tmp_path):
     monkeypatch.setenv('REDIS_DB_TLS', 'true')
-    assert probe.tls_kwargs() == VERIFIED
-    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', '/etc/redis/ca.pem')
-    assert probe.tls_kwargs() == {**VERIFIED, 'ssl_ca_certs': '/etc/redis/ca.pem'}
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', str(tmp_path / 'missing.pem'))
+    with pytest.raises(ValueError, match='REDIS_DB_TLS_CA_CERT'):
+        _probe().tls_context()
 
 
 # --- real loopback handshakes ----------------------------------------------
@@ -313,6 +409,83 @@ async def test_async_client_completes_a_verified_handshake(monkeypatch, certs, t
         assert tls_stub.tls_versions
     finally:
         await client.aclose()
+
+
+@pytest.mark.parametrize('escaped', [False, True])
+def test_sync_client_handshakes_with_an_inline_pem(monkeypatch, certs, tls_stub, escaped):
+    pem = certs[0].read_text()
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', pem.strip().replace('\n', '\\n') if escaped else pem)
+    client = redis_connection.create_shared_redis_client(**redis_connection.redis_connection_kwargs())
+    assert client.ping() is True
+    assert tls_stub.tls_versions and b'PING' in tls_stub.commands
+
+
+@pytest.mark.asyncio
+async def test_async_client_handshakes_with_an_inline_pem(monkeypatch, certs, tls_stub):
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', certs[0].read_text())
+    client = redis_connection.create_async_redis_client(
+        **redis_connection.redis_connection_kwargs(health_check_interval=0)
+    )
+    try:
+        assert await client.ping() is True
+        assert tls_stub.tls_versions and b'PING' in tls_stub.commands
+    finally:
+        await client.aclose()
+
+
+@pytest.fixture
+def system_trusts_server(monkeypatch, certs, tmp_path):
+    """Make the server's CA a system root, as a public CA would be."""
+    monkeypatch.setenv('SSL_CERT_FILE', str(certs[0]))
+    monkeypatch.setenv('SSL_CERT_DIR', str(tmp_path / 'no-system-dir'))
+
+
+def test_custom_ca_drops_system_roots_sync(monkeypatch, certs, tls_stub, system_trusts_server):
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    # Control: with system roots the server's certificate is trusted.
+    assert redis_connection.create_bounded_redis_client(1.0).ping() is True
+    # redis-py's own SSLConnection would still accept it beside a custom CA.
+    upstream = redis.Redis(host='127.0.0.1', port=tls_stub.port, ssl=True, ssl_ca_certs=str(certs[2]), socket_timeout=1)
+    assert upstream.ping() is True
+    upstream.close()
+    tls_stub.commands.clear()
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', str(certs[2]))
+    with pytest.raises(redis.ConnectionError):
+        redis_connection.create_bounded_redis_client(1.0).ping()
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', certs[2].read_text())
+    with pytest.raises(redis.ConnectionError):
+        redis_connection.create_bounded_redis_client(1.0).ping()
+    assert tls_stub.commands == []
+
+
+@pytest.mark.asyncio
+async def test_custom_ca_drops_system_roots_async(monkeypatch, certs, tls_stub, system_trusts_server):
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', str(certs[2]))
+    client = redis_connection.create_async_redis_client(
+        **redis_connection.redis_connection_kwargs(health_check_interval=0), socket_timeout=1.0
+    )
+    try:
+        with pytest.raises(redis.ConnectionError):
+            await client.ping()
+    finally:
+        await client.aclose()
+    assert b'PING' not in tls_stub.commands
+
+
+@pytest.mark.parametrize('ca', ['file', 'inline', 'other'])
+def test_probe_ping_over_tls(monkeypatch, certs, tls_stub, tmp_path, ca):
+    password = tmp_path / 'password'
+    password.write_text('synthetic')
+    monkeypatch.setenv('REDIS_PROBE_USERNAME', 'probe')
+    monkeypatch.setenv('REDIS_PROBE_PASSWORD_FILE', str(password))
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    value = {'file': str(certs[0]), 'inline': certs[0].read_text(), 'other': str(certs[2])}[ca]
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', value)
+    assert _probe().ping(time.monotonic() + 5) is (ca != 'other')
+    assert (b'PING' in tls_stub.commands) is (ca != 'other')
 
 
 @pytest.mark.parametrize('ca', ['other', 'system'])
