@@ -71,6 +71,33 @@ async def test_outline_cap_denies_before_dispatch_in_both_transports(monkeypatch
     assert not provider.calls
 
 
+@pytest.mark.asyncio
+async def test_summary_cap_denies_with_typed_sdk_error_before_dispatch(monkeypatch):
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 25)
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda *_: None)
+    provider = TerminalStreamProvider([])
+    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as transport:
+            model = GatewayContextChatOpenAI(
+                api_key='shared-secret',
+                base_url='http://gateway.invalid/v1',
+                default_headers=auth_headers(),
+                model='omi:auto:conversation-v3-summary',
+                omi_gateway_feature='conversation_v3_summary',
+                http_async_client=transport,
+                max_retries=0,
+            )
+            with margin_attribution.conversation_scope('c'), pytest.raises(openai.BadRequestError) as exc:
+                await model.ainvoke([('human', 'Summarize')])
+            assert exc.value.param == 'conversation_cap'
+    finally:
+        app.dependency_overrides.clear()
+    assert not provider.calls and not provider.stream_requests
+
+
 def test_cap_scope_survives_outline_edits_and_notes_route_changes(monkeypatch):
     monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
     budget = conversation_cap.budget_for

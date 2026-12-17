@@ -14,6 +14,10 @@ LANES = frozenset('omi:auto:' + feature.replace('_', '-') for feature in FEATURE
 _current: ContextVar[str | None] = ContextVar('llm_margin_attribution', default=None)
 
 
+class SummaryCapReached(Exception):
+    """The gateway refused another paid attempt for this conversation."""
+
+
 @contextmanager
 def observe(*, revision: str = 'unknown', input_size: str = 'unknown'):
     token = _current.set(f'{revision}/{input_size}')
