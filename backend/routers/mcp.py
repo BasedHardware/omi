@@ -677,7 +677,7 @@ async def get_conversations(
         return _card_list_payload(page, zone), next_cursor
 
     try:
-        payload, next_cursor = await _list_page_within_budget(read_page, budget)
+        payload, next_cursor = await _read_within_budget(read_page, budget)
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
     except ListReadBudgetExhausted:
@@ -713,27 +713,25 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
     ]
 
 
-async def _list_page_within_budget(read_page: Any, budget: ListReadBudget) -> Tuple[Any, Optional[str]]:
-    """Run one blocking list page on the conversation-list bulkhead, inside the budget.
+async def _read_within_budget(read: Any, budget: ListReadBudget) -> Any:
+    """Run one blocking MCP read on its bulkhead, inside the request budget.
 
-    The route is async so the request is admitted on the event loop, then the
-    blocking read runs on the dedicated conversation-list pool: a shared
-    thread pool held by long batch work cannot leave this route waiting out the
-    middleware's GET cutoff with no work done. A page that cannot start or
-    finish before the budget deadline raises ``ListReadBudgetExhausted`` and
-    the route answers with the truncated page instead of a bodyless 504.
+    Async list and detail routes are admitted on the event loop, then their
+    blocking work runs on the dedicated conversation-list pool: a shared
+    thread pool held by long batch work cannot leave these routes waiting out
+    the middleware's GET cutoff with no work done.
     """
     if budget.remaining_seconds < LIST_READ_MIN_PAGE_SECONDS:
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline')
     context = contextvars.copy_context()
-    future = conversation_list_executor.submit(context.run, read_page)
+    future = conversation_list_executor.submit(context.run, read)
     try:
         return await asyncio.wait_for(asyncio.wrap_future(future), timeout=budget.remaining_seconds)
     except (asyncio.TimeoutError, TimeoutError):
         budget.mark_exhausted('deadline')
         if not future.cancelled():
-            future.add_done_callback(_log_abandoned_page_failure)
+            future.add_done_callback(_log_abandoned_read_failure)
         raise ListReadBudgetExhausted('deadline') from None
     finally:
         # Queued work can be cancelled; a running sync read observes the budget
@@ -742,13 +740,13 @@ async def _list_page_within_budget(read_page: Any, budget: ListReadBudget) -> Tu
         future.cancel()
 
 
-def _log_abandoned_page_failure(future: Any) -> None:
-    """Record, never raise, the outcome of a page abandoned at the budget deadline."""
+def _log_abandoned_read_failure(future: Any) -> None:
+    """Record, never raise, the outcome of a read abandoned at the budget deadline."""
     if future.cancelled():
         return
     error = future.exception()
     if error is not None:
-        logger.warning(f"mcp list page abandoned after the budget deadline: {type(error).__name__}")
+        logger.warning(f"MCP read abandoned after the budget deadline: {type(error).__name__}")
 
 
 # Transcript documents read per batch while admitting REST list cards.
@@ -944,17 +942,39 @@ def search_conversations(
     response_model=FullConversation,
     tags=["mcp"],
 )
-def get_conversation_by_id(
+async def get_conversation_by_id(
     conversation_id: str,
+    response: Response = None,
+    request: Request = None,
     uid: str = Depends(get_uid_with_mcp_conversations_read),
 ):
     logger.info(f"get_conversation_by_id {uid} {conversation_id}")
     if not mcp_conversation_handlers.is_safe_conversation_id(conversation_id):
         raise HTTPException(status_code=400, detail="conversation_id is not a valid document id")
+    budget = list_read_budget_for_request(request, route='mcp_conversation_detail', owner_uid=uid)
+
+    def read_detail() -> FullConversation:
+        return _conversation_detail_payload(uid, conversation_id, budget)
+
+    try:
+        payload = await _read_within_budget(read_detail, budget)
+    except ListReadBudgetExhausted:
+        finish_list_budget(response, budget)
+        raise HTTPException(
+            status_code=503,
+            detail="Conversation read temporarily unavailable. Try again shortly.",
+            headers={"Retry-After": "1"},
+        ) from None
+    finish_list_budget(response, budget)
+    return payload
+
+
+def _conversation_detail_payload(uid: str, conversation_id: str, budget: ListReadBudget) -> FullConversation:
     conversation = mcp_conversation_handlers.fetch_conversation_for_detail(
         uid,
         conversation_id,
         extra_field_paths=_REST_CONVERSATION_DETAIL_EXTRA_FIELD_PATHS,
+        budget=budget,
     )
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found. Use the full id from get_conversations.")
@@ -966,7 +986,7 @@ def get_conversation_by_id(
         mcp_conversation_handlers.require_available_transcript(conversation)
     except ToolExecutionError as error:
         raise _http_error_from_tool_error(error) from error
-    populate_speaker_names(uid, [conversation])
+    populate_speaker_names(uid, [conversation], budget=budget)
 
     # The shared bounded reader keeps released clients' full-transcript reads
     # (4096 segments / 500k chars) while flagging clipped output.

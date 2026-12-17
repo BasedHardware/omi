@@ -252,8 +252,8 @@ def test_mcp_rest_detail_uses_same_title(monkeypatch):
     from routers import mcp
 
     monkeypatch.setattr(mcp.mcp_conversation_handlers, 'fetch_conversation_for_detail', lambda *a, **k: capture())
-    monkeypatch.setattr(mcp, 'populate_speaker_names', lambda *a: None)
-    result = mcp.get_conversation_by_id('capture', uid='u')
+    monkeypatch.setattr(mcp, 'populate_speaker_names', lambda *a, **k: None)
+    result = asyncio.run(mcp.get_conversation_by_id('capture', uid='u'))
     assert result.structured.title == 'Transcribing…'
     assert set(transcribing_hold.READ_FIELDS) <= set(mcp._REST_CONVERSATION_DETAIL_EXTRA_FIELD_PATHS)
 

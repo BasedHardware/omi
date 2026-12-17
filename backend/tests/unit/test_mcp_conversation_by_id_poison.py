@@ -21,6 +21,8 @@ stubbing ``sys.modules``.
 
 from datetime import datetime, timezone
 
+import asyncio
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -49,7 +51,7 @@ def _conversation(conv_id='conv-good', category='technology'):
 def mcp_test_client(monkeypatch):
     # populate_speaker_names normally reads the user profile / person records;
     # neutralize it so the test only exercises the response-shape guard.
-    monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations: None)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations, **kwargs: None)
 
     app = FastAPI()
     app.include_router(rest.router)
@@ -90,7 +92,7 @@ class TestGetConversationByIdPoisonRecord:
 
     def test_direct_call_poisoned_category_raises_http_404(self, monkeypatch):
         """Direct-call form (mirrors the sibling list-endpoint test style)."""
-        monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations: None)
+        monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations, **kwargs: None)
         monkeypatch.setattr(
             rest.mcp_conversation_handlers.conversations_db,
             'get_mcp_conversations_by_id',
@@ -98,7 +100,7 @@ class TestGetConversationByIdPoisonRecord:
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            rest.get_conversation_by_id(conversation_id='conv-poison', uid=UID)
+            asyncio.run(rest.get_conversation_by_id(conversation_id='conv-poison', uid=UID))
 
         assert exc_info.value.status_code == 404
 
