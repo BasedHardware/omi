@@ -1896,6 +1896,79 @@ class ServingReceiptTest(unittest.TestCase):
         self.report = self.enterContext(patch.object(control, "deploy_status_report"))
         return live, baseline
 
+    def held_candidate(self):
+        # Run 50051053541 completed forward verification before the SCA-8262 env roll.
+        live, _ = self.held_reverse()
+        container = live._cluster.target["spec"]["template"]["spec"]["containers"][1]
+        container["env"] = [{"name": "EXISTING", "value": "1"}]
+        before = control.state(live)
+        self.receipt.pop("reverse_patched_deployment_uid")
+        self.receipt.update(
+            reason="PRODUCTION_REQUEST_GUARD_UNPROVEN",
+            post_write_failure="production_request_guard_deployment_changed",
+            request_guard={"verdict": "UNPROVEN"}, forward_server_dry_run="PASS", live_inverse_server_dry_run="PASS",
+            hold_stage="reverse_preconditions_unproven", reverse_patch="rejected_on_preconditions",
+            reverse_refusal="reverse_preconditions_changed", requested_image=CANDIDATE,
+            serving_image_observed=CANDIDATE,
+            hold_recovery={
+                **self.receipt["incumbent_receipt"], "status": "REVERSED",
+                "serving_image": BASELINE, "serving_deployment_uid": before["deployment"][0],
+                "serving_template_sha256": before["template_sha256"], "deploy_status_report": "PASS",
+            },
+        )
+        container["image"] = CANDIDATE
+        container["env"].append({"name": "PINECONE_NEW_OWNER_PARTITION_FAMILIES", "value": "off"})
+        return live
+
+    def test_guard_interrupted_by_env_roll_reads_back_candidate_before_qualification(self):
+        live = self.held_candidate()
+        result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
+        packet = packet_for("auto-promote") | {
+            "source_sha": "f" * 40, "prior_image": CANDIDATE, "candidate_image": OTHER_BASELINE,
+        }
+        with (
+            patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
+            self.assertRaisesRegex(helper.Refused, "qualification_stop"),
+        ):
+            control.execute("auto-promote", packet, live, result, writer=object())
+        self.assertEqual(result["hold_recovery"]["status"], "SERVING")
+        self.assertEqual(result["hold_recovery"]["serving_image"], CANDIDATE)
+        self.assertEqual(result["incumbent_receipt"], {"run_id": 99, "artifact_id": 199})
+        self.report.assert_called_once_with(strict=True)
+        self.assertTrue(all(read_only for read_only, _ in live._cluster.requests))
+
+    def test_candidate_readback_rejects_drift_and_incomplete_evidence(self):
+        live = self.held_candidate()
+        target = live._cluster.target
+        container = target["spec"]["template"]["spec"]["containers"][1]
+        for obj, field, value in (
+            (self.receipt, "reason", "PRODUCTION_REQUEST_GUARD_TRIP"),
+            (self.receipt, "reverse_patch", "unconfirmed"),
+            (self.receipt, "post_write_failure", "production_request_guard_no_rows"),
+            (self.receipt, "serving_image_observed", BASELINE),
+            (self.receipt, "live_inverse_server_dry_run", "REFUSED"),
+            (self.receipt["hold_recovery"], "artifact_id", 123),
+            (target["metadata"], "uid", "replaced"),
+            (container, "image", BASELINE),
+            (container["env"][0], "value", "drift"),
+            (container["env"][1], "value", "on"),
+        ):
+            result = {}
+            with self.subTest(field=field), patch.dict(obj, {field: value}), self.assertRaises(helper.Refused):
+                control.latest_serving_receipt(102, recovery_live=live, result=result)
+            self.assertNotIn("hold_recovery", result)
+        self.report.assert_not_called()
+
+    def test_candidate_readback_requires_drained_pods(self):
+        live = self.held_candidate()
+        result = {}
+        control.verify_ready.side_effect = helper.Refused(control.OLD_PODS_DRAINING)
+        with self.assertRaisesRegex(helper.Refused, control.OLD_PODS_DRAINING):
+            control.latest_serving_receipt(102, recovery_live=live, result=result)
+        self.assertTrue(control.verify_ready.call_args.kwargs["require_drained"])
+        self.assertNotIn("hold_recovery", result)
+        self.report.assert_not_called()
+
     def test_auto_readback_records_reverse_and_retains_failed_source_guard(self):
         live, baseline = self.held_reverse()
         result = {"run_id": 102}

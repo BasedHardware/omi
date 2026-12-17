@@ -548,16 +548,25 @@ def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
                 recovery_live is not None and held is None and marker
                 and receipt.get("live_write_attempted") is True
                 and receipt.get("mode") == "auto-promote"
-                and receipt.get("stage") == "hold"
-                and receipt.get("reason") in (
+                and receipt.get("stage") == "hold",
+                "serving_receipt_unresolved_write",
+            )
+            held = receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
+            if receipt.get("hold_stage") == "reverse_preconditions_unproven":
+                return read_back_candidate(recovery_live, held, run_id, result)
+            require(
+                receipt.get("reason") in (
                     UNCERTAIN_AFTER_WRITE, "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP",
                 )
                 and receipt.get("hold_stage") == "reverse_serving_unverified"
                 and receipt.get("reverse_patch") == "succeeded",
                 "serving_receipt_unresolved_write",
             )
-            verify_held_reverse(receipt, run_id)
-            held = receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
+            verify_held_write(receipt, run_id, receipt["prior_image"])
+            require(
+                receipt["reverse_patched_deployment_uid"] == receipt["deployment_uid_before"],
+                "serving_receipt_mismatch",
+            )
             continue
         require(status in {"PASS", "REVERSED"}, "serving_receipt_unresolved_write")
 
@@ -571,12 +580,12 @@ def latest_serving_receipt(current_run_id, *, recovery_live=None, result=None):
                 and receipt["namespace_uid"] == held["namespace_uid"],
                 "serving_receipt_mismatch",
             )
-            return read_back_reverse(recovery_live, held, receipt, result)
+            return read_back_hold(recovery_live, held, receipt, result, status="REVERSED")
         return receipt | {"artifact_id": artifact_id, "artifact_created_at": artifact["created_at"]}
     raise Refused("serving_receipt_missing")
 
 
-def verify_held_reverse(receipt, run_id):
+def verify_held_write(receipt, run_id, expected_image):
     metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW, require_success=False, event="workflow_run")
     uid = receipt["deployment_uid_before"]
     require(
@@ -586,26 +595,67 @@ def verify_held_reverse(receipt, run_id):
         and IMAGE.fullmatch(receipt["prior_image"]) and IMAGE.fullmatch(receipt["candidate_image"])
         and receipt["prior_image"] != receipt["candidate_image"]
         and receipt["binding_sha256"] == evidence_binding(receipt)["binding_sha256"]
-        and uid == receipt["patched_deployment_uid"] == receipt["reverse_patched_deployment_uid"]
+        and uid == receipt["patched_deployment_uid"]
         and uid == receipt["deployment_uid_observed"]
-        and receipt["serving_image_observed"] == receipt["prior_image"],
+        and receipt["serving_image_observed"] == expected_image,
         "serving_receipt_mismatch",
     )
     workflow_run_metadata(receipt["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=receipt["source_sha"])
 
 
-def read_back_reverse(live, held, baseline, result):
-    """Repeat the missing serving checks without a writer. Keep the failed source and window boundary."""
+def read_back_candidate(live, held, run_id, result):
+    """SCA-8262 added a kill switch after forward verification but before the request guard finished."""
+    require(
+        held.get("reason") == "PRODUCTION_REQUEST_GUARD_UNPROVEN"
+        and held.get("post_write_failure") == "production_request_guard_deployment_changed"
+        and held.get("request_guard") == {"verdict": "UNPROVEN"}
+        and held.get("forward_server_dry_run") == "PASS"
+        and held.get("live_inverse_server_dry_run") == "PASS"
+        and held.get("reverse_patch") == "rejected_on_preconditions"
+        and held.get("reverse_refusal") == "reverse_preconditions_changed"
+        and held.get("requested_image") == held["candidate_image"],
+        "serving_receipt_unresolved_write",
+    )
+    verify_held_write(held, run_id, held["candidate_image"])
+    prior = held.get("hold_recovery", {})
+    require(
+        prior.get("status") == "REVERSED" and prior.get("deploy_status_report") == "PASS"
+        and held["incumbent_receipt"] == {"run_id": prior["run_id"], "artifact_id": prior["artifact_id"]}
+        and prior["serving_deployment_uid"] == held["deployment_uid_before"]
+        and prior["serving_image"] == held["prior_image"],
+        "serving_receipt_mismatch",
+    )
+
+    # Reconstruct the attested template on a copy. Only the image and this exact addition may differ.
+    current = live.deployment()
+    original = with_image(current, TARGET, held["prior_image"])
+    container = original["spec"]["template"]["spec"]["containers"][pusher_container(original, TARGET)]
+    switch = "PINECONE_NEW_OWNER_PARTITION_FAMILIES"
+    matches = [entry for entry in container.get("env", []) if entry["name"] == switch]
+    require(matches == [{"name": switch, "value": "off"}], "serving_receipt_live_mismatch")
+    container["env"].remove(matches[0])
+    require(template_sha256(original) == prior["serving_template_sha256"], "serving_receipt_live_mismatch")
+    baseline = {
+        "mode": held["mode"], "namespace_uid": held["namespace_uid"],
+        "serving_image": held["candidate_image"], "serving_deployment_uid": held["deployment_uid_before"],
+        "serving_template_sha256": template_sha256(current),
+    }
+    return read_back_hold(live, held, baseline, result, status="SERVING")
+
+
+def read_back_hold(live, held, baseline, result, *, status):
+    """Prove the current incumbent without a writer. Keep the failed source and window boundary."""
+    image = baseline["serving_image"]
     before = state(live)
     verify_incumbent(live, before, baseline, require_drained=True)
-    identity = verify_serving(live, before, live.deployment(), held["prior_image"], {})
-    require_unchanged(live, before, held["prior_image"])
+    identity = verify_serving(live, before, live.deployment(), image, {})
+    require_unchanged(live, before, image)
     result["hold_recovery"] = {
-        "status": "REVERSED",
+        "status": status,
         "run_id": held["run_id"],
         "artifact_id": held["artifact_id"],
         "incumbent_receipt": held["incumbent_receipt"],
-        "serving_image": held["prior_image"],
+        "serving_image": image,
         "serving_deployment_uid": identity["deployment_uid"],
         "serving_template_sha256": before["template_sha256"],
         "serving_generation": identity["generation"],
