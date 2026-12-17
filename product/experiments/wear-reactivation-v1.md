@@ -20,6 +20,12 @@ tagged `omi` by default, so the source alone proves nothing. The phone app has n
 since 2026-06-25: an owner whose last recording is older than that cannot be told from a
 phone-microphone user and is left out.
 
+Owners from before that date come from the owner list Omi Support keeps (every account that ever
+sent a pendant device event to PostHog, about 30,000 on 2026-12-17): at launch a one-off run put
+them into the index, about 12,100 with an older pendant conversation and about 2,300 with none,
+whose silence is counted from their last device event. An indexed owner stays one, with or without
+a pendant conversation.
+
 The server keeps no pairing record, so a sweep walks `users` in key order, a slice per pass, reads
 each account's 5 newest pendant rows and keeps owners in a Redis index (`wear_reactivation:*`).
 The first sweep takes under 4 hours; later ones take about 15 hours and find new owners and new
