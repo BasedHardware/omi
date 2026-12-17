@@ -141,6 +141,9 @@ Release verifies the reader fleet **before** allowing any writer to use
 nonzero percentages. Use the same values with both percentages at 0 for
 reader qualification. Check the bucket is Standard in us-central1, versioned,
 with soft delete off, no lifecycle, uniform access and public access prevention.
+Before either percentage goes above zero, require a PASS from the read-only
+Release tier with the successor binding set, running
+`BUCKET_AUDIO_CANONICAL_REGIONAL=omi-audio-canonical-uc1 python backend/scripts/check_sync_staging_lifecycle.py`.
 Verify mixed-history playback, recovery, final pass, hold and erasure, including
 retries across rollback. A missing rehearsal namespace does not block a
 hermetic replay. Keep production writes gated on actual reader and IAM coverage.

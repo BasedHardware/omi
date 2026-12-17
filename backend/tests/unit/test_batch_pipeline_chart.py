@@ -489,6 +489,22 @@ def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
 
+def test_production_projection_jobs_discover_regional_audio_without_assigning_writes():
+    result = render_prod(
+        '-f', str(CHART / 'prod_projection_jobs_values.yaml'), '--set', 'recordProjectionRebuild.sweepEnabled=true'
+    )
+    assert result.returncode == 0, result.stderr
+    jobs = by_name(yaml.safe_load_all(result.stdout), 'CronJob')
+    for mode in ('consume', 'census', 'sweep'):
+        pod = jobs[f'record-projection-{mode}']['spec']['jobTemplate']['spec']['template']['spec']
+        container = next(c for c in pod['containers'] if c['name'] == 'projection')
+        env = {entry['name']: entry.get('value') for entry in container['env']}
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
+        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
     result = render_prod()
     assert result.returncode == 0, result.stderr
