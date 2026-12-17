@@ -146,9 +146,9 @@ func isRateLimited(err error) bool {
 
 func (s *ReservedSoniox) createTranscription(call context.Context, payload []byte, dst *sonioxState) error {
 	delay := time.Second
-	for attempt := 0; ; attempt++ {
+	for {
 		err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), dst)
-		if err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) || attempt >= 3 {
+		if err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) {
 			return err
 		}
 		select {

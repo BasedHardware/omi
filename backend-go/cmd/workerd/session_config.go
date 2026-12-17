@@ -34,9 +34,9 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if s.edgeKey == "" {
 		return nil
 	}
-	// Calibrated to backend/config/batch_pipeline_vendor_health.py DEFAULT_MAX_IN_FLIGHT['soniox'] = 6
-	// across the 2 prod workerd replicas (2 x 3 = 6 fleet-wide).
-	s.vendorConcurrency = 3
+	// Calibrated to backend/config/batch_pipeline_vendor_health.py DEFAULT_MAX_IN_FLIGHT['soniox'] = 6:
+	// prod runs 2 replicas with maxSurge=1 (at most 3 pods during roll), so 3 x 2 = 6 fleet-wide.
+	s.vendorConcurrency = 2
 	if raw, ok := lookup("GO_BATCH_VENDOR_CONCURRENCY"); ok {
 		s.vendorConcurrency, err = strconv.Atoi(raw)
 		if err != nil || s.vendorConcurrency < 1 || s.vendorConcurrency > 32 {
