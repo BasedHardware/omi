@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
@@ -249,8 +250,8 @@ def record_fallback(
     Invalid outcomes are bucketed to ``degraded`` so the counter still fires.
     """
     component_label = bucket_component(component)
-    from_label = safe_label(from_mode, default='none')
-    to_label = safe_label(to_mode, default='none')
+    from_label = bound_mode(from_mode)
+    to_label = bound_mode(to_mode)
     reason_label = bucket_reason(reason)
     outcome_label = bucket_outcome(outcome)
 
@@ -349,6 +350,24 @@ def bucket_component(component: str) -> str:
     return 'other'
 
 
+# from_mode/to_mode stay open strings (providers, cache families, routes), but
+# one process may export at most this many distinct values; later new values
+# read 'other'. Prod emits 95 from_mode / 86 to_mode values fleet-wide
+# (2026-12-17), so every known value keeps its label.
+MODE_LABEL_LIMIT = 256
+_seen_modes: set[str] = set()
+
+
+def bound_mode(value: object) -> str:
+    label = safe_label(value, default='none')
+    if label in _seen_modes:
+        return label
+    if len(_seen_modes) >= MODE_LABEL_LIMIT:
+        return 'other'
+    _seen_modes.add(label)
+    return label
+
+
 def safe_label(value: object, *, default: str = 'unknown') -> str:
     text = str(value or '').strip().casefold()
     if not text:
@@ -364,9 +383,13 @@ def initialize_live_stt_exhausted_children() -> None:
     cannot observe a one-off burst on a lazily created counter (its first sample
     already holds the burst, and the flat tail reads as zero), and the
     retired-provider and capacity_full-by-to_mode alerts select across the whole
-    from x to x reason product over 6h windows. Each series costs one entry per
-    listen/pusher/gateway pod and per Cloud Run instance, so shrink this only by
-    shrinking the reason vocabulary itself, never by dropping combinations.
+    from x to x reason product over 6h windows. Shrink it only by shrinking the
+    reason vocabulary itself, never by dropping combinations.
+
+    Every reader of this matrix selects the backend-listen job, so only processes
+    with STT_ZERO_BASELINE_ENV=1 (the backend-listen charts) build it. Elsewhere it
+    was 860 zero series per pod and Cloud Run instance: 76k of the 116k live
+    omi_fallback_total series on 2026-12-17, none of them ever read.
 
     'text' and 'no_text' are transcript-outcome tokens, never fallback reasons,
     so they stay out of the baseline (they were silently adding 2 x 24 series
@@ -427,5 +450,14 @@ def initialize_cache_write_fail_open_children() -> None:
         )
 
 
-initialize_live_stt_exhausted_children()
+STT_ZERO_BASELINE_ENV = 'OMI_FALLBACK_STT_ZERO_BASELINE'
+
+
+def stt_zero_baseline_enabled() -> bool:
+    """Kill switch: set STT_ZERO_BASELINE_ENV=1 on any service to restore its zero matrix."""
+    return os.getenv(STT_ZERO_BASELINE_ENV, '').strip().lower() in {'1', 'true'}
+
+
+if stt_zero_baseline_enabled():
+    initialize_live_stt_exhausted_children()
 initialize_cache_write_fail_open_children()

@@ -76,7 +76,7 @@ def test_a_non_english_stretch_names_its_language_in_both_layouts(language, name
 
     cached = outline.messages(group, timezone.utc, cache_prefix=True)
     cached_baseline = outline.messages(baseline, timezone.utc, cache_prefix=True)
-    assert cached[0] == ('system', outline.OUTLINE_CACHE_PREFIX)  # the shared provider prefix is untouched
+    assert cached[0] == ('system', outline.outline_cache_prefix())  # the shared provider prefix is untouched
     assert cached[1] == ('system', cached_baseline[1][1] + '\n' + rule) and cached[2:] == cached_baseline[2:]
 
 

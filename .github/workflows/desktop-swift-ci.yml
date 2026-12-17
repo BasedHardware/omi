@@ -14,11 +14,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: main
-  # Merge-queue groups reuse the PR path selection over base_sha..head_sha so a
-  # desktop change that breaks Swift CI when combined with its group never
-  # lands on main. Uncovered groups skip the jobs and the gate reports success.
-  merge_group:
-    types: [checks_requested]
+  # No merge_group trigger: no ruleset or branch protection requires a check
+  # from this workflow, so a red queue run never kept a group off main, and the
+  # merged queue head is the same SHA the push run above certifies for
+  # plan-desktop-release.py. Queue runs only duplicated that push run while
+  # holding macos-26 and ubuntu-latest runners the required backend checks
+  # waited on (2026-12-15 queue audit:
+  # shard runner wait p50 11.8 min, p90 30.5 min).
+  # The merge_group branches below stay inert; restoring the two trigger lines
+  #   merge_group:
+  #     types: [checks_requested]
+  # turns them back on unchanged.
   # A later backend/docs commit must not make the last path-selected Desktop
   # Swift verdict look current. Run against default-branch HEAD every day at an
   # off-round UTC minute; the selector treats this as a full health event.

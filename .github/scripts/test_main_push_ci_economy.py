@@ -70,7 +70,7 @@ PUSH_RANGE_WORKFLOW_GROUPS = {
 
 TRIMMED_MAIN_PUSH_WORKFLOWS = {
     "backend-checks.yml": {"workflow_call", "pull_request"},
-    "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "merge_group", "workflow_dispatch"},
+    "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "workflow_dispatch"},
     "openapi-contract.yml": {"workflow_call", "pull_request", "workflow_dispatch"},
     "backend-emulator-proofs.yml": {"workflow_call", "pull_request", "merge_group"},
 }
