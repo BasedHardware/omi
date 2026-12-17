@@ -86,6 +86,7 @@ const AUDIT_LABEL: Record<AuditEntry["action"], string> = {
   "proposal.approved": "Proposal approved",
   "proposal.rejected": "Proposal rejected",
   "proposal.expired": "Proposal expired",
+  "user_data.read": "User data read",
 };
 
 function AccessChange({
@@ -494,7 +495,8 @@ export default function TeamPage() {
         <CardHeader>
           <CardTitle>Audit log</CardTitle>
           <CardDescription>
-            Every roster, role and proposal event, newest first.
+            Every roster, role and proposal event and every user-data read,
+            newest first.
           </CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
@@ -546,7 +548,20 @@ export default function TeamPage() {
                       ) : null}
                     </TableCell>
                     <TableCell>
-                      <AccessChange before={entry.before} after={entry.after} />
+                      {entry.action === "user_data.read" ? (
+                        <div className="space-y-1 text-sm">
+                          <div className="font-mono text-xs">{entry.route}</div>
+                          <div className="text-muted-foreground">
+                            {(entry.fieldsAccessed ?? []).join(", ")}
+                          </div>
+                          {entry.reason ? <div>{entry.reason}</div> : null}
+                        </div>
+                      ) : (
+                        <AccessChange
+                          before={entry.before}
+                          after={entry.after}
+                        />
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

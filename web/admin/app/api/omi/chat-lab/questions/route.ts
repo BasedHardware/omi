@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 import { hasScope } from "@/lib/admin-access";
+import { auditUserDataRead } from "@/lib/audit-user-read";
 
 export const dynamic = "force-dynamic";
 
@@ -97,13 +98,20 @@ export async function GET(request: NextRequest) {
   try {
     const db = getDb();
 
-    // Sampling real users' messages is user-data access, not content
-    // curation: without users:read no user message is read or returned,
-    // and the caller gets the curated questions only.
-    const canSampleUsers = hasScope(authResult.access, "users:read");
+    // Sampling real users' messages is user-content access, not content
+    // curation: without users:content:read no user message is read or
+    // returned, and the caller gets the curated questions only.
+    const canSampleUsers = hasScope(authResult.access, "users:content:read");
     let yourQuestions: QuestionEntry[] = [];
     let allUsersQuestions: QuestionEntry[] = [];
     if (canSampleUsers) {
+      const auditFailure = await auditUserDataRead(request, authResult, {
+        route: "GET /api/omi/chat-lab/questions",
+        targetUid: null,
+        fieldsAccessed: ["messages"],
+      });
+      if (auditFailure) return auditFailure;
+
       // 1. Fetch messages from the known user (no compound index needed)
       const knownUserSnapshot = await db
         .collection("users")

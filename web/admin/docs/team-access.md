@@ -33,6 +33,10 @@ assigns a role. An `accessRole` this code does not recognise grants nothing
 | legacy (no `accessRole`)          | all except `team:manage`                                                   |
 | stats reader (machine)            | `analytics:read`, `finance:read`, GET under `/api/omi/stats/` only         |
 
+`users:content:read` (conversation content: notification context, Chat Lab
+message sampling) is held by owners, deputies, admins and legacy admins only;
+Support keeps `users:read` for fair use and CSAT comments.
+
 Scope meanings are in `SCOPE_LABELS` (`lib/admin-access.ts`). The route → scope
 inventory is `lib/route-scopes.ts`.
 
@@ -65,6 +69,10 @@ Enforced server-side in `lib/team/roster.ts`, for direct edits and approvals ali
 - Every add, removal, role change and proposal event writes an `adminAuditLog`
   entry (`at`, `action`, `actor`, `target`, `before`, `after`, and the
   proposal and proposer when one was approved) in the same transaction.
+- Reads of one user's data (and Chat Lab message sampling) write a
+  `user_data.read` entry to the same log before reading, with `route` and
+  `fieldsAccessed` instead of `before`/`after`; a failed write refuses the
+  read ([`data-contracts.md`](data-contracts.md)).
 
 ## Guard
 
