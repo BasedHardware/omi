@@ -266,10 +266,25 @@ jobs:
 
       - name: Refresh lifecycle package indexes
         if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
-        timeout-minutes: 2
+        timeout-minutes: 8
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
         # as in Backend Unit Tests, without changing the runner's sources.
+        #
+        # A mirror serves the previous index for the seconds its rsync needs, and
+        # apt rejects that against the size and hash the release file published
+        # ("File has unexpected size ... Mirror sync in progress?", exit 100), so
+        # re-run the refresh rather than make one sync window terminal. See the
+        # Backend Hermetic E2E redis install (run 49860701902) for the same class.
+        #
+        # One refresh is ~29 MB of signed indexes, so a single attempt can outlast
+        # the step: run 50074703162 attempt 2 (job 154384459971) fetched them in
+        # 2 min 6 s at 231 kB/s and the old 2-minute ceiling killed the step while
+        # it was still producing bytes, which made the retry loop below
+        # unreachable. Bound every attempt under the step ceiling and keep the
+        # refresh deadline inside it, so a slow runner resumes the index partials
+        # over several attempts instead of the step clock judging a healthy fetch
+        # (FC-wall-clock-kill-of-progressing-install).
         run: |
           . /etc/os-release
           cat > "$RUNNER_TEMP/lifecycle-ubuntu.sources" <<EOF
@@ -291,7 +306,19 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           cat "$RUNNER_TEMP/lifecycle-ubuntu.sources"
-          sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          refresh_deadline=$(( SECONDS + 360 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
 
       - name: Download lifecycle packages
         if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'

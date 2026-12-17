@@ -22,21 +22,36 @@ from typing import Any, Literal, Mapping
 
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.capture_decode import UNIT_FRAMES, canonical_pcm
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.legacy_dark import LegacySyncMode
 
 logger = logging.getLogger(__name__)
 
-HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'retry']
+HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'retry']
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
 _DONE = frozenset({'batch_admitted', 'completed', 'retained', 'purged'})
+# Account-level or transient privacy fences apply to every hold for the owner; keep the owner parked
+# rather than skipping through their entire backlog choice.
+_OWNER_OR_TRANSIENT_PRIVACY_BRANCHES = frozenset(
+    {
+        'account_deleted',
+        'account_missing',
+        'data_protection_changed',
+        'privacy_generation_changed',
+        'recording_policy_changed',
+        'privacy_epoch_frozen',
+        'privacy_epoch_unavailable',
+    }
+)
 
 
 @dataclass(frozen=True)
 class HeldAdmission:
     outcome: HeldOutcome
     batch_job_id: str | None = None
+    retry_owner: bool = False
 
 
 def held_content_id(uid: str, hold_id: str) -> str:
@@ -151,12 +166,33 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
     if code == 'sync_batch_privacy_blocked':
-        return HeldAdmission('privacy_blocked')
+        branch = _branch(response)
+        retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES
+        try:
+            logger.warning(
+                'event=cap_hold_admission outcome=privacy_blocked branch=%s retry_owner=%s',
+                branch or 'none',
+                retry_owner,
+            )
+        except Exception:
+            pass
+        return HeldAdmission('privacy_blocked', retry_owner=retry_owner)
+    if code == 'sync_batch_unavailable' and _branch(response) == 'go_missing_target':
+        try:
+            logger.warning('event=cap_hold_admission outcome=deferred code=go_missing_target')
+        except Exception:
+            pass
+        return HeldAdmission('deferred')
     try:
         logger.warning('event=cap_hold_admission outcome=retry code=%s', code or 'none')
     except Exception:
         pass
     return HeldAdmission('retry')
+
+
+def _branch(response: Any) -> str | None:
+    marker = getattr(response, MARKER_ATTR, None)
+    return marker[1] if isinstance(marker, tuple) and len(marker) > 1 and isinstance(marker[1], str) else None
 
 
 def _body(response: Any) -> dict:

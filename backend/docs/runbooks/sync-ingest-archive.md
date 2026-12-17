@@ -135,25 +135,31 @@ Consent-off mobile uploads are accepted without cloud archival.
 
 ## Step 3 canonical regional routing
 
-Deploy the successor binding with both write percentages at 0 and raw-live
-discovery disabled. Use `backend/scripts/check_sync_staging_lifecycle.py` from
-the read-only Release tier with the successor binding set to check that an age
-Delete cannot reach retained originals. After the mixed-history hold-and-erasure
-gate in [SCA-6559](https://multica.ai/issues/SCA-6559), start the WAL write cohort at 1%
-using `AUDIO_CANONICAL_REGIONAL_WAL_PERCENT`. Check dual-bucket reads and
-erasure throughout one 24-hour canary day. Ramp WAL to 100% after the canary
-passes. Roll back new WAL assignments by returning its percentage to 0 and
-keeping the successor binding for existing reads and erasure. Keep raw-live
-routing disabled during the WAL rollout.
+The production values request independent 1% WAL and raw-live cohorts for new
+reservations on `omi-audio-canonical-uc1` (SCA-6559, ruling: R-20261215-01).
+Release verifies the reader fleet **before** allowing any writer to use
+nonzero percentages. Use the same values with both percentages at 0 for
+reader qualification. Check the bucket is Standard in us-central1, versioned,
+with soft delete off, no lifecycle, uniform access and public access prevention.
+Before either percentage goes above zero, require a PASS from the read-only
+Release tier with the successor binding set, running
+`BUCKET_AUDIO_CANONICAL_REGIONAL=omi-audio-canonical-uc1 python backend/scripts/check_sync_staging_lifecycle.py`.
+Verify mixed-history playback, recovery, final pass, hold and erasure, including
+retries across rollback. A missing rehearsal namespace does not block a
+hermetic replay. Keep production writes gated on actual reader and IAM coverage.
 
 ### Raw-live custody
 
-Keep `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT` at 0 during preparation.
-`BUCKET_AUDIO_CANONICAL_REGIONAL` names the separate us-central1 successor
-with versioning enabled, soft delete disabled, and the approved canonical
-retention and hold policy. WAL can use the destination independently. Enable route reservations and
-discovery with `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` on custody writers,
-playback, recovery, batch, and privacy workers before assigning any writes.
+Keep `BUCKET_AUDIO_CANONICAL_REGIONAL` bound and
+`AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` on custody writers,
+playback, recovery, batch and privacy workers. The batch chart is read-only for
+these routes and keeps its write percentages at zero. Check effective values
+on every serving revision and worker before enabling the write cohort.
+After a clean canary, Release expands each write percentage to 100%.
+On permission failure, missing or mismatched bytes, hold/erasure failure or
+custody regression, return `AUDIO_CANONICAL_REGIONAL_WAL_PERCENT` and
+`AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT` to 0. Retain both bindings
+and discovery for prior assignments. No historical audio moves.
 The cohort applies to new conversation-linked custody packs and their
 manifests. Retries keep the destination reserved before the first PUT.
 Unlinked and non-custody archive writes continue on the private bucket.

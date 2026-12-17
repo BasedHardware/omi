@@ -248,7 +248,7 @@ async def test_batch_provider_stage_sends_the_vocabulary_to_modulate_only(source
     monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', switch)
     seen = []
 
-    async def vendor(service, wav, duration, language, custom_terms=None):
+    async def vendor(service, wav, duration, language, custom_terms=None, *, language_hint=None):
         seen.append(custom_terms)
         return [{'text': 'synthetic', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_01'}], 'ar'
 

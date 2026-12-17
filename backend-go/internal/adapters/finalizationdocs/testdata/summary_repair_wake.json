@@ -4,7 +4,7 @@
     "audience": "https://worker.fixture.invalid/v2/enrichment/run",
     "handler": "https://worker.fixture.invalid/v2/enrichment/run",
     "invoker_sa": "enrichment@fixture.invalid",
-    "queue": "projects/fixture/locations/test/queues/enrichment"
+    "queue": "enrichment"
   },
   "document_id": "21cddadd046eac66195effb2625e1846239523c030e00c581619976be210d8cb",
   "dormant": false,

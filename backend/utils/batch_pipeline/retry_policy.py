@@ -7,7 +7,7 @@ from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETT
 from config.policy import SchedulerPolicy
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline.errors import validate_worker_failure
-from utils.capture.retry_cap import observe, retry_cap
+from utils.capture.retry_cap import RetryCap, observe, retry_cap
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def quarantine_job(
 
 
 def expire_lease(tx, job, now, *, stage_policy, candidates, observations, defer):
-    # Off preserves even the legacy policy-read behavior.
+    # Pin the enforcement decision once for this lease, including an explicit rollback.
     decision = retry_cap(job['owner_id'], 0, 1, enforce=True)
     if decision is not None:
         if decision.serving:
@@ -71,7 +71,7 @@ def expire_lease(tx, job, now, *, stage_policy, candidates, observations, defer)
             # A legacy unpinned lease must remain unpinned in shadow.
             raw = (job.get('policy_parts') or {}).get('scheduler')
             policy = SchedulerPolicy.from_dict(raw or {})
-        decision = retry_cap(job['owner_id'], job['attempt'], policy.max_attempts, enforce=True)
+        decision = RetryCap(job['attempt'] >= max(1, policy.max_attempts), decision.serving)
     if decision is not None and decision.reached and decision.serving:
         quarantine_job(tx, job, now, 'worker_failed', lease_expired=True)
         event = 'quarantined'

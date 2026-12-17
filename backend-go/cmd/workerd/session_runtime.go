@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
+	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
@@ -37,11 +38,12 @@ type sessionRuntime struct {
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
-	nativeRecord bool
-	outbox       batchfollow.SessionOutbox
-	gpu          sessionGPU
-	vendors      map[session.Route]sessionVendor
-	close        func()
+	nativeRecord      bool
+	outbox            batchfollow.SessionOutbox
+	gpu               sessionGPU
+	vendors           map[session.Route]sessionVendor
+	vendorConcurrency int
+	close             func()
 }
 
 func migrateSession(ctx context.Context, databaseURL string) error {
@@ -75,7 +77,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
-	ops, intakes, steps := registerSessionMetrics(registry, store)
+	ops, intakes, steps, paidReleases := registerSessionMetrics(registry, store)
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
 		Help: "External Go Batch custody failures observed by workerd.",
@@ -84,27 +86,28 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		custodyFailures.WithLabelValues(reason)
 	}
 	registry.MustRegister(custodyFailures)
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
+	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
+		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
+		Buckets: []float64{1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180, 300, 600, 1800, 3600, 86400},
+	})
+	registry.MustRegister(ambientText)
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
-		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		ObserveAmbientText: ambientText.Observe,
+		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
-	vendors := make(map[session.Route]sessionVendor)
-	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
-	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger)
+	vendors := sessionVendors(s, registry, &gpu, logger)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
-		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() }}
+		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
+		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
-	mux.Handle("POST "+sessionAdmissionPath, edge.authFunded(edge.admit))
-	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
-	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
-	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
-	}))
+	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
 	registerSessionPrivacy(mux, batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
@@ -129,10 +132,21 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
-func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
+func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger) map[session.Route]sessionVendor {
+	var count429 map[session.Route]func()
+	if s.routeMetrics {
+		count429 = registerRoutes(registry, gpu)
+	}
+	vendors := make(map[session.Route]sessionVendor)
+	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
+	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, count429[session.Soniox])
+	return vendors
+}
+
+func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps, releases *prometheus.CounterVec) {
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
@@ -162,8 +176,13 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	registry.MustRegister(operations, intakes, units, steps, completed, newCustodyCollector(store, clock.System{}))
-	return operations, intakes, steps
+	releases = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_paid_release_total",
+		Help: "Paid-plan held-chunk releases by state: processing, none, capped or unpaid."}, []string{"state"})
+	for _, state := range []string{"processing", "none", "capped", "unpaid"} {
+		releases.WithLabelValues(state)
+	}
+	registry.MustRegister(operations, intakes, units, steps, completed, releases, newCustodyCollector(store, clock.System{}))
+	return operations, intakes, steps, releases
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
@@ -172,6 +191,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
@@ -213,17 +233,34 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	return store, privacy, docs, closeRuntime, nil
 }
 
-func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
+func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {
 	outbox := batchfollow.SessionOutbox{Docs: writer.Docs, Count: writer.Count}
 	if dispatch.Queue != "" {
-		client, err := cloudtasks.NewService(ctx)
+		// Active Python outbox rows retain their short queue names. Resolve
+		// them in the same project and location as the configured queue.
+		parts := summaryQueuePath.FindStringSubmatch(dispatch.Queue)
+		if parts == nil {
+			return outbox, batchfollow.ErrConfiguration
+		}
+		client, err := cloudtasks.NewService(ctx, opts...)
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
+		// The shared Python outbox stores a bare name. NamedTasks rebuilds the parent.
+		dispatch.Queue = parts[3]
 		outbox.Policy.Default = dispatch
-		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
+		outbox.Tasks = &batchfollow.NamedTasks{Client: client, Project: parts[1], Location: parts[2]}
 	}
 	return outbox, nil
+}
+
+func (s *sessionRuntime) startVendors(ctx context.Context, group *sync.WaitGroup) {
+	// Both routes pin connections in the same queue pool. Either can fill
+	// the vendor budget, but together they must leave the original pool free.
+	slots := make(chan struct{}, s.vendorConcurrency)
+	for route, adapter := range s.vendors {
+		group.Go(func() { s.gpu.runVendor(ctx, route, adapter, slots) })
+	}
 }
 
 func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
@@ -231,13 +268,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		return
 	}
 	var group sync.WaitGroup
-	for route, adapter := range s.vendors {
-		group.Go(func() {
-			s.tick(ctx, logger, "vendor", time.Second, func(ctx context.Context) error {
-				return s.gpu.vendorPass(ctx, route, adapter)
-			})
-		})
-	}
+	s.startVendors(ctx, &group)
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

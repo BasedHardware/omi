@@ -18,6 +18,15 @@ def bounded_hold_state(value):
     return value if isinstance(value, str) and value in HOLD_STATES else 'unknown'
 
 
+def silence_fields(names, values):
+    # Identify mobile admission independently of the optional header. Missing,
+    # repeated and malformed answers must not enter the control denominator.
+    if not any(name.startswith('audio_omimobilebatch') for name in names):
+        return {}
+    arm = values[0] if isinstance(values, list) and len(values) == 1 else None
+    return {'silence_arm': arm if arm in ('control', 'treatment') else 'unknown'}
+
+
 def recovered_label(value):
     return 'true' if value is True else 'false'
 
@@ -46,6 +55,9 @@ def clock_fields(arrived_at, entitlement):
 def context_fields(context):
     context = context or {}
     fields = clock_fields(context.get('upload_arrived_at'), context.get('upload_entitlement'))
+    if 'silence_arm' in context:
+        arm = context['silence_arm']
+        fields['silence_arm'] = arm if arm in ('control', 'treatment') else 'unknown'
     if 'upload_hold_state' in context:
         fields['upload_hold_state'] = bounded_hold_state(context['upload_hold_state'])
     if context.get('upload_recovered') is True:

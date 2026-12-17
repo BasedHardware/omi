@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
@@ -215,6 +216,17 @@ func (b *batch) tasks() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return stagedtasks.WithResolution(u, s)
+}
+
+func (b *batch) userMigration() (apix.Unit, error) {
+	if b.docs == nil {
+		return userstail.MigrationUnit(nil), nil
+	}
+	if err := crypt.Check(b.secret); err != nil {
+		return apix.Unit{}, err
+	}
+	store := userstailstore.Store{Docs: b.docs, Codec: crypt.New(b.secret)}
+	return userstail.MigrationUnit(userstailstore.BatchMigration{Store: store}), nil
 }
 
 func (b *batch) userAudio() (apix.Unit, error) {

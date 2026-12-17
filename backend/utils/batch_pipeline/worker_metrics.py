@@ -32,40 +32,33 @@ DISPATCH_RECHECK = Counter(
     'Dispatch admission rechecks per segment, by age against the proposed permit TTL',
     ['within_ttl'],
 )
-# SCA-5987 PR B: speculative dispatch receipts. One count per eligible segment-check
-# (one segment at one gate), and per never-eligible segment for the last two outcomes.
-DISPATCH_RECEIPT_OUTCOMES = (
-    'used',
-    'expired',
-    'converted',
-    'stale',
-    'lost',
-    'missing',
-    'error',
-    'unacknowledged',
-    'sync_required',
-    'fallback',
-    'left_context_sync',
-    'go_flight',
+# Age of a unit's lease-time admission at each GPU submit decision, measured from just before
+# that admission request was sent (an upper bound on the decision's age). Observed at every N.
+DISPATCH_GRANT_AGE = Histogram(
+    'omi_batch_pipeline_dispatch_grant_age_seconds',
+    'Lease-time admission age at each GPU submit decision, from before the request was sent',
+    buckets=(1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 300.0, 600.0),
 )
-DISPATCH_RECEIPTS = Counter(
-    'omi_batch_pipeline_dispatch_receipts_total',
-    'Speculative dispatch receipt outcomes at the ASR handoff, per segment',
+# `unknown` (no recorded grant) and `lost` (lease lost at assembly) at every N; the rest only while
+# the window is on. `skipped` counts accepted model handoffs only; `launch_lost` is a row sampled at
+# assembly that lost its lease by the handoff (already in the age histogram).
+DISPATCH_GRANT_WINDOW_OUTCOMES = (
+    'skipped',
+    'too_old',
+    'unknown',
+    'lost',
+    'launch_lost',
+    'converted',
+    'left_context_sync',
+    'fallback',
+)
+DISPATCH_GRANT_WINDOW = Counter(
+    'omi_batch_pipeline_dispatch_grant_window_total',
+    'GPU submit decisions by lease-time grant window outcome, per segment',
     ['outcome'],
 )
-# Age at the worker's call into model.transcribe of every receipt-backed row that launched.
-# Hard bound 2.0 s inclusive: _count - bucket{le='2.0'} must stay 0.
-DISPATCH_RECEIPT_AGE = Histogram(
-    'omi_batch_pipeline_dispatch_receipt_age_seconds',
-    'Receipt age at ASR handoff for launched receipt-backed rows',
-    buckets=(0.25, 0.5, 1.0, 1.5, 1.9, 2.0, 2.5),
-)
-DISPATCH_RECEIPT_REQUESTS = Counter(
-    'omi_batch_pipeline_dispatch_receipt_requests_total',
-    'Speculative authorize-compute HTTP requests sent',
-)
-for _outcome in DISPATCH_RECEIPT_OUTCOMES:
-    DISPATCH_RECEIPTS.labels(_outcome)
+for _outcome in DISPATCH_GRANT_WINDOW_OUTCOMES:
+    DISPATCH_GRANT_WINDOW.labels(_outcome)
 RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES = ('raw_live_wal', 'raw_live_frames', 'opus_chunk')
 RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
     'omi_batch_pipeline_retained_opus_pcm_digest_accepted_total',
@@ -81,9 +74,8 @@ COLLECTORS = (
     COMMIT_WAKE,
     DISPATCH_ADMISSION_WAIT,
     DISPATCH_RECHECK,
-    DISPATCH_RECEIPTS,
-    DISPATCH_RECEIPT_AGE,
-    DISPATCH_RECEIPT_REQUESTS,
+    DISPATCH_GRANT_AGE,
+    DISPATCH_GRANT_WINDOW,
     RETAINED_OPUS_DIGEST_ACCEPTED,
 )
 
@@ -133,26 +125,19 @@ def dispatch_admission_wait(waits):
         pass
 
 
-def dispatch_receipt(outcome, amount=1):
-    if outcome not in DISPATCH_RECEIPT_OUTCOMES:
-        raise ValueError('invalid dispatch receipt outcome')
+def dispatch_grant_age(seconds):
+    try:
+        DISPATCH_GRANT_AGE.observe(max(0.0, seconds))
+    except Exception:
+        pass
+
+
+def dispatch_grant_window(outcome, amount=1):
+    if outcome not in DISPATCH_GRANT_WINDOW_OUTCOMES:
+        raise ValueError('invalid dispatch grant window outcome')
     try:
         if amount:
-            DISPATCH_RECEIPTS.labels(outcome).inc(amount)
-    except Exception:
-        pass
-
-
-def dispatch_receipt_age(seconds):
-    try:
-        DISPATCH_RECEIPT_AGE.observe(max(0.0, seconds))
-    except Exception:
-        pass
-
-
-def dispatch_receipt_request():
-    try:
-        DISPATCH_RECEIPT_REQUESTS.inc()
+            DISPATCH_GRANT_WINDOW.labels(outcome).inc(amount)
     except Exception:
         pass
 

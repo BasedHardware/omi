@@ -29,11 +29,7 @@ bash setup.sh ios    # or: bash setup.sh android
 ```
 This handles: pub get, build_runner, gen-l10n, and flavor configuration.
 
-For physical-device builds, use the wrapper: it owns `dev + local_dev` and `prod + mobile_beta` pairing plus auth env setup. Direct builds must first run
-`scripts/validate_mobile_build_config.sh --flavor <dev|prod> --profile <profile>`
-with the matching `OMI_APP_PROFILE`; release/profile helpers do this too.
-`OMI_MOBILE_BUILD_MODE=profile` installs an AOT build that opens untethered
-(debug builds need `flutter run` attached on a physical iPhone; see README).
+For physical-device builds, use `setup.sh` (`dev + local_dev` or `prod + mobile_beta`). Never copy another lane's `.env` for a direct `prod` build: run `setup_app_env mobile_beta`, regenerate `*.g.dart` (`build_runner clean && build`), then `scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta --check-generated` before `flutter build ios --flavor prod --dart-define=OMI_APP_PROFILE=mobile_beta`. `OMI_MOBILE_BUILD_MODE=profile` installs an untethered AOT build (debug needs `flutter run`).
 
 ### Firebase Config
 Never run `flutterfire configure` — it overwrites prod credentials. Config files:
@@ -102,6 +98,9 @@ Native: `ruby ios/test/batch_audio_energy_test.rb`.
 ### Performance
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
 Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/README.md)).
+
+### Battery
+The UI isolate never scans, deletes or hydrates history; persistence, indexing and grouping run in the data isolate and return paged immutable view models; `build()` is pure O(visible). Cost is counted, never timed, at 10 and 6,800 recordings: `test/perf/locked_minute_budget_test.dart` and `foreground_budget_test.dart` fail on overage against their JSON budgets; `mobile-battery-lint` checks isolate closures, UI sync I/O (incl. `services/wals`, `services/capture`), `sqlite3` imports, proxy-hook allowances, unpaused timers and `@hotPath` work. Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).
 
 ### Test Patterns
 - Mock singletons (SharedPreferencesUtil, AuthService, FirebaseAuth) since they aren't injectable

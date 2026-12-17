@@ -44,6 +44,7 @@ from database.legal_holds import (
     destructive_operation_gate,
 )
 from utils.other.account_gate_http import account_gate_busy_http_exception
+from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
 from utils.conversations import end_checkpoint
 from utils.conversations import speaker_budget
@@ -112,6 +113,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
 from models.app import App
@@ -211,7 +213,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
+from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
@@ -313,7 +315,7 @@ def _get_valid_conversation_by_id(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
     )
-    if conversation is None:
+    if conversation is None or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     if conversations_db.is_soft_deleted(conversation):
@@ -322,7 +324,11 @@ def _get_valid_conversation_by_id(
         conversation = conversations_db.get_sync_redirected_conversation(
             uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
         )
-        if not conversation or conversations_db.is_soft_deleted(conversation):
+        if (
+            not conversation
+            or conversations_db.is_soft_deleted(conversation)
+            or is_pre_pairing_quarantined(conversation)
+        ):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
     if conversation.get('recording') and not allow_recording:
@@ -1705,9 +1711,19 @@ def get_conversations(
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
         # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
-        pending_card = v3_pending_audio.card(uid)
-        if pending_card is not None:
-            conversations = [pending_card, *conversations]
+        try:
+            pending_card = v3_pending_audio.card(uid)
+        except v3_pending_audio.CardReadError:
+            record_fallback(
+                component='other',
+                from_mode='pending_audio_card',
+                to_mode='none',
+                reason='other',
+                outcome='degraded',
+            )
+        else:
+            if pending_card is not None:
+                conversations = [pending_card, *conversations]
     if response is not None:
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
@@ -1870,7 +1886,11 @@ def get_conversation_by_id(
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
-        pending_card = v3_pending_audio.card(uid)
+        try:
+            pending_card = v3_pending_audio.card(uid, read_budget=v3_pending_audio.DETAIL_READ_BUDGET_SECONDS)
+        except v3_pending_audio.CardReadError as error:
+            # A 404 tells the phone to discard its cached processing row.
+            raise HTTPException(503, "Pending audio temporarily unavailable", headers={"Retry-After": "2"}) from error
         if pending_card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card
@@ -2142,11 +2162,18 @@ def patch_conversation_summary(
     response_model=ConversationStatusResponse,
 )
 def patch_conversation_segment_text(
-    conversation_id: str, data: UpdateSegmentTextRequest, uid: str = Depends(auth.get_current_user_uid)
+    conversation_id: str,
+    data: UpdateSegmentTextRequest,
+    background_tasks: BackgroundTasks,
+    uid: str = Depends(auth.get_current_user_uid),
 ):
     _get_valid_conversation_by_id(uid, conversation_id)
     result = conversations_db.update_conversation_segment_text(uid, conversation_id, data.segment_id, data.text)
-    if result != 'ok':
+    if result == 'account_gate_busy':
+        raise account_gate_busy_http_exception()
+    if result == 'vectors_pending':
+        background_tasks.add_task(retry_user_segment_vectors, uid, conversation_id)
+    elif result != 'ok':
         status, detail = TRANSCRIPT_EDIT_HTTP_ERRORS.get(result, (500, 'Transcript edit failed'))
         raise HTTPException(status_code=status, detail=detail)
     return {'status': 'Ok'}
@@ -3190,9 +3217,20 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
+    # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
+    # Checked before the full read, so a revoked link answers like a private one.
+    try:
+        tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
+    if tombstoned:
+        raise HTTPException(status_code=404, detail="Conversation is private")
+
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Conversation is private") from exc
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
@@ -3423,13 +3461,12 @@ async def _search_conversation_page(
     # Typesense pagination stays stable. Snippets still attach for every hydrated hit.
     # Over-fetch candidates on page 1 so lock/speaker/date filters can still fill per_page.
     # Page 2 starts at the next Typesense page, so the per_page cut below keeps every hit of this one.
-    merge_cap = effective_per_page
-    if effective_page == 1 and (search_request.query or '').strip():
-        merge_cap = min(effective_per_page * 2, 250)
+    merge_chunks = effective_page == 1 and bool((search_request.query or '').strip())
+    merge_cap = min(effective_per_page * 2, 250) if merge_chunks else effective_per_page
     try:
         async with asyncio.TaskGroup() as tg:
             tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
-            if effective_page == 1 and (search_request.query or '').strip() and vector_db.index is not None:
+            if merge_chunks and vector_db.index is not None and pinecone_enabled():
                 tasks.append(
                     tg.create_task(
                         search_transcript_conversation_ids(

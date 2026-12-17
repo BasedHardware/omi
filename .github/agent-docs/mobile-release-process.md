@@ -40,7 +40,8 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 Repository variables apply to both Actions and Codemagic. Set
 `IOS_SUBMIT_IMMEDIATELY=false` to disable the extra cycles and require soak
 before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
-(previously 12). `ANDROID_THIN_LIMIT_HOURS` defaults to 12 per published stage and also bounds capture read failures on both platforms.
+(previously 12). `ANDROID_THIN_LIMIT_HOURS` bounds only the wait for unreadable capture
+metrics on both platforms and defaults to 12 hours per published stage.
 Use positive whole hours. Removing overrides restores the defaults.
 
 ### Urgent iOS fix and optional must-have notice
@@ -102,17 +103,28 @@ export and `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
 The receipt sender rejects redirects. Set `TRAIN_ANDROID_AUTO_SUBMIT`
 to `false` to restore Play held mode on the direct route.
 
-Set the **repository variable** `MOBILE_CONTROL_PLANE_DIRECT_GHA` to `true`
-to select the direct `ubuntu-latest` job on `main`. Any other value selects
-the existing Codemagic dispatch, which uses `CODEMAGIC_API_TOKEN` in the
-`release` environment. Before switching in either direction, let any in-flight
-release job finish, including its Codemagic build if applicable. Both workflows
-serialize on `mobile-release-control-plane`. The Release Owner verifies both
-production-train and rollout-watch dry runs on `main` after switching, and
-checks the first scheduled runs. Clear the repository variable to return to
-Codemagic. Both routes run the same store gates, including the Android ladder.
-Direct jobs show the Python command's exit status and bounded log tail in the
-GitHub Actions run summary.
+The repository variable `MOBILE_CONTROL_PLANE_DIRECT_GHA` selects the runner on main.
+
+| Value | GitHub Actions | Codemagic |
+| --- | --- | --- |
+| `ios-cycle` | Scheduled iOS polls and manual `mode=ios-cycle` | Regular train, beta promotion and rollout watch |
+| `true` | All train and rollout jobs | None |
+| Unset or other | None | All train and rollout jobs |
+
+The iOS cycle uses ASC and PostHog and does not need a Play service account
+when the optional iOS BigQuery check is unset. Preserve the submission
+receipt token when moving an installation that uses it. Codemagic dispatch
+uses `CODEMAGIC_API_TOKEN` in the `release` environment.
+
+Let in-flight release jobs finish before switching, including the Codemagic
+builds they started. Both workflows share the `mobile-release-writer` job
+lock. After switching, the Release Owner verifies the affected routes on
+`main` using dry runs and checks the first scheduled runs. For `true`, dry-run
+the production train and rollout watch. For `ios-cycle`, dry-run
+`mode=ios-cycle` and confirm that only `run-direct` ran before the next poll.
+Clear the repository variable to return to Codemagic. Both routes run the
+same store gates. Direct jobs show the Python exit status and a bounded log
+tail in the GitHub Actions run summary.
 
 Retire the Hermes mobile release cron after live GitHub Actions, Codemagic, and
 `omi-control-01` coverage has been verified for the replacement release paths.
@@ -208,12 +220,13 @@ version lookup fails or returns malformed data. A successful empty response is
 still allowed to seed from `pubspec.yaml`; a command failure is never turned
 into build zero.
 
-Both Android internal builders read the Play production track. When an
-Android hotfix has already reached or passed the version selected from
-Apple, use the next patch version above Play. Otherwise keep the Apple
-version. Completed and in-progress releases count toward this floor, just
-as they do when the train selects a candidate. A failed read or unrecognized
-live release stops allocation. Draft and halt gates remain in the train.
+The automatic Android builder reads the Play production track. If the
+version selected from Apple is at or below the highest completed, in-progress
+or halted release, the builder increments that Play version's patch number.
+The operator brake requires a strictly newer version to replace a halted
+release. Drafts do not set this floor. The train still stops on a halt or
+draft, and only an operator can stage a replacement. An unreadable production
+track or unrecognized version stops allocation.
 
 The Android build number also clears version codes Play has already burned off
 every track: the lane reads the highest build number across all tracks plus the
@@ -240,7 +253,10 @@ platform-matched distribution evidence. Upload/build completion alone is not a
 distribution receipt. The current destination policy remains TestFlight
 internal for iOS and Play internal with alpha promotion for Android.
 For a pinned main build, the dispatcher uses the verified checkout SHA.
-The clone can include later changes that still need a build.
+The clone can include later changes that still need a build. Keep the
+`app/**` push filter and scheduled comparison in GitHub. A Codemagic
+`when.changeset` filter can skip the whole batch before the source checkout
+script runs if the latest commit only changed the backend.
 
 Play held changes (2026-10-26 → 10-27, 2026-10-28 → 11-21, again since
 2026-11-21 16:53Z): Play's requirement for the `changesNotSentForReview`
@@ -447,7 +463,8 @@ existing releases:
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Later hops wait up to 12 hours on thin Play Vitals data alone.
+  gate. Each later hop requires at least 20 distinct Play Vitals users for
+  the staged build in either the daily or hourly window, regardless of stage age.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -508,7 +525,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or unexpired Android thin sample (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or fewer than 20 Play Vitals users on an Android hop (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.
@@ -537,6 +554,15 @@ cannot auto-pause a rollout.
 The Android watch reconciles the observed staged version code into PostHog
 `canaryBuilds` before evaluating advancement, including when health holds the
 rollout. A PostHog sync error is logged and the health check still runs.
+
+`canaryBuilds` lives only on the keep-list Hog function and exempts only the
+denominators (Device Session Ended, Recording Started) from the 2% sample.
+Every write keeps at most two `ios:<build>` and two `android:<build>` entries,
+the highest build numbers; the Hog ignores a longer or malformed list. Builds
+in the TestFlight beta group never get an entry: that group keeps 90 days of
+builds, including ones already at 100% on the App Store (SCA-3665). Failure
+events (Recording Upload Failed, Capture Wedge Detected, Local WAL Stuck,
+Recording Start Failed) stay at 2% on every build.
 
 On the fallback route, the daily train and watch poll their exact Codemagic build every 15 seconds,
 with a 120-minute limit for each build. GitHub Actions succeeds

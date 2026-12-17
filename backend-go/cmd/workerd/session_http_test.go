@@ -42,11 +42,15 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		err    error
 		status int
 		reason []string
+		tag    string
 	}{
-		{sessionstore.ErrEpochSealed, http.StatusServiceUnavailable, []string{"epoch_sealed"}},
-		{sessionstore.ErrReceiptConflict, http.StatusUnprocessableEntity, []string{"receipt_conflict"}},
-		{session.ErrInvalid, http.StatusUnprocessableEntity, nil},
-		{queue.ErrErased, http.StatusGone, nil},
+		{sessionstore.ErrEpochSealed, http.StatusServiceUnavailable, []string{"epoch_sealed"}, "epoch_sealed"},
+		{sessionstore.ErrReceiptConflict, http.StatusUnprocessableEntity, []string{"receipt_conflict"}, "receipt_conflict"},
+		{session.ErrInvalid, http.StatusUnprocessableEntity, nil, "invalid_input"},
+		{queue.ErrErased, http.StatusGone, nil, "privacy"},
+		{session.ErrDeleted, http.StatusGone, nil, "deleted"},
+		{session.ErrExpired, http.StatusUnauthorized, nil, "expired"},
+		{errors.New("private detail"), http.StatusServiceUnavailable, nil, "store"},
 	} {
 		var reasons []string
 		edge := sessionHTTP{
@@ -56,6 +60,9 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		response := httptest.NewRecorder()
 		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
 			sessionOwnerProof{uid: uid})
+		if tag := response.Header().Get("X-Omi-Session-Rejection"); tag != test.tag {
+			t.Errorf("rejection tag = %q, want %q", tag, test.tag)
+		}
 		if response.Code != test.status || !slices.Equal(reasons, test.reason) {
 			t.Errorf("admission with %v = status %d reasons %v, want %d %v", test.err, response.Code, reasons, test.status, test.reason)
 		}
@@ -436,6 +443,38 @@ func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
 		code, calls, limit := admit(time.Unix(100, 0), time.Unix(tc.expires, 0))
 		if code != http.StatusOK || calls != 1 || limit <= tc.min || limit > tc.max {
 			t.Fatalf("expires %d: code %d, %d admissions, deadline in %s", tc.expires, code, calls, limit)
+		}
+	}
+}
+
+func TestSessionAdmissionRejectionTags(t *testing.T) {
+	edge := sessionHTTP{vendor: make(map[session.Route]sessionVendor)}
+	edge.vendor[session.Soniox] = &refusedVendor{}
+	for _, tc := range []struct {
+		tag    string
+		change func(*sessionAudioWire)
+	}{
+		{"wav", func(c *sessionAudioWire) { c.Bytes = nil }},
+		{"route", func(c *sessionAudioWire) { c.Route = "private-route" }},
+		{"epoch", func(c *sessionAudioWire) { c.Meta.EngineEpoch = 0 }},
+		{"generation", func(c *sessionAudioWire) { c.Meta.PrivacyGeneration = -1 }},
+		{"funding", func(c *sessionAudioWire) { c.Meta.Funding = session.BYOKFunded }},
+		{"capture", func(c *sessionAudioWire) { c.Capture = 1e11 }},
+		{"vendor_spans", func(c *sessionAudioWire) {
+			c.Route = session.Soniox
+			c.Meta.VendorSpans = []session.SpeechSpan{{End: 0.05}}
+		}},
+	} {
+		chunk := sessionAudioWire{Bytes: silentSessionWAV(), Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}
+		tc.change(&chunk)
+		body, err := json.Marshal(sessionAdmissionWire{Version: 1, Lane: "fresh", Files: 1, Chunks: []sessionAudioWire{chunk}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: "owner"})
+		if tag := response.Header().Get("X-Omi-Session-Rejection"); response.Code != http.StatusUnprocessableEntity || tag != tc.tag {
+			t.Errorf("got %d %q, want 422 %q", response.Code, tag, tc.tag)
 		}
 	}
 }

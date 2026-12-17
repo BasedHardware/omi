@@ -1039,7 +1039,7 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
     # discovery leg, the urgent allocation or the ordinary-job reserve.
     sweep_workers = workers
     config.require_runtime()
-    partition_options: dict[str, Any] = {'partition': (shard, shards)} if shards > 1 else {}
+    partition_options: dict[str, Any] = {'partition': (shard, shards)}
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget

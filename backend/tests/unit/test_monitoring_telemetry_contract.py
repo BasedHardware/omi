@@ -19,10 +19,13 @@ import yaml
 
 from scripts.alert_backtest import metric_names, prometheus
 from scripts.redis_pager_route import (
+    CENSUS_INFO_RECEIVER,
+    CENSUS_INFO_UID,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
     QUEUE_OWNER_RECEIVER,
     QUEUE_PAGE_RECEIVER,
+    QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
 )
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
@@ -342,38 +345,17 @@ CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_backlog_state_transitions_total/',
     'prometheus.googleapis.com/omi_capture_retry_cap_total/',
     'prometheus.googleapis.com/omi_record_seal_nojob_',
-    'prometheus.googleapis.com/omi_record_token_lease_',
+    'prometheus.googleapis.com/omi_record_token_lease_expired_sealed_total/',
     'prometheus.googleapis.com/omi_record_token_late_append_total/',
     'prometheus.googleapis.com/omi_enrichment_obligation_',
     'prometheus.googleapis.com/omi_finalization_byok_',
     'prometheus.googleapis.com/omi_capture_finalization_failures_total/',
-    'prometheus.googleapis.com/omi_capture_finalization_reconciliations_total/',
-    'prometheus.googleapis.com/omi_client_events_total/',
     'prometheus.googleapis.com/omi_client_device_signal_',
-    'prometheus.googleapis.com/omi_client_journey_accepted_total/',
-    'prometheus.googleapis.com/omi_client_journey_duration_seconds/',
-    'prometheus.googleapis.com/omi_client_journey_terminal_total/',
-    'prometheus.googleapis.com/omi_client_telemetry_rejected_total/',
-    'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/',
     'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
     'prometheus.googleapis.com/omi_journey_accepted_total/',
-    'prometheus.googleapis.com/omi_journey_latency_seconds/',
     'prometheus.googleapis.com/omi_journey_terminal_total/',
-    'prometheus.googleapis.com/omi_live_session_transcript_outcome_total/',
-    'prometheus.googleapis.com/omi_owner_recognition_conversations_total/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_age_seconds/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_sample_unknown/',
-    'prometheus.googleapis.com/omi_stt_provider_connect_total/',
-    'prometheus.googleapis.com/omi_subscription_events_total/',
-    'prometheus.googleapis.com/omi_translation_cache_ops_total/',
-    'prometheus.googleapis.com/omi_translation_chars_total/',
-    'prometheus.googleapis.com/omi_translation_errors_total/',
-    'prometheus.googleapis.com/omi_translation_latency_seconds/',
-    'prometheus.googleapis.com/omi_translation_requests_total/',
-    'prometheus.googleapis.com/omi_translation_skip_total/',
-    'prometheus.googleapis.com/omi_vertex_managed_25_attempts_total/',
-    'prometheus.googleapis.com/omi_vertex_managed_25_on_demand_responses_total/',
-    'prometheus.googleapis.com/omi_vertex_non_dream_flash_after_cutover_attempts_total/',
 ]
 CLOUD_RUN_SYNC_EXPORTER_FILTER = (
     'prometheus.googleapis.com/omi_:resource.labels.cluster="__run__" AND '
@@ -400,21 +382,16 @@ CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_backlog_state_transitions_total/',
     'prometheus.googleapis.com/omi_capture_retry_cap_total/',
     'prometheus.googleapis.com/omi_record_seal_nojob_',
-    'prometheus.googleapis.com/omi_record_token_lease_',
+    'prometheus.googleapis.com/omi_record_token_lease_expired_sealed_total/',
     'prometheus.googleapis.com/omi_record_token_late_append_total/',
     'prometheus.googleapis.com/omi_enrichment_obligation_',
     'prometheus.googleapis.com/omi_finalization_byok_',
     'prometheus.googleapis.com/omi_sync_dispatch_attempts_total/',
-    'prometheus.googleapis.com/omi_sync_upload_total/',
     'prometheus.googleapis.com/omi_sync_transcription_job_total/',
-    'prometheus.googleapis.com/omi_sync_intake',
-    'prometheus.googleapis.com/omi_journey_',
-    'prometheus.googleapis.com/omi_client_journey_',
-    'prometheus.googleapis.com/omi_owner_recognition_conversations_total/',
-    'prometheus.googleapis.com/omi_conversation_relevance_decision_total/',
-    'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/',
+    'prometheus.googleapis.com/omi_journey_accepted_total/',
+    'prometheus.googleapis.com/omi_journey_terminal_total/',
     'prometheus.googleapis.com/omi_firestore_documents_per_operation/',
-    'prometheus.googleapis.com/omi_capture_finalization_',
+    'prometheus.googleapis.com/omi_capture_finalization_failures_total/',
     'prometheus.googleapis.com/omi_held_content_fleet_snapshot_timestamp_seconds/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_',
     'prometheus.googleapis.com/omi_batch_pipeline_census_',
@@ -630,7 +607,17 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
         labels = rule.get('labels') or {}
         receiver = (rule.get('notification_settings') or {}).get('receiver')
         expected_receiver = REDIS_PAGER_RECEIVER if uid == REDIS_PAGER_UID else default_receiver
-        if uid in QUEUE_PAGE_INSTANCES:
+        if uid == CENSUS_INFO_UID:
+            expected_receiver = CENSUS_INFO_RECEIVER
+            assert labels.get('tier') == labels.get('audience') == 'agent'
+            assert labels.get('paging_target') is None
+            assert (rule.get('notification_settings') or {}).get('mute_time_intervals', []) == []
+        elif uid in QUEUE_SILENT_UIDS:
+            expected_receiver = QUEUE_OWNER_RECEIVER
+            assert labels.get('paging_target') is None
+            assert labels.get('tier') == labels.get('audience') == 'agent'
+            assert (rule.get('notification_settings') or {}).get('mute_time_intervals') == ['omi-tier-silent']
+        elif uid in QUEUE_PAGE_INSTANCES:
             expected_receiver = QUEUE_PAGE_RECEIVER
             assert labels.get('paging_target') == QUEUE_TARGET, uid
         elif uid in QUEUE_OWNER_UIDS:
@@ -664,6 +651,7 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
 
 def test_every_alert_rule_declares_tier_owner_and_audience():
     # Agent-tier Telegram rules keep evaluating under the always-on mute.
+    # Census exporter loss uses a dedicated silent Telegram contact instead.
     # The Redis pilot uses a direct receiver and retains its agent labels.
     routing = _load_inventory()['routing']
     silent = routing['agent_tier_mute_timing']
@@ -673,7 +661,13 @@ def test_every_alert_rule_declares_tier_owner_and_audience():
         settings = rule.get('notification_settings') or {}
         assert labels.get('owner'), f"{uid}: missing owner label"
         assert labels.get('tier') in {'page', 'agent'}, f"{uid}: tier must be page or agent"
-        if uid == REDIS_PAGER_UID:
+        if uid == CENSUS_INFO_UID:
+            assert labels['tier'] == labels.get('audience') == 'agent', uid
+            assert settings.get('receiver') == CENSUS_INFO_RECEIVER, uid
+            assert settings.get('mute_time_intervals', []) == [], uid
+            profile = json.loads((MONITORING / 'notifications/telegram-census-info-settings.json').read_text())
+            assert profile['disable_notification'] is True
+        elif uid == REDIS_PAGER_UID:
             assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
             assert labels['tier'] == labels.get('audience') == 'agent', uid
             assert settings.get('mute_time_intervals', []) == [], uid

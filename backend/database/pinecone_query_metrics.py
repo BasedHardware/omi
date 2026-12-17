@@ -25,6 +25,7 @@ CALLERS = frozenset(
         'find_similar_action_items',
         'search_transcript_chunks',
         'account_purge_verify',
+        'new_owner_route_probe',
     }
 )
 STATUS_CLASSES = frozenset({'429', '4xx', '5xx', 'timeout', 'other'})

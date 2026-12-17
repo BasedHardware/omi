@@ -12,7 +12,7 @@ import logging
 from datetime import date as date_cls, datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
 import database.feedback as feedback_db
 from models.feedback import FeedbackContextHydrated
@@ -27,6 +27,7 @@ router = APIRouter()
 def _verify_admin_key(
     x_admin_key: str = Header(..., alias='X-Admin-Key'),
     x_admin_user: Optional[str] = Header(default=None, alias='X-Admin-User'),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ) -> str:
     """Constant-time admin key check. Returns the identity to log.
 
@@ -39,7 +40,7 @@ def _verify_admin_key(
     holding the key could set it) but it is not a second gate — it is the
     attribution that makes an authorized read traceable to a person.
     """
-    if not has_valid_admin_key(x_admin_key):
+    if not has_valid_admin_key(x_admin_key, request):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     if x_admin_user:

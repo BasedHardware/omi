@@ -58,6 +58,7 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
@@ -1164,6 +1165,8 @@ def is_visible_conversation(
     """Whether a stored conversation may be put in front of a user or downstream job."""
     if not conversation:
         return False
+    if is_pre_pairing_quarantined(conversation):
+        return False
     if capture_only and conversation.get('v3_derived'):
         return False
     if (conversation.get('recording') and not include_recordings) or (hide_home and conversation.get('home_hidden')):
@@ -1467,14 +1470,17 @@ class _Scout:
     """
 
     def __init__(self, *, sort_field, include_recordings, hide_home, hydrate_fields=None):
-        self.fields = sorted({sort_field, 'recording', 'home_hidden', 'deleted'})
+        self.fields = sorted(
+            {sort_field, 'recording', 'home_hidden', 'home_hidden_reason', 'pre_pairing_quarantined', 'deleted'}
+        )
         self.include_recordings = include_recordings
         self.hide_home = hide_home
         self.hydrate_fields = hydrate_fields
 
     def hidden(self, row: Mapping[str, Any]) -> bool:
         return bool(
-            (row.get('recording') and not self.include_recordings)
+            is_pre_pairing_quarantined(row)
+            or (row.get('recording') and not self.include_recordings)
             or (self.hide_home and row.get('home_hidden'))
             or row.get('deleted')
         )
@@ -3057,6 +3063,8 @@ def get_conversations_without_photos(
                 'deleted',
                 'recording',
                 'home_hidden',
+                'home_hidden_reason',
+                'pre_pairing_quarantined',
                 'dream_duplicate_of',
                 'sync_bridge_pending',
                 # held_for_notes evidence for the legacy Home list (show_held).
@@ -3588,6 +3596,27 @@ def mark_playback_deferred(uid: str, conversation_id: str, epoch: str) -> bool:
     except NotFound:
         return False
     return True
+
+
+def get_conversation_quarantine_status(
+    uid: str, conversation_id: str, *, firestore_client: Any = None
+) -> Literal['quarantined', 'missing', 'active']:
+    """Raw point lookup distinguishing quarantined, missing/deleted, and active conversation rows."""
+    client = firestore_client if firestore_client is not None else db
+    snap = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id).get()
+    if not getattr(snap, 'exists', False):
+        return 'missing'
+    data = snap.to_dict() or {}
+    if data.get('deleted'):
+        return 'missing'
+    if is_pre_pairing_quarantined(data):
+        return 'quarantined'
+    return 'active'
+
+
+def is_conversation_pre_pairing_quarantined(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+    """Raw internal point lookup returning whether one conversation document is pre-pairing quarantined."""
+    return get_conversation_quarantine_status(uid, conversation_id, firestore_client=firestore_client) == 'quarantined'
 
 
 class AudioFilesChanged(RuntimeError):

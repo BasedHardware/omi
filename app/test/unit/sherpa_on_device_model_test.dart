@@ -82,7 +82,7 @@ void main() {
   }
 
   SherpaOnDeviceModel model(
-          {AsrDevice device = const AsrDevice(arm64: true, ramMiB: 8000),
+          {AsrDevice device = const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 8000),
           Future<String> Function(String path)? hashFile,
           SherpaRecognizerOpener? openRecognizer,
           Duration recheck = const Duration(hours: 1),
@@ -105,10 +105,10 @@ void main() {
         recheck: recheck,
         powerPoll: powerPoll,
         // Japanese needs SenseVoice; every other language uses [current].
-        choose: ({required language, required picked, required device}) => device.arm64
+        choose: ({required language, required picked, required device}) => device.supportsSherpa
             ? AsrChoice(_spec(language == 'ja' ? AsrModelId.senseVoice : current), AsrChoiceReason.auto,
                 language: language)
-            : AsrChoice(null, AsrChoiceReason.unsupportedAbi, language: language),
+            : AsrChoice(null, AsrChoiceReason.unsupportedDevice, language: language),
       );
 
   setUp(() async {
@@ -382,8 +382,24 @@ void main() {
     expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
   });
 
+  test('an unreadable Android version blocks Sherpa only until the SDK can be verified', () async {
+    int? sdk;
+    final m = SherpaOnDeviceModel(
+      readDevice: () async => AsrDevice(androidSdk: sdk, arm64: true, ramMiB: 8000),
+      readLanguage: () => 'en',
+      readSettings: () => const OnDeviceSettings(),
+      root: () async => root,
+    );
+    await m.refresh();
+    expect(m.status.phase, OnDeviceModelPhase.unsupported);
+    sdk = 36;
+    await m.refresh();
+    expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
+    expect(m.choice!.spec!.id, AsrModelId.parakeetV3);
+  });
+
   test('a non-arm64 phone is unsupported and downloads nothing', () async {
-    final m = model(device: const AsrDevice(arm64: false, ramMiB: 8000));
+    final m = model(device: const AsrDevice(androidSdk: 36, arm64: false, ramMiB: 8000));
     await m.refresh();
     expect(m.status.phase, OnDeviceModelPhase.unsupported);
     expect(m.engineResolved, isTrue);

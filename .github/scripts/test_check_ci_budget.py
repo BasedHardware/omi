@@ -57,6 +57,32 @@ class BudgetTests(unittest.TestCase):
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
 
+    def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
+        workflow = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  workflow_dispatch:\n    inputs:\n      flag:\n        description: Old help\n"
+            "        type: boolean\n        default: false",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        inventory_path = self.root / ".github/ci-budget.yaml"
+        base = json.loads(inventory_path.read_text())
+        updated = workflow.replace("Old help", "New help")
+        self.path.write_text(updated)
+        self.assertIn("stale triggers", " ".join(validate(self.root, base)))
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads(inventory_path.read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Updated help for the manual flag."
+            self.save(data)
+            return validate(self.root, base)
+
+        self.assertEqual(check(updated), [])
+        for change in (updated.replace("false", "true"), updated.replace("flag:", "other:")):
+            self.assertIn("trigger change needs explicit budget", " ".join(check(change)))
+
     def test_dispatch_modes_only_charge_jobs_that_can_receive_the_new_mode(self):
         workflow = """name: Fixture
 on:

@@ -590,6 +590,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
           segmentIds,
           applyToSpeaker: applyToSpeaker,
           voice: anchor.recordingVoice,
+          tappedSegmentId: segmentId,
           onSettled: (result) {
             if (!mounted || provider.speakerAssignmentIdentity != identity) return;
             reported = true;
@@ -676,6 +677,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       ids,
       applyToSpeaker: true,
       voice: segment.recordingVoice,
+      tappedSegmentId: segment.id,
       onSettled: (result) {
         if (!mounted || provider.speakerAssignmentIdentity != identity) return;
         reported = true;

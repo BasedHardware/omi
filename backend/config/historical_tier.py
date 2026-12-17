@@ -21,6 +21,7 @@ from config import enrichment as enrichment_config
 from config.refactor_modes import default_on
 
 TIER = 'historical'
+BATCH_ONLY_ENV = 'BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED'
 TIER_ENABLED_ENV = 'SYNC_HISTORICAL_TIER_ENABLED'
 OPEN_ENABLED_ENV = 'HISTORICAL_SUMMARY_ON_OPEN_ENABLED'
 VECTOR_ENABLED_ENV = 'HISTORICAL_SUMMARY_VECTOR_ENABLED'
@@ -105,6 +106,13 @@ def applies(capture_start: Any, trust: Any, now: Any = None) -> bool:
     # Strictly older, like the enrichment age gate: a row exactly at the
     # boundary is still enriched there, so it keeps full processing here.
     return current - started > boundary
+
+
+def batch_historical_only(entry: Mapping[str, Any], item: Any, now: float) -> bool:
+    """A metered release carries its own proof, even with an untrusted or recent clock."""
+    return default_on(BATCH_ONLY_ENV) and (
+        entry.get('backlog_release') is True or applies(item.capture_at, item.capture_time_trust, now)
+    )
 
 
 def is_historical(row: Any) -> bool:

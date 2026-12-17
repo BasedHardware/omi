@@ -52,6 +52,7 @@ func requiresRedis(name string) bool {
 		"task-integrations-reads",
 		"task-presence",
 		"usage-quota",
+		userstail.MigrationName,
 		"userstail",
 		"workstreams":
 		return false
