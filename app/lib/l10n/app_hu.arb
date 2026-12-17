@@ -5374,6 +5374,7 @@
     "beeFetchNetwork": "Nem sikerült elérni a Bee szervereit. Ellenőrizd a kapcsolatot, és próbáld újra.",
     "beeFetchServerError": "A Bee szervere hibát adott vissza. Próbáld újra később.",
     "beeEncryptionReady": "A titkosított hang működik.",
+    "beeEncryptionAwaitingAudio": "A kulcs beállítva. Várakozás a karkötő hangjára a megerősítéshez.",
     "beeEncryptionOpus": "A karkötő Opus hangot küld, amelyet az Omi Bee esetén még nem dekódol.",
     "beeEncryptionNoSecureIds": "A karkötő nem válaszolt a biztonságos azonosító kérésére.",
     "beeEncryptionSealedNoKey": "A karkötőnek már van kulcsa. Kérd le vagy illeszd be itt, majd csatlakozz újra.",

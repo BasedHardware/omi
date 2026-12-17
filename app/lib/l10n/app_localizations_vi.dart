@@ -17706,6 +17706,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get beeEncryptionReady => 'Âm thanh được mã hóa đang hoạt động.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Đã đặt khóa. Đang chờ âm thanh từ vòng tay để xác nhận.';
+
+  @override
   String get beeEncryptionOpus => 'Vòng đeo tay gửi âm thanh Opus, loại mà Omi chưa giải mã được từ Bee.';
 
   @override

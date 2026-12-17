@@ -17721,6 +17721,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get beeEncryptionReady => 'Salattu ääni toimii.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Avain asetettu. Odotetaan rannekkeen ääntä sen vahvistamiseksi.';
+
+  @override
   String get beeEncryptionOpus => 'Ranneke lähettää Opus-ääntä, jota Omi ei vielä dekoodaa Beeltä.';
 
   @override

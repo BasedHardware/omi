@@ -17691,6 +17691,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get beeEncryptionReady => 'এনক্রিপ্ট করা অডিও কাজ করছে।';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'কী সেট করা হয়েছে। নিশ্চিত করতে ব্রেসলেট থেকে অডিওর অপেক্ষা চলছে।';
+
+  @override
   String get beeEncryptionOpus => 'ব্রেসলেটটি Opus অডিও পাঠায়, যা Omi এখনও Bee থেকে ডিকোড করে না।';
 
   @override

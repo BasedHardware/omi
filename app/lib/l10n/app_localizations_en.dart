@@ -17679,6 +17679,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get beeEncryptionReady => 'Encrypted audio is working.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Key set. Waiting for audio from the bracelet to confirm it.';
+
+  @override
   String get beeEncryptionOpus => 'The bracelet sends Opus audio, which Omi doesn\'t decode from Bee yet.';
 
   @override

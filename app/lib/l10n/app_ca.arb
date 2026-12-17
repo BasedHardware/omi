@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "No s'ha pogut contactar amb els servidors de Bee. Comproveu la connexió i torneu-ho a provar.",
     "beeFetchServerError": "El servidor de Bee ha retornat un error. Torneu-ho a provar més tard.",
     "beeEncryptionReady": "L'àudio xifrat funciona.",
+    "beeEncryptionAwaitingAudio": "Clau configurada. S'espera àudio de la polsera per confirmar-la.",
     "beeEncryptionOpus": "La polsera envia àudio Opus, que Omi encara no descodifica des de Bee.",
     "beeEncryptionNoSecureIds": "La polsera no ha respost a la sol·licitud d'ID segur.",
     "beeEncryptionSealedNoKey": "La polsera ja té una clau. Obteniu-la o enganxeu-la aquí i torneu a connectar.",

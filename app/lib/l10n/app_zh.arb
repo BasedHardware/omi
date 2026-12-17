@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "无法连接 Bee 的服务器。请检查网络连接后重试。",
     "beeFetchServerError": "Bee 的服务器返回了错误。请稍后重试。",
     "beeEncryptionReady": "加密音频工作正常。",
+    "beeEncryptionAwaitingAudio": "密钥已设置。正在等待手环的音频以确认密钥。",
     "beeEncryptionOpus": "手环发送的是 Opus 音频，Omi 暂不支持解码来自 Bee 的此类音频。",
     "beeEncryptionNoSecureIds": "手环未响应安全 ID 请求。",
     "beeEncryptionSealedNoKey": "手环已有密钥。请在此处获取或粘贴该密钥，然后重新连接。",

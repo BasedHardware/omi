@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Nepodarilo sa spojiť so servermi Bee. Skontrolujte pripojenie a skúste to znova.",
     "beeFetchServerError": "Server Bee vrátil chybu. Skúste to neskôr.",
     "beeEncryptionReady": "Šifrovaný zvuk funguje.",
+    "beeEncryptionAwaitingAudio": "Kľúč je nastavený. Čaká sa na zvuk z náramku, ktorý ho potvrdí.",
     "beeEncryptionOpus": "Náramok posiela zvuk Opus, ktorý Omi z Bee zatiaľ nedekóduje.",
     "beeEncryptionNoSecureIds": "Náramok neodpovedal na požiadavku na zabezpečené ID.",
     "beeEncryptionSealedNoKey": "Náramok už má kľúč. Získajte ho alebo ho sem vložte a potom sa znova pripojte.",

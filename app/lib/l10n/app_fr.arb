@@ -5316,6 +5316,7 @@
     "beeFetchNetwork": "Impossible de joindre les serveurs de Bee. Vérifiez votre connexion et réessayez.",
     "beeFetchServerError": "Le serveur de Bee a renvoyé une erreur. Réessayez plus tard.",
     "beeEncryptionReady": "L'audio chiffré fonctionne.",
+    "beeEncryptionAwaitingAudio": "Clé définie. En attente de l'audio du bracelet pour la confirmer.",
     "beeEncryptionOpus": "Le bracelet envoie de l'audio Opus, qu'Omi ne décode pas encore depuis Bee.",
     "beeEncryptionNoSecureIds": "Le bracelet n'a pas répondu à la demande d'identifiant sécurisé.",
     "beeEncryptionSealedNoKey": "Le bracelet a déjà une clé. Récupérez-la ou collez-la ici, puis reconnectez-vous.",

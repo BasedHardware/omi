@@ -17706,6 +17706,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get beeEncryptionReady => 'एन्क्रिप्ट केलेला ऑडिओ काम करत आहे.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'की सेट केली. खात्री करण्यासाठी ब्रेसलेटकडून ऑडिओची प्रतीक्षा आहे.';
+
+  @override
   String get beeEncryptionOpus => 'ब्रेसलेट Opus ऑडिओ पाठवते, जे Omi अजून Bee कडून डीकोड करत नाही.';
 
   @override

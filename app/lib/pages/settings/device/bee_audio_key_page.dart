@@ -37,6 +37,7 @@ class BeeAudioKeyPage extends StatefulWidget {
 /// Localized text for an encrypted-audio setup result.
 String beeEncryptionStatusText(AppLocalizations l10n, BeeEncryptionStatus status) => switch (status) {
       BeeEncryptionStatus.ready => l10n.beeEncryptionReady,
+      BeeEncryptionStatus.awaitingAudio => l10n.beeEncryptionAwaitingAudio,
       BeeEncryptionStatus.opusNotSupported => l10n.beeEncryptionOpus,
       BeeEncryptionStatus.noSecureIds => l10n.beeEncryptionNoSecureIds,
       BeeEncryptionStatus.sealedNoKey => l10n.beeEncryptionSealedNoKey,
@@ -159,7 +160,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     }
     // A token names the bracelet it was issued for; refuse another bracelet's.
     final secureId = BeeDeviceConnection.secureDeviceIds.value[_deviceId];
-    if (secureId != null && !material.matchesDevice(secureId)) {
+    if (secureId != null && material.isForAnotherBracelet(secureId)) {
       setState(() => _inputError = l10n.beeAudioKeyWrongBracelet);
       return;
     }

@@ -17801,6 +17801,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get beeEncryptionReady => 'L\'audio cifrato funziona.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Chiave impostata. In attesa dell\'audio dal braccialetto per confermarla.';
+
+  @override
   String get beeEncryptionOpus => 'Il braccialetto invia audio Opus, che Omi non decodifica ancora da Bee.';
 
   @override

@@ -12755,6 +12755,7 @@
     "beeFetchNetwork": "לא ניתן היה להתחבר לשרתים של Bee. בדקו את החיבור ונסו שוב.",
     "beeFetchServerError": "השרת של Bee החזיר שגיאה. נסו שוב מאוחר יותר.",
     "beeEncryptionReady": "שמע מוצפן פועל.",
+    "beeEncryptionAwaitingAudio": "המפתח הוגדר. ממתין לשמע מהצמיד כדי לאשר אותו.",
     "beeEncryptionOpus": "הצמיד שולח שמע בפורמט Opus, ש-Omi עדיין לא מפענחת מ-Bee.",
     "beeEncryptionNoSecureIds": "הצמיד לא הגיב לבקשת המזהה המאובטח.",
     "beeEncryptionSealedNoKey": "לצמיד כבר יש מפתח. אחזרו או הדביקו אותו כאן, ואז התחברו מחדש.",

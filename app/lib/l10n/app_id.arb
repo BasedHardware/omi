@@ -5316,6 +5316,7 @@
     "beeFetchNetwork": "Tidak dapat menjangkau server Bee. Periksa koneksi Anda dan coba lagi.",
     "beeFetchServerError": "Server Bee mengembalikan kesalahan. Coba lagi nanti.",
     "beeEncryptionReady": "Audio terenkripsi berfungsi.",
+    "beeEncryptionAwaitingAudio": "Kunci diatur. Menunggu audio dari gelang untuk memastikannya.",
     "beeEncryptionOpus": "Gelang mengirim audio Opus, yang belum dapat didekode Omi dari Bee.",
     "beeEncryptionNoSecureIds": "Gelang tidak menjawab permintaan ID aman.",
     "beeEncryptionSealedNoKey": "Gelang sudah memiliki kunci. Ambil atau tempel kunci di sini, lalu hubungkan kembali.",

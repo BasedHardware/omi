@@ -17842,6 +17842,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get beeEncryptionReady => 'Ο κρυπτογραφημένος ήχος λειτουργεί.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Το κλειδί ορίστηκε. Αναμονή για ήχο από το βραχιόλι για επιβεβαίωση.';
+
+  @override
   String get beeEncryptionOpus => 'Το βραχιόλι στέλνει ήχο Opus, τον οποίο το Omi δεν αποκωδικοποιεί ακόμη από τη Bee.';
 
   @override

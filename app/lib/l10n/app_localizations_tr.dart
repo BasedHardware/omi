@@ -17722,6 +17722,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get beeEncryptionReady => 'Şifreli ses çalışıyor.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Anahtar ayarlandı. Doğrulamak için bilezikten ses bekleniyor.';
+
+  @override
   String get beeEncryptionOpus => 'Bileklik Opus ses gönderiyor, Omi bunu Bee için henüz çözemiyor.';
 
   @override

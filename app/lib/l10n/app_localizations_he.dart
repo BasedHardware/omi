@@ -17569,6 +17569,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get beeEncryptionReady => 'שמע מוצפן פועל.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'המפתח הוגדר. ממתין לשמע מהצמיד כדי לאשר אותו.';
+
+  @override
   String get beeEncryptionOpus => 'הצמיד שולח שמע בפורמט Opus, ש-Omi עדיין לא מפענחת מ-Bee.';
 
   @override

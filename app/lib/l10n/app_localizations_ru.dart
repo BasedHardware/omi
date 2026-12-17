@@ -17758,6 +17758,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get beeEncryptionReady => 'Зашифрованное аудио работает.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Ключ установлен. Ожидание звука от браслета для подтверждения.';
+
+  @override
   String get beeEncryptionOpus => 'Браслет отправляет аудио Opus, которое Omi пока не декодирует с Bee.';
 
   @override

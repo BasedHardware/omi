@@ -17771,6 +17771,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get beeEncryptionReady => 'A titkosított hang működik.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'A kulcs beállítva. Várakozás a karkötő hangjára a megerősítéshez.';
+
+  @override
   String get beeEncryptionOpus => 'A karkötő Opus hangot küld, amelyet az Omi Bee esetén még nem dekódol.';
 
   @override

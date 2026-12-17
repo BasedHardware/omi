@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Been palvelimiin ei saatu yhteyttä. Tarkista yhteys ja yritä uudelleen.",
     "beeFetchServerError": "Been palvelin palautti virheen. Yritä myöhemmin uudelleen.",
     "beeEncryptionReady": "Salattu ääni toimii.",
+    "beeEncryptionAwaitingAudio": "Avain asetettu. Odotetaan rannekkeen ääntä sen vahvistamiseksi.",
     "beeEncryptionOpus": "Ranneke lähettää Opus-ääntä, jota Omi ei vielä dekoodaa Beeltä.",
     "beeEncryptionNoSecureIds": "Ranneke ei vastannut suojatun tunnuksen pyyntöön.",
     "beeEncryptionSealedNoKey": "Rannekkeella on jo avain. Hae tai liitä se tähän ja yhdistä sitten uudelleen.",

@@ -17855,6 +17855,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get beeEncryptionReady => 'Verschlüsseltes Audio funktioniert.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Schlüssel gesetzt. Warte auf Audio vom Armband, um ihn zu bestätigen.';
+
+  @override
   String get beeEncryptionOpus => 'Das Armband sendet Opus-Audio, das Omi von Bee noch nicht decodiert.';
 
   @override

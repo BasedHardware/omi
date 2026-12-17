@@ -17783,6 +17783,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get beeEncryptionReady => 'Audio criptat funcționează.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Cheia este setată. Se așteaptă audio de la brățară pentru confirmare.';
+
+  @override
   String get beeEncryptionOpus => 'Brățara trimite audio Opus, pe care Omi încă nu îl decodează de la Bee.';
 
   @override

@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Bee 서버에 연결할 수 없습니다. 연결 상태를 확인하고 다시 시도하세요.",
     "beeFetchServerError": "Bee 서버에서 오류를 반환했습니다. 나중에 다시 시도하세요.",
     "beeEncryptionReady": "암호화된 오디오가 작동합니다.",
+    "beeEncryptionAwaitingAudio": "키가 설정되었습니다. 확인을 위해 팔찌의 오디오를 기다리는 중입니다.",
     "beeEncryptionOpus": "팔찌가 Opus 오디오를 보내는데, Omi는 아직 Bee의 Opus 오디오를 디코딩하지 않습니다.",
     "beeEncryptionNoSecureIds": "팔찌가 보안 ID 요청에 응답하지 않았습니다.",
     "beeEncryptionSealedNoKey": "팔찌에 이미 키가 있습니다. 여기에서 키를 가져오거나 붙여넣은 다음 다시 연결하세요.",

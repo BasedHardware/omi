@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Serverele Bee nu au putut fi contactate. Verifică conexiunea și încearcă din nou.",
     "beeFetchServerError": "Serverul Bee a returnat o eroare. Încearcă din nou mai târziu.",
     "beeEncryptionReady": "Audio criptat funcționează.",
+    "beeEncryptionAwaitingAudio": "Cheia este setată. Se așteaptă audio de la brățară pentru confirmare.",
     "beeEncryptionOpus": "Brățara trimite audio Opus, pe care Omi încă nu îl decodează de la Bee.",
     "beeEncryptionNoSecureIds": "Brățara nu a răspuns la cererea de ID securizat.",
     "beeEncryptionSealedNoKey": "Brățara are deja o cheie. Obține-o sau lipește-o aici, apoi reconectează-te.",

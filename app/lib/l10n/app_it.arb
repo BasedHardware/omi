@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Impossibile raggiungere i server di Bee. Controlla la connessione e riprova.",
     "beeFetchServerError": "Il server di Bee ha restituito un errore. Riprova più tardi.",
     "beeEncryptionReady": "L'audio cifrato funziona.",
+    "beeEncryptionAwaitingAudio": "Chiave impostata. In attesa dell'audio dal braccialetto per confermarla.",
     "beeEncryptionOpus": "Il braccialetto invia audio Opus, che Omi non decodifica ancora da Bee.",
     "beeEncryptionNoSecureIds": "Il braccialetto non ha risposto alla richiesta di ID sicuro.",
     "beeEncryptionSealedNoKey": "Il braccialetto ha già una chiave. Recuperala o incollala qui, poi riconnettiti.",

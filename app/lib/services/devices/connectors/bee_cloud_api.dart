@@ -377,7 +377,7 @@ class BeeKeyFetchResult {
     if (m == null || !m.isToken) {
       throw BeeCloudException(BeeFetchFailure.unreadableResponse, '${keyToken.length}-byte token');
     }
-    if (!m.matchesDevice(deviceIdHex)) {
+    if (!m.isBoundTo(deviceIdHex)) {
       throw const BeeCloudException(BeeFetchFailure.wrongDevice);
     }
     return m;

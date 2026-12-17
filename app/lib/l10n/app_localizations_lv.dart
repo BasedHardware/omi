@@ -17740,6 +17740,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get beeEncryptionReady => 'Šifrētais audio darbojas.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Atslēga iestatīta. Gaida audio no aproces, lai to apstiprinātu.';
+
+  @override
   String get beeEncryptionOpus => 'Aproce sūta Opus audio, ko Omi no Bee vēl nedekodē.';
 
   @override

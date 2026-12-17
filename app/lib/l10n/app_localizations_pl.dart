@@ -17760,6 +17760,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get beeEncryptionReady => 'Szyfrowany dźwięk działa.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Klucz ustawiony. Oczekiwanie na dźwięk z bransoletki, aby go potwierdzić.';
+
+  @override
   String get beeEncryptionOpus => 'Opaska wysyła dźwięk Opus, którego Omi nie dekoduje jeszcze z Bee.';
 
   @override

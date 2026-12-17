@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Bee のサーバーに接続できませんでした。接続を確認して、もう一度お試しください。",
     "beeFetchServerError": "Bee のサーバーがエラーを返しました。しばらくしてからもう一度お試しください。",
     "beeEncryptionReady": "暗号化された音声は正常に動作しています。",
+    "beeEncryptionAwaitingAudio": "キーを設定しました。確認のため、ブレスレットからの音声を待っています。",
     "beeEncryptionOpus": "ブレスレットは Opus 音声を送信していますが、Omi は Bee からの Opus のデコードにまだ対応していません。",
     "beeEncryptionNoSecureIds": "ブレスレットがセキュア ID リクエストに応答しませんでした。",
     "beeEncryptionSealedNoKey": "ブレスレットにはすでにキーがあります。ここでキーを取得または貼り付けてから、再接続してください。",

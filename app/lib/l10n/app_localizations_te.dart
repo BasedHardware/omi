@@ -17775,6 +17775,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get beeEncryptionReady => 'ఎన్‌క్రిప్ట్ చేసిన ఆడియో పనిచేస్తోంది.';
 
   @override
+  String get beeEncryptionAwaitingAudio =>
+      'కీ సెట్ చేయబడింది. నిర్ధారించడానికి బ్రేస్‌లెట్ నుండి ఆడియో కోసం వేచి ఉంది.';
+
+  @override
   String get beeEncryptionOpus => 'బ్రేస్‌లెట్ Opus ఆడియోను పంపుతుంది, దాన్ని Omi ఇంకా Bee నుండి డీకోడ్ చేయదు.';
 
   @override

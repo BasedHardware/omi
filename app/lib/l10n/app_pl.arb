@@ -5316,6 +5316,7 @@
     "beeFetchNetwork": "Nie można połączyć się z serwerami Bee. Sprawdź połączenie i spróbuj ponownie.",
     "beeFetchServerError": "Serwer Bee zwrócił błąd. Spróbuj ponownie później.",
     "beeEncryptionReady": "Szyfrowany dźwięk działa.",
+    "beeEncryptionAwaitingAudio": "Klucz ustawiony. Oczekiwanie na dźwięk z bransoletki, aby go potwierdzić.",
     "beeEncryptionOpus": "Opaska wysyła dźwięk Opus, którego Omi nie dekoduje jeszcze z Bee.",
     "beeEncryptionNoSecureIds": "Opaska nie odpowiedziała na żądanie bezpiecznego identyfikatora.",
     "beeEncryptionSealedNoKey": "Opaska ma już klucz. Pobierz go lub wklej tutaj, a potem połącz ponownie.",

@@ -17853,6 +17853,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get beeEncryptionReady => 'Gumagana ang naka-encrypt na audio.';
 
   @override
+  String get beeEncryptionAwaitingAudio =>
+      'Naitakda na ang key. Hinihintay ang audio mula sa bracelet para kumpirmahin ito.';
+
+  @override
   String get beeEncryptionOpus => 'Nagpapadala ang bracelet ng Opus audio, na hindi pa dine-decode ng Omi mula sa Bee.';
 
   @override

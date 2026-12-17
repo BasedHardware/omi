@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "تعذّر الوصول إلى خوادم Bee. تحقق من اتصالك وحاول مرة أخرى.",
     "beeFetchServerError": "أرجع خادم Bee خطأً. حاول مرة أخرى لاحقًا.",
     "beeEncryptionReady": "الصوت المشفّر يعمل.",
+    "beeEncryptionAwaitingAudio": "تم ضبط المفتاح. في انتظار صوت من السوار للتأكد منه.",
     "beeEncryptionOpus": "يرسل السوار صوتًا بصيغة Opus، ولا يفك Omi ترميزه من Bee بعد.",
     "beeEncryptionNoSecureIds": "لم يستجب السوار لطلب المعرّف الآمن.",
     "beeEncryptionSealedNoKey": "السوار لديه مفتاح بالفعل. اجلبه أو الصقه هنا، ثم أعد الاتصال.",

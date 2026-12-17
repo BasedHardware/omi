@@ -17,8 +17,12 @@ const int beeCmdGetFirmwareVersion = 0xC005;
 /// Result of the last encrypted-audio setup for a bracelet. The key page turns
 /// each value into a localized message.
 enum BeeEncryptionStatus {
-  /// Key and session nonce are in place; audio decrypts.
+  /// Decrypted audio holds whole AAC frames: the key is this bracelet's.
   ready,
+
+  /// Key and session nonce are in place, but no decrypted audio has been checked
+  /// yet. A key is only called working once its audio decodes.
+  awaitingAudio,
 
   /// Key and nonce are set, but the bracelet reports Opus, which isn't decoded.
   opusNotSupported,
@@ -99,6 +103,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// The handshake has run at least once on this connection object, so a link
   /// that comes back without a new [connect] needs it run again.
   bool _setupStarted = false;
+
+  /// [connect] is running. It runs the handshake itself once the link is up, so
+  /// a link that comes up during it must not start a second one.
 
   BeeDeviceConnection(super.device, super.transport);
 
@@ -287,10 +294,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     if (_adts.framesFound > 0) {
       _keyVerified = true;
       Logger.debug('[Bee] decrypted audio holds AAC frames; key ok');
-      // A slow start may have been called a wrong key; take that back.
-      if (encryptionStatus.value[device.id] == BeeEncryptionStatus.keyDoesNotDecrypt) {
-        _report(device.id, BeeEncryptionStatus.ready);
-      }
+      // Only now is the key known to work. This also takes back a slow start
+      // that was called a wrong key.
+      _report(device.id, BeeEncryptionStatus.ready);
       return;
     }
     final before = _unverifiedBytes;
@@ -451,9 +457,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     Logger.debug('[Bee] secure IDs read, sealed=${ids.isSealed}');
 
     final material = await BeeKeyStore.load(id);
-    if (material != null && !material.matchesDevice(ids.deviceIdHex)) {
+    if (material != null && material.isForAnotherBracelet(ids.deviceIdHex)) {
       // A token only works on the bracelet it was issued for. Don't install it
-      // or decrypt with it.
+      // or decrypt with it. A bare key names no bracelet, so it is tried, and
+      // the first decrypted audio decides whether it is this one's.
       _report(id, BeeEncryptionStatus.wrongDevice);
       return;
     }
@@ -476,8 +483,8 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         return;
       }
       if (reply.isKeyAlreadySet) {
-        // Carry on: if it was a different key, the first packet won't decrypt to
-        // ADTS and the key page says so.
+        // Carry on: if it was a different key, the decrypted audio holds no AAC
+        // frames, so the status goes to keyDoesNotDecrypt, never to ready.
         Logger.debug('[Bee] key already set on the bracelet; continuing with the stored key');
       } else if (reply.answers != beeCmdSetEncryptionKey) {
         Logger.debug('[Bee] key install refused, status 0x${reply.status.toRadixString(16)}');
@@ -505,7 +512,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _resetSession();
     _decryptor = BeeAudioDecryptor(material.ctrKey);
     _nonce = nonce;
-    _report(id, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.ready);
+    // Not ready yet: ready waits for the first decrypted audio to hold whole
+    // AAC frames (see _checkKey).
+    _report(id, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.awaitingAudio);
   }
 
   /// The bracelet answers on the control characteristic, so the first command after a connect is

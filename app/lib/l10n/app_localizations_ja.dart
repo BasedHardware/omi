@@ -17433,6 +17433,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get beeEncryptionReady => '暗号化された音声は正常に動作しています。';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'キーを設定しました。確認のため、ブレスレットからの音声を待っています。';
+
+  @override
   String get beeEncryptionOpus => 'ブレスレットは Opus 音声を送信していますが、Omi は Bee からの Opus のデコードにまだ対応していません。';
 
   @override

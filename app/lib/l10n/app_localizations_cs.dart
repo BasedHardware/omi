@@ -17701,6 +17701,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get beeEncryptionReady => 'Šifrovaný zvuk funguje.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Klíč je nastaven. Čeká se na zvuk z náramku, který ho potvrdí.';
+
+  @override
   String get beeEncryptionOpus => 'Náramek posílá zvuk Opus, který Omi z Bee zatím nedekóduje.';
 
   @override

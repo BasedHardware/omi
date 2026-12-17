@@ -22059,6 +22059,10 @@
     "@beeEncryptionReady": {
         "description": "Encrypted-audio setup result."
     },
+    "beeEncryptionAwaitingAudio": "Key set. Waiting for audio from the bracelet to confirm it.",
+    "@beeEncryptionAwaitingAudio": {
+        "description": "Encrypted-audio setup result: the key and session are set, but no decrypted audio has been checked yet."
+    },
     "beeEncryptionOpus": "The bracelet sends Opus audio, which Omi doesn't decode from Bee yet.",
     "@beeEncryptionOpus": {
         "description": "Encrypted-audio setup result. Opus is an audio codec name."

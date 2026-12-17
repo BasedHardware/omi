@@ -17721,6 +17721,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get beeEncryptionReady => 'انکرپٹڈ آڈیو کام کر رہا ہے۔';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'کلید سیٹ ہو گئی۔ تصدیق کے لیے بریسلیٹ سے آڈیو کا انتظار ہے۔';
+
+  @override
   String get beeEncryptionOpus => 'بریسلیٹ Opus آڈیو بھیجتا ہے، جسے Omi ابھی Bee سے ڈی کوڈ نہیں کرتا۔';
 
   @override

@@ -17853,6 +17853,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get beeEncryptionReady => 'குறியாக்கப்பட்ட ஆடியோ வேலை செய்கிறது.';
 
   @override
+  String get beeEncryptionAwaitingAudio =>
+      'சாவி அமைக்கப்பட்டது. உறுதிப்படுத்த வளையலிலிருந்து ஆடியோவுக்காகக் காத்திருக்கிறது.';
+
+  @override
   String get beeEncryptionOpus =>
       'கைப்பட்டை Opus ஆடியோவை அனுப்புகிறது, அதை Omi இன்னும் Bee இலிருந்து டிகோட் செய்வதில்லை.';
 

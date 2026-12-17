@@ -5323,6 +5323,7 @@
     "beeFetchNetwork": "Kunne ikke nå Bees servere. Tjek din forbindelse, og prøv igen.",
     "beeFetchServerError": "Bees server returnerede en fejl. Prøv igen senere.",
     "beeEncryptionReady": "Krypteret lyd virker.",
+    "beeEncryptionAwaitingAudio": "Nøglen er indstillet. Venter på lyd fra armbåndet for at bekræfte den.",
     "beeEncryptionOpus": "Armbåndet sender Opus-lyd, som Omi endnu ikke afkoder fra Bee.",
     "beeEncryptionNoSecureIds": "Armbåndet svarede ikke på anmodningen om sikkert id.",
     "beeEncryptionSealedNoKey": "Armbåndet har allerede en nøgle. Hent eller indsæt den her, og forbind igen.",

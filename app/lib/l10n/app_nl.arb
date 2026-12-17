@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Kan de servers van Bee niet bereiken. Controleer je verbinding en probeer het opnieuw.",
     "beeFetchServerError": "De server van Bee gaf een fout. Probeer het later opnieuw.",
     "beeEncryptionReady": "Versleutelde audio werkt.",
+    "beeEncryptionAwaitingAudio": "Sleutel ingesteld. Wachten op audio van de armband om hem te bevestigen.",
     "beeEncryptionOpus": "De armband stuurt Opus-audio, die Omi van Bee nog niet decodeert.",
     "beeEncryptionNoSecureIds": "De armband reageerde niet op het verzoek om een beveiligde ID.",
     "beeEncryptionSealedNoKey": "De armband heeft al een sleutel. Haal hem hier op of plak hem, en maak daarna opnieuw verbinding.",

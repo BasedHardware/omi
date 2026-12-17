@@ -12755,6 +12755,7 @@
     "beeFetchNetwork": "Nije moguće doći do Bee poslužitelja. Provjeri vezu i pokušaj ponovno.",
     "beeFetchServerError": "Bee poslužitelj vratio je pogrešku. Pokušaj ponovno kasnije.",
     "beeEncryptionReady": "Šifrirani zvuk radi.",
+    "beeEncryptionAwaitingAudio": "Ključ je postavljen. Čeka se zvuk s narukvice da ga potvrdi.",
     "beeEncryptionOpus": "Narukvica šalje Opus zvuk, koji Omi još ne dekodira s Bee uređaja.",
     "beeEncryptionNoSecureIds": "Narukvica nije odgovorila na zahtjev za sigurni ID.",
     "beeEncryptionSealedNoKey": "Narukvica već ima ključ. Dohvati ga ili zalijepi ovdje, a zatim se ponovno poveži.",

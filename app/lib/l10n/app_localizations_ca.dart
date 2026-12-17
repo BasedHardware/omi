@@ -17806,6 +17806,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get beeEncryptionReady => 'L\'àudio xifrat funciona.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Clau configurada. S\'espera àudio de la polsera per confirmar-la.';
+
+  @override
   String get beeEncryptionOpus => 'La polsera envia àudio Opus, que Omi encara no descodifica des de Bee.';
 
   @override

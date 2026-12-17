@@ -17703,6 +17703,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get beeEncryptionReady => 'Krüpteeritud heli töötab.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Võti on seatud. Ootan käevõrult heli, et seda kinnitada.';
+
+  @override
   String get beeEncryptionOpus => 'Käevõru saadab Opus-heli, mida Omi Bee puhul veel ei dekodeeri.';
 
   @override

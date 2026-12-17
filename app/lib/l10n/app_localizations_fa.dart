@@ -17699,6 +17699,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get beeEncryptionReady => 'صدای رمزگذاری‌شده کار می‌کند.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'کلید تنظیم شد. در انتظار صدا از دستبند برای تأیید آن.';
+
+  @override
   String get beeEncryptionOpus => 'دستبند صدای Opus می‌فرستد که Omi هنوز آن را از Bee رمزگشایی نمی‌کند.';
 
   @override

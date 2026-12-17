@@ -12755,6 +12755,7 @@
     "beeFetchNetwork": "Strežnikov Bee ni bilo mogoče doseči. Preverite povezavo in poskusite znova.",
     "beeFetchServerError": "Strežnik Bee je vrnil napako. Poskusite znova pozneje.",
     "beeEncryptionReady": "Šifriran zvok deluje.",
+    "beeEncryptionAwaitingAudio": "Ključ je nastavljen. Čakam na zvok z zapestnice, da ga potrdi.",
     "beeEncryptionOpus": "Zapestnica pošilja zvok Opus, ki ga Omi iz Bee še ne dekodira.",
     "beeEncryptionNoSecureIds": "Zapestnica se ni odzvala na zahtevo za varni ID.",
     "beeEncryptionSealedNoKey": "Zapestnica že ima ključ. Pridobite ali prilepite ga tukaj, nato se znova povežite.",

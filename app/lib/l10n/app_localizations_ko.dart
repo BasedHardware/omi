@@ -17454,6 +17454,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get beeEncryptionReady => '암호화된 오디오가 작동합니다.';
 
   @override
+  String get beeEncryptionAwaitingAudio => '키가 설정되었습니다. 확인을 위해 팔찌의 오디오를 기다리는 중입니다.';
+
+  @override
   String get beeEncryptionOpus => '팔찌가 Opus 오디오를 보내는데, Omi는 아직 Bee의 Opus 오디오를 디코딩하지 않습니다.';
 
   @override

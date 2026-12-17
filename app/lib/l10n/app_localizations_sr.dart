@@ -17715,6 +17715,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get beeEncryptionReady => 'Шифровани звук ради.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Кључ је постављен. Чека се звук са наруквице да га потврди.';
+
+  @override
   String get beeEncryptionOpus => 'Наруквица шаље Opus звук, који Omi још не декодира са Bee уређаја.';
 
   @override

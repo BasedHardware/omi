@@ -30873,6 +30873,12 @@ abstract class AppLocalizations {
   /// **'Encrypted audio is working.'**
   String get beeEncryptionReady;
 
+  /// Encrypted-audio setup result: the key and session are set, but no decrypted audio has been checked yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Key set. Waiting for audio from the bracelet to confirm it.'**
+  String get beeEncryptionAwaitingAudio;
+
   /// Encrypted-audio setup result. Opus is an audio codec name.
   ///
   /// In en, this message translates to:

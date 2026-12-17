@@ -17769,6 +17769,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get beeEncryptionReady => 'El audio cifrado funciona.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Clave configurada. Esperando audio de la pulsera para confirmarla.';
+
+  @override
   String get beeEncryptionOpus => 'La pulsera envía audio Opus, que Omi todavía no decodifica desde Bee.';
 
   @override

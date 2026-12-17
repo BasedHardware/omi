@@ -17621,6 +17621,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get beeEncryptionReady => 'เสียงที่เข้ารหัสทำงานได้แล้ว';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'ตั้งค่าคีย์แล้ว กำลังรอเสียงจากสายรัดข้อมือเพื่อยืนยัน';
+
+  @override
   String get beeEncryptionOpus => 'สายรัดข้อมือส่งเสียงแบบ Opus ซึ่ง Omi ยังถอดรหัสจาก Bee ไม่ได้';
 
   @override

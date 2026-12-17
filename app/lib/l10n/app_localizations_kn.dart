@@ -17762,6 +17762,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get beeEncryptionReady => 'ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಆಡಿಯೋ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತಿದೆ.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'ಕೀ ಹೊಂದಿಸಲಾಗಿದೆ. ಖಚಿತಪಡಿಸಲು ಬ್ರೇಸ್‌ಲೆಟ್‌ನಿಂದ ಆಡಿಯೊಗಾಗಿ ಕಾಯಲಾಗುತ್ತಿದೆ.';
+
+  @override
   String get beeEncryptionOpus => 'ಬ್ರೇಸ್‌ಲೆಟ್ Opus ಆಡಿಯೋ ಕಳುಹಿಸುತ್ತದೆ, ಅದನ್ನು Omi ಇನ್ನೂ Bee ನಿಂದ ಡಿಕೋಡ್ ಮಾಡುವುದಿಲ್ಲ.';
 
   @override

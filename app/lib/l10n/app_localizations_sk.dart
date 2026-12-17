@@ -17702,6 +17702,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get beeEncryptionReady => 'Šifrovaný zvuk funguje.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Kľúč je nastavený. Čaká sa na zvuk z náramku, ktorý ho potvrdí.';
+
+  @override
   String get beeEncryptionOpus => 'Náramok posiela zvuk Opus, ktorý Omi z Bee zatiaľ nedekóduje.';
 
   @override

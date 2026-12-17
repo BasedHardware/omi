@@ -12755,6 +12755,7 @@
     "beeFetchNetwork": "Hindi maabot ang mga server ng Bee. Suriin ang iyong koneksyon at subukan ulit.",
     "beeFetchServerError": "Nagbalik ng error ang server ng Bee. Subukan ulit mamaya.",
     "beeEncryptionReady": "Gumagana ang naka-encrypt na audio.",
+    "beeEncryptionAwaitingAudio": "Naitakda na ang key. Hinihintay ang audio mula sa bracelet para kumpirmahin ito.",
     "beeEncryptionOpus": "Nagpapadala ang bracelet ng Opus audio, na hindi pa dine-decode ng Omi mula sa Bee.",
     "beeEncryptionNoSecureIds": "Hindi sumagot ang bracelet sa secure ID request.",
     "beeEncryptionSealedNoKey": "May key na ang bracelet. Kunin o i-paste ito dito, pagkatapos ay kumonekta ulit.",

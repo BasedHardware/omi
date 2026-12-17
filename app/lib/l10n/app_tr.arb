@@ -5316,6 +5316,7 @@
     "beeFetchNetwork": "Bee sunucularına ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
     "beeFetchServerError": "Bee sunucusu bir hata döndürdü. Daha sonra tekrar deneyin.",
     "beeEncryptionReady": "Şifreli ses çalışıyor.",
+    "beeEncryptionAwaitingAudio": "Anahtar ayarlandı. Doğrulamak için bilezikten ses bekleniyor.",
     "beeEncryptionOpus": "Bileklik Opus ses gönderiyor, Omi bunu Bee için henüz çözemiyor.",
     "beeEncryptionNoSecureIds": "Bileklik güvenli kimlik isteğine yanıt vermedi.",
     "beeEncryptionSealedNoKey": "Bilekliğin zaten bir anahtarı var. Anahtarı burada alın veya yapıştırın, ardından yeniden bağlanın.",

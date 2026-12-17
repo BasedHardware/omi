@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Nepavyko pasiekti Bee serverių. Patikrinkite ryšį ir bandykite dar kartą.",
     "beeFetchServerError": "Bee serveris grąžino klaidą. Bandykite vėliau.",
     "beeEncryptionReady": "Šifruotas garsas veikia.",
+    "beeEncryptionAwaitingAudio": "Raktas nustatytas. Laukiama garso iš apyrankės, kad jis būtų patvirtintas.",
     "beeEncryptionOpus": "Apyrankė siunčia Opus garsą, kurio Omi iš Bee dar nedekoduoja.",
     "beeEncryptionNoSecureIds": "Apyrankė neatsakė į saugaus ID užklausą.",
     "beeEncryptionSealedNoKey": "Apyrankė jau turi raktą. Gaukite arba įklijuokite jį čia, tada prisijunkite iš naujo.",

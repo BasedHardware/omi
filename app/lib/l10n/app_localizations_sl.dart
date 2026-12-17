@@ -17733,6 +17733,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get beeEncryptionReady => 'Šifriran zvok deluje.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Ključ je nastavljen. Čakam na zvok z zapestnice, da ga potrdi.';
+
+  @override
   String get beeEncryptionOpus => 'Zapestnica pošilja zvok Opus, ki ga Omi iz Bee še ne dekodira.';
 
   @override

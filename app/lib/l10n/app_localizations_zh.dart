@@ -17410,6 +17410,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeEncryptionReady => '加密音频工作正常。';
 
   @override
+  String get beeEncryptionAwaitingAudio => '密钥已设置。正在等待手环的音频以确认密钥。';
+
+  @override
   String get beeEncryptionOpus => '手环发送的是 Opus 音频，Omi 暂不支持解码来自 Bee 的此类音频。';
 
   @override

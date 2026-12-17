@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Tidak dapat mencapai pelayan Bee. Semak sambungan anda dan cuba lagi.",
     "beeFetchServerError": "Pelayan Bee memulangkan ralat. Cuba lagi kemudian.",
     "beeEncryptionReady": "Audio tersulit berfungsi.",
+    "beeEncryptionAwaitingAudio": "Kunci ditetapkan. Menunggu audio daripada gelang untuk mengesahkannya.",
     "beeEncryptionOpus": "Gelang menghantar audio Opus, yang belum dapat dinyahkod oleh Omi daripada Bee.",
     "beeEncryptionNoSecureIds": "Gelang tidak menjawab permintaan ID selamat.",
     "beeEncryptionSealedNoKey": "Gelang sudah mempunyai kunci. Dapatkan atau tampalkannya di sini, kemudian sambung semula.",

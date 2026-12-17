@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Bee serveritega ei saadud ühendust. Kontrollige ühendust ja proovige uuesti.",
     "beeFetchServerError": "Bee server tagastas vea. Proovige hiljem uuesti.",
     "beeEncryptionReady": "Krüpteeritud heli töötab.",
+    "beeEncryptionAwaitingAudio": "Võti on seatud. Ootan käevõrult heli, et seda kinnitada.",
     "beeEncryptionOpus": "Käevõru saadab Opus-heli, mida Omi Bee puhul veel ei dekodeeri.",
     "beeEncryptionNoSecureIds": "Käevõru ei vastanud turvalise ID päringule.",
     "beeEncryptionSealedNoKey": "Käevõrul on juba võti. Hankige või kleepige see siia ja ühendage siis uuesti.",

@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Neizdevās sasniegt Bee serverus. Pārbaudiet savienojumu un mēģiniet vēlreiz.",
     "beeFetchServerError": "Bee serveris atgrieza kļūdu. Mēģiniet vēlreiz vēlāk.",
     "beeEncryptionReady": "Šifrētais audio darbojas.",
+    "beeEncryptionAwaitingAudio": "Atslēga iestatīta. Gaida audio no aproces, lai to apstiprinātu.",
     "beeEncryptionOpus": "Aproce sūta Opus audio, ko Omi no Bee vēl nedekodē.",
     "beeEncryptionNoSecureIds": "Aproce neatbildēja uz drošā ID pieprasījumu.",
     "beeEncryptionSealedNoKey": "Aprocei jau ir atslēga. Iegūstiet vai ielīmējiet to šeit, pēc tam savienojiet vēlreiz.",

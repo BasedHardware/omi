@@ -17733,6 +17733,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get beeEncryptionReady => 'Šifruotas garsas veikia.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Raktas nustatytas. Laukiama garso iš apyrankės, kad jis būtų patvirtintas.';
+
+  @override
   String get beeEncryptionOpus => 'Apyrankė siunčia Opus garsą, kurio Omi iš Bee dar nedekoduoja.';
 
   @override

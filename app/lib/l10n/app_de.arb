@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Die Server von Bee sind nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
     "beeFetchServerError": "Der Server von Bee hat einen Fehler zurückgegeben. Versuchen Sie es später erneut.",
     "beeEncryptionReady": "Verschlüsseltes Audio funktioniert.",
+    "beeEncryptionAwaitingAudio": "Schlüssel gesetzt. Warte auf Audio vom Armband, um ihn zu bestätigen.",
     "beeEncryptionOpus": "Das Armband sendet Opus-Audio, das Omi von Bee noch nicht decodiert.",
     "beeEncryptionNoSecureIds": "Das Armband hat nicht auf die Anfrage nach der sicheren ID geantwortet.",
     "beeEncryptionSealedNoKey": "Das Armband hat bereits einen Schlüssel. Rufen Sie ihn hier ab oder fügen Sie ihn ein und verbinden Sie sich dann erneut.",

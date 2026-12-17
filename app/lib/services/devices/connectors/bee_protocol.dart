@@ -176,11 +176,16 @@ class BeeKeyMaterial {
   /// null for a bare key, which carries no device id.
   String? get deviceIdHex => isToken ? beeHex(bytes.sublist(4, 12)) : null;
 
-  /// Whether this key can belong to the bracelet with [secureDeviceIdHex]. A bare
-  /// key can't be checked here; the first decrypted packet checks it instead.
-  bool matchesDevice(String secureDeviceIdHex) {
+  /// Whether this is a token issued for the bracelet with [secureDeviceIdHex].
+  /// Never true for a bare key: it names no bracelet, so only decrypted audio
+  /// can show that it is this bracelet's.
+  bool isBoundTo(String secureDeviceIdHex) => deviceIdHex == secureDeviceIdHex.toLowerCase();
+
+  /// Whether this is a token issued for a different bracelet. False for a bare
+  /// key, which names none.
+  bool isForAnotherBracelet(String secureDeviceIdHex) {
     final id = deviceIdHex;
-    return id == null || id == secureDeviceIdHex.toLowerCase();
+    return id != null && id != secureDeviceIdHex.toLowerCase();
   }
 
   String get hex => beeHex(bytes);
@@ -246,11 +251,11 @@ class BeeAudioDecryptor {
   }
 }
 
-/// Reassembles the decrypted ADTS byte stream, the way Bee's own app does: find
-/// the ADTS sync, trust the 13-bit frame length, wait when a frame is
-/// incomplete, drop the first [warmup] frames while the encoder warms up. Frames
-/// are returned whole with their ADTS header, one frame per item, because the
-/// backend's AAC decoder (backend/utils/aac.py) takes one ADTS frame per packet.
+/// Reassembles the decrypted ADTS byte stream: find the ADTS sync, trust the
+/// 13-bit frame length, wait when a frame is incomplete. Every whole frame is
+/// returned, from the first one of the session, with its ADTS header, one frame
+/// per item, because the backend's AAC decoder (backend/utils/aac.py) takes one
+/// ADTS frame per packet.
 ///
 /// A candidate header is checked before it is trusted (layer bits, sampling
 /// index, a length that fits a real frame, and the next frame's sync when those
@@ -258,7 +263,6 @@ class BeeAudioDecryptor {
 /// data: the parser moves on by one byte instead of waiting on it, so a bad
 /// header costs at most one frame rather than stalling the stream.
 class BeeAdtsAssembler {
-  static const int defaultWarmup = 3;
   static const int maxBuffered = 16384;
 
   /// Largest frame accepted. ADTS caps a raw AAC block at 6144 bits per channel,
@@ -266,13 +270,10 @@ class BeeAdtsAssembler {
   static const int maxFrameLength = 2048;
 
   final List<int> _buffer = [];
-  int _warmup;
   int _framesFound = 0;
 
-  /// Whole, valid frames found since the last [reset], warm-up frames included.
+  /// Whole, valid frames found since the last [reset].
   int get framesFound => _framesFound;
-
-  BeeAdtsAssembler({int warmup = defaultWarmup}) : _warmup = warmup;
 
   static bool _isSync(List<int> b, int i) => b[i] == 0xFF && (b[i + 1] & 0xF6) == 0xF0;
 
@@ -299,11 +300,7 @@ class BeeAdtsAssembler {
         continue;
       }
       _framesFound++;
-      if (_warmup > 0) {
-        _warmup--;
-      } else {
-        frames.add(_buffer.sublist(i, i + length));
-      }
+      frames.add(_buffer.sublist(i, i + length));
       i += length;
     }
     if (i > 0) _buffer.removeRange(0, i);
@@ -311,9 +308,8 @@ class BeeAdtsAssembler {
     return frames;
   }
 
-  void reset({int warmup = defaultWarmup}) {
+  void reset() {
     _buffer.clear();
-    _warmup = warmup;
     _framesFound = 0;
   }
 }

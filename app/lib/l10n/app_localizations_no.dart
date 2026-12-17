@@ -17704,6 +17704,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get beeEncryptionReady => 'Kryptert lyd fungerer.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Nøkkelen er satt. Venter på lyd fra armbåndet for å bekrefte den.';
+
+  @override
   String get beeEncryptionOpus => 'Armbåndet sender Opus-lyd, som Omi ennå ikke dekoder fra Bee.';
 
   @override

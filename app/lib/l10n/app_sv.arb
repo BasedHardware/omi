@@ -5281,6 +5281,7 @@
     "beeFetchNetwork": "Det gick inte att nå Bees servrar. Kontrollera anslutningen och försök igen.",
     "beeFetchServerError": "Bees server returnerade ett fel. Försök igen senare.",
     "beeEncryptionReady": "Krypterat ljud fungerar.",
+    "beeEncryptionAwaitingAudio": "Nyckeln är inställd. Väntar på ljud från armbandet för att bekräfta den.",
     "beeEncryptionOpus": "Armbandet skickar Opus-ljud, som Omi ännu inte avkodar från Bee.",
     "beeEncryptionNoSecureIds": "Armbandet svarade inte på begäran om säkert ID.",
     "beeEncryptionSealedNoKey": "Armbandet har redan en nyckel. Hämta eller klistra in den här och anslut sedan igen.",

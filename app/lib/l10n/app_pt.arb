@@ -5316,6 +5316,7 @@
     "beeFetchNetwork": "Não foi possível acessar os servidores do Bee. Verifique sua conexão e tente novamente.",
     "beeFetchServerError": "O servidor do Bee retornou um erro. Tente novamente mais tarde.",
     "beeEncryptionReady": "O áudio criptografado está funcionando.",
+    "beeEncryptionAwaitingAudio": "Chave definida. Aguardando áudio da pulseira para confirmá-la.",
     "beeEncryptionOpus": "A pulseira envia áudio Opus, que o Omi ainda não decodifica do Bee.",
     "beeEncryptionNoSecureIds": "A pulseira não respondeu à solicitação de ID seguro.",
     "beeEncryptionSealedNoKey": "A pulseira já tem uma chave. Obtenha ou cole a chave aqui e conecte novamente.",
