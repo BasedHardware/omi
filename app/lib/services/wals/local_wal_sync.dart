@@ -2824,19 +2824,21 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final slice = Stopwatch()..start();
     for (var start = 0; start < doomed.length; start += batchSize) {
       if (start > 0) await Future<void>.delayed(Duration.zero);
-      if (!_isCurrent(generation)) break;
+      // An account purge waits for this sweep: stop at the next row and let it run.
+      if (!_isCurrent(generation) || _accountPurges > 0) break;
       final batch = <(Wal, String)>[];
       for (final wal in doomed.skip(start).take(batchSize)) {
         if (slice.elapsedMilliseconds >= 4) {
           await Future<void>.delayed(Duration.zero);
           slice.reset();
         }
+        if (_accountPurges > 0) break;
         if (!stillDeletable(wal) || !tracked(wal)) continue;
         // Live-write receipts own their own retirement protocol: keep the single-row path for them.
         if (wal.liveFileWriteId != null) {
           if (await _deleteWal(wal, generation: generation)) {
+            gone.add(wal);
             bytes += sizeOf?.call(wal) ?? 0;
-            onRemoved?.call(wal);
           }
           continue;
         }
@@ -2940,7 +2942,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 
-  Future<int> _removeExpiredSyncedCopies() async {
+  Future<int>? _retentionSweepInFlight;
+  int _accountPurges = 0;
+  Future<void> _purgeTail = Future<void>.value();
+
+  /// One sweep at a time: a second trigger joins the running sweep. A sweep asked for during an
+  /// account purge is skipped; the next trigger runs it.
+  Future<int> _removeExpiredSyncedCopies() {
+    if (_accountPurges > 0) return Future<int>.value(0);
+    return _retentionSweepInFlight ??=
+        _removeExpiredSyncedCopiesOnce().whenComplete(() => _retentionSweepInFlight = null);
+  }
+
+  Future<int> _removeExpiredSyncedCopiesOnce() async {
     try {
       return await _sweepRetainedCopies();
     } finally {

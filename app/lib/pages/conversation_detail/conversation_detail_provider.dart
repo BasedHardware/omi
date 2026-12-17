@@ -34,6 +34,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_upstream.dart';
 
 export 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/utils/logger.dart';
@@ -1010,14 +1011,24 @@ class ConversationDetailProvider extends ChangeNotifier
   }
 
   // The open detail page derives its conversation from ConversationProvider
-  // (conversationOrNull); this notify is how it sees server updates. Only the
-  // detail page listens, so the cost is bounded to that page.
+  // (conversationOrNull); this notify is how it sees server updates. A tick that
+  // changes nothing the page reads (detailUpstreamFingerprint) notifies no one.
   // omi-perf-allow: proxy-hook-notify -- the open detail page derives its conversation from upstream
   void setProviders(AppProvider provider, ConversationProvider conversationProvider) {
+    final sameProviders =
+        identical(this.conversationProvider, conversationProvider) && identical(appProvider, provider);
     this.conversationProvider = conversationProvider;
     appProvider = provider;
+    final fingerprint = detailUpstreamFingerprint(conversationOrNull,
+        speakerRevision: conversationProvider.speakerIdentityRevision,
+        apps: provider.apps,
+        pendingDeletes: conversationProvider.memoriesToDelete.length);
+    if (sameProviders && fingerprint == _upstreamFingerprint && !detailVmCacheOff()) return;
+    _upstreamFingerprint = fingerprint;
     notifyListeners();
   }
+
+  Object? _upstreamFingerprint;
 
   updateLoadingState(bool loading) {
     isLoading = loading;

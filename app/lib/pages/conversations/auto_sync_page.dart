@@ -77,6 +77,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   // Held recordings: confirmed on this phone, read only, before the page says so.
   final _held = HeldOnPhone();
+  final _blocks = RecordingBlocksMemo();
   void _heldChanged() {
     if (mounted) setState(() {});
   }
@@ -89,9 +90,15 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer3<SyncProvider, UserProvider, DeviceProvider>(
-      builder: (context, syncProvider, userProvider, deviceProvider, _) {
-        final ringFirmware = WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion);
+    return Consumer<SyncProvider>(
+      builder: (context, syncProvider, _) {
+        // Only what this page shows: a battery or connection tick on the device rebuilds nothing.
+        final (ringFirmware, ringStatus) = context.select((DeviceProvider d) {
+          final ring = WalSyncs.isRingBufferFirmware(d.currentFirmwareVersion);
+          return (ring, ring ? d.ringStatus : null);
+        });
+        context.select((UserProvider u) => u.privateCloudSyncEnabled);
+        final userProvider = context.read<UserProvider>();
         _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
         final history = syncProvider.syncedHistory;
@@ -133,9 +140,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
-                    if (ringFirmware && deviceProvider.ringStatus != null) ...[
+                    if (ringFirmware && ringStatus != null) ...[
                       const SizedBox(height: 16),
-                      DeviceStorageCard(status: deviceProvider.ringStatus!),
+                      DeviceStorageCard(status: ringStatus),
                     ],
                     const SizedBox(height: 32),
                     _buildStorageSettings(userProvider, syncProvider),
@@ -150,7 +157,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               ),
               if (hasAnyRecording)
                 ChangeNotifierProvider<HeldOnPhone>.value(
-                    value: _held, child: _buildWalListSliver(syncProvider, groupRecordingBlocks(filteredWals))),
+                    value: _held, child: _buildWalListSliver(syncProvider, _blocks.of(filteredWals))),
               if (hasAnyRecording && _filter == WalDisplayFilter.synced && history?.hasMore == true)
                 SyncedHistoryFooterSliver(pager: history!),
               const SliverToBoxAdapter(child: SizedBox(height: 48)),

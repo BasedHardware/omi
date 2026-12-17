@@ -20,6 +20,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart' show RecordingBlocksMemo;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -412,6 +413,22 @@ void main() {
     expect(find.text("Too old to sync — Omi can't accept it"), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
     expect(find.textContaining('30m'), findsOneWidget, reason: 'ten 3 min files read as one 30 min recording');
+  });
+
+  testWidgets('a sync tick that changes no file groups the recordings zero more times', (tester) async {
+    final sync = await _pump(tester, _tooOldAfternoon());
+    expect(find.textContaining('30m'), findsOneWidget);
+    RecordingBlocksMemo.groupings = 0;
+    for (var i = 0; i < 5; i++) {
+      sync.notifyListeners();
+      await tester.pump();
+    }
+    expect(RecordingBlocksMemo.groupings, 0, reason: 'five progress ticks, the same files');
+    expect(find.textContaining('30m'), findsOneWidget);
+    sync.wals.removeLast();
+    sync.notifyListeners();
+    await tester.pump();
+    expect(RecordingBlocksMemo.groupings, 1, reason: 'one file left: regroup once');
   });
 
   testWidgets("the recording's Delete removes every file it is made of", (tester) async {

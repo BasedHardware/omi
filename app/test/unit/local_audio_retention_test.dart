@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -286,6 +287,52 @@ void main() {
       // Each check used to split every row's path: 500 × 6,800 = 3.4M splits. Now each row splits once,
       // and the checks do go through the memo.
       expect(Wal.basenameComputations, inInclusiveRange(500, 6800));
+    });
+
+    test('a single-row live-write delete counts as removed, so the pass saves', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final row = _wal(8);
+      final id = LiveWalReceipt.newId();
+      row
+        ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${row.timerStart}.bin', id)
+        ..liveFileWriteId = id;
+      final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1]);
+      sync.testWals = [row, _wal(1)];
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await file.exists(), isFalse);
+    });
+
+    test('sweeps never overlap: a second trigger joins, and one during an account purge skips', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final gate = Completer<void>();
+      var sweeps = 0;
+      final ledger = LocalWalSyncImpl(
+        _Listener(),
+        freeDiskBytes: () async {
+          sweeps++;
+          await gate.future;
+          return 50 * 1024 * _mb;
+        },
+        retentionPayload: () async => null,
+        retentionV2Off: () => false,
+      );
+      ledger.testWals = [_wal(8), _wal(1)];
+      final first = ledger.enforceSyncedCopyRetentionForTesting();
+      await pumpEventQueue();
+      final joined = ledger.enforceSyncedCopyRetentionForTesting();
+      await pumpEventQueue();
+      expect(sweeps, 1, reason: 'the second trigger joined the running sweep');
+      final purge = ledger.purgeAccountWals('someone-else');
+      await pumpEventQueue();
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0, reason: 'skipped while a purge waits');
+      expect(sweeps, 1);
+      gate.complete();
+      // The running sweep stops at its next row for the purge; the next trigger deletes.
+      expect(await joined, await first);
+      await purge;
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(sweeps, 2);
+      expect(ledger.testWals, hasLength(1));
     });
 
     test('the cap in play stats only the rows the age rule keeps', () async {

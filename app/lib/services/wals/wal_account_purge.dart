@@ -75,10 +75,19 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     return false;
   }
 
-  /// Purges active, retired and foreign recordings owned by [uid].
+  /// Purges active, retired and foreign recordings owned by [uid], one purge at a time and never
+  /// beside a retention sweep (which stops at its next row while a purge is pending).
+  Future<int> _purgeAccountWals(String uid) {
+    _accountPurges++;
+    final previous = _purgeTail;
+    final run = _purgeAccountWalsAfter(uid, previous);
+    _purgeTail = run.then<void>((_) {}, onError: (Object _) {});
+    return run.whenComplete(() => _accountPurges--);
+  }
+
   /// Unstamped index rows count as the signed-in account's. Unindexed files
   /// need an exact receipt.
-  Future<int> _purgeAccountWals(String uid) async {
+  Future<int> _purgeAccountWalsAfter(String uid, Future<void> previous) async {
     if (uid.isEmpty) return 0;
     _deletedOwners.add(uid);
     _reconcileCurrentOwnerSync();
@@ -87,6 +96,8 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     await _cv1RepairSettled();
     // Startup may still be admitting a receipt into the index.
     await _initializationInFlight;
+    await previous;
+    await _retentionSweepInFlight?.then<void>((_) {}, onError: (Object _) {});
     if (!_isCurrent(generation)) return 0;
     final current = _currentWalOwnerUid();
     bool owned(Wal wal) => wal.ownerUid == uid || (wal.ownerUid == null && uid == current);
