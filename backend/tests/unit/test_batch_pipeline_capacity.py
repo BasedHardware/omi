@@ -507,3 +507,63 @@ def test_bounded_ring_census_still_fails_closed(monkeypatch):
     missing = {k: v for k, v in store.rows.items() if k != ('jobs', 'second')}
     with pytest.raises(census.Incomplete, match='missing ready link'):
         _shadow_snapshot(monkeypatch, missing, overflow=True)
+
+
+def test_bounded_census_counts_nothing_behind_prod_parked_heads(monkeypatch):
+    """SCA-5987 prod shape (2026-12-17): all 44 ring heads failed privacy for one of four reasons
+    while about 20.9k admissible units sat behind them. Each such FIFO counts 0 reachable (only
+    its head, under 'privacy'), a healthy FIFO still counts, and the walk caps at 1,024."""
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.contracts import Priority
+    from utils.batch_pipeline.scheduler import owner_key
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+
+    def fifo(owner, head_conversation, behind, priority=Priority.RECENT):
+        scheduler.enqueue(
+            replace(item(f'{owner}-head', owner), priority=priority, conversation_id=head_conversation), 99
+        )
+        for index in range(behind):
+            # Units behind a parked head would pass the gate on their own (no conversation doc yet).
+            work = replace(item(f'{owner}-{index}', owner), priority=priority, conversation_id=f'{owner}-span-{index}')
+            scheduler.enqueue(work, 99)
+
+    parked = {
+        'tombstoned': 'gone',  # deleted conversation with a tombstone (24 of 44 heads)
+        'sync-off': 'live-capture',  # batch_live_v1 conversation, account cloud sync off (14)
+        'pending-deletion': 'any',  # account in pending_deletion (5)
+    }
+    for owner, conversation in parked.items():
+        fifo(owner, conversation, 50)
+    fifo('held', 'any', 50, Priority.DEEP)  # owner privacy hold (1)
+    fifo('live', 'live-head', 4)
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    monkeypatch.setattr(census.protected, 'enabled', lambda: False)
+    extra = {}
+    for owner in (*parked, 'held', 'live'):
+        extra['users/' + owner] = {}
+        extra['batch_pipeline_privacy/' + owner_key(owner)] = {'generation': 0}
+    extra['users/tombstoned/deleted_conversations/gone'] = {}
+    extra['users/sync-off'] = {'private_cloud_sync_enabled': False}
+    extra['users/sync-off/conversations/live-capture'] = {'record_lane_owner': 'batch_live_v1'}
+    extra['account_deletions/pending-deletion'] = {'wipe_status': 'pending_deletion'}
+    extra['batch_pipeline_privacy/' + owner_key('held')] = {'generation': 0, 'blocked': True}
+
+    totals, budget = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
+    assert budget.bounded is True
+    assert totals[Priority.RECENT] == {None: 5, 'privacy': 3}
+    assert totals[Priority.DEEP] == {'privacy': 1} and totals[Priority.FRESH] == {}
+    # The 200 admissible units behind the parked heads are never read.
+    assert budget.points < 100
+
+    # A healthy FIFO deeper than the cap stops the walk at exactly BOUNDED_MAX_UNITS.
+    assert census.BOUNDED_MAX_UNITS == 1_024
+    for index in range(4, 1_100):
+        scheduler.enqueue(
+            replace(item(f'live-{index}', 'live'), priority=Priority.RECENT, conversation_id=f'live-span-{index}'), 99
+        )
+    totals, budget = _shadow_snapshot(monkeypatch, store.rows, extra, overflow=True)
+    assert sum(counts[None] for counts in totals.values()) == 1_024
+    assert budget.points <= census.MAX_POINTS
