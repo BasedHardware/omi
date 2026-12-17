@@ -1347,6 +1347,19 @@ def test_trial_started_at_or_after_the_cutover_is_measured_under_the_edu_key(wor
     assert push.morning.member(morning_world.members, UID, _user(), NOW).key == 'wear-trial-morning-v1'
 
 
+def test_a_trial_that_runs_for_months_gets_a_month_of_lessons(world, morning_world):
+    key = next(iter(morning_world.members))
+    morning_world.members[key] = [TRIAL_START, TRIAL_START + 372 * 86400]
+    world.users[UID] = _user(subscription={'current_period_end': TRIAL_START + 372 * 86400})
+    member = push.morning.member
+    assert member(morning_world.members, UID, world.users[UID], NOW + timedelta(days=30)) is not None
+    assert member(morning_world.members, UID, world.users[UID], NOW + timedelta(days=31)) is None
+    # From then on it is an ordinary account: silent for two days, it gets the usual reminder.
+    world.newest[UID] = NOW + timedelta(days=31) - timedelta(hours=50)
+    assert world.run(NOW + timedelta(days=31))[push.SENT] == 1
+    assert world.sent[-1].body == push.PUSH_BODY and not morning_world.events
+
+
 def test_cutover_is_december_18_utc():
     assert push.morning.EDU_CUTOVER == int(datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp())
 

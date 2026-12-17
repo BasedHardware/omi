@@ -10,7 +10,9 @@ the roster and the Omi rule are the same; the audience, the copy and the measure
 ## Who
 
 A Stripe trial owner on the published roster (`wear_experiments/wear-trial-morning-v1` in the flag
-database), from the trial's start to its end. The roster is rolling: every current renewing trial
+database), from the trial's start to its end, for at most 31 days. A "trial" that runs for months
+(about 100 of the 652 roster members on 2026-12-17 had one of a year or more) is an ordinary
+account after that. The roster is rolling: every current renewing trial
 with a proven pendant recording, a time zone and a push token is admitted. The job refuses a roster
 that is missing or older than 90 minutes, logs `wear_morning roster_stale` or `roster_unavailable`
 at error level and counts a fallback (`component=feature_flags`), and every trial owner then keeps

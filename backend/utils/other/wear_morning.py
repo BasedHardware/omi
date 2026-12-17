@@ -42,6 +42,10 @@ ROSTER_MAX_AGE_SECONDS = 5400
 # Lessons taken per UTC day. The publisher refuses a roster of 3,000 members, and a member has
 # one 10:00 a day, so this only binds when something is wrong.
 MAX_LESSONS_PER_DAY = 4000
+# The sequence is for a new trial. A "trial" that runs for months (159 of the 652 on the roster
+# on 2026-12-17 ran 30 days, about 100 a year or more) stops getting a push every morning here
+# and is an ordinary account from then on.
+LESSON_WINDOW_SECONDS = 31 * 86400
 SEND_LOCAL_HOUR = 10
 
 
@@ -168,7 +172,7 @@ class Morning:
     end: int
 
     def in_trial(self, at: datetime) -> bool:
-        return self.start <= at.timestamp() < self.end
+        return self.start <= at.timestamp() < min(self.end, self.start + LESSON_WINDOW_SECONDS)
 
     def record(self, uid: str, at: datetime, zone: str) -> bool:
         """The exposure, once per member and key, for both arms. False when PostHog did not take it."""
@@ -207,7 +211,8 @@ def edu_arm_for(uid: str) -> str:
 
 
 def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: datetime) -> Optional[Morning]:
-    """This account's trial on the roster while it lasts; None before, after, or off the roster."""
+    """This account's trial on the roster while it lasts, for at most ``LESSON_WINDOW_SECONDS``;
+    None before, after, or off the roster."""
     if not roster:
         return None
     sub = user.get('subscription') or {}
@@ -219,7 +224,7 @@ def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: dat
     if not interval or len(interval) != 2:
         return None
     start, end = interval
-    if not (0 < start <= at.timestamp() < end):
+    if not (0 < start <= at.timestamp() < min(end, start + LESSON_WINDOW_SECONDS)):
         return None
     flag = omi_flags.resolve(MORNING_FLAG_KEY, uid)
     if not flag or not flag.enabled:
