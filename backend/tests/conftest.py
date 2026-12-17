@@ -22,6 +22,9 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
+# Legacy vector-path tests run with Pinecone on; Pinecone Exit tests set
+# OMI_PINECONE_ENABLED=false explicitly (the production default).
+os.environ.setdefault('OMI_PINECONE_ENABLED', 'true')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.

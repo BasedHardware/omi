@@ -180,12 +180,12 @@ overlay:
         AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
           value: 'true'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-          value: '5'
+          value: '100'
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -272,12 +272,6 @@ overlay:
         PARAKEET_WINDOW_MAX_EMPTY_STREAK:
           value: '4'
           category: reliability
-        MOBILE_STANDARD_BATCH_ENABLED:
-          value: 'true'
-          category: rollout
-        MOBILE_STANDARD_BATCH_PERCENT:
-          value: '0'
-          category: rollout
         STT_NO_TEXT_RESCUE_ENABLED:
           value: 'true'
           category: rollout
@@ -421,12 +415,12 @@ overlay:
         AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
           value: 'true'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
-          value: '5'
+          value: '100'
         BUCKET_AUDIO_DERIVED:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -951,7 +945,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1511,7 +1505,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2048,7 +2042,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2334,6 +2328,11 @@ overlay:
           OMI_PLUGIN_TRANSPORT_JSON:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
+          # #28410 / #28412 parked language pilot owner list (one uid, never in Git). Chief of Staff acting for
+          # Nik, Dec 17: one owner only; widening needs a new approval.
+          BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS:
+            secret: BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS
+            version: '1'
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
         - SONIOX_ORDERED_FINALIZE
@@ -2628,7 +2627,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '1', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2781,6 +2780,9 @@ overlay:
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
+          # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
+          # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
+          BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
           # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.

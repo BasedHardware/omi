@@ -298,8 +298,8 @@
     "visibilitySubtitle": "Styr hvilke samtaler der vises i din liste",
     "showShortConversations": "Vis korte samtaler",
     "showShortConversationsDesc": "Vis samtaler kortere end tærsklen",
-    "showDiscardedConversations": "Vis kasserede samtaler",
-    "showDiscardedConversationsDesc": "Inkluder samtaler markeret som kasseret",
+    "showDiscardedConversations": "Vis filtrerede samtaler",
+    "showDiscardedConversationsDesc": "Inkluder filtrerede samtaler og samtaler med baggrundsstøj på hjemmeskærmen",
     "shortConversationThreshold": "Kort samtale-tærskel",
     "shortConversationThresholdSubtitle": "Samtaler kortere end denne vil blive skjult, medmindre aktiveret ovenfor",
     "durationThreshold": "Varighedstærskel",
@@ -5282,5 +5282,6 @@
     "storageDeleteBackups": "Slet sikkerhedskopier fra denne telefon",
     "storageDeleteBackupsTitle": "Slet {duration} sikkerhedskopier af samtaler?",
     "storageDeleteBackupsMessage": "Dine gemte samtaler forsvinder ikke. Korte huller, som transskription på enheden missede, kan ikke gendannes fra disse kopier bagefter. Synkroniseringen sættes på pause, mens de slettes.",
-    "storageDeleteAllBackupsNote": "Sletter også {duration} sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter."
+    "storageDeleteAllBackupsNote": "Sletter også {duration} sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.",
+    "diagnosticsHistoryUnavailable": "Forbindelseshistorik er ikke tilgængelig"
 }

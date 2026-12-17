@@ -971,10 +971,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get showShortConversationsDesc => 'Paparkan perbualan yang lebih pendek daripada ambang';
 
   @override
-  String get showDiscardedConversations => 'Tunjukkan Perbualan Dibuang';
+  String get showDiscardedConversations => 'Tunjukkan Perbualan Ditapis';
 
   @override
-  String get showDiscardedConversationsDesc => 'Sertakan perbualan yang ditandakan sebagai dibuang';
+  String get showDiscardedConversationsDesc =>
+      'Sertakan perbualan yang ditapis dan perbualan yang mempunyai bunyi latar belakang pada skrin utama';
 
   @override
   String get shortConversationThreshold => 'Ambang Perbualan Pendek';
@@ -17622,4 +17623,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Turut memadam $duration sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Sejarah Sambungan Tidak Tersedia';
 }

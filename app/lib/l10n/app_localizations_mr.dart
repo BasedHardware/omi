@@ -971,10 +971,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get showShortConversationsDesc => 'मर्यादेपेक्षा लहान संभाषण प्रदर्शित करा';
 
   @override
-  String get showDiscardedConversations => 'त्याग केलेले संभाषण दाखवा';
+  String get showDiscardedConversations => 'फिल्टर केलेली संभाषणे दाखवा';
 
   @override
-  String get showDiscardedConversationsDesc => 'त्याग केलेले चिन्हांकित संभाषण समाविष्ट करा';
+  String get showDiscardedConversationsDesc => 'फिल्टर केलेली आणि पार्श्वभूमी आवाजाची संभाषणे होमवर समाविष्ट करा';
 
   @override
   String get shortConversationThreshold => 'लघु संभाषण मर्यादा';
@@ -17578,4 +17578,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'सेव्ह केलेल्या संभाषण बॅकअपचे $duration देखील हटवले जातील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर पुन्हा मिळवता येणार नाहीत.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'कनेक्शन इतिहास उपलब्ध नाही';
 }

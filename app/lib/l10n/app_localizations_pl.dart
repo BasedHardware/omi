@@ -971,10 +971,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String get showShortConversationsDesc => 'Wyświetl rozmowy krótsze niż próg';
 
   @override
-  String get showDiscardedConversations => 'Pokaż odrzucone rozmowy';
+  String get showDiscardedConversations => 'Pokaż odfiltrowane rozmowy';
 
   @override
-  String get showDiscardedConversationsDesc => 'Uwzględnij rozmowy oznaczone jako odrzucone';
+  String get showDiscardedConversationsDesc =>
+      'Uwzględnij odfiltrowane rozmowy i rozmowy z szumem tła na ekranie głównym';
 
   @override
   String get shortConversationThreshold => 'Próg krótkiej rozmowy';
@@ -17630,4 +17631,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Spowoduje to również usunięcie zapisanych kopii rozmów ($duration). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Historia połączeń jest niedostępna';
 }

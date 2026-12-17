@@ -319,7 +319,6 @@ void main() {
         isSignedIn: () => true,
       );
       addTearDown(provider.dispose);
-      provider.showShortConversations = true;
 
       await provider.forceRefreshConversations();
 
@@ -331,7 +330,6 @@ void main() {
     test('a row hidden behind its event leaves the merge selection', () {
       final provider = ConversationProvider(isSignedIn: () => true);
       addTearDown(provider.dispose);
-      provider.showShortConversations = true;
       provider.conversations = [_row('pendant-1', group: _meeting(), minute: 2), _row('other', minute: 90)];
       provider.groupConversationsByDate();
       provider.enterSelectionMode();

@@ -19,10 +19,13 @@ import yaml
 
 from scripts.alert_backtest import metric_names, prometheus
 from scripts.redis_pager_route import (
+    CENSUS_INFO_RECEIVER,
+    CENSUS_INFO_UID,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
     QUEUE_OWNER_RECEIVER,
     QUEUE_PAGE_RECEIVER,
+    QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
 )
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
@@ -604,7 +607,17 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
         labels = rule.get('labels') or {}
         receiver = (rule.get('notification_settings') or {}).get('receiver')
         expected_receiver = REDIS_PAGER_RECEIVER if uid == REDIS_PAGER_UID else default_receiver
-        if uid in QUEUE_PAGE_INSTANCES:
+        if uid == CENSUS_INFO_UID:
+            expected_receiver = CENSUS_INFO_RECEIVER
+            assert labels.get('tier') == labels.get('audience') == 'agent'
+            assert labels.get('paging_target') is None
+            assert (rule.get('notification_settings') or {}).get('mute_time_intervals', []) == []
+        elif uid in QUEUE_SILENT_UIDS:
+            expected_receiver = QUEUE_OWNER_RECEIVER
+            assert labels.get('paging_target') is None
+            assert labels.get('tier') == labels.get('audience') == 'agent'
+            assert (rule.get('notification_settings') or {}).get('mute_time_intervals') == ['omi-tier-silent']
+        elif uid in QUEUE_PAGE_INSTANCES:
             expected_receiver = QUEUE_PAGE_RECEIVER
             assert labels.get('paging_target') == QUEUE_TARGET, uid
         elif uid in QUEUE_OWNER_UIDS:
@@ -638,6 +651,7 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
 
 def test_every_alert_rule_declares_tier_owner_and_audience():
     # Agent-tier Telegram rules keep evaluating under the always-on mute.
+    # Census exporter loss uses a dedicated silent Telegram contact instead.
     # The Redis pilot uses a direct receiver and retains its agent labels.
     routing = _load_inventory()['routing']
     silent = routing['agent_tier_mute_timing']
@@ -647,7 +661,13 @@ def test_every_alert_rule_declares_tier_owner_and_audience():
         settings = rule.get('notification_settings') or {}
         assert labels.get('owner'), f"{uid}: missing owner label"
         assert labels.get('tier') in {'page', 'agent'}, f"{uid}: tier must be page or agent"
-        if uid == REDIS_PAGER_UID:
+        if uid == CENSUS_INFO_UID:
+            assert labels['tier'] == labels.get('audience') == 'agent', uid
+            assert settings.get('receiver') == CENSUS_INFO_RECEIVER, uid
+            assert settings.get('mute_time_intervals', []) == [], uid
+            profile = json.loads((MONITORING / 'notifications/telegram-census-info-settings.json').read_text())
+            assert profile['disable_notification'] is True
+        elif uid == REDIS_PAGER_UID:
             assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
             assert labels['tier'] == labels.get('audience') == 'agent', uid
             assert settings.get('mute_time_intervals', []) == [], uid

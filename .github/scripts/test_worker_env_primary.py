@@ -369,6 +369,22 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 env.reviewed_change({"key": key, "from": None, "to": bad}, read)
 
+    def test_phrase_boosting_arms_only_from_a_reviewed_true(self):
+        # SCA-9157: unset (off) until a values PR records "true" after backend-integration serves the owner cohort.
+        key = "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED"
+        with self.assertRaises(ValueError):
+            env.reviewed_change({"key": key, "from": None, "to": "true"}, reviewed)  # No reviewed value yet.
+        for value, admitted in (("true", True), ("false", False), ("1", False), ("True", False)):
+            read = lambda path, value=value: (
+                reviewed(path) + f'parakeetPhraseBoostingEnabled: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            for change in ({"key": key, "from": None, "to": value}, {"key": key, "from": value, "to": ""}):
+                if admitted:
+                    self.assertEqual(env.reviewed_change(change, read), (key, change["from"], change["to"]))
+                else:
+                    with self.assertRaises(ValueError):
+                        env.reviewed_change(change, read)
+
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):
             return lambda path: files[path] if path in files else reviewed(path)

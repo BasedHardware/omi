@@ -300,8 +300,8 @@
     "visibilitySubtitle": "Controla qué conversaciones aparecen en tu lista",
     "showShortConversations": "Mostrar conversaciones cortas",
     "showShortConversationsDesc": "Mostrar conversaciones más cortas que el umbral",
-    "showDiscardedConversations": "Mostrar conversaciones descartadas",
-    "showDiscardedConversationsDesc": "Incluir conversaciones marcadas como descartadas",
+    "showDiscardedConversations": "Mostrar conversaciones filtradas",
+    "showDiscardedConversationsDesc": "Incluir en Inicio las conversaciones filtradas y con ruido de fondo",
     "shortConversationThreshold": "Umbral de conversación corta",
     "shortConversationThresholdSubtitle": "Conversaciones más cortas que esto se ocultan si no está activado arriba",
     "durationThreshold": "Umbral de duración",
@@ -5240,5 +5240,6 @@
     "storageDeleteBackups": "Eliminar copias de seguridad de este teléfono",
     "storageDeleteBackupsTitle": "¿Eliminar {duration} de copias de seguridad de conversaciones?",
     "storageDeleteBackupsMessage": "Tus conversaciones guardadas se conservan. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar de estas copias más adelante. La sincronización se pausa mientras se eliminan.",
-    "storageDeleteAllBackupsNote": "También elimina {duration} de copias de seguridad de conversaciones guardadas. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar más adelante."
+    "storageDeleteAllBackupsNote": "También elimina {duration} de copias de seguridad de conversaciones guardadas. Los breves fragmentos que la transcripción en el dispositivo omitió no se podrán recuperar más adelante.",
+    "diagnosticsHistoryUnavailable": "Historial de conexión no disponible"
 }

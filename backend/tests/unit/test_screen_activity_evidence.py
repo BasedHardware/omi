@@ -300,15 +300,18 @@ def _keyword_setup(monkeypatch, sa, mode='empty'):
     return client
 
 
-@pytest.mark.parametrize('mode', ['error', 'empty', 'malformed', 'disabled'])
+@pytest.mark.parametrize('mode', ['error', 'empty', 'malformed', 'disabled', 'pinecone_off'])
 def test_keyword_fallback_preserves_shape_evidence_ranking_and_window(monkeypatch, sa, mode, caplog):
     client = _keyword_setup(monkeypatch, sa, mode)
     if mode == 'malformed':
         monkeypatch.setattr(
             sa.vector_db, 'search_screen_activity_vectors', lambda **kwargs: [{'screenshot_id': '../bad'}]
         )
-    if mode == 'disabled':
-        monkeypatch.setenv('SCREEN_ACTIVITY_VECTORS_DISABLED_UIDS', 'other,u1')
+    if mode == 'pinecone_off':
+        monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
+    if mode in ('disabled', 'pinecone_off'):
+        if mode == 'disabled':
+            monkeypatch.setenv('SCREEN_ACTIVITY_VECTORS_DISABLED_UIDS', 'other,u1')
 
         def forbidden(*args, **kwargs):
             pytest.fail('disabled account attempted cloud vectors')
