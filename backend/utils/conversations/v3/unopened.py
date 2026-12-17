@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import conversations_v3 as store, redis_db
+from database import agent_reader, conversations_v3 as store, redis_db
 from models.finalization_owner import python_owns_finalization
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.v3 import triggers
@@ -67,9 +67,13 @@ def mark(uid, rows, existing, now):
     if not candidates:
         return
     try:
-        if has_agent_credentials(uid):
-            return
         redis = redis_db.request_deadline_redis_client()
+        reader = agent_reader.cached(redis, uid)
+        if reader is None:
+            reader = has_agent_credentials(uid)
+            agent_reader.remember(redis, uid, reader)
+        if reader:
+            return
         seen = redis.mget([f"v3:first_open:{uid}:{row['id']}" for row in candidates])
         waiting = [row for row, value in zip(candidates, seen, strict=True) if value is None]
     except Exception as error:

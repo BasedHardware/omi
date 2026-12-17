@@ -6,11 +6,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from database import mcp_conversation_pages
+from database import agent_reader, mcp_conversation_pages
 from routers import conversations as routes
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 from utils.conversations.v3 import policy, service, size_check, triggers, unopened
+from utils.mcp_server import auth as mcp_auth
 
 NOW = datetime.now(timezone.utc)
 PATH = ('users', 'u', 'conversations', 'c')
@@ -24,6 +25,7 @@ def account(monkeypatch):
     monkeypatch.setattr(unopened.store, 'get_firestore_client', lambda: client)
     redis = Mock()
     redis.mget.return_value = [None]
+    redis.get.return_value = None
     monkeypatch.setattr(unopened.redis_db, 'request_deadline_redis_client', lambda: redis)
     return query, redis
 
@@ -86,6 +88,58 @@ def test_exempt_accounts_and_prior_opens_stay_eager(account, credential):
     row = candidate()
     unopened.mark('u', [row], {}, NOW)
     assert row == candidate()
+
+
+@pytest.mark.parametrize('cached', ['1', b'1', '0'], ids=['reader', 'reader_bytes', 'not_reader'])
+def test_cached_reader_answer_costs_no_lookups(account, cached):
+    query, redis = account
+    redis.get.return_value = cached
+    row = candidate()
+    unopened.mark('u', [row], {}, NOW)
+    query.stream.assert_not_called()
+    redis.set.assert_not_called()
+    assert row.get('v3_unopened') is (None if cached != '0' else True)
+
+
+@pytest.mark.parametrize('reader', [False, True])
+def test_unknown_reader_is_looked_up_once_and_cached(account, reader):
+    query, redis = account
+    query.stream.return_value = [object()] if reader else []
+    row = candidate()
+    unopened.mark('u', [row], {}, NOW)
+    ttl = agent_reader.READER_SECONDS if reader else agent_reader.NON_READER_SECONDS
+    redis.set.assert_called_once_with('v3:agent_reader:u', '1' if reader else '0', ex=ttl, nx=True)
+    assert row.get('v3_unopened') is (None if reader else True)
+
+
+def test_hosted_mcp_auth_stamps_reader_without_touching_conversations(monkeypatch):
+    redis = Mock()
+    monkeypatch.setattr(agent_reader.redis_db, 'request_deadline_redis_client', lambda: redis)
+    context = SimpleNamespace(uid='u')
+    monkeypatch.setattr(mcp_auth, '_authenticate_mcp_token', lambda token, request: context)
+    assert mcp_auth.authenticate_mcp_request('Bearer oauth-token') is context
+    redis.set.assert_called_once_with('v3:agent_reader:u', '1', ex=agent_reader.READER_SECONDS)
+    redis.set.side_effect = ConnectionError()
+    assert mcp_auth.authenticate_mcp_request('Bearer oauth-token') is context
+
+
+def test_reader_stamp_then_admission_stays_eager(account, monkeypatch):
+    query, redis = account
+    store = {}
+
+    def write(key, value, ex=None, nx=False):
+        if nx:
+            store.setdefault(key, value)
+        else:
+            store[key] = value
+
+    redis.set.side_effect = write
+    redis.get.side_effect = store.get
+    agent_reader.note('u')
+    row = candidate()
+    unopened.mark('u', [row], {}, NOW)
+    assert row == candidate()
+    query.stream.assert_not_called()
 
 
 @pytest.mark.parametrize(
