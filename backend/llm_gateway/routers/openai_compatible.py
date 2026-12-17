@@ -12,7 +12,7 @@ import os
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
-from llm_gateway.gateway import idempotency
+from llm_gateway.gateway import conversation_cap, idempotency
 from utils.llm import background_flex, margin_attribution
 from llm_gateway.gateway.accounting import (
     AccountingContext,
@@ -184,6 +184,13 @@ async def _create_chat_completion(
         if caller.name == 'backend' and resolved_route.lane.lane_id in margin_attribution.LANES and not keyed_request:
             revision, input_size = margin_attribution.parse_header(request.headers.get(margin_attribution.HEADER))
             accounting_context = replace(accounting_context, margin_revision=revision, margin_input_size=input_size)
+            if accounting_context.payer == 'omi':
+                attempt_trace.conversation_budget = conversation_cap.budget_for(
+                    caller.user_uid,
+                    resolved_route.lane.lane_id,
+                    request.headers.get(margin_attribution.CONVERSATION_HEADER),
+                    request_body['messages'],
+                )
         if keyed_request:
             accounting_context = replace(
                 accounting_context,
@@ -618,6 +625,7 @@ async def _prepared_streaming_iterator(
             continue
         provider_request = provider_request_for(resolved_route, provider_ref)
         _request_stream_usage(provider_request, provider_ref.provider)
+        await conversation_cap.admit(attempt_trace.conversation_budget)
         stream = stream_chat_completion(
             provider_request,
             provider_ref=provider_ref,

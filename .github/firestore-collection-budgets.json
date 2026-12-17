@@ -14,6 +14,8 @@
       "reads_per_day_budget": "positive integer, reads per day at the expected volume",
       "basis": "measured (settled billing or a caller counter) or planning-bound (an estimate, never booked as a saving)",
       "source": "where the number came from: query, dashboard, or document",
+      "ttl_field": "New entries must name the TTL timestamp field or declare retention instead",
+      "retention": "How long work state is kept and what removes it, when TTL is not used",
       "reviewed": "YYYY-MM-DD date the budget was reviewed"
     },
     "dynamic_entry_fields": {
@@ -26,6 +28,8 @@
       "reads_per_day_budget": "positive integer, reads per day for the whole family",
       "basis": "measured or planning-bound",
       "source": "where the number came from",
+      "ttl_field": "New entries must name the TTL timestamp field or declare retention instead",
+      "retention": "How long work state is kept and what removes it, when TTL is not used",
       "reviewed": "YYYY-MM-DD date the budget was reviewed"
     }
   },

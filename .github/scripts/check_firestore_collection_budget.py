@@ -56,6 +56,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -736,8 +737,16 @@ def scan_git_tree(root: Path, revision: str) -> Inventory:
             continue
         if path.endswith('.py') or Path(path).suffix in WEB_SUFFIXES:
             entries.append((path, parts[2]))
+    python_sources: list[tuple[str, str]] = []
+    web_sources: list[tuple[str, str]] = []
+    for path, text in _blobs(root, entries):
+        (python_sources if path.endswith('.py') else web_sources).append((path, text))
+    return scan_sources(python_sources, web_sources)
+
+
+def _blobs(root: Path, entries: list[tuple[str, str]]):
     if not entries:
-        return Inventory()
+        return
     payload = ''.join(f'{sha}\n' for _path, sha in entries).encode()
     output = subprocess.run(
         ['git', 'cat-file', '--batch'],
@@ -747,20 +756,17 @@ def scan_git_tree(root: Path, revision: str) -> Inventory:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ).stdout
-    python_sources: list[tuple[str, str]] = []
-    web_sources: list[tuple[str, str]] = []
     position = 0
     for path, _sha in entries:
         newline = output.index(b'\n', position)
         header = output[position:newline].decode('utf-8', errors='replace').split()
         if len(header) != 3 or header[1] != 'blob':
-            raise ValueError(f'{revision}:{path}: unexpected cat-file header {header!r}')
+            raise ValueError(f'{path}: unexpected cat-file header {header!r}')
         size = int(header[2])
         start = newline + 1
         text = output[start : start + size].decode('utf-8', errors='replace')
-        (python_sources if path.endswith('.py') else web_sources).append((path, text))
+        yield path, text
         position = start + size + 1
-    return scan_sources(python_sources, web_sources)
 
 
 # --------------------------------------------------------------------- registry
@@ -939,6 +945,91 @@ def findings(
     return errors
 
 
+UNBOUNDED_LABELS = {'uid', 'user_id', 'conversation_id', 'job_id', 'trace_id', 'from_mode', 'to_mode', 'pod'}
+METRICS = {'Counter', 'Histogram', 'Gauge'}
+
+
+def metric_labels(source: str):
+    """Yield metric identity and forbidden labels, independent of formatting and line offsets."""
+    if 'prometheus_client' not in source:
+        return
+    tree = ast.parse(source)
+    constructors = {}
+    modules = set()
+    constants = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in ('prometheus_client', 'prometheus_client.metrics'):
+            constructors.update({a.asname or a.name: a.name for a in node.names if a.name in METRICS})
+        elif isinstance(node, ast.Import):
+            modules.update(a.asname or a.name for a in node.names if a.name == 'prometheus_client')
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node in tree.body:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            constants.update({t.id: node.value for t in targets if isinstance(t, ast.Name)})
+
+    def literals(expr, seen=frozenset()):
+        if isinstance(expr, ast.Name) and expr.id not in seen:
+            yield from literals(constants.get(expr.id), seen | {expr.id})
+        elif isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            yield expr.value
+        elif isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+            for item in expr.elts:
+                yield from literals(item, seen)
+        elif isinstance(expr, ast.Starred):
+            yield from literals(expr.value, seen)
+        elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            yield from literals(expr.left, seen)
+            yield from literals(expr.right, seen)
+
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        fn = call.func
+        kind = constructors.get(fn.id) if isinstance(fn, ast.Name) else None
+        if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id in modules:
+            kind = fn.attr
+        if kind not in METRICS:
+            continue
+        kwargs = {kw.arg: kw.value for kw in call.keywords}
+        name = call.args[0] if call.args else kwargs.get('name')
+        labels = call.args[2] if len(call.args) > 2 else kwargs.get('labelnames')
+        for label in sorted(UNBOUNDED_LABELS.intersection(literals(labels))):
+            yield (kind, ast.unparse(name) if name else '?', label), call.lineno
+
+
+def metric_findings(root: Path, revision: str) -> list[str]:
+    # Batch-read just the old blobs in this diff. A moved definition keeps its allowance.
+    changes = _git(root, 'diff', '--raw', '--no-abbrev', '--no-renames', '-z', revision, '--', '*.py').split(b'\0')
+    files = {}
+    for metadata, filename in zip(changes[::2], changes[1::2]):
+        path = os.fsdecode(filename)
+        if not _excluded(path):
+            files[path] = metadata.split()[2].decode()
+    old = [(path, sha) for path, sha in files.items() if sha.strip('0')]
+    previous = Counter(key for _, source in _blobs(root, old) for key, _ in metric_labels(source))
+    errors = []
+    for path in files:
+        source = root / path
+        if not source.is_file() or source.is_symlink():
+            continue
+        for key, line in metric_labels(source.read_text(encoding='utf-8')):
+            if previous[key]:
+                previous[key] -= 1
+            else:
+                kind, name, label = key
+                errors.append(f'{path}:{line}: {kind} {name} has unbounded Prometheus label {label!r}')
+    return errors
+
+
+def retention_findings(previous: dict, budgets: dict, dynamic: dict) -> list[str]:
+    known = {entry['collection'] for entry in previous.get('budgets', [])}
+    known.update(f"{row['site']}::{' '.join(row['expression'].split())}" for row in previous.get('dynamic', []))
+    return [
+        f'{key}: new work-state budget requires ttl_field or retention'
+        for key, row in (budgets | dynamic).items()
+        if key not in known and not any(isinstance(row.get(k), str) and row[k].strip() for k in ('ttl_field', 'retention'))
+    ]
+
+
 def kill_switch() -> tuple[str, str]:
     """Return (state, detail) where state is enabled, disabled or invalid."""
     raw = os.environ.get(ENABLED_ENV, '1').strip()
@@ -995,15 +1086,18 @@ def main() -> int:
 
     try:
         base = scan_git_tree(root, args.base)
+        previous = json.loads(_git(root, 'show', f'{args.base}:{REGISTRY}'))
+        errors.extend(retention_findings(previous, budgets, dynamic))
+        errors.extend(metric_findings(root, args.base))
     except (OSError, subprocess.CalledProcessError, ValueError) as exc:
         print(f'FAIL: cannot read the base revision {args.base!r}: {exc}')
         print('The guard compares against the merge base; fetch it (git fetch origin main) and rerun.')
         return 1
 
-    errors = findings(head, base, budgets, exempt, dynamic)
+    errors.extend(findings(head, base, budgets, exempt, dynamic))
     if not errors:
         return 0
-    print('FAIL: new Firestore queue/job/lease collection without a read budget (M8).')
+    print('FAIL: new Firestore budget or Prometheus label violation.')
     print('The batch pipeline reached ~1.36B reads/day on unbudgeted job/queue/lease state.')
     print(*errors, sep='\n')
     print(

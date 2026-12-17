@@ -24,7 +24,7 @@ when the telemetry switch is off.
 
 | Switch | Default | Class | Turning it off |
 | --- | --- | --- | --- |
-| `CAPTURE_RETRY_CAP_ENFORCED` | OFF | 1: the cap only observed outside the serve cohort | Switching class 1 OFF stops new cap enforcement. Existing grants persist until they finish; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer, as on main. |
+| `CAPTURE_RETRY_CAP_ENFORCED` | ON | 1: lease expiry at the cap parks work in retained quarantine | Switching class 1 OFF stops new cap enforcement. Existing grants persist until they finish; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer, as on main. |
 | `BATCH_HELD_REDRIVE_BUDGET_ENABLED` | OFF | 3: requeue kept `attempt` at the cap | Switching class 3 OFF stops new budget resets. Existing grants persist until their unit runs or finishes; no clawback. Each grant is capped at `MAX_ATTEMPTS` only while the retry cap enforces for the owner (class 1 on, or the owner in the served cohort). With class 1 off, lease expiries defer, as on main. |
 | `BATCH_HELD_REDRIVE_COUNTER_ENABLED` | ON | 6 (counter): held re-drives were not counted | Silences spent-budget telemetry only; durable budget accounting and class 3 custody behavior continue |
 
