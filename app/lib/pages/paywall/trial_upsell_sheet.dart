@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -129,6 +130,10 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
         Navigator.of(context).pop(false);
       });
     }
+    // A Pro code from an Omi order (SCA-9589), low under No thanks: the Superwall paywall has no code
+    // field, so this is where its readers find one. Not on a decline-moment arm: its page has its own.
+    final codeEntry = widget.downsell && context.select<UsageProvider, bool>((usage) => usage.canRedeemPrepaidCode);
+    final codeLabel = l10n.prepaidCodeEntry;
     final claimLabel = l10n.trialUpsellClaim(TrialUpsellSheet.trialDays);
     final terms = l10n.trialUpsellRenewalTerms(TrialUpsellSheet.trialDays);
     final priceLine = widget.price.trialLabel(context, TrialUpsellSheet.trialDays);
@@ -138,7 +143,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
     // growing just where all of it fits, which on small phones is below the system size.
     return LayoutBuilder(builder: (context, constraints) {
       final fit = _fit(context, constraints, title, l10n.trialUpsellCardNote, terms, priceLine,
-          [claimLabel, l10n.pleaseWait], l10n.noThanks);
+          [claimLabel, l10n.pleaseWait], l10n.noThanks, codeEntry ? codeLabel : null);
       final gaps = fit.compact ? _Gaps.compact : _Gaps.regular;
       final media = MediaQuery.of(context);
       return Column(
@@ -207,6 +212,17 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
                       maxLines: null,
                       onPressed: _busy ? null : () => Navigator.of(context).pop(false),
                     ),
+                    if (codeEntry)
+                      PrepaidCodeEntry(
+                        center: true,
+                        style: _codeStyle,
+                        // Redeemed: the reader is Pro now, so close the way a started trial does.
+                        onRedeemed: () {
+                          if (!mounted || _closed) return;
+                          _closed = true;
+                          Navigator.of(context).pop(true);
+                        },
+                      ),
                   ],
                 ),
               ),
@@ -218,6 +234,11 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
   }
 
   static const double _declineHeight = 48;
+
+  /// [PrepaidCodeEntry]'s tap target, and its icon and gap before the label.
+  static const double _codeEntryHeight = 44;
+  static const double _codeEntryIcon = 18 + OmiSpacing.xs;
+  static TextStyle get _codeStyle => OmiType.footnote.copyWith(color: OmiColors.textSecondary);
 
   /// iOS's smallest text size (14 pt body): the pinned offer never draws smaller.
   static const double _minScale = 14 / 17;
@@ -262,7 +283,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
   /// down to 1x; then title and offer together down to [_minScale]. Mirrors the layout above: same
   /// strings, styles, widths, gaps and button padding.
   _Fit _fit(BuildContext context, BoxConstraints constraints, String title, String cardNote, String terms,
-      String priceLine, List<String> claimLabels, String declineLabel) {
+      String priceLine, List<String> claimLabels, String declineLabel, String? codeLabel) {
     final system = MediaQuery.textScalerOf(context);
     final width = math.max(0.0, constraints.maxWidth - 2 * OmiSpacing.md);
     double measure(String text, TextStyle style, double maxWidth, TextScaler scaler) {
@@ -296,6 +317,9 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
           math.max(gaps.claimHeight, claimText + 2 * OmiSpacing.sm) +
           gaps.claim +
           math.max(_declineHeight, declineText + 2 * OmiSpacing.sm) +
+          (codeLabel == null
+              ? 0
+              : math.max(_codeEntryHeight, measure(codeLabel, _codeStyle, width - _codeEntryIcon, scaler))) +
           gaps.bottom;
     }
 
