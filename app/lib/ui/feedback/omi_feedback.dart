@@ -357,6 +357,9 @@ class _OpenUndo {
   bool _visible = false;
   _OmiUndoAboveState? _liftWhenVisible;
 
+  /// The screen that last moved it; the one it was asked for on leaves it alone.
+  _OmiUndoAboveState? _placedBy;
+
   final _closed = Completer<SnackBarClosedReason>();
   int _shown = 0;
 
@@ -406,6 +409,7 @@ class _OpenUndo {
       _liftWhenVisible = screen;
       return;
     }
+    _placedBy = screen;
     final place = screen.clearance;
     if ((place - clearance).abs() < 1) return;
     clearance = place;
@@ -433,8 +437,12 @@ class OmiUndoAbove extends StatefulWidget {
   final BuildContext? card;
 
   /// Where a toast clears the buttons of the screen showing now, 0 when it wraps none: for a sheet about
-  /// to open over that screen ([OmiFeedbackClearance]).
-  static double get clearanceNow => _OmiUndoAboveState.showing?.clearance ?? 0;
+  /// to open over that screen ([OmiFeedbackClearance]). Right above the buttons, never the card: the
+  /// sheet's keyboard may still be up when the toast comes.
+  static double get clearanceNow {
+    final screen = _OmiUndoAboveState.showing;
+    return screen == null ? 0 : OmiFeedback.clearanceAbove(screen.context);
+  }
 
   @override
   State<OmiUndoAbove> createState() => _OmiUndoAboveState();
@@ -476,7 +484,7 @@ class _OmiUndoAboveState extends State<OmiUndoAbove> with WidgetsBindingObserver
     final up = View.of(context).viewInsets.bottom > 0;
     if (up == _keyboardUp) return;
     _keyboardUp = up;
-    if (!identical(showing, this)) return;
+    if (!identical(OmiFeedback._openUndo?._placedBy, this)) return;
     if (up) {
       OmiFeedback._openUndo?.liftAbove(this);
     } else {

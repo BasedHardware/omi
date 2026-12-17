@@ -158,6 +158,7 @@ void main() {
     bool tutorial = false,
     bool deleteBoth = false,
     bool quick = false,
+    bool stopAfterDelete = false,
   }) async {
     tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
@@ -195,6 +196,12 @@ void main() {
     for (final id in ['m1', if (deleteBoth) 'm2']) {
       await tap(tester, find.byKey(ValueKey('guided_first_memory_edit_$id')));
       await settle(tester);
+      if (stopAfterDelete) {
+        // As on a phone: the sheet's field has the keyboard up.
+        tester.view.viewInsets = const FakeViewPadding(bottom: 336 * 3);
+        tester.view.padding = FakeViewPadding.zero;
+        await settle(tester);
+      }
       await tester.tap(find.bySemanticsLabel(l10n(tester).deleteMemory));
       if (!quick) await settle(tester);
     }
@@ -206,6 +213,7 @@ void main() {
       return;
     }
     expect(find.text(l10n(tester).memoryDeleted), findsOneWidget);
+    if (stopAfterDelete) return;
     await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
     await settle(tester);
   }
@@ -357,12 +365,46 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('deleting with the Edit keyboard up: the bar is whole, above Done, and stays put as the keyboard closes',
+      (tester) async {
+    await deleteThenDone(tester, homeBar: 34, stopAfterDelete: true);
+    final done = find.byKey(const Key('guided_first_memory_primary'));
+    expect(tester.takeException(), isNull);
+    // The keyboard slides away with the sheet.
+    for (final height in [240.0, 120.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: height * 3);
+      if (height == 0) tester.view.padding = const FakeViewPadding(bottom: 34 * 3);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.takeException(), isNull);
+    }
+    final place = bar(tester);
+    expect(place.bottom, lessThanOrEqualTo(tester.getRect(done).top));
+    expect(tester.getRect(done).top - place.bottom, lessThan(48));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(bar(tester), place, reason: 'the bar blinks or moves on the saved screen');
+    }
+    await tester.tapAt(tester.getCenter(done));
+    await settle(tester);
+    expectBarAbove(tester, continueButton);
+    await outliveUndo(tester);
+    expect(deleted, ['m1']);
+    await close(tester);
+  });
+
   testWidgets('the keyboard is up on the survey when the reader skips: the bar stays by the card', (tester) async {
     await deleteThenDone(tester, homeBar: 34);
     await tester.tapAt(tester.getCenter(find.text('Other')));
     await tester.pump();
     tester.view.viewInsets = const FakeViewPadding(bottom: 300 * 3);
     tester.view.padding = FakeViewPadding.zero;
+    await settle(tester);
+    // Still on the survey: above the buttons, which themselves sit above the keyboard.
+    final open = bar(tester);
+    final buttons = tester.getRect(continueButton).top;
+    expect(open.bottom, lessThanOrEqualTo(buttons));
+    expect(buttons - open.bottom, lessThan(48));
+    expect(tester.getRect(skipButton).bottom, lessThanOrEqualTo(tester.view.physicalSize.height / 3 - 300));
     await tester.pump();
     await tester.tapAt(tester.getCenter(skipButton));
     await settle(tester);
