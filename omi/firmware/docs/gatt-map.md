@@ -248,6 +248,18 @@ CV1 captures 320 stereo samples per channel in each DMA block. The PDM STARTED
 interrupt identifies the active block even when completed blocks await the mic
 thread. Its ordinal follows the mono frame through the PCM and encoded queues.
 The sender resolves the index after successful submission, including across
-16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
-notification failure retries the same payload on the original connection up
-to three times at 100-ms intervals.
+16-bit wrap. A stalled frame falls back to zero after two seconds.
+
+Single and double taps are submitted in gesture order on the connection where
+they were recognized. Notifications are not acknowledged, so the pendant cannot
+confirm delivery to the phone. A single tap whose notification fails with a
+transient error (-ENOMEM, -EAGAIN, -ENOBUFS or -EBUSY) is resent with the same
+eight bytes up to three times at 100-ms intervals. A double tap that carries a
+marker and fails right after its target frame gets two 1-ms retries from the
+sender with that marker; later retries, up to three at 100-ms intervals, carry
+a zero marker. A double tap recognized behind an unsent tap keeps its target
+frame: it carries the marker if the taps ahead of it have left the queue when
+that frame goes out, and zero otherwise. A single tap releases a double tap
+still waiting for its frame, which is then sent ahead of it with a zero marker.
+Under persistent failure the queue drains one tap per 300 ms; a tap that finds
+no free slot is logged and dropped.

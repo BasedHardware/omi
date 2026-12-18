@@ -18,6 +18,10 @@ test:
 		-Ibutton_stubs -I../omi/tests/stubs -iquote ../omi/src -iquote ../omi/src/lib/core \
 		test_button_boot_held.c ../omi/src/lib/core/button_fsm.c -o $(BUILD_DIR)/test_button_boot_held
 	$(BUILD_DIR)/test_button_boot_held
+	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
+		-Ibutton_stubs -I../omi/tests/stubs -iquote ../omi/src -iquote ../omi/src/lib/core \
+		test_button_tap_retry.c ../omi/src/lib/core/button_fsm.c -o $(BUILD_DIR)/test_button_tap_retry
+	$(BUILD_DIR)/test_button_tap_retry
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_safe_mode.c -o $(BUILD_DIR)/test_safe_mode
 	$(BUILD_DIR)/test_safe_mode
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_watchdog.c -o $(BUILD_DIR)/test_watchdog
