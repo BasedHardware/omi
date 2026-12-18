@@ -28,7 +28,7 @@ from utils.daily_summary_validation import require_daily_summary
 from utils.executors import db_executor, open_loops_executor, postprocess_executor, run_blocking
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
-from utils.llm.background_flex import job_flex
+from utils.llm.background_flex import daily_recap_flex
 from config.refactor_modes import serving_for
 from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
 from utils.llm.notes_refactor_metrics import shadow as record_notes_shadow
@@ -381,10 +381,6 @@ DAILY_SUMMARY_JOB_BUDGET_SECONDS = _env_float('DAILY_SUMMARY_JOB_BUDGET_SECONDS'
 # One account cannot own the job. A recap is one LLM call plus Firestore reads;
 # 90s is generous for that and still bounds a wedged provider call.
 DAILY_SUMMARY_USER_BUDGET_SECONDS = _env_float('DAILY_SUMMARY_USER_BUDGET_SECONDS', 90.0)
-# Gateway budget for the cron recap's daily_summary call: under the feature's 60s client
-# timeout, so Flex gets what is left after the lane's Standard reserve.
-DAILY_SUMMARY_FLEX_SECONDS = 55.0
-DAILY_SUMMARY_FLEX_FEATURES = frozenset({'daily_summary'})
 # The webhook's own slice of that per-user budget. Running it inline gave it an owner
 # but also moved its cost onto the user: day_summary_webhook posts through the shared
 # client (30s read timeout, retries at 1/5/30s), so a slow receiver could burn most of
@@ -1213,9 +1209,7 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
 
     since_last = recap_window.since_last_enabled()
-    # The cron recap is async: its one daily_summary call may try Flex inside the 60s client
-    # timeout, keeping the gateway's Standard reserve. On-demand recaps stay Standard.
-    with job_flex(features=DAILY_SUMMARY_FLEX_FEATURES, max_seconds=DAILY_SUMMARY_FLEX_SECONDS):
+    with daily_recap_flex():  # cron only; on-demand recaps stay Standard
         summary_data, created, declined = _generate_and_store_daily_summary(
             uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
         )

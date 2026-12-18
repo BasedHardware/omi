@@ -68,6 +68,16 @@ def job_flex(*, features: frozenset[str], max_seconds: float):
         _deadline.reset(token)
 
 
+# The cron daily recap's one daily_summary call: under the feature's 60s client timeout, so
+# Flex gets what is left after the gateway lane's Standard reserve.
+DAILY_RECAP_FLEX_SECONDS = 55.0
+DAILY_RECAP_FLEX_FEATURES = frozenset({'daily_summary'})
+
+
+def daily_recap_flex():
+    return job_flex(features=DAILY_RECAP_FLEX_FEATURES, max_seconds=DAILY_RECAP_FLEX_SECONDS)
+
+
 def budget_ms(feature: str) -> int:
     scope = _deadline.get()
     if scope is None or feature not in scope[1]:

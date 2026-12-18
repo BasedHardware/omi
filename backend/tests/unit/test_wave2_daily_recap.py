@@ -308,6 +308,6 @@ def test_cron_recap_generation_declares_a_flex_budget(producer, monkeypatch, swi
     monkeypatch.setattr(notif, '_generate_and_store_daily_summary', generate_and_store)
     with pytest.raises(RuntimeError, match='stop after generation'):
         notif._send_summary_notification(('synthetic-owner', [], 'UTC', END))
-    assert (0 < seen['daily_summary'] <= notif.DAILY_SUMMARY_FLEX_SECONDS * 1000) is expect_flex
+    assert (0 < seen['daily_summary'] <= background_flex.DAILY_RECAP_FLEX_SECONDS * 1000) is expect_flex
     assert seen['other'] == 0
     assert background_flex.budget_ms('daily_summary') == 0
