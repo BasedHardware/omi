@@ -64,6 +64,42 @@ def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes(age, delay):
 NOT_READY = 'retained capture tail not durable yet'
 
 
+@pytest.mark.parametrize('reason', ['retained capture not durable yet', NOT_READY])
+@pytest.mark.parametrize('cut', ['on', 'off'])
+async def test_late_audio_without_seal_wake_retries_after_five_minutes(monkeypatch, reason, cut):
+    from utils.batch_pipeline import live
+
+    monkeypatch.setenv('RECORD_READ_CUT_ENABLED', cut)
+    monkeypatch.setenv('RECORD_DRAIN_FAILURE_BACKOFF', 'on')
+    now = 1800.0
+    monkeypatch.setattr(live.time, 'time', lambda: now)
+    store = MemoryStore()
+    store.rows['jobs', 's'] = {
+        'owner_id': 'synthetic-owner',
+        'segment_id': 's',
+        'state': 'record_pending',
+        'available_at': 0,
+        'enqueued_at': 0,
+    }
+    attempts = []
+
+    async def admission(store, pending):
+        attempts.append(now)
+        if now < 1801:  # Audio arrives one second after the refusal, without updating the job.
+            raise ValueError(reason)
+        store.rows['jobs', 's']['state'] = 'ready'
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    await live.drain_recordings(store)
+    now = 2099.0
+    await live.drain_recordings(store)
+    assert attempts == [1800]
+    now = 2100.0
+    await live.drain_recordings(store)
+    assert attempts == [1800, 2100]
+    assert store.rows['jobs', 's']['state'] == 'ready'
+
+
 @pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 900)])
 @pytest.mark.parametrize(
     'reason',
