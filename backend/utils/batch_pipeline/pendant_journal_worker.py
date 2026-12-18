@@ -158,9 +158,15 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
         if not record or record.get('key') != key.payload or record.get('available', 0) > now:
             return False
         tx.update(snapshot.reference, {'available': now + 120})
-        return True
+        return record
 
-    if not await run_blocking(db_executor, repo.transaction, reserve):
+    reserved = await run_blocking(db_executor, repo.transaction, reserve)
+    if not reserved:
+        return
+    if reserved.get('go_handle'):
+        from utils.batch_pipeline.go_backfill import settle_journal
+
+        await run_blocking(storage_executor, settle_journal, repo, uid, key, snapshot.reference, reserved['go_handle'])
         return
     claimed = await run_blocking(db_executor, repo.claim_work, key, snapshot.id, token, 120)
     if not claimed:
@@ -197,7 +203,11 @@ async def process(client, stage, snapshot, *, bucket=None, submit=admit):
         def complete(tx):
             verify_claim(tx)
             tx.update(work, {'state': 'admitted', 'batch_job': store.go_handle or snapshot.id[:32]})
-            tx.delete(snapshot.reference)
+            if store.go_handle:
+                # Keep the same erasable dispatch until projection and accounting finish.
+                tx.update(snapshot.reference, {'go_handle': store.go_handle, 'available': time.time() + 30})
+            else:
+                tx.delete(snapshot.reference)
 
         await run_blocking(db_executor, repo.transaction, complete)
         shadow.ranges('worker', 'admitted', frames)

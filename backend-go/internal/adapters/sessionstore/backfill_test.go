@@ -131,3 +131,55 @@ func TestJournalClaimAndGrantRecheckGenerationZero(t *testing.T) {
 	}
 	t.Fatal("journal not claimed")
 }
+
+func TestJournalUsageOnlyChargesInsertingWorkAfterProjection(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	const uid = "journal-debit"
+	b := docstoretest.Open(t)
+	now := time.Now()
+	if _, err := b.Raw.Doc("users/"+uid).Set(ctx, map[string]any{"subscription": map[string]any{"plan": "plus", "current_period_end": now.Add(24 * time.Hour).Unix()}}); err != nil {
+		t.Fatal(err)
+	}
+	s.Plans = &PlanReader{Docs: b.Store, Clock: clock.Fixed{T: now}}
+	key := session.Key(uid, 100, sha256.Sum256([]byte("speech")))
+	other := session.Key(uid, 110, sha256.Sum256([]byte("failed")))
+	content := strings.Repeat("a", 64)
+	d := session.UploadDetails{Files: 1, Lane: "backfill", EngineEpoch: 1, ContentID: content, Keys: []session.IdempotencyKey{key, other}}
+	err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := session.Chunk{UID: uid, Key: key, CaptureStart: 100, CaptureEnd: 110, State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/a", Generation: 1}, Metadata: []byte(`{"journal_generation":0}`)}
+		failed := c
+		failed.Key = other
+		if _, _, err := s.AdmitUpload(ctx, a, session.UploadHandle(d.Keys), []session.Chunk{c, failed}, d); err != nil {
+			return err
+		}
+		if pending, err := s.Backfill(ctx, a, content); err != nil || pending.JournalSeconds != nil {
+			t.Errorf("pending %+v %v", pending, err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state=CASE WHEN chunk_key=$2 THEN 'complete' ELSE 'failed' END, speech_seconds=3.25,result='{}' WHERE uid=$1`, uid, key); err != nil {
+			return err
+		}
+		if pending, err := s.Backfill(ctx, a, content); err != nil || pending.JournalSeconds != nil {
+			t.Errorf("unpublished %+v %v", pending, err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE sessions SET conversation_id='published' WHERE uid=$1`, uid); err != nil {
+			return err
+		}
+		d.ContentID = strings.Repeat("b", 64)
+		d.Keys = d.Keys[:1]
+		if _, _, err := s.AdmitUpload(ctx, a, session.UploadHandle(d.Keys), []session.Chunk{c}, d); err != nil {
+			return err
+		}
+		for id, want := range map[string]float64{content: 3.25, d.ContentID: 0} {
+			row, err := s.Backfill(ctx, a, id)
+			if err != nil || row.JournalSeconds == nil || *row.JournalSeconds != want || row.Seconds != 0 {
+				t.Errorf("settled %+v %v", row, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

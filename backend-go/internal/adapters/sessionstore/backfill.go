@@ -14,19 +14,20 @@ import (
 
 // BackfillReceipt binds the original server-held obligation to its committed upload.
 type BackfillReceipt struct {
-	Content   string  `json:"content_id"`
-	Cancelled bool    `json:"cancelled"`
-	Found     bool    `json:"found"`
-	Handle    string  `json:"job_id"`
-	Segments  int     `json:"segments"`
-	Projected bool    `json:"projected"`
-	Failed    bool    `json:"failed"`
-	Seconds   float64 `json:"seconds"`
-	Period    string  `json:"period"`
+	Content        string   `json:"content_id"`
+	Cancelled      bool     `json:"cancelled"`
+	Found          bool     `json:"found"`
+	Handle         string   `json:"job_id"`
+	Segments       int      `json:"segments"`
+	Projected      bool     `json:"projected"`
+	Failed         bool     `json:"failed"`
+	Seconds        float64  `json:"seconds"`
+	JournalSeconds *float64 `json:"journal_seconds,omitempty"`
+	Period         string   `json:"period"`
 }
 
 // Backfill reads all keys in the original manifest, including silent and failed
-// chunks. Only the hold that first inserted a chunk owns its funded debit.
+// chunks. Only the work that first inserted a chunk owns its funded debit.
 func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string) (BackfillReceipt, error) {
 	out := BackfillReceipt{Content: content}
 	if err := a.Err(); err != nil {
@@ -34,16 +35,20 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
 	}
 	err := s.pool.QueryRow(ctx, `WITH r AS (
  SELECT uid,handle,keys,cancelled FROM session_external_receipts
- WHERE uid=$1 AND content_id=$2 AND committed ORDER BY epoch DESC LIMIT 1)
- SELECT r.handle,cardinality(r.keys),r.cancelled, NOT r.cancelled AND count(c.chunk_key)=cardinality(r.keys)
- AND bool_and(s.deleted_at IS NULL AND (c.state='silent' OR
- (c.state='complete' AND (c.result IS NULL OR (s.flushed=s.revision AND s.conversation_id IS NOT NULL))))),
- count(c.chunk_key)=cardinality(r.keys) AND bool_and(c.state='failed'),
- COALESCE(sum(c.speech_seconds) FILTER(WHERE c.metadata->>'hold_content'=$2),0),
- COALESCE(max(c.metadata->>'hold_period') FILTER(WHERE c.metadata->>'hold_content'=$2),'')
+ WHERE uid=$1 AND content_id=$2 AND committed ORDER BY epoch DESC LIMIT 1), manifest AS (
+ SELECT r.handle,r.keys,r.cancelled,c.chunk_key,c.state,c.metadata,c.speech_seconds,
+ s.deleted_at IS NULL AND (c.state='silent' OR
+ (c.state='complete' AND (c.result IS NULL OR (s.flushed=s.revision AND s.conversation_id IS NOT NULL)))) AS projected
  FROM r LEFT JOIN session_chunks c ON c.uid=r.uid AND c.chunk_key=ANY(r.keys) AND r.handle=ANY(c.upload_ids)
- LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
- GROUP BY r.handle,r.keys,r.cancelled`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period)
+ LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id)
+ SELECT handle,cardinality(keys),cancelled, NOT cancelled AND count(chunk_key)=cardinality(keys) AND bool_and(projected),
+ count(chunk_key)=cardinality(keys) AND bool_and(state='failed'),
+ COALESCE(sum(speech_seconds) FILTER(WHERE metadata->>'hold_content'=$2),0),
+ COALESCE(max(metadata->>'hold_period') FILTER(WHERE metadata->>'hold_content'=$2),''),
+ CASE WHEN NOT cancelled AND count(chunk_key)=cardinality(keys) AND bool_and(projected OR state='failed')
+ THEN COALESCE(sum(speech_seconds) FILTER(WHERE projected AND metadata->>'journal_content'=$2),0) END
+ FROM manifest r
+ GROUP BY r.handle,r.keys,r.cancelled`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period, &out.JournalSeconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}

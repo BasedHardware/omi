@@ -317,13 +317,56 @@ async def test_go_staging_registers_erasure_before_send_and_acknowledges_origina
 
     monkeypatch.setattr(intake, 'accept_upload', accept)
     await worker.process(client, 'dev', pending, bucket=bucket)
+    work = root.collection('pendant_journal_work').document(pending.id)
+    assert pending.reference.get().get('go_handle') == work.get().get('batch_job') == handle
+
+    from database import llm_usage, fsr_read_cache
+    from utils import fair_use
+    from utils.batch_pipeline import go_backfill
+
+    monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'off')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'plan')
+    monkeypatch.setattr(fsr_read_cache, '_eval', lambda *args: None)
+    owner = client.collection('users').document(uid)
+    receipt = {'job_id': handle}
+    monkeypatch.setattr(go_backfill, 'receipt', lambda *args: receipt.copy())
+    attempts = []
+
+    def speech(principal, ms, **kw):
+        attempts.append((principal, ms, kw['source'], kw['idempotency_key']))
+        if len(attempts) == 1:
+            raise TimeoutError('lost fair-use response')
+
+    monkeypatch.setattr(fair_use, 'record_speech_ms', speech)
+
+    async def poll():
+        pending.reference.update({'available': 0})
+        await worker.process(client, 'dev', pending, bucket=bucket, submit=lambda *a: pytest.fail('resubmitted'))
+
+    await poll()
+    assert 'usage_committed_at' not in work.get().to_dict()
+    receipt['journal_seconds'] = 3.25
+    root.update({'generation': gen + 1})
+    with pytest.raises(IntakeDenied):
+        await poll()
+    root.update({'generation': gen})
+    assert not list(owner.collection('hourly_usage').stream())
+    with pytest.raises(TimeoutError):
+        await poll()
+    assert pending.reference.get().exists
+    await poll()
     assert not pending.reference.get().exists
-    assert root.collection('pendant_journal_work').document(pending.id).get().get('batch_job') == handle
+    assert attempts == [(uid, 3250, 'sync_backfill', pending.id)] * 2
+    assert work.get().get('allowance_billed_seconds') == 3
+    [hour] = owner.collection('hourly_usage').stream()
+    [month] = owner.collection('monthly_usage_totals').stream()
+    for field in ('transcription_seconds', 'speech_seconds'):
+        assert hour.get(field) == month.get('totals.' + field) == 3
 
 
 def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkeypatch):
     from contextlib import nullcontext
-    from database import llm_usage
+    from database import llm_usage, fsr_read_cache, monthly_usage_totals
     from utils.sync import cap_hold_reservations as reservations
 
     uid, _, client, _ = serving
@@ -335,8 +378,16 @@ def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkey
     ref = owner.collection('holds').document('one')
     ref.set({'state': 'batch_admitted', 'batch_job_id': handle})
     reservations.reserve(uid, 'one', units=2, period='2025-10', batch_job_id=handle)
+    invalidations = []
+    monkeypatch.setattr(fsr_read_cache, '_eval', lambda *args: invalidations.append(args))
+    owner.delete()
+    with pytest.raises(monthly_usage_totals.UsagePublicationRootMissing):
+        reservations.settle_go(uid, ref.get(), handle, {'seconds': 2, 'period': '2025-10'})
+    assert not list(owner.collection('hourly_usage').stream())
+    owner.set({'active': True})
     for _ in range(2):
         assert reservations.settle_go(uid, ref.get(), handle, {'seconds': 2, 'period': '2025-10'})
+    assert len(invalidations) == 6
     assert not owner.collection(reservations.COLLECTION).document('current').get().get('entries')
     assert owner.collection('hourly_usage').document('2025-10-31-23').get().get('transcription_seconds') == 2
     assert owner.collection('monthly_usage_totals').document('2025-10').get().get('totals.transcription_seconds') == 2

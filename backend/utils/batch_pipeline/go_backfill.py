@@ -61,3 +61,48 @@ def terminal_hold(uid, content_id, handle):
     ):
         return row
     return None
+
+
+def settle_journal(repo, uid, key, dispatch, handle):
+    """Poll without re-admitting audio. Retry fair-use delivery from the durable work ledger."""
+    from datetime import datetime, timezone
+    import time
+
+    from database.batch_pipeline_backfill_usage import publish, usage_updates
+    from database.batch_pipeline_projection_usage import charge_chain, commit_usage
+    from database.llm_usage import resolve_usage_plan_id
+    from database.monthly_usage_totals import queue_increment
+    from utils.batch_pipeline.contracts import ProjectionBinding
+    from utils.batch_pipeline.projection import record_speech_steps
+
+    row = receipt(uid, dispatch.id)
+    seconds = row.get('journal_seconds')
+    if (
+        row.get('job_id') != handle
+        or type(seconds) not in (float, int)
+        or not math.isfinite(seconds)
+        or not 0 <= seconds <= 128 * 7200
+    ):
+        return
+    work = repo.owner_ref(key).collection('pendant_journal_work').document(dispatch.id)
+    binding = ProjectionBinding(uid, handle, dispatch.id, (dispatch.id,))
+    stamp = datetime.now(timezone.utc)
+    plan = resolve_usage_plan_id(uid, firestore_client=repo.client) if int(seconds) else None
+    accounting = {
+        'hour': stamp.strftime('%Y-%m-%d-%H'),
+        'updates': usage_updates(stamp, int(seconds), plan) if int(seconds) else {},
+    }
+
+    def debit(tx):
+        repo.check_owner(tx, key)
+        ledger = work.get(transaction=tx).to_dict() or {}
+        if ledger.get('state') != 'admitted' or ledger.get('batch_job') != handle or ledger.get('key') != key.payload:
+            raise RuntimeError('journal work changed')
+        if ledger.get('usage_committed_at') is not None:
+            return charge_chain(ledger)
+        commit_usage(repo.client, tx, work, ledger, binding, accounting, seconds, stamp.timestamp(), queue_increment)
+        return [0.0, seconds], [stamp.timestamp()]
+
+    steps, times = publish(repo.client, uid, debit)
+    record_speech_steps(binding, 'sync_backfill', steps, times, time.time())
+    dispatch.delete()

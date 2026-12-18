@@ -279,7 +279,7 @@ def settle_go(uid, snapshot, handle, receipt):
     """Commit the funded-period debit and drop the reservation together, once per hold."""
     from datetime import datetime, timezone
     from database.batch_pipeline_projection_usage import usage_stamp
-    from database.hourly_usage_updates import prepare_hourly_usage_updates
+    from database.batch_pipeline_backfill_usage import publish, usage_updates
     from database.llm_usage import resolve_usage_plan_id
     from database.monthly_usage_totals import queue_increment
 
@@ -290,7 +290,6 @@ def settle_go(uid, snapshot, handle, receipt):
     plan = resolve_usage_plan_id(uid, firestore_client=client) if seconds else None
     now = datetime.now(timezone.utc)
 
-    @firestore.transactional
     def commit(tx):
         row = snapshot.reference.get(transaction=tx).to_dict() or {}
         if row.get('state') != 'batch_admitted' or row.get('batch_job_id') != handle:
@@ -303,12 +302,7 @@ def settle_go(uid, snapshot, handle, receipt):
             return False
         if seconds:
             hour = usage_stamp(now, receipt.get('period') or entry['period'])
-            updates = prepare_hourly_usage_updates(
-                hour,
-                {'transcription_seconds': seconds, 'speech_seconds': seconds},
-                plan,
-                usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
-            )
+            updates = usage_updates(hour, seconds, plan)
             tx.set(owner.collection('hourly_usage').document(hour.strftime('%Y-%m-%d-%H')), updates, merge=True)
             queue_increment(tx, owner, hour, updates)
         del entries[snapshot.id]
@@ -316,5 +310,4 @@ def settle_go(uid, snapshot, handle, receipt):
         tx.update(snapshot.reference, {'go_usage_job': handle})
         return True
 
-    with external_write_fence(uid, firestore_client=client):
-        return commit(client.transaction())
+    return publish(client, uid, commit)
