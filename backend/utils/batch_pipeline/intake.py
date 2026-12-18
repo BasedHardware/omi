@@ -819,12 +819,6 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         target = await run_blocking(
             db_executor, store.run, lambda tx: tx.get('conversations', f'{uid}/{conversation_id}')
         )
-    if (
-        target.get('record_lane_owner') == 'batch_sync_v1'
-        and not previous.get('record_content_id')
-        and go_session_intake.record_wal_enabled(uid, policy)
-    ):
-        return None  # Replay the original sync receipt, including a restored Go journal handle.
     if target.get('record_lane_owner') or previous.get('record_content_id'):
         return await replay(pin, target)
     return None

@@ -78,7 +78,9 @@ def test_closed_switch(monkeypatch, value):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['ordinary', 'sync', 'enroll', 'timeout', 'repair', 'repin', 'byok', 'checkpoint'])
+@pytest.mark.parametrize(
+    'kind', ['ordinary', 'sync', 'enroll', 'timeout', 'repair', 'repin', 'byok', 'checkpoint', 'deleted', 'merged']
+)
 async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind, reads):
     from utils.capture import batch_coverage
 
@@ -119,7 +121,17 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', enroll)
     monkeypatch.setattr(batch_coverage, 'decode_for_intake', lambda *a, **kw: iter([UNIT]))
     monkeypatch.setattr(go_session, '_call', submit)
-    if kind == 'repair':
+    if kind in ('deleted', 'merged'):
+        client.rows['users', UID, 'conversations', CID] = dict(
+            TARGET, deleted=True, sync_merged_into='replacement' if kind == 'merged' else None
+        )
+
+        async def stale_status(uid, previous):
+            calls.append('generic status')
+            return JSONResponse({}, status_code=200)
+
+        monkeypatch.setattr(go_session_intake, 'prior_go_response', stale_status)
+    if kind in ('repair', 'deleted', 'merged'):
         client.rows['users', UID, 'sync_content_ledger_dev', content] = dict(
             engine='go', job_id='bp_go_' + 'b' * 64, status='go_session_receipt'
         )
@@ -143,7 +155,7 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
         intake_context={'end_id': 'checkpoint'} if kind == 'checkpoint' else {},
     )
     assert response is not None
-    if kind in ('repair', 'byok', 'checkpoint', 'repin'):
+    if kind in ('repair', 'byok', 'checkpoint', 'repin', 'deleted', 'merged'):
         assert response.status_code == (409 if kind == 'repair' else 503)
         assert not calls
         return
