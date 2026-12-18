@@ -33,20 +33,29 @@ type UploadResult struct {
 	Errors               []string `json:"errors"`
 }
 
+// Upload handles are unique, so the GIN lookup finds only this upload's
+// chunks. Kept apart from the owner filter, the planner cannot instead walk
+// every chunk of the owner by uid. queue_tenants.uid has the database
+// collation while session_chunks.uid has "C": compare it with the parameter
+// so queue_tenants_pkey stays usable.
+const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,
+			upload_details,ready_at,allowance_deadline FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+		SELECT c.state,
+		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
+		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
+		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
+		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
+		` + heldChunk + `
+		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
+		WHERE c.uid=$1`
+
 // Status reads the state of all chunks associated with an admitted upload.
 func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (UploadStatus, error) {
 	if err := a.Err(); err != nil {
 		return UploadStatus{}, err
 	}
 	status := UploadStatus{JobID: handle, Status: "queued", PollAfter: 3000}
-	rows, err := s.pool.Query(ctx, `SELECT c.state,
-		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
-		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
-		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
-		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		`+heldChunk+`
-		FROM session_chunks c JOIN queue_tenants t USING(uid) LEFT JOIN sessions s USING(uid,session_id)
-		WHERE c.uid=$1 AND c.upload_ids @> ARRAY[$2::text]`, a.Tenant(), handle)
+	rows, err := s.pool.Query(ctx, statusSQL, a.Tenant(), handle)
 	if err != nil {
 		return UploadStatus{}, err
 	}
@@ -119,4 +128,66 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 	case state == session.Reserved || state == session.Complete:
 		status.Status = "processing"
 	}
+}
+
+// finishedSQL keeps one row per requested (uid, handle) and matching chunk,
+// duplicates included; as in statusSQL, each distinct handle is looked up once
+// and the owner filter and queue_tenants key apply outside the lookup.
+const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.result FROM (SELECT DISTINCT handle FROM w) h
+			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
+		SELECT w.uid, w.handle, c.state,
+		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
+		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
+		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
+		FROM w JOIN c ON c.handle=w.handle AND c.uid=w.uid
+		JOIN queue_tenants t ON t.uid=w.uid LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id`
+
+// Upload names one admitted upload of one owner.
+type Upload struct{ UID, Handle string }
+
+// Finished returns the uploads whose Status is terminal (completed, partial_failure or
+// failed), in one query for every owner. It is a wake for a long poll, not an answer: the
+// caller rereads each finished upload with Status inside the owner's tenant scope, which
+// applies the erasure fence this cross-owner read does not.
+func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error) {
+	if len(uploads) == 0 {
+		return nil, nil
+	}
+	uids, handles := make([]string, len(uploads)), make([]string, len(uploads))
+	for i, u := range uploads {
+		uids[i], handles[i] = u.UID, u.Handle
+	}
+	rows, err := s.pool.Query(ctx, finishedSQL, uids, handles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	statuses := map[Upload]*UploadStatus{}
+	for rows.Next() {
+		var u Upload
+		var state session.State
+		var deleted, dirty, hasResult, creates bool
+		var cid string
+		if err := rows.Scan(&u.UID, &u.Handle, &state, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
+			return nil, err
+		}
+		status := statuses[u]
+		if status == nil {
+			status = &UploadStatus{}
+			statuses[u] = status
+		}
+		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var finished []Upload
+	for _, u := range uploads {
+		if status := statuses[u]; status != nil && status.Total > 0 && status.Processed == status.Total {
+			finished = append(finished, u)
+			delete(statuses, u)
+		}
+	}
+	return finished, nil
 }

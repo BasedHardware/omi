@@ -103,6 +103,7 @@ from utils.observability.reasons import (
     AppReviewConfigReason,
     PusherPcmErrorReason,
     PusherPcmStage,
+    PusherTriggerAuthOutcome,
     ReasonFamily,
     reason_label,
 )
@@ -124,6 +125,18 @@ PUSHER_STORAGE_PCM_ERRORS_TOTAL = Counter(
 for _pcm_error in PusherPcmErrorReason:
     PUSHER_STORAGE_PCM_ERRORS_TOTAL.labels(
         reason=reason_label(ReasonFamily.PUSHER_PCM, _pcm_error, PusherPcmErrorReason)
+    )
+
+# Trigger-stream shared-secret outcomes (SCA-8182). Before PUSHER_SHARED_SECRET_REQUIRED
+# is turned on, every outcome other than `verified` must read zero.
+PUSHER_TRIGGER_AUTH_TOTAL = Counter(
+    'omi_pusher_trigger_auth_total',
+    'Pusher trigger-stream handshakes by shared-secret outcome',
+    ['outcome'],
+)
+for _auth_outcome in PusherTriggerAuthOutcome:
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.PUSHER_TRIGGER_AUTH, _auth_outcome, PusherTriggerAuthOutcome)
     )
 
 PUSHER_QUEUE_DROPS = Counter(
@@ -449,7 +462,14 @@ OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL = Counter(
 
 # Export zero-valued children from a healthy but idle process. This lets
 # Prometheus/Grafana distinguish no user traffic from an absent scrape target.
-for _outcome in ('success', 'skipped_discarded', 'skipped_no_structured', 'skipped_stale', 'error'):
+for _outcome in (
+    'success',
+    'skipped_discarded',
+    'skipped_no_structured',
+    'skipped_stale',
+    'skipped_pinecone_disabled',
+    'error',
+):
     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome=_outcome)
 for _path in ('keyword', 'vector', 'transcript', 'firestore'):
     for _outcome in ('ok', 'degraded', 'empty'):
@@ -753,13 +773,13 @@ _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK = threading.Lock()
 _listen_finalization_summary_metrics_registered = False
 
 
-def register_listen_finalization_summary_metrics() -> None:
+def register_listen_finalization_summary_metrics(*extra: Gauge) -> None:
     """Expose Firestore-derived gauges only after a successful summary is ready."""
     global _listen_finalization_summary_metrics_registered
     with _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK:
         if _listen_finalization_summary_metrics_registered:
             return
-        for metric in (
+        for metric in extra + (
             LISTEN_FINALIZATION_OLDEST_NONTERMINAL_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_BLOCKED_BYOK_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_DEAD_LETTER_AGE_SECONDS,

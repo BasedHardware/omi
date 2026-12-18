@@ -3,7 +3,10 @@
 from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import provider_stt_admission
 
+import asyncio
+import io
 import json
+import wave
 import logging
 import time
 from dataclasses import replace
@@ -22,8 +25,10 @@ from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline import provider_stt, vendor_route_metrics
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
+from utils import dream_vocabulary
+from utils.stt import allowance_watch
 from config.batch_pipeline import allowance_hold_retry_seconds
 from config.policy import BatchUnitPolicy
 from testing.pipeline_sim.trace import GOLDEN_CONFIGS
@@ -365,7 +370,8 @@ def test_exhausted_allowance_parks_for_the_hold_window_not_a_minute(world, monke
 
 
 _DAY = 86400.0
-_STAGED = 'gs://based-hardware-batch-pipeline-staging/x'
+_STAGED = 'gs://based-hardware-batch-pipeline-staging/session-staging/x'
+_KEPT = 'gs://based-hardware-batch-pipeline-staging/owners/x'
 _DENIED = (False, 'allowance_exhausted')
 
 
@@ -386,6 +392,15 @@ def test_long_allowance_hold_rechecks_before_the_staged_audio_expires(monkeypatc
     now = 100 * _DAY
     row = {'audio_uri': _STAGED, 'enqueued_at': now - age_days * _DAY}
     assert provider_stt.funding_retry_seconds(_DENIED, job=row, now=now) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('age_days', (1.0, 57.5, 58.0, 60.0, 120.0))
+def test_a_hold_on_kept_audio_keeps_the_configured_window_at_any_age(monkeypatch, age_days):
+    """Kept audio has no last day, so an old hold must not fall back to a 2 h re-check forever (#27930)."""
+    monkeypatch.setenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '86400')
+    now = 200 * _DAY
+    row = {'audio_uri': _KEPT, 'enqueued_at': now - age_days * _DAY}
+    assert provider_stt.funding_retry_seconds(_DENIED, job=row, now=now) == _DAY
 
 
 def test_restaged_audio_clock_is_the_one_the_hold_respects(monkeypatch):
@@ -543,8 +558,11 @@ def test_abandoned_running_intent_settles_failed_held_without_spend(world, monke
     inspect.assert_not_called()
 
 
-@pytest.mark.parametrize('expired', [False, True])
-def test_abandoned_provider_attempt_only_fails_over_with_retained_input(world, monkeypatch, expired):
+@pytest.mark.parametrize(
+    'old, uri, expired',
+    [(False, None, False), (True, None, True), (True, _STAGED, True), (False, _STAGED, False), (True, _KEPT, False)],
+)
+def test_abandoned_provider_attempt_only_fails_over_with_retained_input(world, monkeypatch, old, uri, expired):
     from config.batch_pipeline_retention import LIFECYCLE_SECONDS
 
     _, store = world
@@ -553,7 +571,9 @@ def test_abandoned_provider_attempt_only_fails_over_with_retained_input(world, m
     artifacts, vendor = Artifacts(), Vendor()
     artifacts.fail_persist = True
     stage(store, artifacts, vendor).run('p1')
-    now = 100.0 + LIFECYCLE_SECONDS if expired else 201.0 + ABANDON_SECONDS
+    if uri is not None:
+        store.run(lambda tx: tx.put('jobs', 'p1', {**tx.get('jobs', 'p1'), 'audio_uri': uri}))
+    now = 100.0 + LIFECYCLE_SECONDS if old else 201.0 + ABANDON_SECONDS
     replay = stage(store, artifacts, vendor, now=now)
     replay.armed = lambda: True
     replay.failover_routes = lambda _: ('soniox',)
@@ -1423,6 +1443,42 @@ async def test_byok_gpu_unit_is_funded_once_at_admission_end_to_end(dark_intake,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('byok,flag', [(False, 'on'), (True, 'on'), (False, 'off')])
+async def test_admitted_upload_never_probes_or_parks_at_intake(dark_intake, monkeypatch, byok, flag):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from database.batch_pipeline_allowance_hold import OWNERS
+    from utils import stt_cap_dispatch
+    from utils.batch_pipeline.scheduler import owner_key
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    dark_intake.mode['value'] = LegacySyncMode.ON
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    monkeypatch.setenv('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', flag)
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'on')
+    monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    probe = Mock()
+    monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', probe)
+    monkeypatch.setattr(
+        dark_intake.intake,
+        'admit',
+        lambda *a, **k: batch_pipeline_intake.admit(*a, **{**k, 'require_artifacts': False}),
+    )
+    response = await dark_intake.intake.accept_upload(**{**UPLOAD, 'byok_enabled': byok})
+    assert response.status_code == 202
+    store = dark_intake.store
+    receipt = store.get('intakes', json.loads(response.body)['job_id'])
+    (segment,) = receipt['segment_ids']
+    assert store.get('jobs', segment)['state'] == 'ready'
+    assert not store.get(OWNERS, owner_key(OWNER)).get('held_count')
+    probe.assert_not_called()
+    if flag == 'off':
+        queue = Scheduler(store)
+        (lease,) = queue.pull(200)
+        assert queue.defer(segment, lease.token, 201, held_reason='allowance_exhausted', admission_refused=True)
+        assert store.get('jobs', segment)['state'] == 'allowance_held'
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'answer,byok,flag,expected',
     [
@@ -2038,7 +2094,10 @@ def test_native_finish_shadow_handoff_requires_current_provider_owner(world, mon
 
 def test_paid_vad_clips_valid_end_of_file_overrun_to_pcm_duration():
     inspection = (SPEECH[0], 5.0, [{'start': 0.0, 'end': 5.05}])
-    assert provider_stt._attempt_vad(inspection) == {'audio': 5.0, 'speech': 5.0, 'retained': 5.0}
+    assert provider_stt.vendor_vad.plan(inspection, active=True) == (
+        {'audio': 5.0, 'speech': 5.0, 'retained': 5.0},
+        None,
+    )
 
 
 def _paid_vad():
@@ -2093,3 +2152,125 @@ def test_legacy_or_invalid_measurement_cannot_bias_any_paid_vad_series(measureme
     before = _paid_vad()
     vendor_route_metrics.paid_vad('modulate', {'attempt_vad': measurement}, 'ja')
     assert _paid_vad() == before
+
+
+def _slice_input():
+    # The first two padded intervals overlap. Keep [0.75, 3.25) and [7.75, 9.25).
+    spans = [{'start': 1.0, 'end': 2.0}, {'start': 2.25, 'end': 3.0}, {'start': 8.0, 'end': 9.0}]
+    pcm = b''.join(bytes([i, 0]) * 4000 for i in range(40))
+    return pcm, 10.0, spans
+
+
+@pytest.mark.parametrize('service', ['soniox', 'modulate'])
+def test_vendor_slice_one_wav_restores_all_tokens_and_splits_voice_at_seam(world, monkeypatch, service):
+    _, store = world
+    route = SttRoute('provider', 'unsupported_language', service, 'ja')
+    unit = replace(item('p1', 10), duration_seconds=10.0)
+    admit(monkeypatch, store, [unit], 'content-p', route)
+    monkeypatch.setattr(allowance_watch, 'entitlement', lambda *a, **kw: ('paid_or_trial', None))
+    monkeypatch.setattr(dream_vocabulary, 'batch_custom_terms', AsyncMock(return_value=[]))
+    monkeypatch.delenv('BATCH_VENDOR_VAD_SLICING_ENABLED', raising=False)
+    pcm, duration, spans = _slice_input()
+    calls = []
+
+    async def vendor(name, wav, seconds, language, terms, *, language_hint=None):
+        with wave.open(io.BytesIO(wav)) as audio:
+            calls.append((name, seconds, audio.readframes(audio.getnframes())))
+        return [
+            {'text': text, 'timestamp': ts, 'speaker': 'SPEAKER_01'}
+            for text, ts in [('left', [0, 2.5]), ('across', [2.4, 2.6]), ('point', [2.5, 2.5]), ('right', [2.5, 4.005])]
+        ], 'ja'
+
+    monkeypatch.setattr(provider_stt, '_vendor_words', vendor)
+    artifacts = Artifacts()
+    driver = stage(store, artifacts, provider_stt.transcribe, inspect=lambda *_: (pcm, duration, spans))
+    if service == 'soniox':
+        result = asyncio.run(driver.run_async('p1', asyncio.to_thread))
+    else:
+        result = driver.run('p1')
+    assert result.outcome == 'done'
+    assert calls == [(service, 4.0, pcm[24000:104000] + pcm[248000:296000])]
+    (payload,) = artifacts.results.values()
+    assert [(w['word'], w['timestamp']) for w in payload['words']] == [
+        ('left', [0.75, 3.25]),
+        ('across', [3.15, 7.85]),
+        ('point', [7.75, 7.75]),
+        ('right', [7.75, 9.25]),
+    ]
+    assert payload['diarization']['turns'] == [
+        {'speaker': 'SPEAKER_01', 'start': 0.75, 'end': 3.25},
+        {'speaker': 'SPEAKER_01', 'start': 7.75, 'end': 9.25},
+    ]
+    assert payload['speech_spans'] == spans and payload['speech_seconds'] == 2.75 and payload['audio_seconds'] == 10
+    assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 4
+
+
+@pytest.mark.parametrize(
+    'case', ['off', 'byok', 'overflow', 'deliberate_finish', 'direct_finish', 'native_finish_identity', 'vad_retry']
+)
+def test_vendor_slice_full_audio_exclusions(world, monkeypatch, case):
+    _, store = world
+    route = SttRoute(
+        'provider', {'overflow': 'none', 'byok': 'byok'}.get(case, 'unsupported_language'), 'modulate', 'ja'
+    )
+    admit(monkeypatch, store, [replace(item('p1', 10), duration_seconds=10.0)], 'content-p', route)
+    if case == 'off':
+        monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '0')
+    if case in ('deliberate_finish', 'direct_finish', 'native_finish_identity'):
+        store.run(lambda tx: tx.put('jobs', 'p1', {**tx.get('jobs', 'p1'), case: True}))
+    original = _slice_input()
+    inspect = Mock(
+        side_effect=[RecoveryFailure('strict_vad', 'vad_failed'), original] if case == 'vad_retry' else [original]
+    )
+    vendor = Mock(side_effect=Vendor())
+    stage(store, Artifacts(), vendor, inspect=inspect).run('p1')
+    assert vendor.call_count == 1 and vendor.call_args.args[2] == original
+    assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 10
+
+
+def test_vendor_slice_reserves_sliced_seconds_against_health_caps(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [replace(item('p1', 10), duration_seconds=10.0)], 'content-p', JA)
+    health = Mock()
+    health.allows.return_value = (True, None)
+    health.reserve.return_value = (True, None)
+    vendor = Mock(side_effect=Vendor())
+    ProviderSttStage(
+        store,
+        Artifacts(),
+        stt=vendor,
+        allowed=lambda *_: True,
+        inspect=lambda *_: _slice_input(),
+        clock=lambda: 200.0,
+        health=health,
+        armed=lambda: True,
+    ).run('p1')
+    health.reserve.assert_called_once_with('modulate', 4.0)
+
+
+@pytest.mark.parametrize('saved', [True, False])
+def test_vendor_slice_restart_keeps_original_attempt_cost_after_kill(world, monkeypatch, saved):
+    _, store = world
+    unit = replace(item('p1', 10), duration_seconds=10.0)
+    admit(monkeypatch, store, [unit], 'content-p', JA)
+    artifacts, vendor = Artifacts(), Vendor()
+    artifacts.fail_persist = True
+    assert stage(store, artifacts, vendor, inspect=lambda *_: _slice_input()).run('p1').outcome == 'retry'
+    intent = job(store, 'p1')['provider_intent']
+    assert intent['attempt_vad'] == {'audio': 10, 'speech': 2.75, 'retained': 4, 'sent': 4}
+    if saved:
+        artifacts.fail_persist = False
+        artifacts.persist_recovery_result(
+            unit, Vendor()(unit, 'ja', _slice_input(), service='modulate'), intent['token']
+        )
+    monkeypatch.setenv('BATCH_VENDOR_VAD_SLICING_ENABLED', '0')
+    stage(store, artifacts, vendor, now=201 + ABANDON_SECONDS).run('p1')
+    assert vendor.calls == 1
+    assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 4
+
+
+def test_vendor_slice_falls_back_for_short_or_unusable_input():
+    plan = provider_stt.vendor_vad.plan
+    assert plan(SPEECH, active=True)[1] is None
+    assert plan((b'', 10.0, _slice_input()[2]), active=True)[1] is None
+    assert plan((b'', 10.0, [{'start': 0, 'end': float('nan')}]), active=True)[1] is None

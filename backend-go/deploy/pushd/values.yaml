@@ -1,6 +1,13 @@
 # Renders nothing unless enabled. Enabled, it renders a Deployment at `replicas` (0 by
-# default), its KSA and PodMonitoring, and no Service: nothing routes sockets to it.
+# default), its KSA and PodMonitoring, and a Service only on explicit opt-in.
 enabled: false
+service:
+  enabled: false
+  # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+  # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+  trafficDistribution: ""
+# Existing Secret containing PUSHER_SHARED_SECRET for trigger stream verification.
+sharedSecretName: ""
 environment: dev
 image:
   digest: ""
@@ -9,8 +16,12 @@ replicas: 0
 # while any port lacks a production adapter (cmd/pushd/README.md).
 mode: shadow
 # fixed: shadow settings below, no store reads. live: Python's Redis keys and Firestore
-# documents once per socket; needs redisSecret and firestoreServiceAccount.
+# documents once per socket; needs redisSecret and the selected Workload Identity.
 settings: fixed
+# Live custody requires serve mode and live settings. It selects the writer GSA
+# in place of the read-only settings identity. The binary still enforces its gates.
+custody: "off"
+custodyServiceAccount: ""
 appIntegrations:
   mode: "off"
   url: ""
@@ -22,16 +33,17 @@ shadowSettings:
   webhookSeconds: ""
 # A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings.
 redisSecret: ""
-# Workload Identity GSA for read-only Firestore, required for live settings.
+# Workload Identity GSA for live settings when custody is off.
 firestoreServiceAccount: ""
 # Empty uses the default database. Set a verified named database in prod only.
 firestoreDatabaseId: ""
+# Shadow default. For live custody set at most 13 with the default 512Mi limit.
 maxSessions: 1000
 maxFrameBytes: 4194304
 receiveTimeoutSeconds: 300
 # SIGTERM: readiness fails at once (the preStop hook already flipped it), open sockets get
 # shutdownGraceSeconds to move, are closed 1012, and their queues get drainTimeoutSeconds.
-# terminationGracePeriodSeconds is derived from these.
+# terminationGracePeriodSeconds includes another 30s for live custody.
 shutdownGraceSeconds: 10
 drainTimeoutSeconds: 30
 podMonitoring:
@@ -39,7 +51,9 @@ podMonitoring:
 # Sized from the measured 34 KiB heap per live socket with audio flowing
 # (TestHundredsOfSessionsFitTheMemoryBudget): 1000 sockets ≈ 34 MiB plus the Go runtime.
 # The limit leaves room for users with audio apps, whose optional audio may buffer up to
-# 8 MiB per socket. Confirm with the shadow load test before any canary.
+# 8 MiB per socket. Confirm with the shadow load test before any canary. The limit reaches the
+# binary as PUSHD_POD_MEMORY_LIMIT_BYTES: serve refuses maxSessions × (20 MiB with live custody
+# + 8 MiB with live audio apps or webhooks) over the limit less 128 MiB.
 resources:
   requests: {cpu: 250m, memory: 128Mi}
   limits: {memory: 512Mi}

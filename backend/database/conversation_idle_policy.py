@@ -1,9 +1,32 @@
 """Server-owned idle conversation marker and write fences."""
 
 from datetime import datetime
+from typing import Any
 
 from google.cloud import firestore
 from models.finalization_owner import python_owns_finalization
+
+# Title calls a marker that keeps the overview (missing-target placement's rows) may claim: each automatic
+# trigger may claim one while the stand-in title is still there, so a failed call or a write the next sync
+# append fenced out is retried, never more than this.
+OVERVIEW_TITLE_ATTEMPTS = 3
+# Home's reason for a row under the word minimum (v3 visibility.project; assignment_policy.gate_placed_home for a
+# placed row). Such a row claims no title until its chain lands: a title now would describe the first piece only,
+# and replacing the stand-in ends every later claim.
+HOME_GATE_REASON = 'below_word_minimum'
+# Home's reason for a placed row hidden by ``scripts/missing_target_release.py --undo``.
+UNDO_HIDE_REASON = 'placement_undone'
+# ``finished_at`` is stored on an overview claim as the end of the speech the title covers, so the run's report can
+# count a title that a later piece of its chain never reached.
+CLAIM_FIELDS = [
+    'idle_backlog',
+    'structured.title',
+    'structured.title_provenance',
+    'deleted',
+    'home_hidden',
+    'home_hidden_reason',
+    'finished_at',
+]
 
 
 def _idle_first_open_marker(row, cid):
@@ -31,22 +54,29 @@ def idle_processing_policy(uid, conversation_id, *, claim_title):
 
     @firestore.transactional
     def read(tx):
-        snapshot = ref.get(
-            field_paths=['idle_backlog', 'structured.title', 'structured.title_provenance', 'deleted'], transaction=tx
-        )
-        row = snapshot.to_dict() or {}
+        row = ref.get(field_paths=CLAIM_FIELDS, transaction=tx).to_dict() or {}
         marker = row.get('idle_backlog') or {}
         if row.get('deleted') or marker.get('conversation_id') != conversation_id:
             return None, False
+        attempts = marker.get('title_attempts') or 0
+        retried = marker.get('overview') is True
         claim = (
             claim_title
             and marker.get('mode') in ('title_emoji', 'title_emoji_full_on_open')
             and not marker.get('opened_at')
-            and not marker.get('title_attempted')
+            and (attempts < OVERVIEW_TITLE_ATTEMPTS if retried else not marker.get('title_attempted'))
+            and not (
+                retried
+                and (row.get('home_hidden') or row.get('home_hidden_reason') in (HOME_GATE_REASON, UNDO_HIDE_REASON))
+            )
             and (row.get('structured') or {}).get('title_provenance') == 'server_minimum'
         )
         if claim:
-            tx.update(ref, {'idle_backlog.title_attempted': True})
+            patch: dict[str, Any] = {'idle_backlog.title_attempted': True}
+            if retried:
+                patch['idle_backlog.title_attempts'] = attempts + 1
+                patch['idle_backlog.title_claimed_through'] = row.get('finished_at')
+            tx.update(ref, patch)
         return marker, claim
 
     return read(client.transaction())
@@ -69,4 +99,7 @@ def preserve_idle_processing_write(existing, payload):
     structured = existing.get('structured') or {}
     if structured.get('title_provenance') != 'server_minimum' and structured.get('title'):
         payload['structured'] = structured
+    # Automatic idle writes never own Home visibility set by --undo or the Home gate.
+    for field in ('home_hidden', 'home_hidden_reason', 'home_list_visible'):
+        payload.pop(field, None)
     return True

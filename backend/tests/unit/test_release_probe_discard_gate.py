@@ -143,6 +143,8 @@ def _loaded_process_conversation():
     fakes['utils.metrics'] = AutoMockModule('utils.metrics')
     for name, module in package_submodule_stubs('utils.observability').items():
         fakes[name] = module
+    # summary_delivery constructs a real Prometheus histogram at import time.
+    fakes['utils.observability.batch_rollout'].CLOSED_BUCKETS = (30, 60)  # type: ignore[attr-defined]
 
     with stub_modules(fakes):
         module = load_module_fresh(

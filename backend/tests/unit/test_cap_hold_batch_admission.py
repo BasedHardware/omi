@@ -166,6 +166,53 @@ async def test_non_admission_answers_never_hand_the_hold_off(held, response, exp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'branch,retry_owner',
+    [
+        ('conversation_deleted', False),
+        ('recording_privacy_changed', False),
+        ('owner_cancelled', False),
+        (None, False),
+        ('account_deleted', True),
+        ('account_missing', True),
+        ('data_protection_changed', True),
+        ('privacy_generation_changed', True),
+        ('recording_policy_changed', True),
+        ('privacy_epoch_frozen', True),
+        ('privacy_epoch_unavailable', True),
+    ],
+)
+async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(held, branch, retry_owner):
+    from utils.sync import capture_receipt_telemetry
+
+    response = JSONResponse(status_code=409, content={'code': 'sync_batch_privacy_blocked'})
+    if branch is not None:
+        capture_receipt_telemetry.mark(response, reason='sync_batch_privacy_blocked', branch=branch)
+    held.answer['response'] = response
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    assert result == adapter.HeldAdmission('privacy_blocked', retry_owner=retry_owner)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'branch,expected',
+    [
+        ('go_missing_target', 'deferred'),
+        ('go_record_target', 'retry'),
+        ('intake_error', 'retry'),
+    ],
+)
+async def test_go_missing_target_is_deferred_while_other_unavailable_branches_retry(held, branch, expected):
+    from utils.sync import capture_receipt_telemetry
+
+    response = JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})
+    capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch=branch)
+    held.answer['response'] = response
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    assert result.outcome == expected
+
+
+@pytest.mark.asyncio
 async def test_holds_with_legacy_spend_are_refused(held):
     with pytest.raises(ValueError):
         await adapter.admit_held(UID, held.snapshot, {'state': 'held', 'piece_receipts': {'a': {}}})
@@ -241,6 +288,40 @@ async def test_unadmitted_hold_stays_held_for_the_next_sweep(hook, monkeypatch):
 
     async def admit(uid, snapshot, row):
         return adapter.HeldAdmission('retry')
+
+    monkeypatch.setattr(adapter, 'admit_held', admit)
+    assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is False
+    assert hook.events == [('release', 'lease')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'result',
+    [
+        adapter.HeldAdmission('privacy_blocked'),
+        adapter.HeldAdmission('deferred'),
+    ],
+    ids=['per-hold-privacy', 'go-missing-target'],
+)
+async def test_per_hold_privacy_or_deferred_raises_and_releases_lease_without_erasing(hook, monkeypatch, result):
+    monkeypatch.setattr(adapter, 'enabled_for', lambda row, mode=None, uid=None: True)
+
+    async def admit(uid, snapshot, row):
+        return result
+
+    monkeypatch.setattr(adapter, 'admit_held', admit)
+    with pytest.raises(cap_hold_recovery.HeldAdmissionDeferred) as caught:
+        await cap_hold_recovery.recover_selected(UID, hook.snapshot)
+    assert caught.value.reason == result.outcome
+    assert hook.events == [('release', 'lease')]
+
+
+@pytest.mark.asyncio
+async def test_owner_wide_privacy_blocked_returns_false_to_park_owner(hook, monkeypatch):
+    monkeypatch.setattr(adapter, 'enabled_for', lambda row, mode=None, uid=None: True)
+
+    async def admit(uid, snapshot, row):
+        return adapter.HeldAdmission('privacy_blocked', retry_owner=True)
 
     monkeypatch.setattr(adapter, 'admit_held', admit)
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is False

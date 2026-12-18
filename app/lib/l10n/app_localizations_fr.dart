@@ -293,7 +293,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Cela combinera $count conversations en une seule. Tout le contenu sera fusionné et régénéré.';
+    return 'Cela combinera $count conversations en une seule. Les conversations d\'origine seront supprimées et ne pourront pas être restaurées.';
   }
 
   @override
@@ -976,10 +976,11 @@ class AppLocalizationsFr extends AppLocalizations {
   String get showShortConversationsDesc => 'Afficher les conversations plus courtes que le seuil';
 
   @override
-  String get showDiscardedConversations => 'Afficher les conversations ignorées';
+  String get showDiscardedConversations => 'Afficher les conversations filtrées';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inclure les conversations marquées comme ignorées';
+  String get showDiscardedConversationsDesc =>
+      'Inclure sur l\'accueil les conversations filtrées et celles contenant du bruit de fond';
 
   @override
   String get shortConversationThreshold => 'Seuil de conversation courte';
@@ -7707,6 +7708,9 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Cette connexion nécessite une nouvelle authentification.';
+
+  @override
   String get mcpConnectionFailed => 'Échec de la connexion au serveur MCP';
 
   @override
@@ -12672,7 +12676,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Aucun passage pour l\'instant';
 
   @override
-  String get dreamReportEmptyBody => 'Dream examine ce qui a changé dans votre compte environ toutes les heures.';
+  String get dreamReportEmptyBody =>
+      'Dream effectue un passage en arrière-plan dès qu\'une nouvelle activité s\'accumule, ou chaque fois que vous appuyez sur Exécuter maintenant.';
 
   @override
   String get dreamReportScheduled => 'Planifié';
@@ -14205,16 +14210,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Vous avez atteint la limite de ce mois-ci. Vos enregistrements sont conservés et seront transcrits après la réinitialisation de votre limite le $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Les nouveaux enregistrements seront transcrits sur ce téléphone. Les enregistrements en attente seront transcrits après la réinitialisation de votre limite le $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Enregistrement, $time';
   }
@@ -14236,18 +14231,8 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transcription après la réinitialisation de votre limite le $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration en attente';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transcrit après la réinitialisation de votre limite le $date';
   }
 
   @override
@@ -15352,6 +15337,19 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Votre paiement annuel de $yearly n\'a pas abouti. À partir du $date, nous vous passerons à l\'abonnement mensuel à $monthly par mois. Mettez à jour votre carte pour rester en annuel, ou annulez dans $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Vous êtes désormais sur l\'abonnement mensuel';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Le $date, $price ont été débités et l\'abonnement se renouvelle chaque mois. Annulez dans $settings. Pour un remboursement, écrivez à $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'Votre forfait Omi n\'a pas démarré. Mettez à jour votre carte pour l\'activer.';
 
@@ -15540,6 +15538,9 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Envois en attente sur le serveur';
+
+  @override
+  String get syncSectionUploaded => 'Envoyés';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle =>
@@ -15823,19 +15824,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Redémarrez Omi pour actualiser';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Seront traités le $date au renouvellement de vos minutes';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ou traitez-les tout de suite en passant à un forfait supérieur';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Traitement le $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Maintenez une ligne appuyée pour nommer la personne qui parle.';
 
   @override
@@ -16064,7 +16052,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi enregistre une conversation en ce moment. Terminez-la d\'abord, puis revenez apprendre votre voix à Omi.';
+      'Omi enregistre une conversation en ce moment. Ouvrez-la en haut de l\'Accueil et appuyez sur « Terminer la conversation », puis revenez apprendre votre voix à Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16531,6 +16519,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Terminer la conversation et apprendre';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Votre Omi est en pause. Reprenez l\'enregistrement pour apprendre votre voix à Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Impossible de reprendre l\'enregistrement. Réessayez.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Impossible de terminer la conversation. Réessayez.';
 
   @override
@@ -16623,21 +16618,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Rien n’attend d’être traité';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Traité gratuitement après le renouvellement de vos minutes le $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Traité gratuitement après le renouvellement de vos minutes le $date. Traitez-le maintenant avec les minutes de ce mois-ci, ou passez à une offre supérieure.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Traité gratuitement après le $date, ou passez à une offre supérieure pour le traiter maintenant';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Télécharger uniquement pendant la recharge';
@@ -17332,6 +17312,58 @@ class AppLocalizationsFr extends AppLocalizations {
       'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Préparation $doneString sur $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '$savedString fichiers sur $totalString enregistrés. Illisibles : $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Espace libre insuffisant. L\'enregistrement de cet audio nécessite environ $gigabytesString Go.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count enregistrements ne peuvent pas être associés à votre compte',
+      one: '1 enregistrement ne peut pas être associé à votre compte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ils proviennent peut-être d\'un autre compte utilisé sur ce téléphone.',
+      one: 'Il provient peut-être d\'un autre compte utilisé sur ce téléphone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Tout télécharger';
 
   @override
@@ -17578,4 +17610,117 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projet';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'En attente d\'envoi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Sur l\'appareil uniquement';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream range votre compte en arrière-plan. Il corrige les fautes de frappe et les noms mal entendus dans vos conversations, fusionne les doublons et transforme ce dont vous parlez en souvenirs et en tâches suggérées.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Chaque exécution est un passage : une vérification de ce qui a changé dans votre compte depuis le précédent. Vous pouvez annuler toute modification apportée par Dream dans Modifications récentes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vos tâches se synchronisent avec votre compte Google Tasks. Google Tasks conserve la date d\'échéance mais pas l\'heure, c\'est pourquoi les rappels propres à Omi vous alertent toujours à l\'heure que vous avez définie.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Enregistrements sur l\'appareil';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Choisissez les enregistrements à transcrire dans le cloud. Rien n\'est envoyé avant confirmation.';
+
+  @override
+  String get phoneRecordingsSearch => 'Rechercher par jour ou heure';
+
+  @override
+  String get phoneRecordingFromOmi => 'D\'Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count enregistrements sélectionnés',
+      one: '1 enregistrement sélectionné',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Envoyer $duration vers le cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Envoyer $count enregistrements vers le cloud ?',
+      one: 'Envoyer 1 enregistrement vers le cloud ?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sauvegardes de conversations enregistrées';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vos conversations sont déjà enregistrées. Supprimer ces copies du téléphone libère de l\'espace, mais les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées.';
+
+  @override
+  String get storageDeleteBackups => 'Supprimer les sauvegardes de ce téléphone';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Supprimer $duration de sauvegardes de conversations ?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Vos conversations enregistrées sont conservées. Les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées à partir de ces copies par la suite. La synchronisation est suspendue pendant la suppression.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Supprime également $duration de sauvegardes de conversations enregistrées. Les brèves lacunes que la transcription sur l\'appareil a manquées ne pourront pas être récupérées par la suite.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Historique de connexion indisponible';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aucun plan actif n\'a été trouvé. Votre achat incluait-il Pro ? Consultez l\'e-mail de votre commande pour trouver un lien ou un code.';
+
+  @override
+  String get restoreEnterCode => 'Saisir le code';
+
+  @override
+  String get shopifyClaimUsed => 'Cette offre a déjà été utilisée.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Vous avez déjà un plan actif.';
+
+  @override
+  String get shopifyClaimRevoked => 'Cette offre n\'est plus disponible.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Ce lien n\'est pas valide. Consultez l\'e-mail de votre commande pour trouver le lien d\'origine.';
+
+  @override
+  String get shopifyClaimFailed => 'Impossible d\'activer Omi Pro. Veuillez réessayer.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro est actif jusqu\'au $date.';
+  }
 }

@@ -578,6 +578,13 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('month'), _asc('year'), _asc('id'), _asc('__name__')),
     ),
+    # caller: backend/scripts/finops/pull_hourly_usage.py
+    FirestoreIndexRequirement(
+        'hourly_usage_month_asc_year_asc_name_asc_collection_group',
+        'hourly_usage',
+        'COLLECTION_GROUP',
+        (_asc('month'), _asc('year'), _asc('__name__')),
+    ),
     # caller: unmapped
     FirestoreIndexRequirement(
         'import_jobs_uid_asc_created_at_desc_name_desc',
@@ -1655,6 +1662,18 @@ FINALIZATION_STALE_IN_PROGRESS_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('status'), _asc('finished_at'), _asc('__name__')),
 )
 
+FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY = FirestoreQuerySpec(
+    identifier='finalization_closed_capture_stock',
+    collection_group='conversations',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('record_audio_closed', '==', 'audio_closed'),
+        FirestoreQueryFilter('finished_at', '<=', 'finished_before'),
+    ),
+    index_fields=(_asc('status'), _asc('record_audio_closed'), _asc('finished_at'), _asc('__name__')),
+)
+
 CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY = FirestoreQuerySpec(
     identifier='conversation_keyframe_jobs_device_state',
     collection_group='conversation_keyframe_jobs',
@@ -1890,6 +1909,7 @@ QUERY_SPECS = (
     FINALIZATION_BYOK_ABANDONMENT_QUERY,
     FINALIZATION_BYOK_RECLAIM_QUERY,
     FINALIZATION_STALE_IN_PROGRESS_QUERY,
+    FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY,
     CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY,
     SCREEN_ACTIVITY_KEYFRAME_QUERY,
     DAY3_REENGAGEMENT_SIGNUP_COHORT_QUERY,
@@ -2093,6 +2113,12 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (
+    FieldIndexRequirement(
+        'conversations_record_pushd_tokens_held_group_ascending',
+        'conversations',
+        'record_pushd_tokens_held',
+        ('ASCENDING',),
+    ),
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),

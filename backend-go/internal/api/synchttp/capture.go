@@ -21,9 +21,9 @@ type Claim struct {
 
 // Probe supplies the verified request context for retry hints.
 type Probe struct {
-	Conversation                              string  `json:"conversation_id"`
-	Files                                     []Claim `json:"files"`
-	Device, Session, Handle, Ticket, Recovery string  `json:"-"`
+	Conversation                                         string  `json:"conversation_id"`
+	Files                                                []Claim `json:"files"`
+	Device, Session, Handle, Ticket, Recovery, ContentID string  `json:"-"`
 }
 
 type envelope struct {

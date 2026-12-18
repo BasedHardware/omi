@@ -74,14 +74,11 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
       final outcome = await usage.restorePurchases();
       if (!mounted) return;
       final l10n = context.l10n;
-      final refusal = usage.lastPlayRestoreRefusal;
       switch (outcome) {
         case RestoreOutcome.paid:
           OmiFeedback.confirm(context, l10n.unlimitedPlan);
-        case RestoreOutcome.free when refusal != null:
-          OmiFeedback.error(context, playRefusalMessage(l10n, refusal));
         case RestoreOutcome.free:
-          OmiFeedback.info(context, l10n.freePlan);
+          showRestoreNoPlanFeedback(context);
         case RestoreOutcome.failed:
           OmiFeedback.error(context, l10n.restorePurchasesFailed);
       }

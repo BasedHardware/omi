@@ -4,6 +4,18 @@ enabled: false
 # Keep the first-week lane off on chart workloads until its activation gates pass.
 firstWeekSummaryGuaranteeEnabled: false
 audioDerivedBucket: ""
+# GPU spend admission (POST /v2/batch-pipeline/authorize-compute) only, with the OIDC audience equal
+# to this URL; empty keeps it on worker.apiUrl. Every other worker RPC stays on worker.apiUrl
+# (SCA-5987 Track 1A). Top level so .github/scripts/worker_env_primary.py can revert it under CAS.
+admissionApiUrl: ""
+# SCA-5987 PR C: seconds a unit's lease-time admission stays valid for its GPU submit; within it the
+# synchronous recheck is skipped. Only "15" and "60" enable it; anything else rechecks every submit.
+# Top level so worker_env_primary.py moves it under CAS.
+dispatchGrantMaxAgeSeconds: ""
+# SCA-9157: per-owner Parakeet GPU phrase boosting. Only "true" arms the biasing decoder and asks
+# /authorize-compute for vocabularies; the flag store rule batch_parakeet_phrase_boost then picks the
+# boosted owners, and everyone else decodes as before. Top level so worker_env_primary.py moves it under CAS.
+parakeetPhraseBoostingEnabled: ""
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
@@ -76,7 +88,7 @@ tolerations:
 # HPA (min 1, max maxReplicas, same queue metric) runs only on `pools`, at a
 # negative PriorityClass so the owning workload (default priority 0) preempts
 # it, with a short grace so the owner gets the GPU back in minutes, not the OD
-# worker's 1500s drain. A freed node then passes straight to a borrower instead
+# worker's 480s drain. A freed node then passes straight to a borrower instead
 # of returning to GCE. The OD deployment, its HPA and its drain are unchanged.
 # Each pool must be on-demand g2-standard-8 + L4 whose only taint the worker
 # tolerates. Outside a stockout the min-1 borrower can make the autoscaler buy
@@ -103,8 +115,8 @@ worker:
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.
   controlCandidateFanout: 16
   admissionParallelCalls: true
-  # Opt in a worker canary to overlap fresh dispatch checks.
-  dispatchOverlapEnabled: false
+  # Overlap fresh dispatch checks for independent owners and run one prepared GPU VAD while waiting; false restores serial checks.
+  dispatchOverlapEnabled: true
   idlePollMaxSeconds: 10
   firestoreReadLevers: '{}'
   uidAllowlist:
@@ -126,6 +138,7 @@ worker:
   stageProfilingEnabled: null
   # Same original-lane/owner policy as CPU admission. Non-live widening is
   # blocked by #22352 and needs separate approval; these defaults are inert.
+  cloudAdmissionGateEnabled: false
   capDispatchEnforcement: false
   capDispatchCohort: ""
   capDispatchLanes: live
@@ -172,9 +185,8 @@ worker:
   # unconfigured: every rule reads off and the worker sends no commit wake.
   flagStoreProject: ""
   flagStoreDatabase: ""
-  # CPU strict-VAD shadow sampling percent; 0 disables the shadow, 100
-  # restores full sampling (the silence qualification reads this evidence).
-  strictVadShadowPercent: 10
+  # CPU strict-VAD shadow sampling percent; 0 disables the shadow (retired after workerSilenceDispositionEnabled shipped at 100%), 10/100 restore sampling.
+  strictVadShadowPercent: 0
   unitSeconds: 3600
   paddedSeconds: 272
   # Pack pyannote segmentation/embedding forwards across one flight's units.
@@ -195,6 +207,11 @@ worker:
   # L4 paired run 2026-11-02: ASR stage -26%, identical words. false restores
   # asserted eager decoding.
   asrCudaGraphsEnabled: true
+  # Kernel fast path (SCA-5987, dev-L4 Bench A 2026-12-17): TDT CUDA graph
+  # reserved at 8 rows x 900 steps (no recaptures), TF32 for the WeSpeaker
+  # trunk only, and the two-anchor single-speaker clustering bypass. 244/244
+  # identical words and speaker counts. false restores all three.
+  kernelFastpathEnabled: true
   emptyAsrRecoveryEnabled: false
   # Activation follows the CPU role's separately approved secret-access change.
   independentLanguageRecoveryEnabled: false
@@ -320,6 +337,24 @@ cpuCanary:
   cpu: "3"
   # Required when enabled, e.g. 5 when the primary floor is 6.
   mainReplicasWhenEnabled: null
+# SCA-5987 live speaker embedding on the batch L4s. When on, every primary
+# worker pod also runs diarizer.live_embedding_app (WeSpeaker v2, /v2/embedding)
+# as one more client of the pod's MPS daemon, capped at mpsMemoryLimit on the
+# device (MPS pinned limit and torch allocator alike). The pod gains the label
+# omi.ai/live-embedding=<release> and the container port "embedding"; the chart adds the
+# <release>-live-embedding Service (shared-Gateway backend with its health and
+# backend policies) and a PodDisruptionBudget of one. Traffic moves only when
+# the diarizer release's liveEmbeddingL4.percent points callers here. Needs
+# worker.processes >= 2 (the supervisor and MPS daemon). The CPU canary, the
+# primary pod with fewer cores, serves it too; the T4 fallback and borrowers
+# never do. Kill switch: enabled false
+# after the diarizer percent is back at 0.
+liveEmbedding:
+  enabled: false
+  port: 8090
+  mpsMemoryLimit: 2560M
+  # Shared-Gateway backend timeout, as the T4 /diarizer route.
+  gatewayTimeoutSeconds: 30
 podMonitoring:
   enabled: true
 recordSealRepair:

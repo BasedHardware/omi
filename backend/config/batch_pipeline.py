@@ -82,6 +82,35 @@ def projection_hold_recovery_enabled() -> bool:
     )
 
 
+MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
+MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+
+
+def missing_target_placement_admits(owner_id: object) -> bool:
+    """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
+
+    Needs the switch and the owner's tag (sha256(uid)[:12]) in the comma-separated owner list. There is no
+    wildcard and an empty list admits nobody. Read per call.
+    """
+    if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return False
+    owners = {value.strip().lower() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    if not isinstance(owner_id, str) or not owner_id:
+        return False
+    return hashlib.sha256(owner_id.encode()).hexdigest()[:12] in owners
+
+
+MISSING_TARGET_PLACEMENT_RUN_ID_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID'
+# Stamped on every conversation a placement creates; placement appends only to rows of its own run.
+PLACEMENT_RUN_FIELD = 'recovery_run_id'
+
+
+def missing_target_placement_run_id() -> str | None:
+    """The pilot's run id, or None (no placement runs): 1-64 of [A-Za-z0-9._-], starting alphanumeric."""
+    value = os.getenv(MISSING_TARGET_PLACEMENT_RUN_ID_ENV, '').strip()
+    return value if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', value) else None
+
+
 T = TypeVar('T')
 
 
@@ -235,8 +264,24 @@ def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
 
 
+def batched_recheck_enabled() -> bool:
+    """SCA-5987 PR A kill switch: one read-only recheck snapshot per admission batch; false restores per-lease."""
+    return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
+
+
+DISPATCH_GRANT_MAX_AGE_ENV = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+DISPATCH_GRANT_MAX_AGE_CHOICES = {'15': 15, '60': 60}
+
+
+def dispatch_grant_max_age_seconds() -> int:
+    """SCA-5987 PR C: how old a unit's lease-time admission may be for its GPU submit to skip the
+    synchronous recheck. Only the exact strings '15' and '60' enable it; anything else is 0, which
+    rechecks every submit as before."""
+    return DISPATCH_GRANT_MAX_AGE_CHOICES.get(os.getenv(DISPATCH_GRANT_MAX_AGE_ENV, ''), 0)
+
+
 def dispatch_overlap_enabled() -> bool:
-    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 
 
 def idle_poll_max_seconds() -> float:
@@ -432,13 +477,13 @@ def worker_validation_disposition_enabled() -> bool:
     )
 
 
-STRICT_VAD_SHADOW_PERCENT_DEFAULT = 10.0
+STRICT_VAD_SHADOW_PERCENT_DEFAULT = 0.0
 
 
 def strict_vad_shadow_percent() -> float:
     """Sampled share of the CPU strict-VAD shadow; 0 disables, 100 restores full."""
     try:
-        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '10').strip())
+        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '0').strip())
     except ValueError:
         return STRICT_VAD_SHADOW_PERCENT_DEFAULT
     if not math.isfinite(value):
@@ -484,6 +529,11 @@ def recovery_dispatch_batch_size() -> int:
 
 RECOVERY_DISPATCH_INTERVAL_DEFAULT = 5.0
 RECOVERY_DISPATCH_INTERVAL_MAX = 60.0
+
+
+def inline_quarantine_sweep_enabled() -> bool:
+    """Keep the inline scan unless Release disables it alongside a dedicated dispatcher."""
+    return os.getenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', '').strip().lower() != 'false'
 
 
 def recovery_dispatch_interval_seconds() -> float:
@@ -588,7 +638,7 @@ ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS = 1800
 ALLOWANCE_HOLD_RETRY_MAX_SECONDS = 86400
 
 
-def allowance_hold_retry_seconds() -> int:
+def allowance_hold_retry_seconds(*, gpu: bool = False) -> int:
     """Ship-on re-lease hold for an exhausted plan allowance or usage budget.
 
     An exhausted allowance is durable until the plan changes, so a held unit's
@@ -596,8 +646,11 @@ def allowance_hold_retry_seconds() -> int:
     waits; the scheduler escalation ladder keeps today's behaviour below this
     value. ``60`` restores the former short cycle (steady 300 s after
     escalation). Malformed or out-of-range values keep the default.
+    ``gpu`` (GPU spend admission) reads ``BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS``
+    first, so a host serving both lanes keeps a separate provider-STT hold.
     """
-    raw = os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
+    raw = os.getenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '').strip() if gpu else ''
+    raw = raw or os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
     if not raw:
         return ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS
     try:
@@ -916,6 +969,11 @@ def projection_drain_live_target_backoff_enabled() -> bool:
 def projection_privacy_refusal_resume_enabled() -> bool:
     """Default on; only off disables recovery from a stale privacy refusal."""
     return kill_switch('PROJECTION_PRIVACY_REFUSAL_RESUME')
+
+
+def projection_gone_target_head_enabled() -> bool:
+    """Default on; false keeps a chain head whose output target is gone waiting, as before #28140."""
+    return kill_switch('BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED', log=False)
 
 
 def projection_drain_privacy_backoff_seconds() -> int:

@@ -289,6 +289,31 @@ def push_condition_narrowed(before: str | None, after: str | None) -> bool:
     return re.sub(r"\s+", "", narrowed) == re.sub(r"\s+", "", after)
 
 
+def pinned_to_other_event(condition: str | None) -> bool:
+    """Return true when a top-level `&&` term pins the job to one non-push event.
+
+    Such a job (`github.event_name == 'pull_request' && ...`) can never run on
+    an added push trigger, so the push adds no runs to it.
+    """
+    text = _normalize_if(condition or "")
+    terms, depth, start = [], 0, 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith("||", idx):
+            return False
+        elif depth == 0 and text.startswith("&&", idx):
+            terms.append(text[start:idx])
+            start = idx + 2
+    terms.append(text[start:])
+    return any(
+        (match := re.fullmatch(r"github\.event_name\s*==\s*'([a-z_]+)'", term.strip())) and match[1] != "push"
+        for term in terms
+    )
+
+
 def dependencies_narrowed(before, after) -> bool:
     """Return true when a job only drops one or more upstream dependencies."""
     before = [before] if isinstance(before, str) else before
@@ -396,6 +421,17 @@ def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: d
     return after_types - before_types == {"ready_for_review"} and before_types <= after_types
 
 
+def dispatch_input_settings(inputs):
+    """Keep input names and behavior when comparing manual dispatches for cost."""
+    if not isinstance(inputs, dict):
+        return inputs
+    return {
+        name: {key: value for key, value in spec.items() if key != "description"}
+        if isinstance(spec, dict) else spec
+        for name, spec in inputs.items()
+    }
+
+
 def trigger_widened(before: dict, after: dict) -> bool:
     """A conservative semantic comparison of GitHub event filters."""
     if set(after) - set(before):
@@ -403,6 +439,9 @@ def trigger_widened(before: dict, after: dict) -> bool:
     for event in set(before) & set(after):
         old = before[event] if isinstance(before[event], dict) else {}
         new = after[event] if isinstance(after[event], dict) else {}
+        if event == "workflow_dispatch" and "inputs" in old and "inputs" in new:
+            old = {**old, "inputs": dispatch_input_settings(old["inputs"])}
+            new = {**new, "inputs": dispatch_input_settings(new["inputs"])}
         for field in ("branches", "paths", "types"):
             old_values = old.get(field)
             new_values = new.get(field)
@@ -417,8 +456,16 @@ def trigger_widened(before: dict, after: dict) -> bool:
             new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else set()
             if not old_set <= new_set:
                 return True
-        if any(field not in ("branches", "paths", "types", "branches-ignore", "paths-ignore") and old.get(field) != new.get(field) for field in set(old) | set(new)):
-            return True
+        for field in set(old) | set(new):
+            if field in ("branches", "paths", "types", "branches-ignore", "paths-ignore"):
+                continue
+            old_val = old.get(field)
+            new_val = new.get(field)
+            if event == "workflow_dispatch" and field == "inputs" and isinstance(old_val, dict) and isinstance(new_val, dict):
+                old_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in old_val.items()}
+                new_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in new_val.items()}
+            if old_val != new_val:
+                return True
     return False
 
 
@@ -439,6 +486,69 @@ def push_paths_only_widened(before: dict, after: dict) -> bool:
     return {key: value for key, value in old.items() if key != "paths"} == {
         key: value for key, value in new.items() if key != "paths"
     }
+
+
+def dispatch_mode_excludes_expansion(before: dict, after: dict, old_job: dict, job: dict, source: dict) -> bool:
+    """Prove an unchanged positive mode guard excludes every added dispatch choice."""
+    if set(before) != {"workflow_dispatch"} or set(after) != {"workflow_dispatch"}:
+        return False
+    old_dispatch, new_dispatch = before["workflow_dispatch"], after["workflow_dispatch"]
+    if not isinstance(old_dispatch, dict) or not isinstance(new_dispatch, dict):
+        return False
+    if set(old_dispatch) != {"inputs"} or set(new_dispatch) != {"inputs"}:
+        return False
+    condition = _normalize_if(job.get("if") or "")
+    if condition != _normalize_if(old_job.get("if") or ""):
+        return False
+    terms = [re.fullmatch(r"inputs\.([A-Za-z_][A-Za-z0-9_]*) == '([A-Za-z0-9_-]+)'", term.strip()) for term in condition.split("||")]
+    if not terms or any(term is None for term in terms) or len({term[1] for term in terms}) != 1:
+        return False
+    selector = terms[0][1]
+    allowed = {term[2].casefold() for term in terms}
+    old_inputs, new_inputs = old_dispatch["inputs"], new_dispatch["inputs"]
+    if not isinstance(old_inputs, dict) or not isinstance(new_inputs, dict) or not old_inputs.keys() <= new_inputs.keys():
+        return False
+    if selector not in old_inputs:
+        return False
+    old_mode, new_mode = old_inputs[selector], new_inputs[selector]
+    if old_mode.get("type") != "choice" or new_mode.get("type") != "choice":
+        return False
+    old_options, new_options = old_mode.get("options"), new_mode.get("options")
+    if not isinstance(old_options, list) or not isinstance(new_options, list):
+        return False
+    old_choices, new_choices = {str(v) for v in old_options}, {str(v) for v in new_options}
+    old_values = {value.casefold() for value in old_choices}
+    added_values = {value.casefold() for value in new_choices - old_choices}
+    if not old_choices < new_choices or not allowed <= old_values or allowed & added_values:
+        return False
+    for name, old_input in old_inputs.items():
+        ignored = {"description", "options"} if name == selector else {"description"}
+        if {k: v for k, v in old_input.items() if k not in ignored} != {k: v for k, v in new_inputs[name].items() if k not in ignored}:
+            return False
+    added = new_inputs.keys() - old_inputs.keys()
+    if any(str(new_inputs[name].get("required", "false")).lower() != "false" for name in added):
+        return False
+    # Added optional inputs must be unused. Reject indirect/dynamic context reads,
+    # which cannot prove exclusion with this deliberately small expression parser.
+    source_text = json.dumps(source)
+    if re.search(r"GITHUB_EVENT_PATH|github\.event_path", source_text, re.IGNORECASE):
+        return False
+    expressions = re.findall(r"\$\{\{(.*?)\}\}", source_text, re.DOTALL)
+    pending = [source]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if isinstance(value.get("if"), str):
+                expressions.append(value["if"])
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    for expression in expressions:
+        if re.search(r"\btojson\s*\(|\bgithub(?:\.event)?\s*\[", expression, re.IGNORECASE) or len(re.findall(r"\binputs\b", expression, re.IGNORECASE)) != len(re.findall(r"\binputs\.[A-Za-z_][A-Za-z0-9_]*", expression, re.IGNORECASE)):
+            return False
+        if {name.casefold() for name in added}.intersection(name.casefold() for name in re.findall(r"\binputs\.([A-Za-z_][A-Za-z0-9_]*)", expression, re.IGNORECASE)):
+            return False
+    return True
 
 
 def totals(data: dict) -> tuple[dict, float]:
@@ -530,6 +640,10 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         } or re.fullmatch(
             r"github\.event_name == 'merge_group' && failure\(\)(?: && needs\.[\w-]+\.result == 'failure')?",
             condition,
+        ) or (
+            # A merge_group test ANDed with further terms and no `||` can only
+            # run on merge groups (`&&` binds tighter than `||`).
+            condition.startswith("github.event_name == 'merge_group' && ") and "||" not in condition
         )
         dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
         if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only and not dormant_push_only:
@@ -659,10 +773,20 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                             )
                     continue
                 added_events = set(row["triggers"]) - set(previous.get("triggers", {}))
+                workflow_source = yaml.load((root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader)
                 for key, job in data["jobs"].items():
                     if key.startswith(workflow + "/") and key in base.get("jobs", {}):
                         before = base["jobs"][key]
+                        job_source = {"workflow": {k: v for k, v in workflow_source.items() if k != "jobs"}, "job": workflow_source["jobs"][key.split("/", 1)[1]]}
+                        if dispatch_mode_excludes_expansion(previous["triggers"], row["triggers"], before, job, job_source):
+                            continue
                         if "push" in added_events and push_condition_narrowed(before.get("if"), job.get("if")):
+                            continue
+                        if (
+                            added_events == {"push"}
+                            and _normalize_if(before.get("if") or "") == _normalize_if(job.get("if") or "")
+                            and pinned_to_other_event(job.get("if"))
+                        ):
                             continue
                         if "merge_group" in added_events:
                             before_group_runs = before.get("expected_merge_group_runs_per_day", 0)

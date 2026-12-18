@@ -54,6 +54,10 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 	})
 }
 
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
+			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
+
 // Purge processes a single durable obligation. The object remover accepts a
 // blank chunk key for the session staging prefix of exactly one owner.
 func (s Store) Purge(
@@ -66,9 +70,7 @@ func (s Store) Purge(
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var uid, conversation string
 		var fenced, inferred bool
-		err := tx.QueryRow(ctx, `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
-			WHERE finished_at IS NULL AND retry_at<=clock_timestamp()
-			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid, &conversation, &fenced, &inferred)
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
 		if errors.Is(err, pgx.ErrNoRows) {
 			processed, err = purgeRefusedStaging(ctx, tx, remove, &cleanupErr)
 			if processed || err != nil {
@@ -115,7 +117,10 @@ func purgeRefusedStaging(ctx context.Context, tx pgx.Tx, remove func(context.Con
 		return true, lockErr
 	}
 	if locked {
-		*cleanupErr = remove(ctx, uid, key)
+		*cleanupErr = purgeOriginals(ctx, tx, uid, key, remove)
+		if *cleanupErr == nil {
+			*cleanupErr = remove(ctx, uid, key)
+		}
 	}
 	if !locked || *cleanupErr != nil {
 		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=clock_timestamp()+interval '30 seconds'
@@ -185,14 +190,23 @@ func retryPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	return err
 }
 
+// purgeChunksSQL lists one page of a conversation's chunks. Each branch is
+// keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
+// across a LEFT JOIN did both and spilled to disk on every page.
+const purgeChunksSQL = `SELECT chunk_key FROM (
+	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
+	UNION
+	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
+		AND c.metadata->>'conversation_id'=$2
+) page ORDER BY chunk_key LIMIT $3`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
 	}
 	const pageSize = 16
-	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c JOIN sessions s USING (uid,session_id)
-		WHERE s.`+matchesPurge+" ORDER BY c.chunk_key LIMIT $3", uid, conversation, pageSize)
+	rows, err := tx.Query(ctx, purgeChunksSQL, uid, conversation, pageSize)
 	if err != nil {
 		return false, err
 	}
@@ -201,6 +215,9 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return false, err
 	}
 	for _, key := range keys {
+		if err := purgeOriginals(ctx, tx, uid, key, remove); err != nil {
+			return false, err
+		}
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}

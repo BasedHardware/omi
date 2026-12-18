@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import 'package:clock/clock.dart';
@@ -15,12 +13,14 @@ import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
+import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -94,10 +94,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
         final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
-        final work = _PendingWork.collect(p, processing, store.pending, l,
-            nowSeconds: nowSeconds,
-            uploadOff: uploadOff,
-            heldStatus: (capturedAt) => heldRecordingStatus(l, capturedAt, now));
+        final work =
+            _PendingWork.collect(p, processing, store.pending, l, nowSeconds: nowSeconds, uploadOff: uploadOff);
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
@@ -107,7 +105,16 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
         // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
         // have no recording here), but its cards must show even when nothing else is on its way.
+        // Backup copies of saved conversations are not on their way (ruling David 2026-12-14).
         final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
+        // A server pause is not an upload: Offline Sync's cooldown title. It is a fact about the
+        // cloud queue, not a promise, so phone-only recordings never hide it.
+        final pausedTitle = online &&
+                pipeline.state == AudioPipelineState.uploading &&
+                p.isRateLimited &&
+                p.rateLimitReason != RateLimitReason.edgeThrottle
+            ? syncCooldownTitle(p.rateLimitReason, l)
+            : null;
 
         final Widget body;
         if (work.isEmpty && !quiet && stalled.isEmpty && !cloudHeldDescribed && !phonePending) {
@@ -121,16 +128,22 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
               // A general promise to upload would also read as applying to phone-only recordings.
-              if (pipeline.transferring || (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
+              if (pipeline.transferring ||
+                  pausedTitle != null ||
+                  (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                   child: Text(
                     pipeline.transferring
                         ? l.onTheWayMovingFromOmi
-                        : online
-                            ? l.onTheWayUploadsByItself
-                            : l.onTheWayUploadsWhenOnline,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                        : pausedTitle ?? (online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline),
+                    style: OmiType.subhead.copyWith(
+                      color: pausedTitle != null &&
+                              !pipeline.transferring &&
+                              Theme.of(context).brightness == Brightness.light
+                          ? OmiColors.textTertiary
+                          : OmiColors.textSecondary,
+                    ),
                   ),
                 ),
               PhoneRecordings(p),
@@ -170,7 +183,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
               const HeldAudioSection(padding: EdgeInsets.only(bottom: OmiSpacing.lg)),
               // A server that does not describe its held audio yet: the uploads still say what
               // happens to them, with the way out.
-              if (work.allowanceHeldUntil > nowSeconds && !cloudHeldDescribed) ...[
+              if (work.allowanceHeld && !cloudHeldDescribed) ...[
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
@@ -295,18 +308,15 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
 class _PendingWork {
   _PendingWork(this.dated, this.undated);
 
-  /// The latest hold timestamp reported by the upload receipts, or 0 when none is held.
-  int get allowanceHeldUntil =>
-      [...dated, ...undated].fold(0, (latest, item) => math.max(latest, item.allowanceHeldUntil));
+  /// Whether the server holds any listed upload for the monthly allowance.
+  bool get allowanceHeld => [...dated, ...undated].any((item) => item.allowanceHeld);
 
   /// Builds the rows from the inventory, processing conversations and server work. The page
   /// lists only work still moving: a failed or refused recording recovers without the user and is
   /// not a row.
   factory _PendingWork.collect(
       SyncProvider p, List<ServerConversation> processing, List<PendingWorkItem> serverWork, AppLocalizations l,
-      {required int nowSeconds,
-      required AutoUploadOff? uploadOff,
-      required String Function(DateTime capturedAt) heldStatus}) {
+      {required int nowSeconds, required AutoUploadOff? uploadOff}) {
     final processingIds = {for (final c in processing) c.id};
     final walRows = p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds);
     // Stalled uploads are listed under Needs attention; their still-processing server
@@ -340,23 +350,17 @@ class _PendingWork {
           step: 0,
         );
       } else if (block.wals.every((w) => w.status == WalStatus.uploaded)) {
-        // Parked behind the monthly allowance: it waits for minutes, it is not "Transcribing".
-        final heldUntil = block.wals.fold(0, (latest, w) => math.max(latest, w.allowanceHeldUntil));
-        final heldStart = recordingDisplayDate(block.representative.timerStart, nowSeconds: nowSeconds);
-        item = heldUntil > nowSeconds
-            ? _PendingItem.block(block,
-                start: start,
-                label: heldStart == null ? l.heldAudioWaitingStatus : heldStatus(heldStart),
-                step: 2,
-                allowanceHeldUntil: heldUntil)
-            : _PendingItem.block(block,
-                start: start,
-                // A hold that has ended is processing (contract §5), not yet transcribing.
-                label: heldUntil > 0 ? l.cloudHeldAudioProcessing : l.syncDetailsTranscribing,
-                step: 2);
+        // Parked behind the monthly allowance, as the server last said: it waits for minutes or a
+        // plan in any month, it is not "Transcribing". Only a poll that drops the hold moves it on.
+        final held = block.wals.any((w) => w.allowanceHeldByServer);
+        item = _PendingItem.block(block,
+            start: start,
+            label: held ? l.heldAudioWaitingStatus : l.syncDetailsTranscribing,
+            step: 2,
+            allowanceHeld: held);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
         // Backup copies of a conversation the server already has are not on their way to anything
-        // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
+        // (ruling David 2026-12-14): only Sync details' support export counts them. They still upload.
         continue;
       } else {
         item = _PendingItem.block(block,
@@ -427,13 +431,13 @@ class _PendingItem {
         recordingCount = 1,
         isServer = true,
         waitsForManualSync = false,
-        allowanceHeldUntil = 0;
+        allowanceHeld = false;
 
   _PendingItem.block(RecordingBlock block,
       {required this.start,
       required this.label,
       required this.step,
-      this.allowanceHeldUntil = 0,
+      this.allowanceHeld = false,
       this.waitsForManualSync = false})
       : seconds = block.seconds,
         moving = block.state == WalSyncDisplayState.syncing,
@@ -450,7 +454,7 @@ class _PendingItem {
         recordingCount = 0,
         isServer = false,
         waitsForManualSync = false,
-        allowanceHeldUntil = 0;
+        allowanceHeld = false;
 
   /// Server-reported work's start, or null when missing or implausible.
   static DateTime? _serverStart(PendingWorkItem work, int nowSeconds) {
@@ -472,7 +476,7 @@ class _PendingItem {
         recordingCount = work.recordingCount,
         isServer = true,
         waitsForManualSync = false,
-        allowanceHeldUntil = 0;
+        allowanceHeld = false;
 
   final DateTime? start;
   final int seconds;
@@ -492,9 +496,8 @@ class _PendingItem {
   /// 1: still syncing, 2: transcribing, 3: writing the conversation, 0: failed or refused.
   final int step;
 
-  /// Unix seconds when an uploaded recording parked behind the monthly allowance processes at the
-  /// latest; 0 when not held.
-  final int allowanceHeldUntil;
+  /// An uploaded recording the server holds for the monthly allowance.
+  final bool allowanceHeld;
 
   bool get needsAttention => step == 0;
 }

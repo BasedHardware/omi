@@ -35,10 +35,19 @@ def quarantines_assignment_conflict(error: BaseException, job: dict | None, *, n
         return sync_assignment_conflict_strikes(error.subtype, lane)
     if error.subtype in PROJECTION_TERMINAL_CONFLICTS:
         return True
-    # Use capture end, never enqueue/commit/first-attempt time. Unknown age
-    # waits under the existing durable 24-hour bound rather than guessing old.
+    if not capture_settled(job, now=now):
+        lane = 'fresh'
+    return sync_assignment_conflict_strikes(error.subtype, lane)
+
+
+def capture_settled(job: dict | None, *, now: float | None = None) -> bool:
+    """Whether the capture ended at least ``AWAITING_WRITER_AGE_SECONDS`` ago.
+
+    Uses capture end, never enqueue/commit/first-attempt time. Unknown or
+    malformed age is never settled: it waits under the durable 24-hour bound.
+    """
     capture, duration = (job or {}).get('capture_at'), (job or {}).get('duration_seconds')
-    if not (
+    return bool(
         isinstance(capture, (int, float))
         and not isinstance(capture, bool)
         and isinstance(duration, (int, float))
@@ -48,9 +57,7 @@ def quarantines_assignment_conflict(error: BaseException, job: dict | None, *, n
         and capture >= 0
         and duration > 0
         and (time.time() if now is None else now) - (capture + duration) >= AWAITING_WRITER_AGE_SECONDS
-    ):
-        lane = 'fresh'
-    return sync_assignment_conflict_strikes(error.subtype, lane)
+    )
 
 
 def log_conflict_hold(error: SyncAssignmentConflict) -> None:

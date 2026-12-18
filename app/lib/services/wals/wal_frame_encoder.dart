@@ -1,9 +1,10 @@
 import 'dart:typed_data';
 
 /// The existing WAL layout: one little-endian uint32 length followed by the
-/// payload for each frame. Allocate the output once, without per-frame headers,
+/// payload for each frame. The input must yield the same bytes on both passes.
+/// Allocate the output once, without per-frame headers,
 /// byte buffers, or a growable List<int> holding every output byte as an int.
-Uint8List encodeWalFrames(List<List<int>> frames) {
+Uint8List encodeWalFrames(Iterable<List<int>> frames) {
   final length = frames.fold<int>(0, (length, frame) => length + 4 + frame.length);
   final bytes = Uint8List(length);
   final header = ByteData.sublistView(bytes);

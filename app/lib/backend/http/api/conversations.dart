@@ -6,6 +6,7 @@ import 'sync_upload_refusal.dart';
 export 'sync_upload_refusal.dart' show SyncUploadHttpException;
 import 'wal_retry_manifest.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:path_provider/path_provider.dart' show getApplicationDocumentsDirectory;
 import 'package:omi/backend/preferences.dart';
 import 'conversation_page_headers.dart';
 export 'conversation_page_headers.dart';
@@ -39,6 +40,7 @@ import 'package:omi/utils/conversations/home_member_fallback.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
@@ -1166,11 +1168,49 @@ bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapt
     conversationId != null && claimLiveCapture;
 
 final _walRetryManifests = WalRetryManifests(DateTime.now);
-final _walCoverageWaits = WalCoverageWaits(
-  DateTime.now,
-  (key) => SharedPreferencesUtil().getString(key),
-  (key, value) => SharedPreferencesUtil().saveString(key, value),
-);
+// Coverage waits live in app documents, not NSUserDefaults/SharedPreferences:
+// the index grows with the backlog, and every preferences write of it blocked
+// the iOS main thread. Saves encode and write off the UI isolate.
+// Under `flutter test` (often a fake-async zone, where isolates and file I/O
+// never complete) the waits stay on mocked preferences, as before.
+final _walCoverageWaits = Platform.environment.containsKey('FLUTTER_TEST')
+    ? WalCoverageWaits(
+        DateTime.now,
+        (key) => SharedPreferencesUtil().getString(key),
+        (key, value) => SharedPreferencesUtil().saveString(key, value),
+        purgeOwner: (key) async => await SharedPreferencesUtil().remove(key),
+      )
+    : _fileBackedWalCoverageWaits();
+
+WalCoverageWaits _fileBackedWalCoverageWaits() {
+  final store = WalCoverageFileStore(
+    () async => (await getApplicationDocumentsDirectory()).path,
+    legacyRead: (key) => SharedPreferencesUtil().getString(key),
+    legacyWrite: (key, value) => SharedPreferencesUtil().saveString(key, value),
+    legacyRemove: (key) => SharedPreferencesUtil().remove(key),
+  );
+  final waits = WalCoverageWaits(
+    DateTime.now,
+    store.read,
+    store.write,
+    encode: WalCoverageFileStore.encodeOffIsolate,
+    ready: store.ready,
+    append: store.append,
+    purgeOwner: store.purgeOwner,
+    purgeAll: store.purgeAll,
+  );
+  WalCoverageFileStore.registerClearAllHandler(waits.purgeAll);
+  return waits;
+}
+
+/// Completes once the signed-in owner's coverage waits are loaded from disk.
+Future<void> syncWalCoverageReady() => _walCoverageWaits.ready(SharedPreferencesUtil().uid);
+
+/// Purges [owner]'s file-backed and in-memory coverage waits on account deletion.
+Future<void> purgeWalCoverageWaitsForOwner(String owner) => _walCoverageWaits.purgeOwner(owner);
+
+/// One drain turn's coverage view for the signed-in owner; see [WalCoverageTurn].
+WalCoverageTurn syncWalCoverageTurn() => _walCoverageWaits.turn(SharedPreferencesUtil().uid);
 
 bool syncWalHasAnyCoverageWaits() => _walCoverageWaits.hasAnyTracked(SharedPreferencesUtil().uid);
 
@@ -1474,6 +1514,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   double? audioEndSeconds,
   bool claimLiveCapture = false,
   Geolocation? geolocation,
+  Future<void>? abortTrigger,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1499,6 +1540,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (await attempt?.recover(target) case _RecoveredJob(:final job)) return job;
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;
+    if (owner.isNotEmpty) await _walCoverageWaits.ready(owner);
     if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
       coverageClaims = await _syncFileClaims(files);
       coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
@@ -1534,6 +1576,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
             if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
             if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
+            ...SilenceArm.headers(files),
             if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
             ...PhoneFirst.headers(),
           },
@@ -1549,6 +1592,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             };
           },
           onUploadProgress: onUploadProgress,
+          abortTrigger: abortTrigger,
         );
 
     var response = await send(sparse.wireBytes.isEmpty ? null : sparse);

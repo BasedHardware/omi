@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -768,7 +768,7 @@ WORKERD_HELM_FRAGMENTS = (
     'if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
     "Release identity differs from workerd_identity; refusing to install.",
     "--set migration.enabled=true",
-    "if: env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'",
+    "if: env.ACTION == 'migrate' || env.ACTION == 'install'",
     "if: env.ACTION == 'install' || env.ACTION == 'migrate'",
     "if: inputs.mode == 'workerd-install' && env.ACTION == 'install'",
     '"$MIGRATION_ADMISSION" == "migrate-only:$rendered"',
@@ -780,6 +780,7 @@ WORKERD_HELM_FRAGMENTS = (
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$probe" --timeout=150s',
     '($admission == ("enable-intake:" + $identity.rendered_sha256))',
     '.metadata.uid == $r.uid and .metadata.generation == $r.generation',
+    'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
     '--set migration.enabled=false --no-hooks',
     "id: install\n        if: env.ACTION == 'install'",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
@@ -829,9 +830,10 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     migrate = job.find("name: Run migration Job")
     install = job.find("name: Install chart")
     identity = job.find("name: Verify release identity")
-    preflight = job.find("name: Admit isolated claims and verify the pre-applied schema")
+    claims = job.find("name: Admit isolated claims")
+    preflight = job.find("name: Verify runtime schema")
     recheck = job.find("name: Recheck the rollback target immediately before install")
-    if not 0 <= identity < migrate < preflight < recheck < install:
+    if not 0 <= identity < claims < migrate < preflight < recheck < install:
         errors.append("workerd helm must verify identity before migration or preflight and recheck before install")
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:

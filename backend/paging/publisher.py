@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import re
 
-from .queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PUBLISHER, QUEUE_TARGET
+from .queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PUBLISHER, QUEUE_SILENT_UIDS, QUEUE_TARGET
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,7 @@ ROUTES = {(REDIS.publisher, REDIS.uid, REDIS.target): REDIS}
 QUEUE_ROUTES = {
     (uid, queue): Route(QUEUE_PUBLISHER, uid, queue, f'queue-flow-{uid}-{queue}', 'oncall-primary', 'bark')
     for uid, queues in QUEUE_PAGE_INSTANCES.items()
+    if uid not in QUEUE_SILENT_UIDS
     for queue in queues
 }
 MAX_EVENT_AGE = timedelta(minutes=15)

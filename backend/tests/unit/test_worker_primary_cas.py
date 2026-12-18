@@ -51,7 +51,7 @@ def cluster(tmp_path):
                                 'image': 'example.invalid/worker@sha256:' + str(i) * 64,
                                 'env': [
                                     deepcopy(ALLOWLIST_REF),
-                                    {'name': carrier.DEPTH, 'value': '3'},
+                                    {'name': carrier.DEPTH, 'value': '4'},
                                 ],
                             }
                         ]
@@ -63,11 +63,13 @@ def cluster(tmp_path):
     # Helm 4 maps every rendered object using discovery, including objects
     # outside --show-only. Only Deployment lookups return live objects here.
     resources = {
-        'v1': {'configmaps': 'ConfigMap', 'serviceaccounts': 'ServiceAccount'},
+        'v1': {'configmaps': 'ConfigMap', 'serviceaccounts': 'ServiceAccount', 'services': 'Service'},
         'apps/v1': {'deployments': 'Deployment'},
         'autoscaling/v2': {'horizontalpodautoscalers': 'HorizontalPodAutoscaler'},
         'batch/v1': {'cronjobs': 'CronJob'},
         'monitoring.googleapis.com/v1': {'podmonitorings': 'PodMonitoring'},
+        'networking.gke.io/v1': {'gcpbackendpolicies': 'GCPBackendPolicy', 'healthcheckpolicies': 'HealthCheckPolicy'},
+        'policy/v1': {'poddisruptionbudgets': 'PodDisruptionBudget'},
         'rbac.authorization.k8s.io/v1': {'roles': 'Role', 'rolebindings': 'RoleBinding'},
     }
     discovery = {
@@ -162,6 +164,9 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     for flags in ((), ('--is-upgrade',)):
         result = render(kubeconfig, *flags)
         assert result.returncode == 0, result.stderr
+        kinds = {(doc['kind'], doc['metadata']['name']) for doc in yaml.safe_load_all(result.stdout) if doc}
+        live_embedding = f'{carrier.PRIMARY}-live-embedding'
+        assert {('GCPBackendPolicy', live_embedding), ('HealthCheckPolicy', live_embedding)} <= kinds
         workers = [
             doc
             for doc in yaml.safe_load_all(result.stdout)
@@ -216,7 +221,7 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     assert SYNTHETIC_UID not in output and 'differentSyntheticAccountId' not in output
 
     live.update(expected)
-    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=3')
+    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=4')
     assert rollback.returncode == 0, rollback.stderr
     assert SYNTHETIC_UID not in rollback.stdout + rollback.stderr
     patch, _ = carrier.plan(live, carrier.preview(yaml.safe_load(rollback.stdout)))

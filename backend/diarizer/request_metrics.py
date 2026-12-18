@@ -26,7 +26,8 @@ LATENCY = Histogram(
     'omi_diarizer_request_duration_seconds',
     'Server time from request start to response end, upload included',
     ['route'],
-    buckets=(0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1, 2, 5, 10, 30, 60, 120, 300, 900),
+    # 0.15 is the live embedding p95 gate (SCA-5987): the share above it is exact, not interpolated.
+    buckets=(0.025, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1, 2, 5, 10, 30, 60, 120, 300, 900),
 )
 INFLIGHT = Gauge('omi_diarizer_inflight_requests', 'Diarizer requests currently being served', ['route'])
 

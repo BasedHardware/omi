@@ -35,9 +35,8 @@ CONTROL_CHECKOUT = (
 GATEWAY_WORKFLOW = Path(".github/workflows/gcp_llm_gateway.yml")
 LISTEN_WORKFLOW = Path(".github/workflows/gcp_backend_listen_helm.yml")
 LISTEN_PINNED_CHECKOUT = (
-    "ref: ${{ inputs.control_sha != '' && github.sha || "
-    "(inputs.mode == 'evidence' && inputs.expected_sha || "
-    "(github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch)) }}"
+    "ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || "
+    "github.event.inputs.branch }}"
 )
 LISTEN_EXACT_CONTROL_STEP = """name: Verify exact listen control SHA
         if: ${{ inputs.control_sha != '' }}
@@ -48,14 +47,13 @@ LISTEN_EXACT_CONTROL_STEP = """name: Verify exact listen control SHA
           DEPLOY_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$DEPLOY_ENV" != prod || "$DEPLOY_MODE" != deploy ||
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$DEPLOY_ENV" != prod || ( "$DEPLOY_MODE" != deploy && "$DEPLOY_MODE" != weighted ) ||
                 ! "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ || "$CONTROL_SHA" == 0000000000000000000000000000000000000000 ||
                 "$CONTROL_SHA" != "$GITHUB_SHA" || "$CONTROL_SHA" != "$(git rev-parse HEAD)" ]]; then
             echo "::error title=Listen control mismatch::The production workflow and checkout must match the admitted control SHA."
             exit 1
           fi"""
 LISTEN_LEGACY_ANCESTRY = 'if ! git merge-base --is-ancestor "$EXPECTED_SHA" "$CHECKED_OUT_SHA"; then'
-LISTEN_EVIDENCE_CONTROL = CONTROL_CHECKOUT.replace('.github/firestore-workflow', '.github/listen-evidence-control')
 LISTEN_EXPORTER_CHECKOUT = "ref: ${{ needs.helm-upgrade.outputs.checked_out_sha }}"
 GATEWAY_RELEASE_SHA_INPUT = (
     "      release_sha:\n"
@@ -252,10 +250,8 @@ def checkout_inventory(text: str) -> tuple[str, int, bool]:
     return normalized, len(checkouts), any(value not in CHECKOUT_ACTIONS for value in checkouts)
 
 
-def isolated_checkout_count(text: str, contract: str) -> int:
-    target = (
-        '.github/listen-evidence-control' if 'listen-evidence-control' in contract else '.github/firestore-workflow'
-    )
+def firestore_checkout_count(text: str) -> int:
+    target = '.github/firestore-workflow'
     return sum(
         step.get('uses') in CHECKOUT_ACTIONS
         and step.get('with', {}).get('ref') == '${{ github.workflow_sha }}'
@@ -265,31 +261,46 @@ def isolated_checkout_count(text: str, contract: str) -> int:
     )
 
 
-BOOTSTRAP_RUN = 'python3 .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"\necho "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"\n'
-
-
-PRODUCER_RUN = 'set -euo pipefail\numask 077\nexport LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"\nunset LD_PRELOAD PYTHONHOME PYTHONPATH\n"$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job \\\n  --root "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/listen-overlay-receipt.json"\n'
+PUSHER_DISPATCH = "github.event_name == 'workflow_dispatch' && "
+PUSHER_AUTOMATIC = "github.event_name == 'workflow_run'"
+PUSHER_MANUAL_IMAGE_ONLY = (
+    PUSHER_DISPATCH + "inputs.pusher_verify_helm_revision == '' && "
+    "inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'"
+)
 
 
 def pusher_image_only_checkout_is_bound(text: str) -> bool:
     steps = [step for step in workflow_steps(text) if step["job"] == "pusher-image-only"]
-    controls = [
-        step
-        for step in steps
-        if step.get("uses") in CHECKOUT_ACTIONS and not step.get("with", {}).get("path")
-    ]
+    if len(steps) < 3:
+        return False
+    auto_guard, dispatch_guard, checkout = steps[:3]
+    jobs = yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    job = jobs["pusher-image-only"]
+    condition = job.get("if", "")
     return (
-        len(controls) == 1
-        and controls[0]["index"] == 1
-        and "if" not in controls[0]
-        and controls[0]["with"] == {
+        PUSHER_MANUAL_IMAGE_ONLY in condition
+        and PUSHER_AUTOMATIC in condition
+        and "github.ref == 'refs/heads/main'" in condition
+        and "github.event.workflow_run.head_repository.full_name == github.repository" in condition
+        and "github.event.workflow_run.conclusion == 'success'" in condition
+        and job.get("environment") == "${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}"
+        and auto_guard.get("name") == "Validate automatic production entry"
+        and auto_guard.get("if") == PUSHER_AUTOMATIC
+        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in auto_guard.get("run", "")
+        and '"$AUTO_ENABLED" != true' in auto_guard.get("run", "")
+        and dispatch_guard.get("name") == "Validate protected image-only dispatch"
+        and dispatch_guard.get("if") == "github.event_name == 'workflow_dispatch'"
+        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in dispatch_guard.get("run", "")
+        and '"$GITHUB_REF" != refs/heads/main' in dispatch_guard.get("run", "")
+        and not any("continue-on-error" in step for step in (auto_guard, dispatch_guard, checkout))
+        and checkout.get("uses") in CHECKOUT_ACTIONS
+        and "if" not in checkout
+        and checkout.get("with") == {
             "ref": "${{ github.workflow_sha }}",
             "fetch-depth": "0",
             "persist-credentials": "false",
         }
-        and steps[0].get("name") == "Validate protected image-only dispatch"
-        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in steps[0].get("run", "")
-        and '"$GITHUB_REF" != refs/heads/main' in steps[0].get("run", "")
+        and sum(step.get("uses") in CHECKOUT_ACTIONS and not step.get("with", {}).get("path") for step in steps) == 1
     )
 
 
@@ -300,11 +311,9 @@ def pusher_verify_checkout_is_bound(text: str) -> bool:
         return False
     guard, checkout = steps[:2]
     return (
-        jobs["pusher-verify-only"].get("if") == "inputs.pusher_verify_helm_revision != ''"
-        and all(
-            jobs[job].get("if", "").startswith("inputs.pusher_verify_helm_revision == '' &&")
-            for job in ("deploy", "pusher-image-only")
-        )
+        jobs["pusher-verify-only"].get("if") == PUSHER_DISPATCH + "inputs.pusher_verify_helm_revision != ''"
+        and jobs["deploy"].get("if", "").startswith(PUSHER_DISPATCH + "inputs.pusher_verify_helm_revision == '' &&")
+        and PUSHER_MANUAL_IMAGE_ONLY in jobs["pusher-image-only"].get("if", "")
         and guard.get("name") == "Validate verify-only dispatch"
         and '"$GITHUB_REF" != refs/heads/main' in guard.get("run", "")
         and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in guard.get("run", "")
@@ -329,7 +338,7 @@ def listen_canary_checkout_is_bound(text: str) -> bool:
         and job.get("environment") == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
         and not any(key in job for key in ("needs", "outputs", "continue-on-error"))
         and jobs["helm-upgrade"].get("if")
-        == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}"
+        == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-') }}"
         and not any("if" in step or "continue-on-error" in step for step in steps)
         and guard.get("name") == "Require a pinned main dispatch"
         and guard.get("env", {}).get("DISPATCH_ENVIRONMENT") == "${{ inputs.environment }}"
@@ -360,13 +369,13 @@ def listend_dark_checkouts_are_bound(text: str) -> bool:
     if (
         admit.get("permissions") != {"contents": "read"}
         or admit.get("if")
-        != "${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}"
+        != "${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-') }}"
         or any(key in admit for key in ("environment", "continue-on-error"))
         or apply.get("needs") != "admit-listend-dark"
         or apply.get("environment") != "prod"
         or apply.get("if")
         != "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
-        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}"
+        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero') }}"
     ):
         return False
     steps = workflow_steps(text)
@@ -385,47 +394,6 @@ def listend_dark_checkouts_are_bound(text: str) -> bool:
         and writer[0].get("with") == pin
         and not any(key in writer[0] for key in ("if", "continue-on-error"))
     )
-
-
-def evidence_commands_bound(text: str) -> bool:
-    steps = workflow_steps(text)
-    controls = [step for step in steps if step.get('with', {}).get('path') == '.github/listen-evidence-control']
-    if (
-        len(controls) != 1
-        or controls[0]['job'] != 'helm-upgrade'
-        or controls[0].get('if') != "${{ inputs.mode == 'evidence' }}"
-    ):
-        return False
-    expected = {
-        'Reconstruct evidence runtime before credentials': BOOTSTRAP_RUN,
-        'Produce private-overlay effect receipt without mutation': PRODUCER_RUN,
-    }
-    indices = [controls[0]['index']]
-    for name, run in expected.items():
-        matches = [step for step in steps if step.get('name') == name]
-        if len(matches) != 1:
-            return False
-        step = matches[0]
-        if (
-            step['job'] != 'helm-upgrade'
-            or step.get('run') != run
-            or step.get('if') != "${{ inputs.mode == 'evidence' }}"
-            or any(key in step for key in ('uses', 'working-directory', 'shell', 'continue-on-error'))
-        ):
-            return False
-        expected_env = (
-            {}
-            if name.startswith('Reconstruct')
-            else {
-                'LISTEN_PRIVATE_VALUES_YAML': ("${{ inputs.mode == 'evidence' && "
-                                               "fromJSON(inputs.evidence_request).overlay_state != 'references' "
-                                               "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"),
-            }
-        )
-        if step.get('env', {}) != expected_env:
-            return False
-        indices.append(step['index'])
-    return indices == sorted(set(indices))
 
 
 def validate(root: Path) -> list[str]:
@@ -448,9 +416,7 @@ def validate(root: Path) -> list[str]:
             errors.append(f"{relative} must not label built source with GITHUB_SHA")
         try:
             checkout_text, checkout_count, unknown_checkout = checkout_inventory(text)
-            firestore_controls = isolated_checkout_count(checkout_text, CONTROL_CHECKOUT)
-            evidence_controls = isolated_checkout_count(checkout_text, LISTEN_EVIDENCE_CONTROL)
-            commands_bound = evidence_commands_bound(text) if relative == LISTEN_WORKFLOW else True
+            firestore_controls = firestore_checkout_count(checkout_text)
             canary_controls = relative == LISTEN_WORKFLOW and listen_canary_checkout_is_bound(text)
             dark_controls = relative == LISTEN_WORKFLOW and listend_dark_checkouts_are_bound(text)
             image_only_controls = relative == PUSHER_WORKFLOW and pusher_image_only_checkout_is_bound(text)
@@ -458,8 +424,7 @@ def validate(root: Path) -> list[str]:
         except (ValueError, KeyError, TypeError, yaml.YAMLError):
             errors.append(f"{relative} must have unambiguous real workflow steps")
             checkout_count, unknown_checkout = -100, True
-            firestore_controls = evidence_controls = 0
-            commands_bound = False
+            firestore_controls = 0
             image_only_controls = verify_controls = False
             canary_controls = False
             dark_controls = False
@@ -469,11 +434,7 @@ def validate(root: Path) -> list[str]:
         if relative == LISTEN_WORKFLOW:
             # A separate immutable control checkout is not an application source.
             # Recognize only the exact path/ref/nonpersistent-credentials contract.
-            source_checkouts -= evidence_controls + int(canary_controls) + 2 * int(dark_controls)
-            if evidence_controls != 1:
-                errors.append(f"{relative} evidence controls must use immutable workflow source in their isolated path")
-            if not commands_bound:
-                errors.append(f"{relative} evidence commands must execute isolated immutable controls in order")
+            source_checkouts -= int(canary_controls) + 2 * int(dark_controls)
         expected_checkouts = 2 if relative == LISTEN_WORKFLOW else 1
         if source_checkouts != expected_checkouts:
             errors.append(f"{relative} must not check out a second source after production admission")
@@ -503,7 +464,7 @@ def validate(root: Path) -> list[str]:
             if not verify_controls:
                 errors.append(f"{relative} verify-only job must be isolated and check out immutable controls")
             if not image_only_controls:
-                errors.append(f"{relative} image-only job must verify main dispatch and check out immutable controls")
+                errors.append(f"{relative} image-only job must bind automatic and manual entry to immutable main controls")
             for fragment in (
                 '"$GITHUB_REF" != refs/heads/main || "$GITHUB_SHA" != "$WORKFLOW_CONTROL_SHA"',
                 'BRANCH_INPUT: ${{ github.event.inputs.branch }}',

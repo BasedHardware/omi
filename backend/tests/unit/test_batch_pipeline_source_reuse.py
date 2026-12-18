@@ -746,7 +746,9 @@ async def test_missing_input_repair_preserves_accepted_file_boundaries_after_off
     snapshots = {job['segment_id']: job for job in jobs}
     protocol = SimpleNamespace(restore_reupload=Mock(return_value='job'))
     monkeypatch.setattr(repair, '_repair_plan', lambda *a: (protocol, (binding, jobs, snapshots)))
-    monkeypatch.setattr(repair, '_repair_evidence', lambda *a: ({}, {sid: {'stt_language': 'en'} for sid in snapshots}))
+    monkeypatch.setattr(
+        repair, '_repair_evidence', lambda *a: ({}, {sid: {'stt_language': 'en'} for sid in snapshots}, None)
+    )
     monkeypatch.setenv('BATCH_SOURCE_REUSE_ENABLED', 'false')
     artifacts = SimpleNamespace(stage_audio=Mock(return_value='gs://synthetic/repaired#1'))
     assert (
@@ -785,11 +787,17 @@ def allowance_intake_probe(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'reason,expected', [('plan_within_allowance', 'ready'), ('plan_allowance_exhausted', 'allowance_held')]
+    'gate,reason,expected',
+    [
+        ('false', 'plan_within_allowance', 'ready'),
+        ('false', 'plan_allowance_exhausted', 'allowance_held'),
+        ('true', 'plan_allowance_exhausted', 'ready'),
+    ],
 )
 async def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(
-    monkeypatch, allowance_intake_probe, reason, expected
+    monkeypatch, allowance_intake_probe, gate, reason, expected
 ):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
     from database.batch_pipeline_intake import admit
     from database.batch_pipeline_allowance_hold import OWNERS
     from utils.batch_pipeline.scheduler import Scheduler
@@ -833,7 +841,7 @@ async def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(
     policy = replace(BatchUnitPolicy(), batch_enabled=True)
     aliases = {COPY: {'segment_id': SOURCE, 'result_uri': marker}}
     probe, allowance = allowance_intake_probe
-    allowance.return_value = SimpleNamespace(managed=expected == 'ready', reason=reason)
+    allowance.return_value = SimpleNamespace(managed=reason == 'plan_within_allowance', reason=reason)
     refusal = await probe(adapter, UID, policy, 'fresh', [copy, tail], aliases)
     assert (
         admit(
@@ -853,7 +861,10 @@ async def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(
     assert paid.call_count == 1 and paid.call_args.args[1].segment_id == tail_id
     assert store.ref('jobs', COPY).get().to_dict()['state'] == 'result_ready'
     assert store.ref('jobs', tail_id).get().to_dict()['state'] == expected
-    allowance.assert_called_once_with(UID, lane='batch', ready_usage_only=True)
+    if gate == 'true':
+        allowance.assert_not_called()
+    else:
+        allowance.assert_called_once_with(UID, lane='batch', ready_usage_only=True)
     owner = store.ref(OWNERS, owner_key(UID)).get().to_dict() or {}
     assert owner.get('held_count', 0) == int(expected == 'allowance_held')
 

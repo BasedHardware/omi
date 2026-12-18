@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 SHADOW = Counter('omi_clients_refactor_shadow_total', 'L5 bounded shadow comparisons', ['check', 'outcome'])
+MIN_SEGMENT_SECONDS = 0.1
 
 
 def observe(check: str, outcome: str) -> None:
@@ -64,6 +65,52 @@ class ContinuationFields(BaseModel):
             if any(r.end <= r.start for r in self.capture_segment_ranges):
                 raise ValueError('capture ranges must be nonempty')
         return self
+
+
+def repair_segments(
+    request: CreateConversationFromTranscriptRequest, client_kind: str
+) -> CreateConversationFromTranscriptRequest:
+    """Fix the segments the strict check refuses, so one of them cannot hold back a recording.
+
+    On-device clients hold the only copy and resend the same bytes until they are accepted, so a
+    refusal here never ends. Speech recognizers time a single word as an instant, and a first word
+    can start just before the recording. Text is never changed; a segment without text is dropped.
+    """
+    counts = dict.fromkeys(('end_not_after_start', 'negative_start', 'empty_text', 'finished_at'), 0)
+    kept = []
+    for index, segment in enumerate(request.transcript_segments):
+        if not segment.text.strip():
+            counts['empty_text'] += 1
+            continue
+        start, end = segment.start, segment.end
+        if start < 0:
+            counts['negative_start'] += 1
+            start = 0.0
+        if end <= start:
+            counts['end_not_after_start'] += 1
+            end = start + MIN_SEGMENT_SECONDS
+        if (start, end) != (segment.start, segment.end):
+            segment = segment.model_copy(update={'start': start, 'end': end})
+        kept.append((index, segment))
+    updates: dict[str, Any] = {}
+    # With no text left there is nothing to keep: the strict check still refuses the upload.
+    if kept:
+        updates['transcript_segments'] = [segment for _, segment in kept]
+        if request.capture_segment_ranges is not None:
+            updates['capture_segment_ranges'] = [request.capture_segment_ranges[index] for index, _ in kept]
+    if request.started_at is not None and request.finished_at is not None and request.finished_at <= request.started_at:
+        counts['finished_at'] = 1
+        updates['finished_at'] = None
+    if not any(counts.values()):
+        return request
+    logger.warning(
+        'from_segments_repaired client_kind=%s segments=%d kept=%d %s',
+        client_kind,
+        len(request.transcript_segments),
+        len(kept),
+        ' '.join(f'{reason}={count}' for reason, count in counts.items()),
+    )
+    return request.model_copy(update=updates)
 
 
 def admit_segments(

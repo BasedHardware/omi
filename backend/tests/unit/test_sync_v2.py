@@ -838,6 +838,7 @@ class TestAsyncCoordinatorBehavioral:
             sys.modules[mod_name] = MagicMock()
 
         sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+        sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
         # routers/sync.py resolves its handler budget at import time against the
         # dispatch deadline; a MagicMock attr cannot be compared inside min().
@@ -1422,6 +1423,7 @@ class TestV2EndpointExecution:
             sys.modules[mod_name] = MagicMock()
 
         sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+        sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
         # routers/sync.py resolves its handler budget at import time against the
         # dispatch deadline; a MagicMock attr cannot be compared inside min().

@@ -60,6 +60,7 @@ from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # Shared queue predicates above already load Firestore types, but create no client.
@@ -162,7 +163,10 @@ class PostgresTransaction:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
         self.store.require_table(table)
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -654,6 +658,27 @@ class PostgresStore:
             return False
 
         return self.run(revoke)
+
+    def retire_deleted_head(self, segment_id: str, now: float) -> bool:
+        """Same preconditions, fence recheck and terminal write as Firestore's deleted-head retirement."""
+        from database.batch_pipeline_recovery import conversation_deleted_for_synced_owner, deleted_head_update
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        def retire(tx: PostgresTransaction) -> bool:
+            job = tx.get('jobs', segment_id)
+            if job.get('state') != 'ready' or job.get('token'):
+                return False
+            if tx.get('queues', f"{job['priority']}_{job['owner_key']}").get('head') != segment_id:
+                return False
+            # The privacy authority is still Firestore (check_privacy_for).
+            if not conversation_deleted_for_synced_owner(self.customer_client, self.customer_client.transaction(), job):
+                return False
+            unlink_ready_in_transaction(tx, job)
+            # A shallow field update, not a put: flush must not re-run the (failing) fence.
+            tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **deleted_head_update(now)})
+            return True
+
+        return self.run(retire)
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revoke a prepared/running recovery when privacy blocks; same fence recheck and revoke-only write as Firestore."""

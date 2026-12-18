@@ -38,3 +38,5 @@ plugins {
 }
 
 include ":app"
+// Patched flutter_sound_core; replaces the JitPack artifact (see build.gradle).
+include ":flutter_sound_core"

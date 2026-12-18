@@ -198,12 +198,14 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a backup copy and audio still on the device keep their own status', (tester) async {
+    testWidgets('a backup copy stays out of the list and audio still on the device keeps its own status',
+        (tester) async {
       final copy = _phone(7200)..conversationId = 'conv-1';
       await _pump(tester, const AutoSyncPage(), _customStt,
           recordings: [_phone(1800), copy, _phone(5400, storage: WalStorage.sdcard)]);
       expect(find.text(_status), findsOneWidget);
-      expect(find.text('On this phone'), findsOneWidget);
+      // Backup copies of saved conversations are internal custody, never user work (David 2026-12-14).
+      expect(find.text('On this phone'), findsNothing);
       // The last recording can be beyond the sliver's build cache on a phone.
       await tester.scrollUntilVisible(find.text('On your device'), 200);
       expect(find.text('On your device'), findsOneWidget);

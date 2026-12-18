@@ -1,0 +1,29 @@
+{
+  "_comment": "Expected (event, exception_type) pairs for omi-error-loop-repeating (SCA-8084). The rule's expression in alerts/loop-progress.json is derived from this file; tests/unit/test_loop_progress_alerts.py fails when they differ and prints the expression to paste. Every entry needs a one-line reason. Rollback: remove an entry (and regenerate the expression) to make the alarm cover it again.",
+  "types": [
+    {"exception_type": "Aborted", "reason": "Firestore aborted a transaction on contention; the caller retries on its next pass."},
+    {"exception_type": "BatchPrivacyBlocked", "reason": "Privacy cleanup owns the row; batch work waits on it by design and never bypasses it."},
+    {"exception_type": "DestructiveOperationInProgress", "reason": "Account deletion or erasure is running; writes for that owner are fenced until it ends."},
+    {"exception_type": "FirestoreContentionExhausted", "reason": "Bounded contention retries ran out on a hot document; the row stays due and the next pass retries."},
+    {"exception_type": "ProjectionBlocked", "reason": "Projection waits on a held or quarantined row; quarantine recovery owns it."},
+    {"exception_type": "ProjectionPredecessorPending", "reason": "Ordered projection waits for an earlier unit of the same conversation."},
+    {"exception_type": "ProjectionReplay", "reason": "The projection was already applied; the replay is a no-op."},
+    {"exception_type": "SyncAssignmentConflict", "reason": "Another replica holds the sync assignment; this one backs off."},
+    {"exception_type": "SyncAssignmentSuperseded", "reason": "A newer assignment replaced this one; the old holder stops."}
+  ],
+  "pairs": [
+    {"event": "batch_allowance_intake", "exception_type": "TimeoutError", "reason": "The funding probe exceeded its INTAKE_PROBE_SECONDS budget; intake proceeds unevaluated and the GPU gate checks the same allowance before spend."},
+    {"event": "batch_final_pass", "exception_type": "ReferenceUnavailable", "reason": "The owner reference's lifecycle forbids this pass (deleted or replaced unit); terminal per unit."},
+    {"event": "batch_frontier_reseed", "exception_type": "DeadlineExceeded", "reason": "Best-effort frontier lift after admission commits, 1.5 s RPC deadline and no retry; the next pull lifts the shard."},
+    {"event": "batch_frontier_reseed", "exception_type": "ValueError", "reason": "Same lift in a one-attempt transaction: on contention Firestore raises ValueError('Failed to commit transaction in 1 attempts')."},
+    {"event": "batch_identity_evidence", "exception_type": "IncompleteCoverage", "reason": "Units missing from the conversation; speaker resolution falls back to capture speaker ids (record_fallback degraded)."},
+    {"event": "batch_identity_evidence", "exception_type": "PermissionError", "reason": "The source privacy fence forbids durable identity evidence, or the evidence changed during the pass."},
+    {"event": "batch_identity_evidence", "exception_type": "ReferenceUnavailable", "reason": "The owner reference's lifecycle forbids this pass; speaker resolution falls back to capture speaker ids."},
+    {"event": "batch_provider_stt", "exception_type": "RuntimeError", "reason": "The outbox row committed with the job; a failed wake is swept and redelivered later."},
+    {"event": "episode_context_fallback", "exception_type": "TimeoutError", "reason": "A summary context section exceeded its budget; the summary renders without it."},
+    {"event": "episode_default_context", "exception_type": "TimeoutError", "reason": "A default context section exceeded its budget; the summary renders without it."},
+    {"event": "occasion_retention", "exception_type": "RuntimeError", "reason": "The neighbor-window lookup was incomplete within its budget; the conversation is retained (fail-safe, record_fallback degraded)."},
+    {"event": "owner_identity_availability", "exception_type": "ValueError", "reason": "Observation-only counter in a one-attempt transaction on a shared document; contention raises ValueError and the observation is skipped."},
+    {"event": "refactor_shadow", "exception_type": "ValueError", "reason": "Shadow-only refactor comparison, never on the serving path; its own fallback metric records it."}
+  ]
+}

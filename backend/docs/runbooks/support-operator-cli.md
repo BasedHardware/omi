@@ -24,9 +24,19 @@ their behalf, and every run is attributable.
 - Credentials: the operator's ADC. Today that is the `prod-operator` agent tier
   (`source ~/.local/bin/gcp-agent-env.sh prod-operator`); the dedicated support
   operator service account replaces it once provisioned. Never a human login.
+- Database: production customer data is in the named Firestore database `omi-uc1`; the
+  default database denies reads and writes since 2026-12-06 (SCA-6184). The operator's ADC
+  does not select it by itself, so export both data-plane variables below. Without them
+  the CLI stops before the audit write and prints the two exports. Do not set
+  `FIRESTORE_DATABASE_ID` in an operator shell: on ADC the client then refuses to build.
+- `dsar export` is the exception: it reads account content through the backend's default
+  client, which the variables below do not move. On operator ADC it still fails on the
+  fenced database.
 
 ```bash
 cd backend
+export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
+export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
 python scripts/support/ops.py --ticket 215476871538429 --actor "Aryan Gupta" \
   --reason "DSAR litigation hold" --agent support-vm hold status <uid>
 ```
@@ -104,6 +114,15 @@ signed URL (7 days at most) signed through IAM, with no key file. Send the link
 only to the account's verified email. The support owner approves each export on
 the ticket; the agent checks the uid matches the ticket's contact first.
 
+Load the production Redis settings before running the export: `REDIS_DB_HOST`
+and `REDIS_DB_PORT` must match the shared production plugins Redis target in
+`backend/deploy/runtime_env/prod.overlay.yaml` (currently
+`redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com:13151`), and
+`REDIS_DB_PASSWORD` (plus `REDIS_DB_USERNAME` when configured) must come from
+the production operator secrets. The command refuses an unset, local, or dev
+Redis target or a missing password. Plugin-state reads use bounded Redis
+timeouts.
+
 ## Account operations
 
 `account summary <uid>`: profile basics, plan, hold and deletion state. Write
@@ -173,6 +192,8 @@ behind the cap and support has decided to process them (ruling: David
 ```bash
 cd backend
 source ~/.local/bin/gcp-agent-env.sh prod-operator
+export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
+export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
 export OMI_ENV_STAGE=prod  # the parked-audio scan reads batch_pipeline_prod and refuses without it
 python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit status UID
 python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 32

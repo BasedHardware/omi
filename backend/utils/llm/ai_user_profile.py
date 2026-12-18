@@ -21,6 +21,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Whole-profile synthesis can exceed the shared 15-second memories deadline.
+PROFILE_SYNTHESIS_TIMEOUT_SECONDS = 60.0
+
 # Hard safety-truncate cap on a synthesized profile. The prompts ask for <2000 chars;
 # the enforced ceiling is generous so a slight overshoot is not cut mid-sentence.
 MAX_PROFILE_CHARS = 10_000
@@ -228,7 +231,9 @@ def _invoke(uid: str, system_prompt: str, user_prompt: str) -> str:
     bounded_prompt = _bounded(user_prompt, MAX_PROMPT_CHARS - len(system_prompt))
     try:
         with track_usage(uid, Features.MEMORIES):
-            model = get_llm('memories').bind(max_tokens=MAX_OUTPUT_TOKENS)
+            model = get_llm('memories', request_timeout=PROFILE_SYNTHESIS_TIMEOUT_SECONDS).bind(
+                max_tokens=MAX_OUTPUT_TOKENS
+            )
             response = model.invoke([("system", system_prompt), ("human", bounded_prompt)])
     except Exception as error:
         if _is_insufficient_credits_error(error):

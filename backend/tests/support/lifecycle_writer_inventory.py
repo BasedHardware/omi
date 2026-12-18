@@ -387,6 +387,11 @@ FIELD_SITES = {
             ('status', 'v3_open_locked', 'v3_process_pending', 'v3_unlocked'),
         ),
     ],
+    # SCA-3655 (flag OMI_V3_UNOPENED_DELAY): a complete transcript is published as completed while its
+    # automatic summary waits, with no deadline, for an explicit GUI open. Never processing_deferred.
+    'utils/conversations/v3/unopened.py': [
+        ('mark', 'status', "'completed'", ('status', 'tile_state', 'v3_process_pending', 'v3_unopened')),
+    ],
     # A validated empty manual Finish settles its own Home row without derived effects.
     'utils/conversations/v3/silent_finish.py': [
         (
@@ -526,7 +531,17 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/conversations/historical_batch.py': [
+        ('stamp_batch', 'summary_due_at', 'None', ('processing_tier', 'summary_due_at', 'terminal_no_derived_effects')),
+        (
+            'stamp_batch',
+            'summary_first_pending_at',
+            'None',
+            ('summary_blocked_reason', 'summary_first_pending_at', 'summary_title_provenance'),
+        ),
+    ],
     'utils/conversations/v3/service.py': [
+        ('_plan_projection.build', 'status', "'completed'", ('status', 'tile_state')),
         ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
         ('_plan_projection.build', 'status', "prior['status']", ('status',)),
         # Unmatched native Finish tiles stay addressable with their stale work settled.
@@ -1039,6 +1054,18 @@ FIELD_SITES = {
             "'result_ready'",
             ('merge_pending', 'ready_at', 'recovery_state', 'result', 'state'),
         ),
+        (
+            'RecoveryStore.unpark_empty_asr.commit',
+            'state',
+            "'quarantined'",
+            ('empty_asr_unparked_at', 'held_deadline_at', 'recovery_state', 'state'),
+        ),
+        (
+            'RecoveryStore.unpark_language.commit',
+            'state',
+            "'quarantined'",
+            ('held_deadline_at', 'language_unparked_at', 'recovery_state', 'state'),
+        ),
         ('SilenceDispositionStore.complete_silence.commit', 'state', "'completed'", ('completed_at', 'state')),
         (
             'SilenceDispositionStore.complete_silence.commit',
@@ -1067,11 +1094,17 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_recovery.py': [
         (
+            'deleted_head_update',
+            'state',
+            "'privacy_blocked'",
+            ('lease_until', 'merge_pending', 'next', 'privacy_blocked_at', 'privacy_blocked_reason', 'state', 'token'),
+        ),
+        (
             'quarantine_fenced.revoke',
             'state',
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
-        )
+        ),
     ],
     'database/batch_pipeline_shadow.py': [
         (
@@ -1865,6 +1898,7 @@ FIELD_SITES = {
         ),
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
+    'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (
@@ -2252,7 +2286,7 @@ FIELD_SITES = {
             'cancel_import_job_if_active.apply',
             'status',
             "_CANCELLED; literal aliases=[('_CANCELLED', ('cancelled',))]",
-            ('error', 'status'),
+            ('cancellation_pending', 'error', 'status'),
         )
     ],
     'database/mcp_conversation_pages.py': [
@@ -2722,9 +2756,6 @@ FIELD_SITES = {
         )
     ],
     'database/redis_db.py': [('set_migration_status', 'status', 'status', ('status',))],
-    'database/referral_campaign.py': [
-        ('claim_months.apply', 'status', "'active'", ('campaign_id', 'ends_at', 'starts_at', 'status'))
-    ],
     'database/review_memory_hygiene.py': [
         (
             'record_change.apply',
@@ -3560,6 +3591,7 @@ FIELD_SITES = {
                 'token',
             ),
         ),
+        ('Scheduler.enqueue_in_transaction', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         (
             'Scheduler.redrive_in_transaction',
             'state',
@@ -3694,6 +3726,7 @@ FIELD_SITES = {
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
+        ('_scoped_processing_steps', 'status', 'ConversationStatus.failed', ('status',)),
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
@@ -3966,7 +3999,12 @@ FIELD_SITES = {
     'utils/imports/limitless.py': [
         ('process_limitless_import', 'status', 'ImportJobStatus.failed.value', ('completed_at', 'error', 'status')),
         ('process_limitless_import', 'status', 'ImportJobStatus.failed.value', ('completed_at', 'error', 'status')),
-        ('process_limitless_import', 'status', 'ImportJobStatus.processing.value', ('started_at', 'status')),
+        (
+            'process_limitless_import',
+            'status',
+            'ImportJobStatus.processing.value',
+            ('started_at', 'status', 'worker_id'),
+        ),
         (
             'process_limitless_import',
             'status',
@@ -3982,7 +4020,12 @@ FIELD_SITES = {
             'ImportJobStatus.completed.value',
             ('completed_at', 'conversations_created', 'conversations_skipped', 'error', 'status'),
         ),
-        ('process_transcript_import', 'status', 'ImportJobStatus.processing.value', ('started_at', 'status')),
+        (
+            'process_transcript_import',
+            'status',
+            'ImportJobStatus.processing.value',
+            ('started_at', 'status', 'worker_id'),
+        ),
     ],
     'utils/integration_telemetry.py': [
         (
@@ -4014,6 +4057,7 @@ FIELD_SITES = {
     'utils/mcp_server/handlers/memories.py': [
         ('create_memories', 'status', "'created'", ('index', 'memory_id', 'status')),
         ('create_memories', 'status', "'duplicate'", ('index', 'memory_id', 'status')),
+        ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
@@ -4069,6 +4113,7 @@ FIELD_SITES = {
                 'participants',
                 'participants_included',
                 'person_ids',
+                'revision',
                 'shown_on_home',
                 'source',
                 'status',
@@ -4524,10 +4569,58 @@ FIELD_SITES = {
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))
     ],
+    # Shopify prepaid grant (SCA-9589): grant-document and subscription_promo status, webhook replies and the
+    # claim response. None writes a conversation lifecycle.
+    'database/shopify_prepaid_grants.py': [
+        (
+            'claim_grant._claim',
+            'status',
+            "'active'",
+            ('expires_at', 'granted_at', 'plan', 'shopify_grant_id', 'shopify_order_id', 'source', 'status'),
+        ),
+        (
+            'claim_grant._claim',
+            'status',
+            'grant_config.STATUS_CLAIMED',
+            ('claim_method', 'claimed_at', 'claimed_by_uid', 'ends_at', 'status'),
+        ),
+        (
+            'revoke_grant._revoke',
+            'status',
+            'grant_config.STATUS_REVOKED',
+            ('revoked_at', 'revoked_by_refund', 'status'),
+        ),
+    ],
+    'utils/shopify_prepaid_grants.py': [
+        ('_result', 'status', "'claimed'", ('ends_at', 'months', 'plan', 'status')),
+        ('process_orders_paid', 'status', "'disabled'", ('status',)),
+        ('process_orders_paid', 'status', "'ignored'", ('status',)),
+        ('process_orders_paid', 'status', "'recorded'", ('grants', 'status')),
+        (
+            'process_orders_paid',
+            'status',
+            'grant_config.STATUS_UNCLAIMED',
+            (
+                'claim_token_hash',
+                'created_at',
+                'days',
+                'email_hash',
+                'mode',
+                'order_id',
+                'order_name',
+                'plan',
+                'shadow',
+                'sku',
+                'status',
+            ),
+        ),
+        ('process_orders_refunded', 'status', "'disabled'", ('status',)),
+        ('process_orders_refunded', 'status', "'revoked' if revoked else 'ignored'", ('grants', 'status')),
+    ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
         (
-            'redeem_promotion_code',
+            '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
@@ -4536,22 +4629,6 @@ FIELD_SITES = {
     'utils/pusher_record_barrier.py': [
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('PusherRecordBarrier.hold_recording', 'record_upload_failed', 'True', ('record_upload_failed',)),
-    ],
-    'utils/referral_campaign.py': [
-        (
-            'effective_subscription_payload',
-            'status',
-            "'active'",
-            ('cancel_at_period_end', 'current_period_end', 'current_period_start', 'plan', 'status'),
-        )
-    ],
-    'utils/referrals.py': [
-        (
-            'referral_claim_patch',
-            'status',
-            "'active'",
-            ('cancel_at_period_end', 'current_period_end', 'current_period_start', 'plan', 'status'),
-        )
     ],
     'utils/social.py': [
         (
@@ -4846,9 +4923,9 @@ FIELD_SITES = {
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
     ],
-    'utils/conversations/home_step.py': [
-        # A failure past Home's age cutoff: list wire copy only, never stored (HOME_FAILURE_AGE_CUTOFF_ENABLED).
-        ('_aged_wire', 'status', "'completed'", ('status',)),
+    'utils/conversations/pre_pairing_quarantine.py': [
+        # Pre-pairing quarantine settles a V3-derived row in one pass with zero derived effects.
+        ('stamp_quarantine', 'status', "'completed'", ('status',)),
     ],
 }
 
@@ -4930,6 +5007,10 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/conversations/process_conversation.py', '_store_budget_waiting'): 'unclassified',
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'): 'owner',
         ('utils/conversations/process_conversation.py', '_process_conversation_steps'): 'unclassified',
+        (
+            'utils/conversations/process_conversation.py',
+            '_scoped_processing_steps',
+        ): 'known_extra_writer: summary_cap_in_memory',
         ('scripts/staging/replay.py', 'StagingFirestoreSeeder.seed_capture'): 'unclassified',
         ('utils/dream_canary.py', 'seed'): 'unclassified',
         ('utils/imports/limitless.py', 'process_limitless_import'): 'unclassified',

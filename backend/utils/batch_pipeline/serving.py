@@ -2,6 +2,7 @@
 
 import random
 import asyncio
+import functools
 from functools import lru_cache
 from datetime import datetime, timezone
 import logging
@@ -14,6 +15,7 @@ from config import batch_pipeline_protected_share as protected_share
 from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
     held_partial_enabled,
+    inline_quarantine_sweep_enabled,
     owner_chain_projection_enabled,
     owner_drain_enabled,
     recovered_merge_release_enabled,
@@ -55,11 +57,11 @@ from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeld
 from utils.batch_pipeline.ready_discovery import ReadyDiscovery
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.metrics import QueueMetrics
-from utils.batch_pipeline.scheduler import Scheduler
+from utils.batch_pipeline.scheduler import Scheduler, idle_deep_enabled
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
 from utils.batch_pipeline.allowance_grace import AutoGrace
-from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, cleanup_completed_artifacts
+from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, CLEANUP_TICK_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
 from utils.sync import reprocess
 
@@ -105,7 +107,7 @@ class Serving:
     ):
         self.store = store
         self.metrics = metrics
-        # Bounded process state: retry cursors and small-pull share cadence
+        # Bounded process state: FRESH burst count, retry cursors and share cadence
         # must survive queue() calls on the serving/maintenance plane too.
         self._queues = {'batch': Scheduler(store, metrics=metrics)}
         self.projector = projector
@@ -154,7 +156,7 @@ class Serving:
         self.held_pass_segments = 0
 
     def queue(self):
-        if not protected_share.enabled():
+        if not idle_deep_enabled() and not protected_share.enabled():
             return Scheduler(self.store, metrics=self.metrics)
         return self._queues['batch']
 
@@ -622,15 +624,7 @@ class Serving:
                     logging.getLogger(__name__).error(
                         'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
                     )
-            try:
-                if self.cleanup_leader is None:
-                    self.cleanup(self.store, datetime.now(timezone.utc))
-                elif self.cleanup_leader.acquire():
-                    self.cleanup(self.store, datetime.now(timezone.utc), lease=self.cleanup_leader)
-            except Exception as error:
-                logging.getLogger(__name__).error(
-                    'event=batch_cleanup outcome=retry exception_type=%s', type(error).__name__
-                )
+            self.clean_artifacts()
         if self.enrichment_sweep:
             self.enrichment_sweep()
         if recover_quarantine and self.recovery:
@@ -695,6 +689,21 @@ class Serving:
         # Held owners by durable marker: the page above can be all one held backlog.
         self.merge.reoffer_marked(self.drain_owner_in_maintenance)
 
+    def clean_artifacts(self) -> None:
+        """One artifact cleanup pass under its strict lease (SCA-8001). Maintenance calls it, and so does its own
+        loop (_supervise_artifact_cleanup); the lease and the pass's own lock keep it to one pass at a time."""
+        if not self.cleanup:
+            return
+        try:
+            if self.cleanup_leader is None:
+                self.cleanup(self.store, datetime.now(timezone.utc))
+            elif self.cleanup_leader.acquire():
+                self.cleanup(self.store, datetime.now(timezone.utc), lease=self.cleanup_leader)
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_cleanup outcome=retry exception_type=%s', type(error).__name__
+            )
+
     def _drain_ready_page(self):
         owners = set()
         for segment in self.store.due('result_ready', time.time(), 100):
@@ -740,7 +749,7 @@ def _serving_for_stage(stage: str) -> Serving:
         metrics=metrics,
         projector=projector,
         outbox=ProjectionOutbox(store, projector, clock=time.time),
-        cleanup=cleanup_completed_artifacts,
+        cleanup=functools.partial(cleanup_completed_artifacts, read_legal_holds=_read_legal_holds),
         reap_staging=reap,
         enrichment_sweep=reprocess.sweep,
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
@@ -750,6 +759,14 @@ def _serving_for_stage(stage: str) -> Serving:
         # lapses, so two passes never overlap (retention.CLEANUP_LEASE_MARGIN_SECONDS).
         cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=CLEANUP_LEASE_TTL_SECONDS),
     )
+
+
+def _read_legal_holds(limit: int) -> list[dict]:
+    """Artifact cleanup's legal-hold reader (SCA-8001). It lives here, the only production caller of cleanup, so the
+    batch worker, which imports retention, does not import database.legal_holds."""
+    from database import legal_holds
+
+    return legal_holds.list_legal_holds(active_only=False, limit=limit)
 
 
 @lru_cache(maxsize=1)
@@ -837,6 +854,28 @@ async def _supervise_allowance_holds(stop):
                 pass
 
 
+async def _supervise_artifact_cleanup(stop):
+    # SCA-8001: a cleanup pass every CLEANUP_TICK_SECONDS. Inside maintenance alone it ran once per 200-460 s
+    # cycle with a budget of one tick, so it delivered about 2 rows/s whatever batch_cleanup_pace said. Each
+    # pass's budget is the pace times the time since the last pass (at most one tick), so the rule's pace is
+    # what is delivered; the rule at 0 still stops it within one pass.
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+            with batch_privacy_attempt():
+                await run_blocking(sync_executor, service.clean_artifacts)
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_cleanup action=loop outcome=retry exception_type=%s', type(error).__name__
+            )
+        remaining = max(0.0, CLEANUP_TICK_SECONDS - (time.monotonic() - started))
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=remaining)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def _supervise_held_dead_letters(stop):
     # A slow or failed reconciliation (including quarantine discovery) must
     # still let the maintenance leader scan and expire dormant holds.
@@ -868,9 +907,10 @@ def start_serving_from_env():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                recover_inline = recovery_dispatch_interval_seconds() == 0 or inline_quarantine_sweep_enabled()
                 # Publishes the custody rows this pass already read, by lane; reads nothing itself.
                 await observe_stock_pass(
-                    service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                    service.reconcile_async(recover_quarantine=recover_inline, periodic=True, run_held_expiry=False)
                 )
             except Exception as error:
                 logging.getLogger(__name__).error(
@@ -1001,6 +1041,7 @@ def start_serving_from_env():
                 dispatch_recovery(),
                 dispatch_fresh_recovery(),
                 _supervise_held_dead_letters(stop),
+                _supervise_artifact_cleanup(stop),
                 drain_upload_holds(),
                 _supervise_fresh_guard(stop),
                 _supervise_followup_recent(stop),

@@ -336,7 +336,12 @@ void main() {
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
         expect(text, findsOneWidget);
-        detail.setCachedConversation(row(withLines: true));
+        void publish(ServerConversation updated) {
+          detail.conversationProvider?.updateConversation(updated);
+          detail.setCachedConversation(updated);
+        }
+
+        publish(row(withLines: true));
         await _settle(tester);
         final list = find.descendant(of: find.byType(TranscriptWidget), matching: find.byType(Scrollable)).first;
         await tester.drag(list, const Offset(0, -500));
@@ -344,10 +349,10 @@ void main() {
         final position = tester.state<ScrollableState>(list).position;
         final before = position.pixels;
         expect(before, greaterThan(100));
-        detail.setCachedConversation(row(withLines: true));
+        publish(row(withLines: true));
         await _settle(tester);
         expect(tester.state<ScrollableState>(list).position.pixels, closeTo(before, 2));
-        detail.setCachedConversation(row());
+        publish(row());
         SharedPreferencesUtil().uid = 'another-account';
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
@@ -388,6 +393,15 @@ void main() {
     await expectNoticeOnly(tester, l10n);
     await _captureEvidence(tester, '001-mobile-ios-legacy-detail-overdue-before-tap');
     debugDefaultTargetPlatformOverride = null;
+    await _drain(tester);
+  });
+
+  testWidgets('legacy, a failed transcription shows the notice before any retry', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
+    final conversation = ServerConversation.fromJson({...heldDetailJson(), 'transcription_wait': 'failed'});
+    final (_, l10n) = await _pumpPage(tester, conversation);
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+    await expectNoticeOnly(tester, l10n);
     await _drain(tester);
   });
 

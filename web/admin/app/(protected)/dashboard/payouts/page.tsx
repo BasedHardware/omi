@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useAllPayouts } from "@/hooks/useAllPayouts";
 import type { PayoutWithAppInfo } from "@/lib/services/omi-api/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -155,7 +155,7 @@ function PayoutResults({ refresh }: { refresh: () => void }) {
     payouts,
     loading,
     error,
-    partial,
+    skippedAccounts,
     canRetry,
     retry,
     hasMore,
@@ -226,14 +226,8 @@ function PayoutResults({ refresh }: { refresh: () => void }) {
     );
   }
 
-  const warning = error && (
-    <Alert
-      className={
-        partial
-          ? "border-amber-400/60 bg-amber-500/10 text-amber-900 dark:text-amber-200"
-          : "border-destructive/40 text-destructive"
-      }
-    >
+  const errorAlert = error && (
+    <Alert className="border-destructive/40 text-destructive">
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
         <span>{error}</span>
         {canRetry && (
@@ -248,13 +242,37 @@ function PayoutResults({ refresh }: { refresh: () => void }) {
     return (
       <div className="space-y-6">
         {header}
-        {warning}
+        {errorAlert}
       </div>
     );
 
   return (
     <div className="space-y-6">
       {header}
+      {skippedAccounts.length > 0 && (
+        <Alert className="border-amber-400/60 bg-amber-500/10 text-amber-900 dark:text-amber-200">
+          <AlertTitle>
+            {skippedAccounts.length} Stripe{" "}
+            {skippedAccounts.length === 1
+              ? "account skipped"
+              : "accounts skipped"}
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              Some payouts may be missing. Use Refresh to retry all accounts
+              from the beginning.
+            </p>
+            <ul className="mt-2 list-disc pl-5 [overflow-wrap:anywhere]">
+              {skippedAccounts.map(({ account, apps }) => (
+                <li key={account}>
+                  {apps.map((app) => app.name).join(", ")}{" "}
+                  <span className="font-mono text-xs">({account})</span>
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 rounded-xl border bg-card p-4 text-card-foreground">
         <p className="text-sm font-medium tabular-nums">
           {filteredPayouts.length} of {payouts.length} loaded rows
@@ -352,7 +370,7 @@ function PayoutResults({ refresh }: { refresh: () => void }) {
           ))}
         </div>
       )}
-      {warning}
+      {errorAlert}
       {loading && (
         <p role="status" className="text-sm text-muted-foreground">
           Loading more payouts…

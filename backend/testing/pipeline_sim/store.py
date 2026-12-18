@@ -58,6 +58,7 @@ from database.batch_pipeline_store import (
     is_policy_hold,
     is_queue_dispositioned,
 )
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # The shared queue predicate import creates no Firestore client.
@@ -171,7 +172,10 @@ class SimTransaction:
         # Same refusals as FirestoreTransaction.put/patch (conformance: tests/integration/test_store_conformance.py).
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -447,6 +451,27 @@ class SimStore:
             'merge_pending': False,
         }
         self.apply(('jobs', segment_id), revoked)
+        return True
+
+    def retire_deleted_head(self, segment_id: str, now: float) -> bool:
+        """Model of database/batch_pipeline_recovery.retire_deleted_conversation_head."""
+        from database.batch_pipeline_recovery import conversation_deleted_for_synced_owner, deleted_head_update
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        job = self.rows.get(('jobs', segment_id), {})
+        if job.get('state') != 'ready' or job.get('token'):
+            return False
+        if self.rows.get(('queues', f"{job['priority']}_{job['owner_key']}"), {}).get('head') != segment_id:
+            return False
+        client = self.customer.client
+        transaction = client.transaction()
+        try:
+            if not conversation_deleted_for_synced_owner(client, transaction, job):
+                return False
+        finally:
+            client.transactions.clear()
+        self.run(lambda tx: unlink_ready_in_transaction(tx, job))
+        self.apply(('jobs', segment_id), {**job, **deleted_head_update(now)})
         return True
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:

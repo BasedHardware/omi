@@ -90,25 +90,96 @@ def test_owner_prefix_purge_removes_private_and_non_private_uid_objects(monkeypa
             {
                 f'syncing/{uid}/job/input.bin',
                 'syncing/other/job/input.bin',
+                f'_incident-hold-1022/syncing/{uid}/job/held.bin',
+                '_incident-hold-1022/syncing/other/job/held.bin',
                 f'/tmp/{uid}_request.wav',
                 '/tmp/other_request.wav',
             }
         ),
         'chat': _Bucket({f'{uid}/chat.txt', 'other/chat.txt'}),
+        'frames': _Bucket({f'{uid}/frame1.jpg', 'other/frame1.jpg'}),
+        'glass': _Bucket({f'{uid}/photo1.jpg', 'other/photo1.jpg'}),
     }
     monkeypatch.setattr(storage_mod, 'speech_profiles_bucket', 'speech')
     monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'sync')
     monkeypatch.setattr(storage_mod, 'chat_files_bucket', 'chat')
+    monkeypatch.setattr(storage_mod, 'screen_frames_bucket', 'frames')
+    monkeypatch.setattr(storage_mod, 'omiglass_bucket', 'glass')
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client(buckets))
 
     deleted = storage_mod.delete_all_user_storage_objects(uid)
 
-    assert deleted == 9
+    assert deleted == 12
     assert buckets['speech'].names == {'other/speech.wav'}
     assert buckets['private'].names == {'chunks/other/keep.opus'}
-    assert buckets['sync'].names == {'syncing/other/job/input.bin', '/tmp/other_request.wav'}
+    assert buckets['sync'].names == {
+        'syncing/other/job/input.bin',
+        '_incident-hold-1022/syncing/other/job/held.bin',
+        '/tmp/other_request.wav',
+    }
     assert buckets['chat'].names == {'other/chat.txt'}
+    assert buckets['frames'].names == {'other/frame1.jpg'}
+    assert buckets['glass'].names == {'other/photo1.jpg'}
+
+
+def test_incident_hold_prefix_in_syncing_local_deletes_unheld_and_fails_closed_if_held(monkeypatch):
+    from database import account_deletion_operational_holds as op_holds
+    from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    uid = 'uid-incident'
+    marker_db = StrictFirestore({('account_deletions', uid): {'wipe_status': 'running'}})
+    monkeypatch.setattr(op_holds, 'account_deletion_firestore_client', lambda **_kw: marker_db)
+
+    class _SyncingBlob:
+        def __init__(self, bucket, name, *, temporary_hold: bool = False):
+            self._bucket = bucket
+            self.name = name
+            self.generation = 1
+            self.temporary_hold = temporary_hold
+            self.event_based_hold = False
+            self.retention_expiration_time = None
+
+        def delete(self):
+            self._bucket.blobs.pop(self.name, None)
+
+    class _SyncingLocalBucket:
+        def __init__(self, blobs: dict[str, bool]):
+            self.name = 'syncing-local'
+            self.blobs = {name: _SyncingBlob(self, name, temporary_hold=held) for name, held in blobs.items()}
+
+        def list_blobs(self, prefix: str = '', versions: bool = False):
+            return [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix)]
+
+    monkeypatch.setattr(storage_mod, 'speech_profiles_bucket', None)
+    monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', None)
+    monkeypatch.setattr(storage_mod, 'chat_files_bucket', None)
+    monkeypatch.setattr(storage_mod, 'screen_frames_bucket', None)
+    monkeypatch.setattr(storage_mod, 'omiglass_bucket', None)
+    monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'syncing-local')
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.delenv('BUCKET_CHAT_FILES', raising=False)
+    monkeypatch.delenv('BUCKET_OMIGLASS', raising=False)
+    monkeypatch.delenv('BUCKET_SCREEN_FRAMES', raising=False)
+
+    # Unheld objects under _incident-hold-1022/syncing/{uid}/ are purged cleanly.
+    unheld_bucket = _SyncingLocalBucket(
+        {
+            f'_incident-hold-1022/syncing/{uid}/a.bin': False,
+            '_incident-hold-1022/syncing/other/keep.bin': False,
+        }
+    )
+    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': unheld_bucket}))
+    assert storage_mod.delete_all_user_storage_objects(uid) == 1
+    assert set(unheld_bucket.blobs) == {'_incident-hold-1022/syncing/other/keep.bin'}
+
+    # If a temporary hold were ever placed under _incident-hold-1022/syncing/{uid}/, purge fails closed.
+    held_bucket = _SyncingLocalBucket({f'_incident-hold-1022/syncing/{uid}/held.bin': True})
+    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': held_bucket}))
+    with pytest.raises(OperationalStorageHoldBlocked):
+        storage_mod.delete_all_user_storage_objects(uid)
 
 
 def test_owner_prefix_purge_removes_diagnostic_ticket_lookup(monkeypatch):

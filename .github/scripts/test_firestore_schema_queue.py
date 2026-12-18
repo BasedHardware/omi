@@ -17,7 +17,8 @@ SPEC.loader.exec_module(POLICY)
 TEXT = (ROOT / '.github/workflows/gcp_firestore_indexes.yml').read_text()
 WORKFLOW = yaml.load(TEXT, Loader=yaml.BaseLoader)
 JOBS = WORKFLOW['jobs']
-WRITERS = {'reconcile_composite_indexes', 'reconcile_development_composite_indexes', 'apply_field_exemptions'}
+CREATE_WRITERS = {'reconcile_composite_indexes', 'reconcile_development_composite_indexes'}
+WRITERS = CREATE_WRITERS | {'apply_field_exemptions', 'prune_composite_indexes'}
 
 
 def context(event='workflow_dispatch', environment='prod', operation='composite-indexes', ref='refs/heads/main'):
@@ -50,9 +51,13 @@ class SchemaQueue(unittest.TestCase):
         first = writer_groups(context())
         second = writer_groups(context())
         field = writer_groups(context(operation='field-exemptions'))
+        prune = writer_groups(context(operation='composite-prune'))
         self.assertEqual(list(first.values()), ['firestore-schema-prod'])
         self.assertEqual(first, second)
         self.assertEqual(list(field.values()), ['firestore-schema-prod'])
+        self.assertEqual(prune, {'prune_composite_indexes': 'firestore-schema-prod'})
+        self.assertEqual(writer_groups(context(environment='development', operation='composite-prune')), {})
+        self.assertEqual(writer_groups(context(ref='refs/heads/other', operation='composite-prune')), {})
         for name in WRITERS:
             self.assertEqual(JOBS[name]['concurrency']['cancel-in-progress'], 'false')
         self.assertEqual(writer_groups(context(ref='refs/heads/other')), {})
@@ -71,7 +76,7 @@ class SchemaQueue(unittest.TestCase):
             self.assertEqual(checkouts[0]['with']['ref'], '${{ github.sha }}')
             block = '\n'.join(POLICY.job_block(TEXT, name))
             self.assertIn('"$checked_sha" != "$GITHUB_SHA"', block)
-            if name != 'apply_field_exemptions':
+            if name in CREATE_WRITERS:
                 self.assertIn('--provision-missing', block)
                 self.assertIn('--timeout-seconds 10800', block)
         composite = '\n'.join(POLICY.job_block(TEXT, 'reconcile_composite_indexes'))
@@ -81,6 +86,11 @@ class SchemaQueue(unittest.TestCase):
         self.assertIn('APPLY_FIRESTORE_FIELD_EXEMPTIONS', field)
         self.assertEqual(JOBS['apply_field_exemptions']['environment'], 'prod')
         self.assertEqual(JOBS['reconcile_composite_indexes']['environment'], '${{ github.event.inputs.environment }}')
+        prune = JOBS['prune_composite_indexes']
+        self.assertEqual(prune['environment'], 'prod')
+        self.assertEqual(WORKFLOW['on']['workflow_dispatch']['inputs']['prune_apply']['default'], 'false')
+        block = '\n'.join(POLICY.job_block(TEXT, 'prune_composite_indexes'))
+        self.assertTrue(POLICY.has_firestore_index_writer(block))
 
     def test_local_push_validation_makes_pending_owner_and_deadline_visible(self):
         block = '\n'.join(POLICY.job_block(TEXT, 'validate_merged_prod_indexes'))
@@ -117,7 +127,8 @@ class SchemaQueue(unittest.TestCase):
             pending = commit('pending source')
             dispatch = commit('main advanced')
             for name, operation in (('reconcile_composite_indexes', 'composite-indexes'),
-                                    ('apply_field_exemptions', 'field-exemptions')):
+                                    ('apply_field_exemptions', 'field-exemptions'),
+                                    ('prune_composite_indexes', 'composite-prune')):
                 script = next(s['run'] for s in JOBS[name]['steps']
                               if s['name'] == 'Verify dispatched Firestore control plane')
                 for expected, allowed in ((dispatch, True), (pending, False)):

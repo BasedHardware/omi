@@ -10,7 +10,11 @@ from config.llm_spend import topic_deterministic_short_enabled
 from config.output_language import episode_output_language_pinned
 from config.refactor_modes import serving_for
 from utils.llm.byok_errors import CONVERSATION_TOPIC_TAG
-from utils.llm.gateway_error_contract import BYOK_INVALID_KEY_FAILURE_CLASS, is_gemini_byok_invalid_key_error
+from utils.llm.gateway_error_contract import (
+    BYOK_QUOTA_FAILURE_CLASS,
+    classify_conversation_topic_byok_failure,
+    log_byok_provider_failure,
+)
 from utils.llm.output_language import language_preference, normalize_language
 from utils.llm.notes_language_inputs import in_profile_segments
 from utils.llm.notes_short_clip import NOTES_MIN_WORDS
@@ -46,6 +50,10 @@ class ConversationTopicByokInvalidKeyError(Exception):
     """The caller's provider account rejected the key used to generate the topic."""
 
 
+class ConversationTopicByokQuotaError(Exception):
+    """OpenRouter or the gateway reported exhausted quota on the caller's key."""
+
+
 _CONVERSATION_TOPIC_PROMPT = """Summarize this conversation as a topic.
 Output only structured data matching the format instructions.
 
@@ -68,10 +76,12 @@ def generate_conversation_topic(
     conversation_language: str | None = None,
     segments: Sequence[Mapping[str, Any]] | None = None,
 ) -> Optional[ConversationTopic]:
-    """Return-only emoji + short title through get_llm('conv_structure') (OpenRouter Luna).
+    """Generate a provisional emoji and short title through ``get_llm('conv_structure')``.
 
-    Returns an empty topic for an empty transcript and ``None`` when the model call or
-    parse fails, so callers can leave the conversation untitled rather than show noise.
+    Returns an empty topic for an empty transcript. Raises
+    ``ConversationTopicByokInvalidKeyError`` for a classified Gemini BYOK key rejection
+    or ``ConversationTopicByokQuotaError`` for OpenRouter or gateway BYOK quota failures.
+    Returns ``None`` for other model-call failures or when parsing fails.
     """
     if serving_for('NOTES_PACKET_V2_MODE', uid) and segments is not None:
         transcript = ' '.join(str(segment.get('text') or '') for segment in in_profile_segments(segments))
@@ -113,12 +123,11 @@ def generate_conversation_topic(
             logger.error("Error parsing conversation topic: %s", type(e).__name__)
             return None
     except Exception as error:
-        if is_gemini_byok_invalid_key_error(error):
-            logger.warning(
-                'byok provider failure is user account state, not a server fault: byok=true '
-                'failure_class=%s provider=gemini route=conversation_topic',
-                BYOK_INVALID_KEY_FAILURE_CLASS,
-            )
+        failure = classify_conversation_topic_byok_failure(error)
+        if failure:
+            log_byok_provider_failure(failure, route=CONVERSATION_TOPIC_TAG)
+            if failure.failure_class == BYOK_QUOTA_FAILURE_CLASS:
+                raise ConversationTopicByokQuotaError() from None
             raise ConversationTopicByokInvalidKeyError() from None
         logger.exception("Error generating conversation topic for uid=%s", uid)
         return None
