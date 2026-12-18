@@ -111,7 +111,7 @@ def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: st
     with the conversation purge, as for every other fenced unit. A second caller finds the head
     moved and writes nothing.
     """
-    from database.batch_pipeline_purge import detach_job
+    from database.batch_pipeline_detach import detach_job
 
     reference = client.collection(f'{namespace}_jobs').document(segment_id)
     touched: list[tuple[str, str]] = []
