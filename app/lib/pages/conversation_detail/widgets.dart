@@ -4,8 +4,6 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 
@@ -687,11 +685,9 @@ class GetAppsWidgets extends StatelessWidget {
               final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
               Future<void> upgrade() =>
                   FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail');
-              // SCA-6157 C (contract v5): held audio processes free once its capture month has closed;
-              // until then this month's minutes can process this conversation now (§4, by conversation).
-              final capturedAt = conversation.startedAt ?? conversation.createdAt;
-              final started = heldFreeProcessingStarted(capturedAt, clock.now());
-              if (!started && usage != null && usage.hasAllowanceLeft) {
+              // SCA-6157 C: this month's minutes can process this conversation now (§4, by
+              // conversation). It stays waiting, in any month, until minutes or a plan process it.
+              if (usage != null && usage.hasAllowanceLeft) {
                 final plan = usage.subscription?.subscription.plan;
                 final canUpgrade = upgradeMinutes != null ||
                     (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
@@ -707,7 +703,7 @@ class GetAppsWidgets extends StatelessWidget {
                   ),
                 );
               }
-              final offersUpgrade = !started && upgradeMinutes != null;
+              final offersUpgrade = upgradeMinutes != null;
               return SliverToBoxAdapter(
                 child: AllowanceBlockObservation(
                   key: ValueKey(conversation.id),
@@ -715,7 +711,7 @@ class GetAppsWidgets extends StatelessWidget {
                   source: AllowanceBlockShownSource.heldRecordingDetail,
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: started ? l.cloudHeldAudioProcessing : l.heldAudioWaitingTitle,
+                    title: l.heldAudioWaitingTitle,
                     body: l.heldAudioKeptNotice,
                     actionLabel: offersUpgrade ? l.heldAudioUpgradeToProcess : null,
                     onAction: offersUpgrade ? upgrade : null,

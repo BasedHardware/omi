@@ -4983,7 +4983,7 @@ environments:
             NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
-            PREPAID_CODE_REDEEM: {value: cohort, category: rollout}
+            PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
               env_var: MCP_OAUTH_CLAUDE_CLIENT_ID

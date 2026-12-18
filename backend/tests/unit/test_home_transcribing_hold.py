@@ -241,6 +241,7 @@ def test_shared_detail_uses_same_wire_projection(api, monkeypatch):
     row['visibility'] = 'shared'
     monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'u')
     monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     result = client.get('/v1/conversations/capture/shared')
     assert result.status_code == 200, result.text
     assert result.headers['cache-control'] == 'no-store, private'

@@ -7,6 +7,7 @@ from typing import Any
 
 from config.listen_quiet_finalization import enabled
 from config.refactor_modes import quiet_empty_exit_enabled
+from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import conversation_quiet_checks as checks_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -102,12 +103,12 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
     if not is_listen_finalization_dispatch_enabled() or not is_listen_finalization_dispatch_configured():
         checks_db.ensure_quiet_check_progress(job_id, firestore_client=firestore_client)
         raise lifecycle.FinalizationDispatchUnavailable('quiet finalization dispatch is unavailable')
-    proof_args = {}
-    if quiet_empty_exit_enabled():
-        proof_args['empty_storage_proof'] = lambda tx, uid, cid: _empty_storage_proof(
-            tx, uid, cid, firestore_client=firestore_client
-        )
-    check = checks_db.evaluate_quiet_check(job_id, generation, firestore_client=firestore_client, **proof_args)
+    check = checks_db.evaluate_quiet_check(
+        job_id,
+        generation,
+        firestore_client=firestore_client,
+        empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(tx, uid, cid, firestore_client=firestore_client),
+    )
     if check['status'] not in {'ready', 'empty_ready', 'deferred'}:
         return check['status']
     if account_deletion_blocks_user_work(check['uid'], firestore_client=firestore_client):
@@ -122,7 +123,8 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
         return 'deferred'
     if check['status'] == 'empty_ready':
         guards = {}
-        if check.get('empty_exit') == 'proven_empty_storage':
+        closed_empty = check.get('empty_exit') == 'closed_batch'
+        if closed_empty or check.get('empty_exit') == 'proven_empty_storage':
 
             def guard(transaction, row):
                 if row is None:
@@ -140,12 +142,14 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                         .to_dict()
                         or {}
                     )
-                if (
-                    not quiet_empty_exit_enabled()
-                    or not checks_db.quiet_empty_candidate(row)
-                    or not _empty_storage_proof(
-                        transaction, check['uid'], check['conversation_id'], firestore_client=firestore_client
-                    )
+                eligible = (
+                    jobs_db.recovery_admission_refusal(check['uid'], row, check['recovery_cutoff'])
+                    == jobs_db.CLOSED_BATCH_EMPTY
+                    if closed_empty
+                    else quiet_empty_exit_enabled() and checks_db.quiet_empty_candidate(row)
+                )
+                if not eligible or not _empty_storage_proof(
+                    transaction, check['uid'], check['conversation_id'], firestore_client=firestore_client
                 ):
                     raise EmptyExitChanged()
 
@@ -161,6 +165,8 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                 **guards,
             )
         except EmptyExitChanged:
+            if closed_empty:
+                return 'deferred'
             checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],
@@ -170,7 +176,7 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
             return 'deferred'
         if deleted:
             checks_db.stop_quiet_check(job_id, check['dispatch_generation'], firestore_client=firestore_client)
-        elif quiet_empty_exit_enabled():
+        elif quiet_empty_exit_enabled() and not closed_empty:
             # A failed empty admission has no attempt budget. Keep custody and
             # hand it to repair rather than repeatedly dispatching a refusal.
             checks_db.stop_quiet_check(

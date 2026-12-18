@@ -14143,16 +14143,6 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Достигнахте лимита за този месец. Записите ви са запазени и ще бъдат транскрибирани, след като лимитът се нулира на $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Новите записи ще се транскрибират на този телефон. Чакащите записи ще се транскрибират, след като лимитът се нулира на $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Запис, $time';
   }
@@ -14174,18 +14164,8 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Транскрибира се, след като лимитът се нулира на $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration в изчакване';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Транскрибира се, след като лимитът се нулира на $date';
   }
 
   @override
@@ -15762,19 +15742,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get batteryRestartToRefresh => 'Рестартирайте Omi, за да опресните стойността';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Ще се обработят на $date, когато се подновят минутите ви';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Или ги обработете веднага с надграждане на плана';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Ще се обработят на $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Натиснете и задръжте ред, за да посочите кой говори.';
 
   @override
@@ -16564,21 +16531,6 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Няма нищо в изчакване за обработка';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Ще бъде обработен безплатно след подновяване на минутите ви на $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Ще бъде обработен безплатно след подновяване на минутите ви на $date. Обработете го сега с минутите за този месец или надстройте плана.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Ще бъде обработен безплатно след $date или надстройте плана, за да го обработите сега';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Изтегляй само при зареждане';
@@ -17641,4 +17593,31 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Историята на връзката не е налична';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Не е намерен активен план. Включва ли покупката ви Pro? Проверете имейла с поръчката за връзка или код.';
+
+  @override
+  String get restoreEnterCode => 'Въвеждане на код';
+
+  @override
+  String get shopifyClaimUsed => 'Тази оферта вече е използвана.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Вече имате активен план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Тази оферта вече не е налична.';
+
+  @override
+  String get shopifyClaimInvalid => 'Тази връзка е невалидна. Проверете имейла с поръчката за оригиналната връзка.';
+
+  @override
+  String get shopifyClaimFailed => 'Неуспешно активиране на Omi Pro. Моля, опитайте отново.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro е активен до $date.';
+  }
 }

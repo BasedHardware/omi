@@ -207,6 +207,11 @@ worker:
   # L4 paired run 2026-11-02: ASR stage -26%, identical words. false restores
   # asserted eager decoding.
   asrCudaGraphsEnabled: true
+  # Kernel fast path (SCA-5987, dev-L4 Bench A 2026-12-17): TDT CUDA graph
+  # reserved at 8 rows x 900 steps (no recaptures), TF32 for the WeSpeaker
+  # trunk only, and the two-anchor single-speaker clustering bypass. 244/244
+  # identical words and speaker counts. false restores all three.
+  kernelFastpathEnabled: true
   emptyAsrRecoveryEnabled: false
   # Activation follows the CPU role's separately approved secret-access change.
   independentLanguageRecoveryEnabled: false

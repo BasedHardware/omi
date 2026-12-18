@@ -1667,8 +1667,9 @@ def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from utils.conversations.v3 import models
+
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: True)  # a bounded Cloud Tasks pass (outline Flex on)
 
     uid, cid = 'synthetic', 'conversation'
     key = 'summary-' + cid
@@ -1773,6 +1774,7 @@ async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(stri
         async def ainvoke(self, *_args, **_kwargs):
             calls.append('dispatch')
 
+    monkeypatch.setenv('OMI_OUTLINE_CACHE_PREFIX', 'off')  # a bare group: keep the legacy prompt path
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(store, 'outline_attempt', promote_after_claim)
     monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)

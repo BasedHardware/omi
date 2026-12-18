@@ -1150,9 +1150,9 @@ overlay:
           NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
           NEW_OWNER_OFFER_COUPON_ID:
             value: omi-new-owner-first-year-199
-          # No-card prepaid Pro code redemption: cohort = only members of the prepaid-code-redeem rollout
-          # cohort (one internal test account). Rollback: set 'off' and deploy.
-          PREPAID_CODE_REDEEM: {value: 'cohort', category: rollout}
+          # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
+          # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
+          PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout

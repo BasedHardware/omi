@@ -19,7 +19,6 @@ from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
 from config.llm_spend import (
     background_outline_flex_enabled,
     v3_outline_compact_reuse_enabled,
-    v3_summary_first_open_gating_enabled,
 )
 from database import conversations_v3_leases as leases
 from utils.executors import db_executor, run_blocking
@@ -202,12 +201,8 @@ async def summary_model_attempt():
     if foreground or background_lease is None:
         yield
         return
-    if background_outline_flex_enabled():
-        # Only authenticated, bounded Cloud Tasks deliveries can opt in.
-        preemptible = pass_budget.active()
-    else:
-        preemptible = v3_summary_first_open_gating_enabled()
-    if not preemptible:
+    # Only authenticated, bounded Cloud Tasks deliveries can opt in.
+    if not (background_outline_flex_enabled() and pass_budget.active()):
         yield
         return
     cid, token, closed_at = background_lease

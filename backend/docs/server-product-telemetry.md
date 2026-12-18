@@ -29,7 +29,12 @@ Server experiments use `POSTHOG_EXPERIMENT_CAPTURE_TOKEN` ahead of product keys.
 On the Cloud Run `backend` service it admits only the five `Subscription Auto Monthly`
 events below. The notifications job uses the same experiment transport for deferred
 notices and skips. It also records `$feature_flag_called`, `First Week Silence Day Recorded`,
-`First Week Recording Days`, `Skip Day Silence Day Recorded` and `Skip Day Recording Days`.
+`First Week Recording Days`, `Skip Day Silence Day Recorded`, `Skip Day Recording Days`,
+`Wear Morning Push Experiment Result`, `Wear Reactivation Push Result` and
+`Wear Reactivation Recorded`. PostHog keeps `$feature_flag_called` in full; an event that is
+not on the keep list of `contracts/analytics/posthog.json` (the three `Wear` events are not) is
+stored for the stable 2% per-account sample only, so their full counts are read from the job's
+pass lines.
 The silence experiments require successful synchronous capture before sending a push.
 The yearly decline experiment never gates payment or notice behavior on analytics.
 
