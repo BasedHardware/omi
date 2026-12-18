@@ -249,3 +249,20 @@ def test_direct_health_rules_fail_on_absent_samples():
     assert 'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds' in stocks['data'][0]['model']['expr']
     assert evaluate(stocks, {'A': {(): [61 - 58]}}) == {(): 1}
     assert evaluate(stocks, {'A': {(): [61 - 61]}}) == {(): 0}
+
+
+def test_retry_cap_quarantines_include_worker_lease_expiry_and_cloud_run():
+    uid = 'omi-backlog-retry-cap-quarantine-rate'
+    for path in ('alerts/backlog-state-machine.json', 'alert-rules.json'):
+        rules = json.loads((MONITORING / path).read_text())
+        rule = next(rule for rule in rules if rule['uid'] == uid)
+        query, threshold = rule['data'][:2]
+        assert query['datasourceUid'] == 'gmp-cloud-run'
+        assert query['model']['expr'] == (
+            'sum(increase(omi_capture_retry_cap_total{project_id="based-hardware",location="us-central1",'
+            'cluster=~"__run__|prod-omi-gke",'
+            'job=~"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker(-.*)?",'
+            'namespace=~"backend-integration|backend-sync|backend-sync-backfill|prod-omi-backend",'
+            'outcome="quarantine"}[30m])) or vector(0)'
+        )
+        assert threshold['model']['expression'] == '$A > 50'

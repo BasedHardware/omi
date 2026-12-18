@@ -20,7 +20,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_capture_retry_cap_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",outcome=\"quarantine\"}[30m])) or vector(0)",
+          "expr": "sum(increase(omi_capture_retry_cap_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker(-.*)?\",namespace=~\"backend-integration|backend-sync|backend-sync-backfill|prod-omi-backend\",outcome=\"quarantine\"}[30m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
