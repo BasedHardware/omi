@@ -3131,13 +3131,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+          "expr": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])), 1e-9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -6667,13 +6667,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=~\"success|failure\"}[30m]))",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"success|failure\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -6687,13 +6687,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=\"failure\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=~\"success|failure\"}[30m])), 1)",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=\"failure\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"success|failure\"}[30m])), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -6769,13 +6769,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=\"failure\"}[30m]))",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=\"failure\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -6844,7 +6844,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"pusher_session\",outcome=~\"success|failure\"}[30m]))",
+          "expr": "sum(increase(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"pusher_session\",outcome=~\"success|failure\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -6864,7 +6864,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"pusher_session\",outcome=\"failure\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"pusher_session\",outcome=~\"success|failure\"}[30m])), 1)",
+          "expr": "sum(increase(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"pusher_session\",outcome=\"failure\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"pusher_session\",outcome=~\"success|failure\"}[30m])), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -7992,7 +7992,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Cloud Run Ingestion",
-    "title": "Cloud Run metrics - names did not normalize",
+    "title": "Cloud Run metrics - Chat journey counters missing",
     "condition": "C",
     "data": [
       {
@@ -8002,13 +8002,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "count({job=\"cloud-run-application-metrics\", __name__=~\"stackdriver_.*_omi_.*\"}) or vector(0)",
+          "expr": "((count(count_over_time(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}[10m])) or vector(0)) < bool 1) + ((count(count_over_time(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}[10m])) or vector(0)) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -8108,12 +8108,12 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
-      "summary": "Cloud Run application metrics are arriving under Stackdriver-mangled names instead of their plain omi_ names",
-      "threshold": "> 0 un-normalized omi series on the cloud-run-application-metrics job for 15m",
-      "user_impact": "No user impact by itself, but every alert and dashboard built on these metrics is silently matching nothing, so a real user-facing failure on a Cloud Run path could pass unnoticed.",
-      "scope": "The metric_relabel_configs rewrite on the cloud-run-application-metrics scrape job.",
-      "verification": "List the raw series names on that job in Grafana Explore and compare them with the rewrite regex in the kube-prometheus-stack values.",
-      "safe_next_action": "Correct the rewrite regex to match the observed names and re-upgrade the monitoring release; do not add alerts against the mangled names.",
+      "summary": "Chat journey counters missing on the production GMP path",
+      "threshold": "Either backend journey counter has no samples in 10m for 15m",
+      "user_impact": "Missing samples can hide service failures and leave dashboards empty.",
+      "scope": "Production Cloud Run in us-central1 via gmp-cloud-run.",
+      "verification": "Query up and the affected family in Grafana Explore using gmp-cloud-run. Compare with the GMP datasource canary.",
+      "safe_next_action": "Check the service revision, sidecar scrape logs and query frontend authorization. Restore the last healthy path and verify fresh samples.",
       "runbook": "backend/docs/runbooks/cloud-run-metrics-ingestion.md"
     },
     "labels": {
@@ -8146,7 +8146,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Cloud Run Ingestion",
-    "title": "Cloud Run metrics - egress query rejected by Cloud Monitoring",
+    "title": "Cloud Run metrics - Census telemetry missing",
     "condition": "C",
     "data": [
       {
@@ -8156,13 +8156,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(stackdriver_monitoring_last_scrape_error{job=\"cloud-run-application-metrics\"}) or vector(0)",
+          "expr": "((count(count_over_time(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-sync|prod-omi-backend\"}[10m])) or vector(0)) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -8262,12 +8262,12 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
-      "summary": "The Cloud Run metrics exporter is failing its Cloud Monitoring queries, so no omi_ series are being imported",
-      "threshold": "stackdriver_monitoring_last_scrape_error > 0 on the cloud-run-application-metrics job for 15m",
-      "user_impact": "No direct user impact, but every Cloud Run journey metric stops arriving while the exporter Deployment stays Available and its Prometheus target stays up. Panels render empty and read as no traffic rather than no ingestion, so a real user-facing failure on a Cloud Run path can run unnoticed for as long as this is firing.",
-      "scope": "The dedicated Cloud Run metrics Stackdriver exporter and the Cloud Monitoring filter it is deployed with.",
-      "verification": "kubectl logs the <env>-omi-cloud-run-metrics-exporter Deployment. A rejected filter logs an HTTP 400 per descriptor naming the offending expression; a missing or expired Monitoring Viewer grant on its GSA logs 403.",
-      "safe_next_action": "Read the 400 back to the filter in backend/charts/monitoring/prometheus-stackdriver-exporter/<env>_omi_cloud_run_metrics_exporter.yaml, correct it, and re-run the Deploy Cloud Run Metrics Egress workflow for that environment. Cloud Monitoring rejects AND mixed with OR across resource.labels restrictions; express a disjunction as one_of(...). This egress is read-only, so nothing has to be rolled back to stop it.",
+      "summary": "Census telemetry missing on the production GMP path",
+      "threshold": "No backend-sync census observations in 10m for 15m",
+      "user_impact": "Missing samples can hide service failures and leave dashboards empty.",
+      "scope": "Production Cloud Run in us-central1 via gmp-cloud-run.",
+      "verification": "Query up and the affected family in Grafana Explore using gmp-cloud-run. Compare with the GMP datasource canary.",
+      "safe_next_action": "Check the service revision, sidecar scrape logs and query frontend authorization. Restore the last healthy path and verify fresh samples.",
       "runbook": "backend/docs/runbooks/cloud-run-metrics-ingestion.md"
     },
     "labels": {
@@ -8300,7 +8300,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Cloud Run Ingestion",
-    "title": "Cloud Run metrics - egress exporter is down",
+    "title": "Cloud Run metrics - Backend sidecar down",
     "condition": "C",
     "data": [
       {
@@ -8310,13 +8310,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "min(up{job=\"cloud-run-application-metrics\"}) or vector(0)",
+          "expr": "(max(max_over_time(up{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}[10m])) or vector(0))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -8416,12 +8416,12 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
-      "summary": "The Cloud Run metrics exporter is not being scraped, so no omi_ series can reach Prometheus",
-      "threshold": "up < 1 on the cloud-run-application-metrics job for 15m; an absent job counts as down",
-      "user_impact": "No direct user impact, but every Cloud Run journey metric stops arriving. This is the case the query-rejected alert cannot see: a crashlooping or unscraped exporter publishes no error metric at all, so an error-based rule reads healthy while nothing is ingested and panels render as no traffic.",
-      "scope": "The <env>-omi-cloud-run-metrics-exporter Deployment and the Prometheus job that scrapes it.",
-      "verification": "kubectl get pods -n <env>-omi-monitoring for the exporter. CrashLoopBackOff with \"Liveness probe failed: context deadline exceeded\" means a collection is outrunning the probe or scrape budget; compare scrape_duration_seconds against the job scrape_timeout.",
-      "safe_next_action": "Check whether the exporter is being killed mid-collection rather than failing: this path collects from Cloud Monitoring inline, so growth in Cloud Run series makes scrapes longer, and CPU limits or probe timeouts sized for an idle exporter will kill it once real data arrives. Raise capacity and the scrape budget in the exporter values and re-run Deploy Cloud Run Metrics Egress. Read-only egress, so nothing needs rolling back.",
+      "summary": "Backend sidecar down on the production GMP path",
+      "threshold": "No successful backend scrape in 10m for 15m",
+      "user_impact": "Missing samples can hide service failures and leave dashboards empty.",
+      "scope": "Production Cloud Run in us-central1 via gmp-cloud-run.",
+      "verification": "Query up and the affected family in Grafana Explore using gmp-cloud-run. Compare with the GMP datasource canary.",
+      "safe_next_action": "Check the service revision, sidecar scrape logs and query frontend authorization. Restore the last healthy path and verify fresh samples.",
       "runbook": "backend/docs/runbooks/cloud-run-metrics-ingestion.md"
     },
     "labels": {
@@ -8923,13 +8923,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(sum by (journey) (increase(omi_journey_accepted_total{journey=~\"pusher_session|capture_finalization\"}[1h])) < bool 1) * on() group_left() (sum(increase(llm_gateway_requests_total[1h])) > bool 100) or (sum by (journey) (increase(omi_journey_accepted_total{journey=\"chat_response\"}[1h])) < bool 1) * on() group_left() (sum(increase(llm_gateway_requests_total{lane_id=\"omi:auto:chat-agent\"}[1h])) > bool 20)",
+          "expr": "(sum by (journey) (increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=~\"pusher_session|capture_finalization\"}[1h])) < bool 1) * on() group_left() (sum(increase(llm_gateway_requests_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"prod-omi-gke\",job=\"prod-omi-llm-gateway\",namespace=\"prod-omi-backend\"}[1h])) > bool 100) or (sum by (journey) (increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[1h])) < bool 1) * on() group_left() (sum(increase(llm_gateway_requests_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"prod-omi-gke\",job=\"prod-omi-llm-gateway\",namespace=\"prod-omi-backend\",lane_id=\"omi:auto:chat-agent\"}[1h])) > bool 20)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -9674,13 +9674,13 @@
           "from": 90000,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(sum by (family) (rate(omi_firestore_documents_per_operation_sum[2h])) > 2 * sum by (family) (rate(omi_firestore_documents_per_operation_sum[2h] offset 24h))) and (sum by (family) (rate(omi_firestore_documents_per_operation_sum[2h])) > 100)",
+          "expr": "(sum by (family) (rate(omi_firestore_documents_per_operation_sum{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|desktop-backend|notifications-job|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[2h])) > 2 * sum by (family) (rate(omi_firestore_documents_per_operation_sum{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|desktop-backend|notifications-job|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[2h] offset 24h))) and (sum by (family) (rate(omi_firestore_documents_per_operation_sum{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|desktop-backend|notifications-job|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[2h])) > 100)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -9896,13 +9896,13 @@
           "from": 300,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_capture_finalization_failures_total{reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
+          "expr": "sum(increase(omi_capture_finalization_failures_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\",reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10010,13 +10010,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[30m]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10030,13 +10030,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=~\"success|failure\"}[30m])), 1)",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\",outcome=~\"success|failure\"}[30m])), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10165,7 +10165,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"pusher_session\"}[30m]))",
+          "expr": "sum(increase(omi_journey_accepted_total{job=\"pusher-metrics\",journey=\"pusher_session\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10185,7 +10185,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"pusher_session\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"pusher_session\",outcome=~\"success|failure\"}[30m])), 1)",
+          "expr": "sum(increase(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"pusher_session\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"pusher_session\",outcome=~\"success|failure\"}[30m])), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10308,13 +10308,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"chat_response\"}[30m]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10328,13 +10328,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=~\"success|failure\"}[30m])), 1)",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"success|failure\"}[30m])), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10410,13 +10410,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"chat_response\",outcome=\"failure\"}[30m]))",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=\"failure\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10435,7 +10435,7 @@
       "summary": "Chat response success share below the 90% paging floor with at least 20 journeys accepted and at least 5 failures in 30m",
       "threshold": "accepted >= 20 per 30m and success / (success + failure) < 0.90 and failures >= 5 per 30m",
       "user_impact": "Chat requests are terminalizing as failures; users cannot get AI chat responses.",
-      "scope": "The chat-response journey outcome on the Cloud Run backend, ingested via the cloud-run-application-metrics bridge.",
+      "scope": "The chat-response journey outcome on the Cloud Run backend, ingested via direct GMP.",
       "verification": "2026-10-19: a quiet half hour (~22 terminals) with 4 provider_request_rejected 400s on omi:auto:chat-agent drove the 30m success share to 0.81 and set both chat rules pending. The failure floor ($E >= 5) keeps 3-4 rejects in low traffic from paging. Backtest over the full retained history (2026-10-09..10-19, 10m and 5m steps): the old and new conditions both have zero sustained firings; the worst windows are 10-15 16:43Z (success 0.74, 5.1 failures, 20 accepted: still satisfies the new condition) and 10-19 18:13Z (0.81, 4.3 failures: now suppressed). Accepted per 30m is p50 21 / p90 40, so a full outage (~20+ failures per 30m) clears the floor at once.",
       "safe_next_action": "Follow the real-traffic journeys runbook; treat a low success share with real accepted traffic as a user-facing outage, not a capacity signal.",
       "runbook": "backend/docs/runbooks/real-traffic-journeys.md"
@@ -10477,13 +10477,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[1h]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -10497,13 +10497,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h])) - sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\"}[1h]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[1h])) - sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[1h]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -11094,13 +11094,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_finalization_byok_new_oldest_age_seconds and ignoring(state, lane) (time() - omi_finalization_byok_observed_at_seconds < 1200))",
+          "expr": "max(omi_finalization_byok_new_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} and ignoring(state, lane, job) (time() - omi_finalization_byok_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} < 1200))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -11986,7 +11986,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(omi_queue_oldest_ready_age_seconds) > 21600 or absent(omi_queue_oldest_ready_age_seconds) or max(omi_queue_oldest_ready_sample_unknown) > 0",
+          "expr": "max(omi_queue_oldest_ready_age_seconds{job=\"backend-listen-metrics\"}) > 21600 or absent(omi_queue_oldest_ready_age_seconds{job=\"backend-listen-metrics\"}) or max(omi_queue_oldest_ready_sample_unknown{job=\"backend-listen-metrics\"}) > 0",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -16849,13 +16849,13 @@
           "from": 21600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "((((((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[1h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[1h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[1h])), 1)) > bool 0.0864) * ((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[1h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[1h])), 1) * 0)) >= bool 4) * (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[1h])) >= bool 20)) > 0) or (((((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[6h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])), 1)) > bool 0.036) * ((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[6h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])), 1) * 0)) >= bool 7) * (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])) >= bool 40)) > 0) or (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])) * 0))",
+          "expr": "((((((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[1h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[1h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[1h])), 1)) > bool 0.0864) * ((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[1h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[1h])), 1) * 0)) >= bool 4) * (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[1h])) >= bool 20)) > 0) or (((((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[6h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])), 1)) > bool 0.036) * ((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[6h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])), 1) * 0)) >= bool 7) * (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])) >= bool 40)) > 0) or (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])) * 0))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -16978,13 +16978,13 @@
           "from": 259200,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "((((((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[24h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[24h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[24h])), 1)) > bool 0.018) * (((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[2h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[2h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[2h])), 1)) > bool 0.018) * (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[24h])) >= bool 20) * (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[2h])) >= bool 5)) > 0) or (((((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[3d])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[3d])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[3d])), 1)) > bool 0.006) * (((sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"failure|stale\"}[6h])) or (clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])), 1)) > bool 0.006) * (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[3d])) >= bool 20) * (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[6h])) >= bool 5)) > 0) or (sum(increase(omi_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\"}[3d])) * 0))",
+          "expr": "((((((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[24h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[24h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[24h])), 1)) > bool 0.018) * (((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[2h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[2h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[2h])), 1)) > bool 0.018) * (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[24h])) >= bool 20) * (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[2h])) >= bool 5)) > 0) or (((((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[3d])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[3d])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[3d])), 1)) > bool 0.006) * (((sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"failure|stale\"}[6h])) or (clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])), 1) * 0)) / clamp_min(sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])), 1)) > bool 0.006) * (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[3d])) >= bool 20) * (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[6h])) >= bool 5)) > 0) or (sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\"}[3d])) * 0))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -19752,13 +19752,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{job=\"cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",outcome!=\"success\",outcome!=\"expected_silence\"}[60m])) / sum by (namespace) (increase(omi_sync_transcription_job_total{job=\"cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
+          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",outcome!=\"success\",outcome!=\"expected_silence\"}[60m])) / sum by (namespace) (increase(omi_sync_transcription_job_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -19772,13 +19772,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{job=\"cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
+          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -19859,7 +19859,7 @@
       "summary": "A sync service is failing more than 8% of sync job attempts over 60m, regardless of its baseline",
       "threshold": "per service: (attempts with outcome != success|expected_silence) / all attempts over 60m > 8%, with >= 200 attempts in 60m, for 30m. Absolute ceiling: it does not move with the 7-day baseline, so a regression that has become the baseline still warns.",
       "user_impact": "More than 1 in 12 sync attempts on that service fail; offline recordings finalize late or not at all.",
-      "scope": "omi_sync_transcription_job_total via the cloud-run-application-metrics bridge, namespaces backend-sync and backend-sync-backfill (backend-integration emits no series). Counts terminal attempt outcomes, not finalized jobs. Pairs with omi-sync-failure-reason-step, which catches relative steps per reason; this rule catches a level that stays high.",
+      "scope": "omi_sync_transcription_job_total via direct GMP, namespaces backend-sync and backend-sync-backfill (backend-integration emits no series). Counts terminal attempt outcomes, not finalized jobs. Pairs with omi-sync-failure-reason-step, which catches relative steps per reason; this rule catches a level that stays high.",
       "verification": "2026-10-21 (Grafana proxy, attempt counter): backfill total failure share 0.58-0.87% before 10-16, 7.1% over 10-17..10-20, 8.92% in the 6h to 08:25Z, 4.76% after #22977; backend-sync 3.6% (10-17..20), 7.35% (6h to 08:25Z), 1.19% after #22977. Set at 8% with the two-lane lead while backfill internal_error (assignment_conflict) is silenced as known and owned by the backfill-conflict lane: a rise past 8% still warns. Backtest 10-14..10-21 (15m steps): 10 sustained episodes, all in the 10-17..10-21 regression (backfill 9x, backend-sync 1x), none after #22977.",
       "evaluated_bad": "backend-sync upstream_error onset 2026-10-16 (episodes from 14:38Z)",
       "evaluated_good": "backend-sync upstream_error 2.44x (2026-10-21 05Z)",
@@ -22413,13 +22413,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max((omi_batch_timeliness_new_oldest_age_seconds{leg=~\"uncommitted|quarantined|assignment_held|projection\"} >= 0) and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) or vector(0)",
+          "expr": "max((omi_batch_timeliness_new_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=~\"uncommitted|quarantined|assignment_held|projection\"} >= 0) and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200))) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -22433,13 +22433,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))))) or vector(1e9)",
+          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))))) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -22607,13 +22607,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))))) or vector(1e9)",
+          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))))) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -22740,13 +22740,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_timeliness_scan_truncated and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+          "expr": "max(omi_batch_timeliness_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200)))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -22873,13 +22873,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_record_pending_new_oldest_age_seconds and ignoring(state, lane) (time() - omi_batch_record_pending_observed_at_seconds < 900))",
+          "expr": "max(omi_batch_record_pending_new_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and ignoring(state, lane) (time() - omi_batch_record_pending_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} < 900))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23033,13 +23033,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_batch_record_pending_observed_at_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_batch_record_pending_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23192,13 +23192,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_record_pending_scan_truncated and ignoring(state, lane) (time() - omi_batch_record_pending_observed_at_seconds < 900)) or vector(1)",
+          "expr": "max(omi_batch_record_pending_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and ignoring(state, lane) (time() - omi_batch_record_pending_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} < 900)) or vector(1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23351,13 +23351,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_record_pending_count)",
+          "expr": "max(omi_batch_record_pending_count{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23510,13 +23510,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_record_seal_nojob_count)",
+          "expr": "max(omi_record_seal_nojob_count{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23669,13 +23669,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(max(omi_record_seal_nojob_scan_truncated) or vector(1)) + (((time() - max(omi_record_seal_nojob_observed_at_seconds)) >= bool 900) or vector(1))",
+          "expr": "(max(omi_record_seal_nojob_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}) or vector(1)) + (((time() - max(omi_record_seal_nojob_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"})) >= bool 900) or vector(1))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23828,13 +23828,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_enrichment_obligation_new_oldest_age_seconds{lane=\"fresh\"} and ignoring(state, lane) (time() - omi_enrichment_obligation_observed_at_seconds < 1200))",
+          "expr": "max(omi_enrichment_obligation_new_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",lane=\"fresh\"} and ignoring(state, lane) (time() - omi_enrichment_obligation_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"} < 1200))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -23988,13 +23988,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_enrichment_obligation_observed_at_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_enrichment_obligation_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -24147,13 +24147,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_enrichment_obligation_scan_truncated and ignoring(state, lane) (time() - omi_enrichment_obligation_observed_at_seconds < 1200)) or vector(1)",
+          "expr": "max(omi_enrichment_obligation_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"} and ignoring(state, lane) (time() - omi_enrichment_obligation_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"} < 1200)) or vector(1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -24306,13 +24306,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_enrichment_obligation_count{lane=\"backfill\"})",
+          "expr": "max(omi_enrichment_obligation_count{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",lane=\"backfill\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -24465,13 +24465,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_finalization_byok_observed_at_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_finalization_byok_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -24624,13 +24624,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_finalization_byok_scan_truncated and ignoring(state, lane) (time() - omi_finalization_byok_observed_at_seconds < 1200)) or vector(1)",
+          "expr": "max(omi_finalization_byok_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} and ignoring(state, lane, job) (time() - omi_finalization_byok_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} < 1200)) or vector(1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -24913,13 +24913,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max((sum without(kind) (omi_finalization_pair_new_mismatch)) and topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and (time() - omi_finalization_pair_observed_at_seconds < 2100))",
+          "expr": "max((sum without(kind) (omi_finalization_pair_new_mismatch{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"})) and ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}) and ignoring(job) (time() - omi_finalization_pair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} < 2100))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -25070,13 +25070,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max((sum without(kind) (omi_finalization_pair_mismatch)) and topk by(leg) (1, omi_finalization_pair_observed_at_seconds))",
+          "expr": "max((sum without(kind) (omi_finalization_pair_mismatch{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"})) and ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -25229,13 +25229,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - min(max by(leg) (omi_finalization_pair_observed_at_seconds))) or vector(1e9)",
+          "expr": "(time() - min(max by(leg) (omi_finalization_pair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}))) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -25388,13 +25388,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_finalization_pair_scan_truncated and topk by(leg) (1, omi_finalization_pair_observed_at_seconds) and (time() - omi_finalization_pair_observed_at_seconds < 2100)) or vector(1)",
+          "expr": "max(omi_finalization_pair_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} and ignoring(job) topk by(leg) (1, omi_finalization_pair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}) and ignoring(job) (time() - omi_finalization_pair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"} < 2100)) or vector(1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -25547,13 +25547,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_enrichment_summary_repair_count)",
+          "expr": "max(omi_enrichment_summary_repair_count{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -25706,13 +25706,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_enrichment_summary_repair_observed_at_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_enrichment_summary_repair_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -26117,13 +26117,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_projection_drain_oldest_age_seconds and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) or vector(0)",
+          "expr": "max(omi_batch_projection_drain_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200))) or vector(0)",
           "instant": true,
           "intervalMs": 60000,
           "maxDataPoints": 43200,
@@ -26227,13 +26227,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max by (leg) (omi_batch_held_oldest_age_seconds{leg=~\"quarantine_held|assignment_held|record_pending\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+          "expr": "max by (leg) (omi_batch_held_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=~\"quarantine_held|assignment_held|record_pending\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200)))",
           "instant": true,
           "intervalMs": 60000,
           "maxDataPoints": 43200,
@@ -26336,13 +26336,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_held_expired_units and (time() - omi_batch_held_expired_observed_at_seconds < 900)) or vector(0)",
+          "expr": "max(omi_batch_held_expired_units{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and (time() - omi_batch_held_expired_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} < 900)) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -26356,13 +26356,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_batch_held_expired_total[30m])) or vector(0)",
+          "expr": "sum(increase(omi_batch_held_expired_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[30m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -26376,13 +26376,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_batch_held_expired_observed_at_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_batch_held_expired_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -26908,13 +26908,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) > 1000) and on() (delta((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))))[1h:5m]) > 50)) or (max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) >= 10000) or on() vector(0))",
+          "expr": "(((max(omi_batch_timeliness_backlog_units{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200))) > 1000) and on() (delta((max(omi_batch_timeliness_backlog_units{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200))))[1h:5m]) > 50)) or (max(omi_batch_timeliness_backlog_units{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200))) >= 10000) or on() vector(0))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -28945,7 +28945,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Scrape health",
-    "title": "cloud-run-application-metrics scrape health (down/absent/empty)",
+    "title": "Cloud Run metrics - Sync sidecar down",
     "condition": "B",
     "data": [
       {
@@ -28955,13 +28955,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(absent(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) or (min(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
+          "expr": "(max(max_over_time(up{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) or vector(0)) < bool 1",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -29021,12 +29021,12 @@
     "annotations": {
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
-      "summary": "cloud-run-application-metrics scrape targets are down, absent or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"} over 15m < 1, sustained 30m",
-      "user_impact": "Cloud Run omi_* journey, batch and owner-recognition alerts may go blind; this is not confirmed user impact.",
-      "scope": "prod-omi-cloud-run-metrics-exporter and prod-omi-cloud-run-sync-metrics-exporter in prod-omi-monitoring; only total release loss is detected.",
-      "verification": "Inspect both exporter releases and logs in prod-omi-monitoring. Empty scrapes with up=1 can indicate Cloud Monitoring filter rejection; check collection errors and scrape sample counts.",
-      "safe_next_action": "Confirm filter rejection or resource starvation in exporter logs before restoring known-good filters or requests through the documented monitoring Helm path."
+      "summary": "Sync sidecar down on the production GMP path",
+      "threshold": "No successful backend-sync scrape in 10m for 30m",
+      "user_impact": "Missing samples can hide service failures and leave dashboards empty.",
+      "scope": "Production Cloud Run in us-central1 via gmp-cloud-run.",
+      "verification": "Query up and the affected family in Grafana Explore using gmp-cloud-run. Compare with the GMP datasource canary.",
+      "safe_next_action": "Check the service revision, sidecar scrape logs and query frontend authorization. Restore the last healthy path and verify fresh samples."
     },
     "labels": {
       "severity": "warning",
@@ -29675,13 +29675,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_record_dead_letter_units and (time() - omi_batch_record_dead_letter_observed_at_seconds < 900)) or vector(0)",
+          "expr": "max(omi_batch_record_dead_letter_units{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and (time() - omi_batch_record_dead_letter_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} < 900)) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -29695,13 +29695,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_batch_record_dead_letter_total[30m])) or vector(0)",
+          "expr": "sum(increase(omi_batch_record_dead_letter_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[30m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -29715,13 +29715,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_batch_record_dead_letter_observed_at_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_batch_record_dead_letter_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -29982,13 +29982,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max(omi_held_content_fleet_snapshot_timestamp_seconds)",
+          "expr": "time() - max(omi_held_content_fleet_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30116,13 +30116,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_held_oldest_age_seconds{leg=\"staged_input\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+          "expr": "max(omi_batch_held_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=\"staged_input\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200)))",
           "instant": true,
           "intervalMs": 60000,
           "maxDataPoints": 43200,
@@ -30222,13 +30222,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_capture_retry_cap_total{outcome=\"quarantine\"}[30m])) or vector(0)",
+          "expr": "sum(increase(omi_capture_retry_cap_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",outcome=\"quarantine\"}[30m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30355,13 +30355,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_backlog_state_transitions_total{transition=\"held_redrive_budget_spent\"}[1h])) or vector(0)",
+          "expr": "sum(increase(omi_backlog_state_transitions_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",transition=\"held_redrive_budget_spent\"}[1h])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30488,13 +30488,13 @@
           "from": 691200,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_backlog_state_transitions_total{transition=\"held_redrive_budget_spent\"}[1h])) or vector(0)",
+          "expr": "sum(increase(omi_backlog_state_transitions_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",transition=\"held_redrive_budget_spent\"}[1h])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30619,13 +30619,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)",
+          "expr": "sum(increase(omi_record_token_late_append_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher|prod-omi-batch-pipeline-worker|record-seal-repair|record-seal-worker\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[5m])) > 0 or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30730,7 +30730,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(deriv((last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:]))[30m:]) >= bool 0) and on() (last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:]) > 0) and on() (sum(increase(omi_record_token_lease_expired_sealed_total[1h])) > 0) or vector(0)",
+          "expr": "(deriv((last_over_time((max(omi_record_seal_oldest_age_seconds{job=~\"record-seal-worker-metrics|record-seal-worker|record-seal-repair\"} >= 0))[10m:]))[30m:]) >= bool 0) and on() (last_over_time((max(omi_record_seal_oldest_age_seconds{job=~\"record-seal-worker-metrics|record-seal-worker|record-seal-repair\"} >= 0))[10m:]) > 0) and on() (sum(increase(omi_record_token_lease_expired_sealed_total{job=~\"record-seal-worker-metrics|record-seal-worker|record-seal-repair\"}[1h])) > 0) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -32233,13 +32233,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -32363,13 +32363,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(omi_batch_pipeline_census_registered_stocks or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+          "expr": "sum((omi_batch_pipeline_census_registered_stocks{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} > 0) and topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} > (time() - 1800) and ignoring(machine, state) topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -33584,13 +33584,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_held_oldest_age_seconds{leg=\"idle_backlog\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+          "expr": "max(omi_batch_held_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=\"idle_backlog\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200)))",
           "instant": true,
           "intervalMs": 60000,
           "maxDataPoints": 43200,
@@ -37507,16 +37507,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -37605,16 +37605,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -37703,16 +37703,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -37801,16 +37801,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -37899,16 +37899,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -37994,16 +37994,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -38089,16 +38089,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }
@@ -38187,16 +38187,16 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "refId": "A",
           "intervalMs": 60000,
           "maxDataPoints": 20,
-          "expr": "(max(omi_client_device_signal_hourly_owners{signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+          "expr": "(max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} == scalar(max(omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}))) and ((time() - omi_client_device_signal_hour_start_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}) < 8100) and (omi_client_device_signal_reporting_owners{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"} > 0)))))",
           "instant": true,
           "range": false
         }

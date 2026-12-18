@@ -208,8 +208,10 @@ def test_metrics_and_alert_declare_record_inflow_and_fresh_stock():
         (Path(__file__).parents[2] / 'charts/monitoring/alerts/batch-record-dead-letter.json').read_text()
     )[0]
     expressions = {item['refId']: item['model'].get('expr', '') for item in alert['data']}
-    assert 'increase(omi_batch_record_dead_letter_total[30m])' in expressions['B']
-    assert 'omi_batch_record_dead_letter_observed_at_seconds < 900' in expressions['A']
+    from tests.unit.test_timeliness_metrics_are_scraped import SCOPE
+
+    assert f'increase(omi_batch_record_dead_letter_total{{{SCOPE}}}[30m])' in expressions['B']
+    assert f'omi_batch_record_dead_letter_observed_at_seconds{{{SCOPE}}} < 900' in expressions['A']
     assert alert['labels']['tier'] == 'agent'
 
 

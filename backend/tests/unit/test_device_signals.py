@@ -144,11 +144,15 @@ def test_eight_device_signal_rules_fire_with_prometheus_and_grafana(tmp_path):
         ):
             frames = {"A": {(): [expected]} if expected is not None else {}}
             assert evaluate(rule, frames) == ({(): float(expected)} if expected is not None else {})
+            scope = (
+                'project_id="based-hardware",location="us-central1",cluster="__run__",'
+                'job="omi-cloud-run-application-metrics",namespace="backend"'
+            )
             metrics = {
-                f'omi_client_device_signal_hourly_owners{{signal="{signal}"}}': count,
-                f'omi_client_device_signal_baseline_owners{{signal="{signal}"}}': baseline,
-                "omi_client_device_signal_hour_start_seconds": hour,
-                "omi_client_device_signal_reporting_owners": coverage,
+                f'omi_client_device_signal_hourly_owners{{{scope},signal="{signal}"}}': count,
+                f'omi_client_device_signal_baseline_owners{{{scope},signal="{signal}"}}': baseline,
+                f"omi_client_device_signal_hour_start_seconds{{{scope}}}": hour,
+                f"omi_client_device_signal_reporting_owners{{{scope}}}": coverage,
             }
             cases.append(
                 {

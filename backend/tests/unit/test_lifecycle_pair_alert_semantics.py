@@ -27,7 +27,16 @@ def _observations(new_count, new_leg='jobs'):
             ('omi_finalization_pair_observed_at_seconds', observed, False),
             ('omi_finalization_pair_scan_truncated', blind, False),
         ):
-            series_labels = labels + (',kind="conv_processing_job_terminal"' if kind else '')
+            job = (
+                'prod-omi-backend-listen' if metric.endswith('observed_at_seconds') else 'prod-omi-backend-listen-bulk'
+            )
+            source = (
+                'cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend"'
+                if service == 'backend'
+                else f'cluster="prod-omi-gke",job="{job}",namespace="prod-omi-backend"'
+            )
+            source += ',project_id="based-hardware",location="us-central1"'
+            series_labels = source + ',' + labels + (',kind="conv_processing_job_terminal"' if kind else '')
             values = ['_'] * (observed // 60) + [str(value)] * (41 - observed // 60)
             result.append({'series': f'{metric}{{{series_labels}}}', 'values': ' '.join(values)})
     return result

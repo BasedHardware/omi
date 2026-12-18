@@ -14,13 +14,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max((omi_batch_timeliness_new_oldest_age_seconds{leg=~\"uncommitted|quarantined|assignment_held|projection\"} >= 0) and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) or vector(0)",
+          "expr": "max((omi_batch_timeliness_new_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\",leg=~\"uncommitted|quarantined|assignment_held|projection\"} >= 0) and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200))) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -34,13 +34,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))))) or vector(1e9)",
+          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))))) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -208,13 +208,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))))) or vector(1e9)",
+          "expr": "(time() - max((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))))) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -341,13 +341,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_batch_timeliness_scan_truncated and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+          "expr": "max(omi_batch_timeliness_scan_truncated{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker\",namespace=~\"backend-integration|prod-omi-backend\"}[20m]) < 1200)))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

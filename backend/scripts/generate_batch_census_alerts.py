@@ -26,6 +26,10 @@ DASHBOARD_UID = 'omi-batch-stuck-census'
 DASHBOARD_URL = f'https://monitor.omi.me/d/{DASHBOARD_UID}'
 # An age reading is only useful while its own observation is fresh. The
 # scheduler runs every ten minutes; thirty minutes leaves two missed runs.
+CENSUS = (
+    '{project_id="based-hardware",location="us-central1",cluster="__run__",'
+    'job="omi-cloud-run-application-metrics",namespace="backend-sync"}'
+)
 FRESH_SECONDS = 1800
 SNAPSHOT_FRESH_SECONDS = 15 * 60
 BLIND_UID = 'omi-census-stocks-blind'
@@ -38,9 +42,9 @@ def _query(ref_id: str, expr: str) -> dict:
         'refId': ref_id,
         'queryType': '',
         'relativeTimeRange': {'from': 900, 'to': 0},
-        'datasourceUid': 'prometheus',
+        'datasourceUid': 'gmp-cloud-run',
         'model': {
-            'datasource': {'type': 'prometheus', 'uid': 'prometheus'},
+            'datasource': {'type': 'prometheus', 'uid': 'gmp-cloud-run'},
             'expr': expr,
             'instant': True,
             'intervalMs': 1000,
@@ -154,8 +158,6 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
     rule['ruleGroup'] = 'Durable queue flow'
     rule['for'] = '1m'
     rule['noDataState'] = 'OK'
-    rule['data'][0]['datasourceUid'] = 'gmp-cloud-run'
-    rule['data'][0]['model']['datasource']['uid'] = 'gmp-cloud-run'
     rule['annotations'].update(
         scope='Production durable queue transitions, aggregated by logical queue.',
         user_impact='A queue or release decision needs its owner before more work accumulates.',
@@ -320,10 +322,13 @@ def rules() -> list[dict]:
     )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
+    # Join both operands to the same completed pass. An ungrouped count
+    # can't subtract from a labeled gauge. Missing inputs must reach Alerting.
+    newest = f'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})'
     snapshot_blind = _blind_rule(
         SNAPSHOT_BLIND_UID,
         'Batch stuck-state census has not completed',
-        '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
+        f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})) or vector(1e9)',
         'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
         threshold=SNAPSHOT_FRESH_SECONDS,
         pending='0s',
@@ -342,9 +347,9 @@ def rules() -> list[dict]:
         _blind_rule(
             BLIND_UID,
             'Batch stuck-state census is missing stocks',
-            '(omi_batch_pipeline_census_registered_stocks or vector(0)) '
-            '- count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds '
-            f'> (time() - {FRESH_SECONDS})))',
+            f'sum((omi_batch_pipeline_census_registered_stocks{CENSUS} > 0) and {newest}) '
+            f'- count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds{CENSUS} '
+            f'> (time() - {FRESH_SECONDS}) and ignoring(machine, state) {newest}))',
             'One or more registered stocks has no fresh observation; its count and age are unmeasured.',
         )
     )

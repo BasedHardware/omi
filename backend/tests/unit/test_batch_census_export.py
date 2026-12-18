@@ -676,7 +676,7 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
     assert by_uid[module.BLIND_UID]['for'] == '15m'
     assert module.SNAPSHOT_FRESH_SECONDS == 900
     assert rule['data'][0]['model']['expr'] == (
-        '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
+        f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{module.CENSUS})) or vector(1e9)'
     )
     assert rule['data'][1]['model']['expression'] == '$A > 900'
     assert rule['for'] == '0s' and rule['isPaused'] is False
@@ -916,18 +916,25 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
             metric_names(node['model'].get('expr', ''))
             for rule in module.rules()
             for node in rule['data']
-            if prometheus(node) and node['datasourceUid'] == 'prometheus'
+            if rule['uid'] in (module.SNAPSHOT_BLIND_UID, module.BLIND_UID)
+            and prometheus(node)
+            and node['datasourceUid'] == 'gmp-cloud-run'
         )
     )
-    assert queried
-    assert queried <= set(json.loads((MONITORING / 'metric-inventory.prod.json').read_text())['declared_metrics'])
+    assert queried == {
+        'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+        'omi_batch_pipeline_census_registered_stocks',
+        'omi_batch_pipeline_census_state_observed_at_seconds',
+    }
+    inventory = json.loads((MONITORING / 'metric-inventory.prod.json').read_text())
+    assert queried <= set(inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics'])
 
     gmp = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(item for item in gmp['spec']['endpoints'][0]['metricRelabeling'] if item['action'] == 'keep')['regex']
     for name in queried:
         assert re.fullmatch(keep, name), f'{name} is dropped by the sync GMP keep rule'
 
-    for exporter in ('prod_sync_omi_cloud_run_metrics_exporter.yaml', 'dev_sync_omi_cloud_run_metrics_exporter.yaml'):
+    for exporter in ('dev_sync_omi_cloud_run_metrics_exporter.yaml',):
         values = yaml.safe_load((MONITORING / 'prometheus-stackdriver-exporter' / exporter).read_text())
         prefixes = values['stackdriver']['metrics']['prefixes']
         assert any(

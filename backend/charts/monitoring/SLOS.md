@@ -23,9 +23,9 @@ live bad / eligible:
 sum(increase(omi_live_session_transcript_outcome_total{job="backend-listen-metrics",outcome="no_transcript"}[10d])) / sum(increase(omi_live_session_transcript_outcome_total{job="backend-listen-metrics",outcome=~"transcribed|no_transcript"}[10d]))
 ```
 
-chat bad / accepted:
+Chat bad / accepted on `gmp-cloud-run`
 ```promql
-sum(increase(omi_journey_terminal_total{job="cloud-run-application-metrics",journey="chat_response",outcome=~"failure|stale"}[10d])) / sum(increase(omi_journey_accepted_total{job="cloud-run-application-metrics",journey="chat_response"}[10d]))
+sum(increase(omi_journey_terminal_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response",outcome=~"failure|stale"}[10d])) / sum(increase(omi_journey_accepted_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response"}[10d]))
 ```
 
 pusher bad / terminal:
@@ -63,7 +63,7 @@ Chat bad events are explicit terminals `outcome=~"failure|stale"`, divided by
 accepted work `clamp_min(..., 1)`. `cancelled` stays out of the numerator
 because it includes client disconnects. Over these 10 days chat `failure` was
 14.03, `stale` was 0, and `cancelled` was 0. `omi_journey_*` for chat is
-scraped from Cloud Run (`job="cloud-run-application-metrics"`). Per-instance
+scraped from Cloud Run (`project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend"`). Per-instance
 series churn makes `sum(increase(accepted)) - sum(increase(success))` invent
 phantom misses, so chat does not use that subtraction. A total chat outage
 that produces failure terminals is paged by

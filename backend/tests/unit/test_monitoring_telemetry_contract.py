@@ -40,11 +40,7 @@ ALERT_RULES = MONITORING / 'alert-rules.json'
 PARAKEET_SERVICEMONITOR = REPO / 'backend/charts/parakeet' / 'templates' / 'servicemonitor.yaml'
 STACKDRIVER_EXPORTER = MONITORING / 'prometheus-stackdriver-exporter' / 'prod_omi_stackdriver_exporter.yaml'
 STACKDRIVER_EXPORTER_DEV = MONITORING / 'prometheus-stackdriver-exporter' / 'dev_omi_stackdriver_exporter.yaml'
-CLOUD_RUN_EXPORTER = MONITORING / 'prometheus-stackdriver-exporter' / 'prod_omi_cloud_run_metrics_exporter.yaml'
 CLOUD_RUN_EXPORTER_DEV = MONITORING / 'prometheus-stackdriver-exporter' / 'dev_omi_cloud_run_metrics_exporter.yaml'
-CLOUD_RUN_SYNC_EXPORTER = (
-    MONITORING / 'prometheus-stackdriver-exporter' / 'prod_sync_omi_cloud_run_metrics_exporter.yaml'
-)
 CLOUD_RUN_SYNC_EXPORTER_DEV = (
     MONITORING / 'prometheus-stackdriver-exporter' / 'dev_sync_omi_cloud_run_metrics_exporter.yaml'
 )
@@ -160,7 +156,7 @@ def test_every_record_token_alert_metric_survives_its_producer_scrape_filters(en
             assert passes(metric, paths[producer]), (producer, metric)
         if 'sync' in producers[metric]:
             assert passes(metric, shared_relabels)
-            for profile in ('', 'sync_'):
+            for profile in ('', 'sync_') if env == 'dev' else ():
                 path = (
                     MONITORING / f'prometheus-stackdriver-exporter/{env}_{profile}omi_cloud_run_metrics_exporter.yaml'
                 )
@@ -400,11 +396,8 @@ CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
 
 @pytest.mark.parametrize(
     ('path', 'project_id', 'service_account'),
-    (
-        (CLOUD_RUN_EXPORTER, 'based-hardware', 'prod-omi-prometheus-stackdriver-exporter'),
-        (CLOUD_RUN_EXPORTER_DEV, 'based-hardware-dev', 'dev-omi-prometheus-stackdriver-exporter'),
-    ),
-    ids=('prod', 'dev'),
+    ((CLOUD_RUN_EXPORTER_DEV, 'based-hardware-dev', 'dev-omi-prometheus-stackdriver-exporter'),),
+    ids=('dev',),
 )
 def test_cloud_run_metrics_exporter_is_scoped_and_rate_limited(path, project_id, service_account):
     # Both environments are asserted: the dev values file is what the automatic
@@ -432,11 +425,8 @@ def test_cloud_run_metrics_exporter_is_scoped_and_rate_limited(path, project_id,
 
 @pytest.mark.parametrize(
     ('path', 'env', 'project_id'),
-    (
-        (CLOUD_RUN_SYNC_EXPORTER, 'prod', 'based-hardware'),
-        (CLOUD_RUN_SYNC_EXPORTER_DEV, 'dev', 'based-hardware-dev'),
-    ),
-    ids=('prod', 'dev'),
+    ((CLOUD_RUN_SYNC_EXPORTER_DEV, 'dev', 'based-hardware-dev'),),
+    ids=('dev',),
 )
 def test_cloud_run_sync_metrics_exporter_imports_only_consumed_families(path, env, project_id):
     values = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -453,7 +443,7 @@ def test_cloud_run_sync_metrics_exporter_imports_only_consumed_families(path, en
     assert values['serviceAccount'] == {'create': False, 'name': f'{env}-omi-prometheus-stackdriver-exporter'}
 
 
-@pytest.mark.parametrize('env', ('prod', 'dev'))
+@pytest.mark.parametrize('env', ('dev',))
 def test_cloud_run_application_job_scrapes_both_exporter_releases(env):
     text = (MONITORING / 'kube-prometheus-stack' / f'{env}_omi_monitoring_values.yaml').read_text(encoding='utf-8')
     job = text[text.index('- job_name: cloud-run-application-metrics') :]
@@ -468,8 +458,8 @@ def test_cloud_run_application_job_scrapes_both_exporter_releases(env):
 
 @pytest.mark.parametrize(
     'path',
-    (CLOUD_RUN_EXPORTER, CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER, CLOUD_RUN_SYNC_EXPORTER_DEV),
-    ids=('prod', 'dev', 'sync-prod', 'sync-dev'),
+    (CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER_DEV),
+    ids=('dev', 'sync-dev'),
 )
 def test_cloud_run_metrics_exporter_can_outlast_its_own_scrape(path):
     """The exporter collects from Cloud Monitoring inline, so it must be sized for it.
@@ -500,8 +490,8 @@ def test_cloud_run_metrics_exporter_can_outlast_its_own_scrape(path):
 
 @pytest.mark.parametrize(
     'path',
-    (CLOUD_RUN_EXPORTER, CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER, CLOUD_RUN_SYNC_EXPORTER_DEV),
-    ids=('prod', 'dev', 'sync-prod', 'sync-dev'),
+    (CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER_DEV),
+    ids=('dev', 'sync-dev'),
 )
 def test_cloud_run_metrics_exporter_filter_has_no_mixed_and_or(path):
     # A narrow static tripwire for the one shape that took the bridge down, not a
@@ -722,7 +712,7 @@ def _cloud_run_scrape_job(env: str) -> dict:
     return next(job for job in configs if job["job_name"] == CLOUD_RUN_SCRAPE_JOB)
 
 
-@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("env", ["dev"])
 def test_cloud_run_metrics_are_renamed_back_to_their_plain_prometheus_names(env):
     """Ingested-but-unmatched is the same outage as never-ingested.
 
@@ -788,7 +778,7 @@ def test_the_rewrite_regex_leaves_every_other_series_alone(untouched):
 CLOUD_MONITORING_CUSTOM_REWRITE = "stackdriver_generic_task_custom_googleapis_com_(omi_.+)"
 
 
-@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("env", ["dev"])
 def test_custom_metric_api_aggregates_are_renamed_back_too(env):
     """backend-sync writes omi_sync_phase_* through the custom-metric API, which the
     exporter names stackdriver_generic_task_custom_googleapis_com_<name>. Leaving them
@@ -810,9 +800,7 @@ def test_custom_metric_api_aggregates_are_renamed_back_too(env):
     assert not [m for m in inventory["metrics"] if re.fullmatch(r"stackdriver_.*_omi_.*", m)]
 
 
-@pytest.mark.parametrize(
-    'path', [CLOUD_RUN_EXPORTER, CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER, CLOUD_RUN_SYNC_EXPORTER_DEV]
-)
+@pytest.mark.parametrize('path', [CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER_DEV])
 def test_held_dead_letter_producer_families_reach_the_volume_alert_through_each_cloud_run_bridge(path):
     from prometheus_client import CollectorRegistry
     from utils.batch_pipeline.metrics import QueueMetrics
@@ -836,9 +824,7 @@ def test_held_dead_letter_producer_families_reach_the_volume_alert_through_each_
     assert all(name in queries for name in families)
 
 
-@pytest.mark.parametrize(
-    'path', [CLOUD_RUN_EXPORTER, CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER, CLOUD_RUN_SYNC_EXPORTER_DEV]
-)
+@pytest.mark.parametrize('path', [CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER_DEV])
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
 def test_record_dead_letter_alert_metrics_survive_each_ingestion_allowlist(path, profile):
     from prometheus_client import CollectorRegistry
@@ -916,7 +902,7 @@ def _imported(family, prefixes):
     return False
 
 
-@pytest.mark.parametrize('env', ['prod', 'dev'])
+@pytest.mark.parametrize('env', ['dev'])
 def test_backlog_alert_metric_families_are_imported_by_the_cloud_run_exporters(env):
     """Alert-to-importer wiring: a family no exporter imports reads as vector(0), so its alert never fires.
 
@@ -930,7 +916,6 @@ def test_backlog_alert_metric_families_are_imported_by_the_cloud_run_exporters(e
     backtest = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(backtest)
     exporters = {
-        'prod': (CLOUD_RUN_EXPORTER, CLOUD_RUN_SYNC_EXPORTER),
         'dev': (CLOUD_RUN_EXPORTER_DEV, CLOUD_RUN_SYNC_EXPORTER_DEV),
     }[env]
     rules = json.loads(BACKLOG_ALERTS.read_text(encoding='utf-8'))

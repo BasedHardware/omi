@@ -12,7 +12,7 @@ import subprocess
 import pytest
 import yaml
 
-from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST
+from tests.unit.test_timeliness_metrics_are_scraped import SCOPE, FRESH_NEWEST
 
 from config.batch_timeliness import timeliness_interval_seconds
 
@@ -84,7 +84,9 @@ def test_batch_alarm_requires_freshness_and_keeps_the_two_hour_contract():
 
 def test_held_backlog_growth_or_saturation_contract_and_mirrors():
     rule = RULES['omi-batch-held-backlog-growing']
-    stock = 'max(omi_batch_timeliness_backlog_units{leg="assignment_held"} ' f'and ignoring(leg) {FRESH_NEWEST})'
+    stock = (
+        f'max(omi_batch_timeliness_backlog_units{{{SCOPE},leg="assignment_held"}} ' f'and ignoring(leg) {FRESH_NEWEST})'
+    )
     assert rule['data'][0]['model']['expr'] == (
         f'((({stock} > 1000) and on() (delta(({stock})[1h:5m]) > 50)) ' f'or ({stock} >= 10000) or on() vector(0))'
     )
@@ -133,7 +135,17 @@ def test_held_backlog_saturation_promql_and_pending_window(tmp_path, monkeypatch
         if inputs is None:
             # Keep the original growth/drain controls at a valid 60s cadence;
             # worst-cadence pending proofs below use explicit 600s stair steps.
-            inputs = replica(stock, '0+60x90' if observed is None else observed, {})
+            inputs = replica(
+                stock,
+                '0+60x90' if observed is None else observed,
+                {
+                    'project_id': 'based-hardware',
+                    'location': 'us-central1',
+                    'cluster': 'prod-omi-gke',
+                    'namespace': 'prod-omi-backend',
+                    'job': 'prod-omi-batch-pipeline-worker',
+                },
+            )
         checks = checkpoints if checkpoints is not None else [(when, expected, firing)]
         return {
             'name': name,
@@ -181,11 +193,11 @@ def test_held_backlog_saturation_promql_and_pending_window(tmp_path, monkeypatch
     # and job/instance. GMP/bridged targets can also carry these resource labels.
     # Match every shared label, rather than hard-coding a smaller identity list.
     identity = {
-        'project_id': 'fixture-project',
-        'location': 'fixture-location',
-        'cluster': 'fixture-cluster',
-        'namespace': 'fixture-namespace',
-        'job': 'batch-pipeline-worker-metrics',
+        'project_id': 'based-hardware',
+        'location': 'us-central1',
+        'cluster': 'prod-omi-gke',
+        'namespace': 'prod-omi-backend',
+        'job': 'prod-omi-batch-pipeline-worker',
         'instance': 'replica-a:9090',
         'pod': 'replica-a',
         'service': 'fixture-service',

@@ -14,13 +14,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)",
+          "expr": "sum(increase(omi_record_token_late_append_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher|prod-omi-batch-pipeline-worker|record-seal-repair|record-seal-worker\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[5m])) > 0 or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -125,7 +125,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(deriv((last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:]))[30m:]) >= bool 0) and on() (last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:]) > 0) and on() (sum(increase(omi_record_token_lease_expired_sealed_total[1h])) > 0) or vector(0)",
+          "expr": "(deriv((last_over_time((max(omi_record_seal_oldest_age_seconds{job=~\"record-seal-worker-metrics|record-seal-worker|record-seal-repair\"} >= 0))[10m:]))[30m:]) >= bool 0) and on() (last_over_time((max(omi_record_seal_oldest_age_seconds{job=~\"record-seal-worker-metrics|record-seal-worker|record-seal-repair\"} >= 0))[10m:]) > 0) and on() (sum(increase(omi_record_token_lease_expired_sealed_total{job=~\"record-seal-worker-metrics|record-seal-worker|record-seal-repair\"}[1h])) > 0) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

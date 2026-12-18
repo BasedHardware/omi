@@ -24,7 +24,7 @@ no-data semantics lives in [`expected-targets.prod.yaml`](./expected-targets.pro
   result one with the same labels. Always-on rules aggregate the absent/down
   branch to a single unlabeled result before adding the empty branch.
 - These rules do not pin autoscaling target counts. For multi-release jobs
-  (Parakeet main/LID and the two Cloud Run exporters), a silently deleted release
+  (Parakeet main/LID), a silently deleted release
   is not detected while another release remains healthy. Whole-job absence takes
   roughly 35m to fire, including Prometheus staleness and the 30m pending period.
 - `omi-scrape-backend-integration` (SCA-8627) covers the opposite gap for Cloud
@@ -257,7 +257,7 @@ Alert rules moved to `gmp-cloud-run` after a shadow comparison:
   (2026-12-02T23:00Z to 2026-12-03T23:00Z, read 2026-12-03 23:34Z to 23:49Z) still fires on soniox
   at every point and on modulate until 17:10Z; both are expected until their emitter fixes land.
   Evidence: `omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow-2/fallback-new-selector-readback.json`.
-- The three `omi-slo-*-warning` rules stay in-cluster. GMP `increase()` over 24h and 3d windows
+- Live and pusher warning rules stay in-cluster. Chat cutover is held pending parity. GMP `increase()` over 24h and 3d windows
   overcounts, and the rewrite from hour-aligned 1h tiles
   (`sum(sum_over_time((sum(increase(X[1h])))[24h:1h]))`) lags by up to an hour, so 2h and 6h windows
   miss the 5% gate. In the 2026-12-02T23:00Z to 2026-12-03T23:00Z shadow, decisions differed at
@@ -313,18 +313,12 @@ Alert rules moved to `gmp-cloud-run` after a shadow comparison:
 
 Note: Stackdriver exporter is scraped by Prometheus (job `prometheus-stackdriver-metrics`), then prometheus-adapter queries Prometheus for those metrics. The exporter does not feed the adapter directly.
 
-Cloud Run application metrics take a push-then-pull bridge because a public URL scrape reaches only one random autoscaled instance. Each `backend` and `desktop-backend` instance exposes its registry on loopback port 9090 to Google's Managed Service for Prometheus sidecar. The sidecar writes `prometheus.googleapis.com/omi_*` to Cloud Monitoring. A separate, rate-limited Stackdriver exporter imports Cloud Run backend, desktop-backend, sync services, and notifications-job, and Prometheus scrapes it as `cloud-run-application-metrics`. The checked-in namespace allowlist includes those services and `notifications-job`; deployed ingestion still requires each sidecar and the matching metrics-egress release (see below). Sync intake and sync conversation shape are readable today through Cloud Logging of `omi_sync_intake` and `omi_conversation_shape`. See [`../../docs/runbooks/cloud-run-metrics-ingestion.md`](../../docs/runbooks/cloud-run-metrics-ingestion.md).
-
-The Cloud Run exporter `metrics.interval: 10m` is the query lookback, not the
-polling cadence. Prometheus scrapes these exporters every 120s in prod, once per
-replica. Their one-hour `monitoring.descriptor-cache-ttl` caches descriptor
-discovery only; time series are still read inline on every scrape. New metric
-descriptors can take up to one hour to appear (restart the exporter to discover
-them immediately). This reduces descriptor API traffic and collection work,
-not the billed `ListTimeSeries` units. Verify `up`, scrape errors, family
-coverage and alert inputs after the metrics-egress release; keep the existing
-scrape interval, lookback, filters and family lists. Revert the extra argument
-to roll back descriptor caching.
+Production Cloud Run readers use `gmp-cloud-run` through the existing
+`prod-omi-gmp-query-frontend`. A public URL scrape reaches only one instance.
+Keep the loopback sidecars and the frontend's Workload Identity intact.
+**Release hold** — follow the [reader comparison and rollback procedure](../../docs/runbooks/cloud-run-metrics-ingestion.md)
+before removing either production copy. The earlier chat warning discrepancy
+above remains relevant even when one later window matches.
 
 ## Components
 
@@ -362,9 +356,11 @@ Pods set annotations (`prometheus.io/scrape: "true"`, `prometheus.io/port`, `pro
 
 Backend-listen, pusher, and llm-gateway require bearer token auth via the `metrics-scrape-token` secret.
 
-**3. Cloud Run GMP sidecar -> Cloud Monitoring -> isolated Stackdriver exporter**
+**3. Cloud Run GMP sidecar → Cloud Monitoring → GMP query frontend**
 
-Used by: Cloud Run `backend`, `desktop-backend`, sync services, and `notifications-job` (after their deployments). The sidecar scrapes loopback port 9090; public `/metrics` remains bearer protected. The exporter bridge is temporary: Cloud Run metrics will be queried directly from GMP after at least 24 hours of accepted shadow comparisons.
+Use the Prometheus datasource UID `gmp-cloud-run`. Cloud Run targets use
+`cluster="__run__"` and `job="omi-cloud-run-application-metrics"`.
+Verify project, location and service namespace for each selector.
 
 ### Custom Scrape Jobs (prod)
 
@@ -378,7 +374,6 @@ These are the `additionalScrapeConfigs` and ServiceMonitor targets. Built-in kub
 | `dg_engine_metrics` | DG engine pods in `prod-omi-dg-self-hosted` | 2s | None |
 | `gpu-metrics` | all pods in `gke-managed-system` (includes DCGM exporter) | 1s | None |
 | `prometheus-stackdriver-metrics` | Load-balancer/Firestore Stackdriver exporter in `prod-omi-monitoring` | 60s | None |
-| `cloud-run-application-metrics` | `prometheus.googleapis.com/omi_*` for Cloud Run `backend`, `desktop-backend`, sync services, and `notifications-job` via isolated exporter | 60s | None |
 | ServiceMonitor: `parakeet` | parakeet pods `/metrics:9091` | 15s | None |
 
 For llm-gateway streams, `llm_gateway_requests_total{outcome="success"}` is emitted only after the provider's
@@ -444,30 +439,12 @@ Parakeet adapter rules are defined in the parakeet chart's `values.yaml` and are
 
 ### Stackdriver Exporter
 
-Bridges GCP Cloud Monitoring into Prometheus. Two releases share the existing Workload Identity service account (`prod-omi-prom-stackdriver-gsa`):
-
-- `prod-omi-prometheus-stackdriver-exporter` exposes LB and Firestore metrics sampled by Google every 60 seconds; the production scrape is 60 seconds. HPA rate windows remain five minutes.
-- `prod-omi-cloud-run-metrics-exporter` reads only `prometheus.googleapis.com/omi_*`, filtered to the Cloud Run monitored-resource namespaces `backend`, `desktop-backend`, and `notifications-job`; Prometheus scrapes this release every 60 seconds.
-- `prod-omi-cloud-run-sync-metrics-exporter` (`prometheus-stackdriver-exporter/<env>_sync_omi_cloud_run_metrics_exporter.yaml`) reads only the consumed families from `backend-sync`, `backend-sync-backfill`, and `backend-integration`: `omi_sync_*`, `omi_journey_*`, `omi_client_journey_*`, `omi_capture_finalization_*`, `omi_queue_oldest_ready_*`, `omi_owner_recognition_conversations_total`, `omi_conversation_relevance_decision_total`, `omi_conversation_summary_vector_upserts_total`, and `omi_firestore_documents_per_operation`. Those services run the full backend codebase, so importing every family from them took a collection from ~52k to ~187k series and OOMKilled the exporter at 2Gi (2026-10-16). It is a separate release because the exporter ANDs every matching filter and Cloud Monitoring rejects `OR` across `resource.labels` (HTTP 400), so one filter cannot select "all families here, some families there". Add a family only together with the alert or dashboard that reads it from those services. Both releases are scraped as `cloud-run-application-metrics`.
-
-The application exporter is separate to prevent Cloud Monitoring API read cost from multiplying every per-instance application series by the legacy 1-second scrape rate. Stackdriver exporter exposes normalized names such as `stackdriver_prometheus_target_prometheus_googleapis_com_<metric>_<type>`; retain the `service_name` and `instance` labels and aggregate counters across instances in PromQL.
-
-### Deployment verification: scrape Cloud Run `backend-sync`
-
-The sync exporter release imports `omi_sync_*` and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_duration_seconds`, `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`: their readers query `gmp-cloud-run`, SCA-3881). Until the values deploy, sync-service series for `omi_sync_intake_total`, `omi_sync_lane_jobs_total`, and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
-
-Concrete change, cost, verify:
-
-1. **Exporter filter** — `backend/charts/monitoring/prometheus-stackdriver-exporter/{dev,prod}_sync_omi_cloud_run_metrics_exporter.yaml` restricts Cloud Monitoring reads to the listed family prefixes with `resource.labels.namespace=one_of("backend-sync","backend-sync-backfill","backend-integration")`; `{dev,prod}_omi_cloud_run_metrics_exporter.yaml` covers `backend`, `desktop-backend`, and `notifications-job`. Apply those values through the metrics-egress workflow. Keep the `prometheus.googleapis.com/omi_*` prefix. Do **not** fold this into the 1-second load-balancer exporter.
-2. **Sidecar on the service** — `.github/workflows` that deploy `backend-sync` must attach the same GMP sidecar + `PROMETHEUS_SIDECAR_PORT=9090` loopback listener used by `backend` / `desktop-backend` (`backend/docs/runbooks/cloud-run-metrics-ingestion.md`). Without the sidecar there is nothing for Cloud Monitoring to ingest.
-3. **Cost** — GMP samples scale with `series × instances × 30s`. Shape histograms are 342 children per process (6 sources × 3 families); sync only populates `source="sync"` plus the existing `omi_sync_*` families. Sidecar adds 1 vCPU + 512 MiB per active `backend-sync` instance (same as backend). Isolated exporter API reads grow by one namespace, still at 30s.
-4. **Verify** — after deploy, `count({job="cloud-run-application-metrics", __name__=~"omi_.*", service_name="backend-sync"})` must be > 0, and `omi-cloud-run-metric-names-unnormalized` stays at 0. Then `sum(rate(omi_conversation_duration_seconds_count{source="sync"}[5m]))` on `gmp-cloud-run` and `sum(rate(omi_sync_intake_total[5m]))` in-cluster should match Cloud Logging counts of `omi_conversation_shape source=sync` and `omi_sync_intake` within the 30s exporter offset. Do not enable a Prometheus alert on those series before this proof.
+Keep `prod-omi-prometheus-stackdriver-exporter` for LB and Firestore.
+The GMP frontend shares its identity. Production stack dispatch holds while
+either legacy Cloud Run Deployment still exists. The adapter and pager
+dispatches remain independent.
 
 ## Values Files
-
-Each component has dev and prod values:
-
-`.github/workflows/gcp_cloud_run_metrics_egress.yml` owns the Cloud Run application exporter and its kube-prometheus-stack scrape configuration: relevant merges auto-deploy development, while production requires a protected-environment dispatch from `main`.
 
 | Component | Dev | Prod |
 |-----------|-----|------|
@@ -476,8 +453,8 @@ Each component has dev and prod values:
 | Alloy | `alloy/dev_omi_k8s_monitoring_values.yml` | `alloy/prod_omi_k8s_monitoring_values.yml` |
 | Loki | `loki/dev_omi_loki_values.yaml` | `loki/prod_omi_loki_values.yaml` |
 | Stackdriver exporter | `prometheus-stackdriver-exporter/dev_omi_stackdriver_exporter.yaml` | `prometheus-stackdriver-exporter/prod_omi_stackdriver_exporter.yaml` |
-| Cloud Run metrics exporter | `prometheus-stackdriver-exporter/dev_omi_cloud_run_metrics_exporter.yaml` | `prometheus-stackdriver-exporter/prod_omi_cloud_run_metrics_exporter.yaml` |
-| Cloud Run sync metrics exporter | `prometheus-stackdriver-exporter/dev_sync_omi_cloud_run_metrics_exporter.yaml` | `prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml` |
+| Cloud Run metrics exporter | `prometheus-stackdriver-exporter/dev_omi_cloud_run_metrics_exporter.yaml` | Direct GMP |
+| Cloud Run sync metrics exporter | `prometheus-stackdriver-exporter/dev_sync_omi_cloud_run_metrics_exporter.yaml` | Direct GMP |
 | Grafana ALB cert | `kube-prometheus-stack/dev_omi_grafana_alb_cert.yaml` | `kube-prometheus-stack/prod_omi_grafana_alb_cert.yaml` |
 
 ## Current Dashboards
@@ -1000,7 +977,7 @@ specifically for failures that stay green on every other signal, and are documen
 Thresholds on these rules are set from measured production distributions, not intuition, and the
 measurement belongs in the rule's `threshold` annotation and in the runbook.
 
-A rule must not be added for a signal that is not yet ingested. The Cloud Run bridge now ingests
+A rule must not be added for a signal that is not yet ingested. Cloud Run publishes
 `journey="chat_response"`; `omi-journey-signal-dead` covers it with a chat-agent traffic gate.
 [Proposed journey SLOs](./SLOS.md) record measured ingestion, targets and backtests; sync/upload
 remains withheld until a valid terminal-outcome pair is ingested.
@@ -1249,15 +1226,6 @@ helm -n prod-omi-monitoring --kube-context "$PROD_CONTEXT" upgrade --install pro
   prometheus-community/prometheus-stackdriver-exporter \
   -f prometheus-stackdriver-exporter/prod_omi_stackdriver_exporter.yaml
 
-# Isolated Cloud Run application-metrics bridge
-helm -n prod-omi-monitoring --kube-context "$PROD_CONTEXT" upgrade --install prod-omi-cloud-run-metrics-exporter \
-  prometheus-community/prometheus-stackdriver-exporter \
-  -f prometheus-stackdriver-exporter/prod_omi_cloud_run_metrics_exporter.yaml
-
-# Consumed families from the Cloud Run sync services (same job, same service account)
-helm -n prod-omi-monitoring --kube-context "$PROD_CONTEXT" upgrade --install prod-omi-cloud-run-sync-metrics-exporter \
-  prometheus-community/prometheus-stackdriver-exporter \
-  -f prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml
 ```
 
 **Apply monitoring-stack changes off-peak.** A stack rollout restarts the
@@ -1387,11 +1355,8 @@ replica, and a failed in-flight request is not retried by the Service. No query
 fans out to both replicas, so no Thanos deduplication is needed for this setup.
 The replicas scrape independently and do not share a TSDB.
 
-Both exporters collect inline on each scrape. Two Prometheus replicas mean two
-Cloud Monitoring reads per scrape interval: the Stackdriver change reduces the
-aggregate request cadence from 1/s to 2/min, while Cloud Run bridge reads double
-at unchanged 60s cadence. Measure actual ListTimeSeries units before claiming
-savings; the GMP cutover removes that remaining bridge cost.
+The two Prometheus replicas scrape the LB/Firestore exporter independently.
+Measure settled ListTimeSeries units after the Cloud Run cutover before booking savings.
 
 Before apply, record the live Helm revision with a parent identity allowed to
 read Helm release Secrets and compare the complete pinned-chart manifest with

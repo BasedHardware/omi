@@ -736,13 +736,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+          "expr": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])), 1e-9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1240,13 +1240,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{job=\"cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",outcome!=\"success\",outcome!=\"expected_silence\"}[60m])) / sum by (namespace) (increase(omi_sync_transcription_job_total{job=\"cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
+          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",outcome!=\"success\",outcome!=\"expected_silence\"}[60m])) / sum by (namespace) (increase(omi_sync_transcription_job_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1260,13 +1260,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{job=\"cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
+          "expr": "sum by (namespace) (increase(omi_sync_transcription_job_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[60m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1347,7 +1347,7 @@
       "summary": "A sync service is failing more than 8% of sync job attempts over 60m, regardless of its baseline",
       "threshold": "per service: (attempts with outcome != success|expected_silence) / all attempts over 60m > 8%, with >= 200 attempts in 60m, for 30m. Absolute ceiling: it does not move with the 7-day baseline, so a regression that has become the baseline still warns.",
       "user_impact": "More than 1 in 12 sync attempts on that service fail; offline recordings finalize late or not at all.",
-      "scope": "omi_sync_transcription_job_total via the cloud-run-application-metrics bridge, namespaces backend-sync and backend-sync-backfill (backend-integration emits no series). Counts terminal attempt outcomes, not finalized jobs. Pairs with omi-sync-failure-reason-step, which catches relative steps per reason; this rule catches a level that stays high.",
+      "scope": "omi_sync_transcription_job_total via direct GMP, namespaces backend-sync and backend-sync-backfill (backend-integration emits no series). Counts terminal attempt outcomes, not finalized jobs. Pairs with omi-sync-failure-reason-step, which catches relative steps per reason; this rule catches a level that stays high.",
       "verification": "2026-10-21 (Grafana proxy, attempt counter): backfill total failure share 0.58-0.87% before 10-16, 7.1% over 10-17..10-20, 8.92% in the 6h to 08:25Z, 4.76% after #22977; backend-sync 3.6% (10-17..20), 7.35% (6h to 08:25Z), 1.19% after #22977. Set at 8% with the two-lane lead while backfill internal_error (assignment_conflict) is silenced as known and owned by the backfill-conflict lane: a rise past 8% still warns. Backtest 10-14..10-21 (15m steps): 10 sustained episodes, all in the 10-17..10-21 regression (backfill 9x, backend-sync 1x), none after #22977.",
       "evaluated_bad": "backend-sync upstream_error onset 2026-10-16 (episodes from 14:38Z)",
       "evaluated_good": "backend-sync upstream_error 2.44x (2026-10-21 05Z)",

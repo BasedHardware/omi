@@ -86,12 +86,25 @@ def fixture():
                 'exp_samples': [{'labels': '{queue="memory_outbox"}', 'value': round(100 * expected)}],
             }
         )
+    snapshot_series = (
+        'omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id="based-hardware",'
+        'location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",'
+        'namespace="backend-sync"}'
+    )
     snapshot_tests = [
+        {
+            # A fresh clock in a different service must not mask a silent publisher.
+            'interval': '1m',
+            'input_series': [{'series': snapshot_series.replace('backend-sync', 'backend'), 'values': '840+0x16'}],
+            'alert_rule_test': [
+                {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]}
+            ],
+        },
         {
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '840+0x16',
                 }
             ],
@@ -101,7 +114,7 @@ def fixture():
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '0+0x15',
                 }
             ],
@@ -111,7 +124,7 @@ def fixture():
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '1+0x16',
                 }
             ],
@@ -123,7 +136,7 @@ def fixture():
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '0+0x16',
                 }
             ],
@@ -144,7 +157,7 @@ def fixture():
             'interval': '1s',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '0+0x901',
                 }
             ],

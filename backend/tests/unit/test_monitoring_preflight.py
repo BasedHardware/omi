@@ -79,8 +79,6 @@ data: {allowed.yaml: desired-private-value}
 def test_preflight_release_pins(preflight):
     releases = list(preflight.release_renders())
     assert [(name, version) for name, _, version, _ in releases] == [
-        ("prod-omi-cloud-run-sync-metrics-exporter", "4.8.3"),
-        ("prod-omi-cloud-run-metrics-exporter", "4.8.3"),
         ("prod-omi-kube-prometheus-stack", "75.15.1"),
     ]
     assert any(flag.endswith("gmp/frontend-values.prod.yaml") for flag in releases[-1][-1])

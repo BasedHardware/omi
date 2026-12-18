@@ -458,13 +458,13 @@
           "from": 90000,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(sum by (family) (rate(omi_firestore_documents_per_operation_sum[2h])) > 2 * sum by (family) (rate(omi_firestore_documents_per_operation_sum[2h] offset 24h))) and (sum by (family) (rate(omi_firestore_documents_per_operation_sum[2h])) > 100)",
+          "expr": "(sum by (family) (rate(omi_firestore_documents_per_operation_sum{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|desktop-backend|notifications-job|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[2h])) > 2 * sum by (family) (rate(omi_firestore_documents_per_operation_sum{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|desktop-backend|notifications-job|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[2h] offset 24h))) and (sum by (family) (rate(omi_firestore_documents_per_operation_sum{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|desktop-backend|notifications-job|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\"}[2h])) > 100)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
