@@ -37,6 +37,7 @@ def cleanup(monkeypatch):
     def run(rows, delete=None):
         monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *args: rows)
         monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+        monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: [])
         retention.CLEANUP.reset()
         delete = delete or Mock()
         count = retention.cleanup_completed_artifacts(store, now, delete_uri=delete)
@@ -243,6 +244,7 @@ def test_a_raising_row_and_a_page_of_staying_rows_never_stop_cleanup(cleanup, mo
     behind = row('002-behind', cleanup_after=due_at + timedelta(seconds=1))
     monkeypatch.setattr(retention.queries, 'due_artifacts', _paged([poison, *stayers, behind]))
     monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+    monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: [])
     retention.CLEANUP.reset()
 
     def delete(owner, uri):

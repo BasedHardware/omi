@@ -968,10 +968,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get showShortConversationsDesc => 'थ्रेसहोल्ड से छोटी बातचीत दिखाएं';
 
   @override
-  String get showDiscardedConversations => 'रद्द की गई बातचीत दिखाएं';
+  String get showDiscardedConversations => 'फ़िल्टर की गई बातचीत दिखाएँ';
 
   @override
-  String get showDiscardedConversationsDesc => 'रद्द के रूप में चिह्नित बातचीत शामिल करें';
+  String get showDiscardedConversationsDesc => 'होम पर फ़िल्टर की गई और बैकग्राउंड शोर वाली बातचीत शामिल करें';
 
   @override
   String get shortConversationThreshold => 'लघु वार्तालाप थ्रेसहोल्ड';
@@ -7617,6 +7617,9 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'इस कनेक्शन के लिए फिर से साइन इन करना होगा।';
+
+  @override
   String get mcpConnectionFailed => 'MCP सर्वर से कनेक्ट करने में विफल';
 
   @override
@@ -12552,7 +12555,8 @@ class AppLocalizationsHi extends AppLocalizations {
   String get dreamReportEmptyTitle => 'अभी कोई पास नहीं';
 
   @override
-  String get dreamReportEmptyBody => 'Dream लगभग हर घंटे देखता है कि आपके खाते में क्या बदला।';
+  String get dreamReportEmptyBody =>
+      'जैसे ही नई गतिविधि जमा होती है, Dream बैकग्राउंड में एक पास चलाता है, या जब भी आप \"अभी चलाएँ\" टैप करते हैं।';
 
   @override
   String get dreamReportScheduled => 'शेड्यूल किया गया';
@@ -15410,6 +15414,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'सर्वर पर प्रतीक्षारत अपलोड';
 
   @override
+  String get syncSectionUploaded => 'अपलोड हो गईं';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'आपका ऑडियो आपके डिवाइस या फ़ोन पर सुरक्षित है';
 
   @override
@@ -15924,7 +15931,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi अभी बातचीत रिकॉर्ड कर रहा है। पहले इसे खत्म करें, फिर Omi को अपनी आवाज़ सिखाने के लिए वापस आएँ।';
+      'Omi अभी बातचीत रिकॉर्ड कर रहा है। होम में सबसे ऊपर उसे खोलें और “बातचीत समाप्त करें” पर टैप करें, फिर Omi को अपनी आवाज़ सिखाने के लिए वापस आएँ।';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16384,6 +16391,13 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'बातचीत समाप्त करें और सिखाएं';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'आपका Omi रुका हुआ है। Omi को अपनी आवाज़ सिखाने के लिए रिकॉर्डिंग फिर से शुरू करें।';
+
+  @override
+  String get voiceProfileCouldNotResume => 'रिकॉर्डिंग फिर से शुरू नहीं हो सकी। फिर से कोशिश करें।';
 
   @override
   String get voiceProfileCouldNotEnd => 'बातचीत समाप्त नहीं हो सकी। फिर से कोशिश करें।';
@@ -17463,4 +17477,89 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'प्रोजेक्ट';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'अपलोड होने की प्रतीक्षा में';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'केवल डिवाइस पर';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream आपका खाता बैकग्राउंड में व्यवस्थित करता है। यह आपकी बातचीत में टाइपो की गलतियाँ और गलत सुने गए नाम ठीक करता है, डुप्लिकेट मिलाता है, और आप जिन चीज़ों के बारे में बात करते हैं उन्हें यादों और सुझाए गए कार्यों में बदल देता है।';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'हर रन एक पास होता है: पिछले पास के बाद से आपके खाते में जो बदला है, उसकी एक जाँच। Dream द्वारा किए गए किसी भी बदलाव को आप \"हाल के बदलाव\" में पूर्ववत कर सकते हैं।';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'आपके कार्य आपके Google Tasks खाते में सिंक होते हैं। Google Tasks देय तिथि रखता है पर समय नहीं, इसलिए Omi के अपने रिमाइंडर आपको फिर भी आपके तय किए गए समय पर अलर्ट करते हैं।';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'डिवाइस पर मौजूद रिकॉर्डिंग';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'क्लाउड पर ट्रांसक्राइब करने के लिए रिकॉर्डिंग चुनें। पुष्टि करने तक कुछ भी नहीं भेजा जाएगा।';
+
+  @override
+  String get phoneRecordingsSearch => 'दिन या समय से खोजें';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi से';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रिकॉर्डिंग चुनी गईं',
+      one: '1 रिकॉर्डिंग चुनी गई',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration क्लाउड पर भेजें';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रिकॉर्डिंग क्लाउड पर भेजें?',
+      one: '1 रिकॉर्डिंग क्लाउड पर भेजें?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'सहेजी गई बातचीत के बैकअप';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'आपकी बातचीत पहले से सहेजी गई है। फ़ोन पर रखी इन कॉपियों को हटाने से जगह खाली हो जाएगी, लेकिन डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल वापस नहीं मिल सकेंगे।';
+
+  @override
+  String get storageDeleteBackups => 'इस फ़ोन से बैकअप हटाएं';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'बातचीत के बैकअप का $duration हटाएं?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'आपकी सहेजी गई बातचीत बनी रहेगी। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में इन कॉपियों से वापस नहीं मिल सकेंगे। हटाने के दौरान सिंक रुक जाएगा।';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'सहेजी गई बातचीत के बैकअप का $duration भी हट जाएगा। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में वापस नहीं मिल सकेंगे।';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'कनेक्शन इतिहास उपलब्ध नहीं है';
 }

@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories are properly guarded
 across all previously-bypassed endpoints by calling the real code paths.
 """
 
+import asyncio
 from unittest.mock import MagicMock, call, patch
 import os
 import pytest
@@ -718,7 +719,7 @@ class TestMemoryToolFiltering:
 
         config = {'configurable': {'user_id': 'test-uid'}}
         with patch.object(memory_tools, 'MemoryService') as memory_service:
-            memory_service.return_value.read.side_effect = [[locked, locked], [visible], []]
+            memory_service.return_value.read.side_effect = [[locked, locked], [visible]]
             result = get_memories_tool.invoke({'limit': 2, 'offset': 0}, config=config)
 
         assert 'LATER_VISIBLE_CONTENT' in result
@@ -726,6 +727,33 @@ class TestMemoryToolFiltering:
             call('test-uid', limit=2, offset=0),
             call('test-uid', limit=500, offset=2),
         ]
+
+    def test_get_memories_date_miss_grows_the_scan_window_geometrically(self):
+        """A date-scoped miss must not re-walk the prefix with many offset pages."""
+        from models.memories import MemoryDB
+        from utils.retrieval.tools import memory_tools
+        from utils.retrieval.tools.memory_tools import get_memories_tool
+
+        payload = _make_memory(locked=False)
+        payload['created_at'] = '2024-01-01T00:00:00+00:00'
+        old = MemoryDB.model_validate(payload)
+        reads = []
+
+        def fake_read(uid, *, limit, offset):
+            reads.append((limit, offset))
+            return [old] * min(limit, 5000 - offset)
+
+        config = {'configurable': {'user_id': 'test-uid'}}
+        with patch.object(memory_tools, 'MemoryService') as memory_service:
+            memory_service.return_value.read.side_effect = fake_read
+            result = get_memories_tool.invoke(
+                {'limit': 50, 'offset': 0, 'start_date': '2999-01-01T00:00:00+00:00'}, config=config
+            )
+
+        assert 'No memories found' in result
+        # Old 500-row offset pages re-walked the prefix ten times (~27.5k rows walked).
+        assert reads == [(50, 0), (500, 50), (1650, 550), (2800, 2200)]
+        assert sum(limit + offset for limit, offset in reads) < 8000
 
     def test_search_memories_filters_locked(self):
         """search_memories_tool must exclude locked memories from results."""
@@ -907,6 +935,7 @@ class TestMcpSseLockRedaction:
             end_date=None,
             categories=[],
             extra_field_paths=None,
+            hide_home=True,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']
@@ -1083,7 +1112,7 @@ class TestMcpRestLockRedaction:
 
         from routers.mcp import get_conversations
 
-        result = get_conversations(SimpleNamespace(headers={}), uid='test-uid')
+        result = asyncio.run(get_conversations(SimpleNamespace(headers={}), uid='test-uid'))
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []
@@ -1116,7 +1145,10 @@ class TestScheduledDailySummaryLockFilter:
         unlocked_conv = _make_conversation(locked=False, conversation_id='conv-2')
         conversations_db.get_conversations = MagicMock(return_value=[locked_conv, unlocked_conv])
 
-        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True):
+        # The account-deletion fences read Firestore; this test owns only the lock filter.
+        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
+            'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
+        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},

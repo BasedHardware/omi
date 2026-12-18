@@ -6,7 +6,10 @@
   "canonical_prevention": "Classify the provider's route-excluded 404 from its machine-readable ineligibility metadata (or its stable guardrail wording when metadata is absent) at the step that owns the provider call, and reroute that one request to a model the account can still serve on the same key and transport; record the reroute with record_fallback and one content-free WARNING naming the excluded model, reason and endpoint count. Keep every other provider failure on its existing path: a missing-model 404, a bare gateway 404 and non-404 responses are not route exclusions and must not be silently retried.",
   "canonical_prevention_artifact": [
     "backend/utils/llm/provider_route_errors.py",
-    "backend/tests/unit/test_notes_route_exclusion_fallback.py"
+    "backend/utils/llm/gateway_error_contract.py",
+    "backend/tests/unit/test_notes_route_exclusion_fallback.py",
+    "backend/tests/unit/test_conversation_structure_byok_quota.py",
+    "backend/tests/unit/test_conversation_processing_retryable_timeout.py"
   ],
   "evidence_prs": [],
   "scope_hints": [

@@ -131,13 +131,17 @@ including when no serving fallback currently exists. Do not split the policy,
 HPA qualification, Service detach, NEG wait, queue wait, and final image upgrade
 into separate Helm commands.
 
+SCA-8387: the release is held at zero by `prod_omi_diarizer_batch_zero_values.yaml`
+(no HPA, `replicaCount: 0`). Drop that `--steady-values` flag here and in
+`gcp_diarizer.yml` to restore the one-replica HPA floor.
+
 ```bash
 set -euo pipefail
 context=gke_based-hardware_us-central1_prod-omi-gke
 test "$(kubectl config current-context)" = "$context"
 test "$(gcloud config get project)" = "based-hardware"
 : "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
-python3 .github/scripts/deploy_diarizer_batch.py --release prod-omi-diarizer-batch --namespace prod-omi-backend --chart ./backend/charts/diarizer --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml --image-digest "$BATCH_IMAGE_DIGEST"
+python3 .github/scripts/deploy_diarizer_batch.py --release prod-omi-diarizer-batch --namespace prod-omi-backend --chart ./backend/charts/diarizer --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_zero_values.yaml --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml --image-digest "$BATCH_IMAGE_DIGEST"
 echo "The helper succeeded; following HPA, fallback, and Service reads are diagnostic only."
 kubectl --context "$context" -n prod-omi-backend get hpa/prod-omi-diarizer-batch -o yaml || true
 kubectl --context "$context" -n prod-omi-backend get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found -o yaml || true
@@ -148,7 +152,10 @@ done
 
 The helper returns success only after the HPA reports the one-replica floor and
 external metric in `status.currentMetrics`, the external sample is available,
-`ScalingActive` is true, and the fallback is retired. It detects and recovers an
+`ScalingActive` is true, and the fallback is retired. With the SCA-8387 zero
+overlay, the steady release instead has `replicas: 0`, and success requires
+that no HPA exists. The HPA checks below then apply only to a run that drains a
+serving fallback, or to one after the overlay is removed. It detects and recovers an
 interrupted retirement before a fresh drain. Before detachment it persists the
 routed Helm revision in a namespaced checkpoint ConfigMap, then records the
 detached Helm revision before starting the final image upgrade. If that upgrade

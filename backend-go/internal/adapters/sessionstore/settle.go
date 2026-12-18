@@ -31,18 +31,21 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 	return err
 }
 
+const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
+			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
+			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
+			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`
+
 // ReplayVendorReceipt settles one saved reply without another grant or upload.
 // An empty route limits the expiry sweep to abandoned reservations.
 func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
 	var changed bool
+	var actual session.Route
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var uid, token string
 		var key session.IdempotencyKey
 		var result session.Result
-		err := tx.QueryRow(ctx, `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
-			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
-			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
-			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`, route).
+		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -50,7 +53,8 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 		if err != nil {
 			return err
 		}
-		changed, err = settle(ctx, tx, uid, key, token, result)
+		var handles []string
+		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual)
 		if err != nil || !changed {
 			return err
 		}
@@ -60,6 +64,9 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
 		return err
 	})
+	if changed && err == nil && s.observeRoute != nil {
+		s.observeRoute(actual, "settled")
+	}
 	if changed && err == nil && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
@@ -76,31 +83,46 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 		return false, session.ErrInvalid
 	}
 	var changed bool
+	var route session.Route
 	uid := a.Tenant()
+	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := settle(ctx, tx, uid, key, token, result)
+		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route)
 		changed = updated
 		return err
 	})
+	if changed && err == nil && s.observeRoute != nil {
+		outcome := "settled"
+		if result.Failed {
+			outcome = "failed"
+		}
+		s.observeRoute(route, outcome)
+	}
+	// A transcript is not terminal until its revision has been published.
+	if changed && err == nil && len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, uid, handles)
+	}
 	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
 	return changed && err == nil, err
 }
 
-func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result) (bool, error) {
+const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
+		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb ELSE metadata END,
+        lease_until=NULL,settled_at=clock_timestamp()
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
+		  AND $6 <= capture_end_s-capture_start_s+0.0000625
+		RETURNING COALESCE(route,''),session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk
+
+func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
 	}
 	var sid string
 	var byok bool
-	err := tx.QueryRow(ctx, `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
-		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb ELSE metadata END,
-        lease_until=NULL,settled_at=clock_timestamp()
-		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
-		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING session_id,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(&sid, &byok)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks

@@ -7,19 +7,25 @@ expires: an unknown provider outcome must block migration until reconciled.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from hashlib import sha256
 from functools import wraps
 import json
 import logging
 from threading import Lock
 from time import sleep
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Callable, Mapping, Sequence, TypeGuard, cast
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, Unauthenticated, ServiceUnavailable
 
 from database import _client as firestore_clients
-from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_INVALID_STATUS,
+    account_deletion_blocks_access,
+    account_deletion_marker_blocks_access,
+    normalize_account_deletion_status,
+)
 from database.firestore_transaction_retry import equal_jitter_delay
 from database.pinecone_mutation_lifecycle import MutationRegistry, UNCERTAIN
 
@@ -57,6 +63,18 @@ class PartitionBusy(PartitionStateError):
 
 class PartitionConflict(PartitionStateError):
     """The evidence no longer describes the current generation."""
+
+
+class _RouteMissing(Exception):
+    """Admission found no route row; register it (outside the transaction) first."""
+
+
+# Answers "does this owner have no copy in the shared family namespace?" with
+# provider IO, so it must run outside every transaction. True registers the
+# owner straight into its partition; False or an exception keeps legacy.
+NewOwnerProbe = Callable[[], bool]
+NEW_OWNER_PROBE_SOURCE = 'new_owner_probe'
+NEW_OWNER_PROBE_RESET_SOURCE = 'new_owner_probe_reset'
 
 
 @dataclass(frozen=True)
@@ -154,21 +172,25 @@ def _read(ref: Any, key: PartitionKey, transaction: Any | None = None) -> dict[s
     return _snapshot_row(snapshot, key)
 
 
-def _snapshot_row(snapshot: Any, key: PartitionKey) -> dict[str, Any]:
+def _snapshot_row(snapshot: Any, key: PartitionKey, *, partitioned: bool = False) -> dict[str, Any]:
     if not snapshot.exists:
-        return {
+        row = {
             'schema_version': 1,
             'index_name': key.index_name,
             'family': key.family,
             'uid': key.uid,
-            'mode': 'legacy',
-            'primary_namespace': key.family,
+            'mode': 'partitioned' if partitioned else 'legacy',
+            'primary_namespace': key.partition_namespace if partitioned else key.family,
             'revision': 0,
             'pending': {},
             'latest_write_lsn': 0,
             'unknown_freshness': True,
             'uncertain_count': 0,
         }
+        if partitioned:
+            # Audit trail: every route the new-owner probe placed is findable later.
+            row['registration_source'] = NEW_OWNER_PROBE_SOURCE
+        return row
     row = snapshot.to_dict()
     if not isinstance(row, dict):
         raise PartitionStateError('partition route is not an object')
@@ -234,24 +256,45 @@ def _valid_token(token: Any) -> bool:
     return isinstance(token, str) and 0 < len(token) <= 64 and all(c.isalnum() or c in '-_' for c in token)
 
 
-def get_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+def get_route(
+    key: PartitionKey, *, firestore_client: Any | None = None, new_owner_probe: NewOwnerProbe | None = None
+) -> Route:
     """Read fresh authority, registering a first-seen owner for future sweeps.
 
     Existing rows require one read and no write. A missing row is checked again
     transactionally so registration cannot overwrite concurrent activity.
+
+    ``new_owner_probe`` decides where a first-seen owner starts. It runs once,
+    before the registration transaction; only a True answer (the shared family
+    namespace holds nothing of this owner) registers the owner as partitioned.
+    Every admitted write creates its route row before provider IO, so a missing
+    row means any shared-namespace data predates routing and the probe sees it.
     """
     client = _client(firestore_client)
     ref = _document(client, key)
     snapshot = ref.get()
     if snapshot.exists:
         return _route(_snapshot_row(snapshot, key))
-    return _register_missing_route(client.transaction(), ref, key)
+    partitioned = False
+    if new_owner_probe is not None:
+        try:
+            partitioned = new_owner_probe() is True
+        except Exception as error:
+            # Today's behavior: an unproven owner stays in the shared namespace.
+            logger.warning('event=pinecone_new_owner_probe outcome=failed error_type=%s', type(error).__name__)
+        logger.info(
+            'event=pinecone_new_owner_route family=%s mode=%s',
+            key.family,
+            'partitioned' if partitioned else 'legacy',
+        )
+    return _register_missing_route(client.transaction(), ref, key, partitioned)
 
 
 @_transactional
-def _register_missing_route(transaction: Any, ref: Any, key: PartitionKey) -> Route:
+def _register_missing_route(transaction: Any, ref: Any, key: PartitionKey, partitioned: bool = False) -> Route:
     snapshot = ref.get(transaction=transaction)
-    row = _snapshot_row(snapshot, key)
+    # A row created concurrently (by any writer or migration) always wins.
+    row = _snapshot_row(snapshot, key, partitioned=partitioned)
     if not snapshot.exists:
         transaction.set(ref, row)
     return _route(row)
@@ -267,12 +310,17 @@ def begin_mutation(
     attempted_namespaces: Sequence[str] | None = None,
     filter_digest: str | None = None,
     firestore_client: Any | None = None,
+    new_owner_probe: NewOwnerProbe | None = None,
 ) -> MutationTicket:
     """Admit one provider mutation and return its sole primary namespace.
 
     ``full_owner`` is required for filtered deletes or any mutation whose exact
     affected provider IDs are unknown. The migration runner must reconcile the
     full owner's copied inventory for such an operation.
+
+    With ``new_owner_probe``, a first-seen owner is registered through
+    ``get_route`` (which may place it in its partition) before admission.
+    Existing rows pay nothing extra.
     """
     if isinstance(affected_ids, (str, bytes)) or type(full_owner) is not bool:
         raise ValueError('invalid affected vector scope')
@@ -305,17 +353,13 @@ def begin_mutation(
     except RuntimeError as error:
         raise PartitionBusy(str(error)) from error
     try:
-        ticket = _mutation_transaction(
-            client,
-            key,
-            _begin_mutation,
-            token,
-            ids,
-            full_owner,
-            operation_kind,
-            namespaces,
-            filter_digest,
-        )
+        admission = (token, ids, full_owner, operation_kind, namespaces, filter_digest)
+        try:
+            ticket = _mutation_transaction(client, key, _begin_mutation, *admission, new_owner_probe is not None)
+        except _RouteMissing:
+            assert new_owner_probe is not None
+            get_route(key, firestore_client=client, new_owner_probe=new_owner_probe)
+            ticket = _mutation_transaction(client, key, _begin_mutation, *admission, False)
     except BaseException:
         _mutations.discard(identity)
         raise
@@ -324,6 +368,48 @@ def begin_mutation(
         mark_mutation_uncertain(key, ticket, firestore_client=client)
         raise PartitionBusy('Pinecone mutation admitted during shutdown; provider was not called')
     return ticket
+
+
+def route_authority_client(firestore_client: Any | None = None) -> Any:
+    """The Firestore client route rows (and their owners' account docs) are read from."""
+    return _client(firestore_client)
+
+
+def peek_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+    """Read the route without registering a missing row (operator inventory)."""
+    client = _client(firestore_client)
+    return _route(_read(_document(client, key), key))
+
+
+def reset_unwritten_partitioned_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+    """Return a never-written partitioned route to legacy (new-owner probe recovery).
+
+    Only a route that no mutation or migration was ever admitted on qualifies
+    (revision 0, nothing pending or uncertain): its partition holds nothing of
+    this owner, so legacy serving loses no vector. Anything else must use the
+    verified ``begin_rollback`` copy. Concurrent admission bumps the revision
+    inside its transaction, so this reset and a write can never both win.
+    """
+    client = _client(firestore_client)
+    return _reset_unwritten_partitioned_route(client.transaction(), _document(client, key), key)
+
+
+@_transactional
+def _reset_unwritten_partitioned_route(transaction: Any, ref: Any, key: PartitionKey) -> Route:
+    snapshot = ref.get(transaction=transaction)
+    if not snapshot.exists:
+        raise PartitionConflict('route is not registered')
+    row = _snapshot_row(snapshot, key)
+    if row['mode'] != 'partitioned' or row['revision'] != 0 or row['pending'] or row['uncertain_count']:
+        raise PartitionConflict('route was written or migrated; use the verified rollback instead')
+    row.update(
+        mode='legacy',
+        primary_namespace=key.family,
+        revision=1,
+        registration_source=NEW_OWNER_PROBE_RESET_SOURCE,
+    )
+    transaction.set(ref, row)
+    return _route(row)
 
 
 @_transactional
@@ -337,8 +423,12 @@ def _begin_mutation(
     operation_kind: str,
     namespaces: list[str] | None,
     filter_digest: str | None,
+    require_route: bool = False,
 ) -> MutationTicket:
-    row = _read(ref, key, transaction)
+    snapshot = ref.get(transaction=transaction)
+    if require_route and not snapshot.exists:
+        raise _RouteMissing()
+    row = _snapshot_row(snapshot, key)
     if token in row['pending']:
         raise PartitionBusy('mutation token is already pending; do not repeat uncertain provider IO')
     if len(row['pending']) >= MAX_PENDING:
@@ -475,25 +565,89 @@ def _uncertain_operation_refs(ref: Any, transaction: Any, limit: int) -> list[An
     return [snapshot.reference for snapshot in query.select([]).limit(limit).stream(transaction=transaction)]
 
 
-def uncertain_mutations_are_deletes(key: PartitionKey, revision: int, *, firestore_client: Any | None = None) -> bool:
-    """Whether every uncertain operation at ``revision`` is a delete.
+# Account purge only. A write whose caller gave up can land only while that one
+# provider request or draining process is still alive; 24 h leaves a wide margin
+# beyond both request timeouts and process shutdown drain.
+ACCOUNT_PURGE_STALE_WRITE_AFTER = timedelta(hours=24)
+_ACCOUNT_PURGE_STALE_WRITE_KINDS = frozenset({'upsert', 'update'})
 
-    Account-purge verification only; migration still requires reconciliation.
+
+def uncertain_mutations_allow_account_purge(
+    key: PartitionKey, revision: int, *, firestore_client: Any | None = None
+) -> bool:
+    """Whether no uncertain operation at ``revision`` can still add owner data.
+
+    Account-purge verification only, and nothing is settled here: the purge
+    still deletes both copies and proves them empty. It only stops waiting for
+    a delete, or for a write admitted before the deletion request that is too
+    old to still be in flight. Migration still requires reconciliation.
     """
     client = _client(firestore_client)
-    return _uncertain_mutations_are_deletes(client.transaction(), _document(client, key), key, revision)
+    deletion_ref = client.collection('account_deletions').document(key.uid)
+    return _uncertain_mutations_allow_account_purge(
+        client.transaction(), _document(client, key), key, revision, deletion_ref
+    )
+
+
+def _is_aware_datetime(value: Any) -> TypeGuard[datetime]:
+    return isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
 
 
 @_transactional
-def _uncertain_mutations_are_deletes(transaction: Any, ref: Any, key: PartitionKey, revision: int) -> bool:
+def _uncertain_mutations_allow_account_purge(
+    transaction: Any, ref: Any, key: PartitionKey, revision: int, deletion_ref: Any
+) -> bool:
     row = _read(ref, key, transaction)
     expected = row['uncertain_count']
-    if row['revision'] != revision or row['pending']:
+    if row['revision'] != revision or row['pending'] or row['mode'] == 'copying':
         return False
     refs = _uncertain_operation_refs(ref, transaction, expected + 1)
     if len(refs) != expected:
         return False
-    return all((op.get(transaction=transaction).to_dict() or {}).get('operation_kind') == 'delete' for op in refs)
+    allow = True
+    writes: list[Any] = []
+    for op in refs:
+        snapshot = op.get(transaction=transaction)
+        kind = (snapshot.to_dict() or {}).get('operation_kind')
+        if kind == 'delete':
+            continue
+        if kind not in _ACCOUNT_PURGE_STALE_WRITE_KINDS:
+            allow = False
+            continue
+        writes.append(snapshot)
+    if not writes:
+        return allow
+    deletion_snapshot = deletion_ref.get(transaction=transaction)
+    if not deletion_snapshot.exists:
+        return False
+    deletion = deletion_snapshot.to_dict()
+    if not isinstance(deletion, dict):
+        return False
+    wipe_status = normalize_account_deletion_status(marker_exists=True, raw_status=deletion.get('wipe_status'))
+    if wipe_status == ACCOUNT_DELETION_INVALID_STATUS or not account_deletion_blocks_access(wipe_status):
+        return False
+    requested_at = deletion.get('wipe_intent_at')
+    if not _is_aware_datetime(requested_at):
+        return False
+    for snapshot in writes:
+        # Server clocks only: the journal row's admission time and this read's time.
+        admitted_at, read_at = getattr(snapshot, 'create_time', None), getattr(snapshot, 'read_time', None)
+        if not _is_aware_datetime(admitted_at):
+            allow = False
+            continue
+        if admitted_at >= requested_at:
+            # Unexpected write admitted at or after the deletion request; refuse so an operator reconciles it.
+            logger.error(
+                'event=pinecone_account_purge outcome=uncertain_write_after_deletion_request route=%s',
+                key.document_id,
+            )
+            return False
+        if not _is_aware_datetime(read_at):
+            allow = False
+            continue
+        if read_at - admitted_at < ACCOUNT_PURGE_STALE_WRITE_AFTER:
+            allow = False
+    return allow
 
 
 def _is_digest(value: Any) -> bool:

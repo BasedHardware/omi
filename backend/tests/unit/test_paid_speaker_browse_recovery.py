@@ -118,9 +118,8 @@ def test_paid_browse_first_recovers_then_detail_and_new_client_keep_original_con
     assert scenario.subscription.call_count == 1
 
 
-@pytest.mark.parametrize('reason', ['plan_within_allowance', 'usage_budget_available'])
-def test_other_ordinary_paid_allowances_recover(scenario, reason):
-    scenario.allowance.return_value.reason = reason
+def test_finite_paid_allowance_recovers(scenario):
+    scenario.allowance.return_value.reason = 'plan_within_allowance'
     assert [row['id'] for row in _browse(scenario).json()['items']] == ['saved']
 
 

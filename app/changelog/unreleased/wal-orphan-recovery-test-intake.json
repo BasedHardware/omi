@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Stabilizes the orphan recovery test fixture without changing app behavior."
+}

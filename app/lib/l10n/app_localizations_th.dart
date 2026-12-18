@@ -967,10 +967,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get showShortConversationsDesc => 'แสดงบทสนทนาที่สั้นกว่าเกณฑ์';
 
   @override
-  String get showDiscardedConversations => 'แสดงบทสนทนาที่ถูกทิ้ง';
+  String get showDiscardedConversations => 'แสดงบทสนทนาที่กรองแล้ว';
 
   @override
-  String get showDiscardedConversationsDesc => 'รวมบทสนทนาที่ถูกทำเครื่องหมายว่าทิ้ง';
+  String get showDiscardedConversationsDesc =>
+      'รวมบทสนทนาที่กรองแล้วและบทสนทนาที่มีเสียงรบกวนจากเบื้องหลังไว้ในหน้าหลัก';
 
   @override
   String get shortConversationThreshold => 'เกณฑ์บทสนทนาสั้น';
@@ -7603,6 +7604,9 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'การเชื่อมต่อนี้ต้องลงชื่อเข้าใช้ใหม่';
+
+  @override
   String get mcpConnectionFailed => 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ MCP ได้';
 
   @override
@@ -12508,7 +12512,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get dreamReportEmptyTitle => 'ยังไม่มีรอบการทำงาน';
 
   @override
-  String get dreamReportEmptyBody => 'Dream ตรวจดูสิ่งที่เปลี่ยนในบัญชีของคุณประมาณชั่วโมงละครั้ง';
+  String get dreamReportEmptyBody =>
+      'Dream จะทำรอบตรวจในเบื้องหลังเมื่อกิจกรรมใหม่สะสมมากพอ หรือทุกครั้งที่คุณแตะ “เรียกใช้เดี๋ยวนี้”';
 
   @override
   String get dreamReportScheduled => 'ตามกำหนดเวลา';
@@ -15358,6 +15363,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'อัปโหลดที่กำลังรออยู่บนเซิร์ฟเวอร์';
 
   @override
+  String get syncSectionUploaded => 'อัปโหลดแล้ว';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'เสียงของคุณปลอดภัยบนอุปกรณ์หรือโทรศัพท์ของคุณ';
 
   @override
@@ -15867,7 +15875,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ โปรดบันทึกให้เสร็จก่อน แล้วค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ';
+      'Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ เปิดบทสนทนานั้นที่ด้านบนของหน้าหลักแล้วแตะ “จบบทสนทนา” จากนั้นค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16327,6 +16335,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'จบบทสนทนาและสอน';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi ของคุณหยุดชั่วคราวอยู่ กดบันทึกต่อเพื่อสอนเสียงของคุณให้ Omi';
+
+  @override
+  String get voiceProfileCouldNotResume => 'บันทึกต่อไม่ได้ โปรดลองอีกครั้ง';
 
   @override
   String get voiceProfileCouldNotEnd => 'จบบทสนทนาไม่ได้ โปรดลองอีกครั้ง';
@@ -17397,4 +17411,89 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'โปรเจกต์';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'กำลังรออัปโหลด';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'อยู่ในอุปกรณ์เท่านั้น';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream จัดระเบียบบัญชีของคุณให้เรียบร้อยในเบื้องหลัง โดยจะแก้ไขคำพิมพ์ผิดและชื่อที่ได้ยินผิดในบทสนทนาของคุณ รวมรายการที่ซ้ำกันเข้าด้วยกัน และเปลี่ยนสิ่งที่คุณพูดถึงให้กลายเป็นความทรงจำและงานที่แนะนำ';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'แต่ละรอบการทำงานคือหนึ่งรอบตรวจ: การตรวจดูสิ่งที่เปลี่ยนแปลงในบัญชีของคุณตั้งแต่รอบก่อนหน้า ในหน้า “การเปลี่ยนแปลงล่าสุด” คุณสามารถเลิกทำการเปลี่ยนแปลงใด ๆ ที่ Dream ทำได้';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'งานของคุณจะซิงค์ไปยังบัญชี Google Tasks ของคุณ โดย Google Tasks จะเก็บวันครบกำหนดไว้แต่ไม่เก็บเวลา ดังนั้นการแจ้งเตือนของ Omi เองจึงยังคงแจ้งคุณตามเวลาที่คุณตั้งไว้';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'การบันทึกเสียงในเครื่อง';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'เลือกการบันทึกเสียงที่ต้องการให้ถอดข้อความในคลาวด์ จะไม่มีอะไรถูกส่งจนกว่าคุณจะยืนยัน';
+
+  @override
+  String get phoneRecordingsSearch => 'ค้นหาตามวันหรือเวลา';
+
+  @override
+  String get phoneRecordingFromOmi => 'จาก Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'เลือกการบันทึกเสียงไว้ $count รายการ',
+      one: 'เลือกการบันทึกเสียงไว้ 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'ส่ง $duration ไปยังคลาวด์';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ส่งการบันทึกเสียง $count รายการไปยังคลาวด์ใช่ไหม',
+      one: 'ส่งการบันทึกเสียง 1 รายการไปยังคลาวด์ใช่ไหม',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'ข้อมูลสำรองบทสนทนาที่บันทึกไว้';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'บทสนทนาของคุณถูกบันทึกไว้แล้ว การลบสำเนาในโทรศัพท์เหล่านี้จะช่วยเพิ่มพื้นที่ว่าง แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้';
+
+  @override
+  String get storageDeleteBackups => 'ลบข้อมูลสำรองจากโทรศัพท์เครื่องนี้';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'ลบข้อมูลสำรองบทสนทนา $duration หรือไม่';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'บทสนทนาที่บันทึกไว้ของคุณจะยังอยู่ครบถ้วน แต่ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนจากสำเนาเหล่านี้ได้อีก การซิงค์จะหยุดชั่วคราวระหว่างการลบ';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'จะลบข้อมูลสำรองบทสนทนาที่บันทึกไว้ $duration ด้วย ช่วงเสียงสั้น ๆ ที่การถอดข้อความในเครื่องพลาดไปจะไม่สามารถกู้คืนได้อีกต่อไป';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'ประวัติการเชื่อมต่อไม่พร้อมใช้งาน';
 }

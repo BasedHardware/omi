@@ -8,6 +8,8 @@ predicate ``is_visible_conversation`` sees every field it decides on.
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+
 _USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at']
 
 
@@ -49,6 +51,8 @@ def _fields(doc: Any) -> Dict[str, Any]:
 def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyConversation]:
     from .conversations import is_visible_conversation
 
+    if is_pre_pairing_quarantined(fields):
+        return None
     created_at = fields.get('created_at')
     if not isinstance(created_at, datetime):
         return None

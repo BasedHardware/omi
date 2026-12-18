@@ -4,9 +4,11 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import struct
 import time
+from functools import partial
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
@@ -15,7 +17,24 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, workerd_endpoint
-from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable, read_workerd_receipt
+from utils.batch_pipeline.go_transport import (
+    AdmissionFailure,
+    GoAdmissionRefused,
+    GoAdmissionUnavailable,
+    read_workerd_receipt,
+)
+
+logger = logging.getLogger(__name__)
+# Never expose arbitrary remote headers or exception text to Cloud Logging.
+_REJECTION_TAGS = frozenset(
+    'owner_proof byok_disabled wire envelope manifest expired deleted privacy receipt_conflict invalid_input '
+    'epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+)
+
+
+def _warn(status, reason):
+    logger.warning('event=go_session_admission status=%d reason=%s', status, reason)
+
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
@@ -24,6 +43,9 @@ MAX_UPLOAD_CHUNKS = 128
 # Per-operation workerd timeout (connect is 3 s). A record admission also has a
 # wall-clock send deadline, so its whole request is bounded; see go_native_record.
 HTTP_TIMEOUT_SECONDS = 30
+# An external owner's upload must be accepted within this long of its send-time
+# cohort check (SCA-9064): the owner proof expires then, and workerd enforces it.
+ADMISSION_DEADLINE_SECONDS = 25
 SEND_SLICE_BYTES = 1 << 20
 
 
@@ -50,6 +72,7 @@ class Upload:
 
     def add(self, audio, capture_at, route, metadata):
         if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
+            _warn(0, 'chunk_limit')
             raise ValueError('capture bundle exceeds the session chunk limit')
         # Matches session.Key, including the canonical representation of -0.0.
         key = hashlib.sha256(
@@ -90,7 +113,8 @@ class Upload:
         ``send_by`` (epoch seconds) aborts the upload before its last byte once
         passed, so a slow link can never deliver a body after the caller's
         custody lease ends. Passed before any body byte is sent, the request is
-        refused (``GoAdmissionRefused``): workerd cannot have admitted it.
+        refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
+        every request of the upload, and no owner proof outlives it.
         """
         keys = self._keys()
         handle = self.handle()
@@ -106,11 +130,13 @@ class Upload:
         head, tail = envelope[:-1] + b',"chunks":[', b']}'
         budget = MAX_ADMISSION_BYTES - len(head) - len(tail)
         if any(length > budget for _, length in self._chunks):
+            _warn(0, 'chunk_bytes')
             raise GoAdmissionRefused('session chunk exceeds the admission body limit')
         if record is not None and sum(length for _, length in self._chunks) + len(self._chunks) - 1 > budget:
+            _warn(0, 'record_bytes')
             raise GoAdmissionRefused('native record exceeds one admission request')
         if send_by is not None and time.time() >= send_by:
-            raise GoAdmissionRefused('admission send deadline passed before sending')
+            raise AdmissionNotSent('admission send deadline passed before sending')
         self._file.seek(0)
         part = []
         remaining = budget
@@ -118,7 +144,10 @@ class Upload:
         for _, length in self._chunks:
             if length + bool(part) > remaining:
                 accepted = (
-                    _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True) or accepted
+                    _submit(
+                        self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True, send_by=send_by
+                    )
+                    or accepted
                 )
                 part.clear()
                 remaining = budget
@@ -126,6 +155,14 @@ class Upload:
             remaining -= length + (len(part) > 1)
         accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
+
+
+class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
+    """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
+
+
+class AdmissionNotSent(GoAdmissionRefused):
+    """The send deadline passed before any byte of the request left: nothing was admitted."""
 
 
 class _NotSent(Exception):
@@ -142,7 +179,34 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
-def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
+def _submit_failure(status, phase, error):
+    """Classify the edge failure independently of the workerd rejection tag."""
+    if status not in (0, 200):
+        return {
+            401: AdmissionFailure.UNAUTHORIZED,
+            403: AdmissionFailure.FORBIDDEN,
+            404: AdmissionFailure.MISSING,
+            410: AdmissionFailure.GONE,
+            422: AdmissionFailure.INVALID,
+        }.get(status, AdmissionFailure.HTTP)
+    if phase == 'identity':
+        return AdmissionFailure.IDENTITY
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return AdmissionFailure.CONNECT
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        return AdmissionFailure.TIMEOUT
+    if status == 200 and not isinstance(error, httpx.TransportError):
+        return AdmissionFailure.RECEIPT_BODY
+    return AdmissionFailure.TRANSPORT
+
+
+PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
+
+
+def _call(
+    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -156,18 +220,27 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         or parsed.query
         or parsed.fragment
     ):
+        if path == ADMISSION_PATH:
+            _warn(0, 'configuration')
         raise GoAdmissionUnavailable('session workerd transport unavailable')
-    subject = f'{_b64(uid.encode())}:{int(time.time()) + 30}'
+    expires = int(time.time()) + 30
+    if send_by is not None:
+        expires = min(expires, int(send_by))  # workerd refuses the proof, and so the upload, after it
+    subject = f'{_b64(uid.encode())}:{expires}'
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
-    refused = False
+    status = 0
+    reason = 'identity'
     try:
-        token = fetch_id_token(GoogleRequest(), audience)
+        token = fetch_id_token(
+            GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
+        )
         if send_by is not None and time.time() >= send_by:
             raise _NotSent
         if not isinstance(token, str) or not token:
             raise ValueError('missing workerd identity token')
+        reason = 'transport'
         with httpx.stream(
             method,
             origin + path,
@@ -177,24 +250,56 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
             },
-            timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
+            timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
         ) as response:
-            if response.status_code in {404, 410}:
+            status = response.status_code
+            # A paid release must not read a workerd without the route as done: only 410 is final there.
+            if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
-            refused = response.status_code in {403, 422}
-            if response.status_code != 200:
+            if status != 200:
+                tag = response.headers.get('X-Omi-Session-Rejection')
+                reason = tag if tag in _REJECTION_TAGS else 'http'
                 raise ValueError
+            reason = 'receipt'
             reply = json.loads(read_workerd_receipt(response, 65536))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
     except Exception as error:
-        if refused:
-            raise GoAdmissionRefused('session workerd refused the request') from None
         if isinstance(error, _NotSent):
-            raise GoAdmissionRefused('session admission send deadline passed before sending') from None
-        raise GoAdmissionUnavailable('session workerd request unavailable') from None
+            raise AdmissionNotSent('session admission send deadline passed before sending') from None
+        failure = _submit_failure(status, reason, error)
+        if path == ADMISSION_PATH:
+            if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+                reason = 'timeout'
+            _warn(status, reason)
+            if status == 410 and reason in {'deleted', 'privacy'}:
+                raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
+        # Workerd answers 401 only before admission or after an expired admission rolled back.
+        if status in {401, 403, 422}:
+            raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
+        raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+def release_paid_held(uid, key, *, timeout, dry_run=False):
+    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+
+    A dry run answers what the release would do and writes nothing. None when workerd has
+    erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
+    """
+    body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
+    if reply is None:
+        return None
+    if (
+        reply.get('version') != 1
+        or reply.get('state') not in PAID_RELEASE_STATES
+        or type(reply.get('chunks')) is not int
+        or not isinstance(reply.get('seconds'), (int, float))
+    ):
+        raise GoAdmissionUnavailable('paid release receipt mismatch')
+    return reply
 
 
 def require_ready_transport(uid):
@@ -219,7 +324,11 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
         or reply.get('disposition') not in dispositions
         or reply.get('upload_id') != handle
     ):
-        raise GoAdmissionUnavailable('session admission has no accepted receipt')
+        _warn(200 if reply is not None else 0, 'receipt_mismatch')
+        failure = AdmissionFailure.RECEIPT_MISMATCH
+        if reply and reply.get('disposition') == 'staged':
+            failure = AdmissionFailure.STAGED
+        raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
 
 

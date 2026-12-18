@@ -558,7 +558,10 @@ class _PlansSheetState extends State<PlansSheet> {
       return;
     }
 
-    if (currentSub.plan.isPaid && !resubscribing && !confirmedByStorefront) {
+    if (currentSub.plan.isPaid &&
+        currentSub.hasRecurringStripeSubscription &&
+        !resubscribing &&
+        !confirmedByStorefront) {
       final confirmed = await showOmiConfirm(
         context,
         title: l10n.confirmPlanChange,
@@ -582,8 +585,11 @@ class _PlansSheetState extends State<PlansSheet> {
       // Resubscribe reactivates through checkout. The sheet payload can already
       // say cancel_at_period_end while UsageProvider is still false; upgrade
       // returns 409 for every price in that state, including the current one.
+      // Granted non-Stripe plans (null id or one-time `pi_...` org grants) also
+      // start a fresh customer-initiated checkout rather than calling upgrade.
       final resubscribe = storefrontDecision == StorefrontCheckoutDecision.resubscribe;
       if (currentSub.plan.isPaid &&
+          currentSub.hasRecurringStripeSubscription &&
           currentSub.status == SubscriptionStatus.active &&
           !currentSub.cancelAtPeriodEnd &&
           !resubscribe) {
@@ -1178,13 +1184,22 @@ class _PlansSheetState extends State<PlansSheet> {
                           style: OmiType.subhead.copyWith(color: OmiColors.success),
                         ),
                       ] else if (isUnlimited && !isCancelled) ...[
-                        const SizedBox(height: OmiSpacing.xs),
-                        Text(
-                          hasScheduledUpgrade ? l10n.annualPlanStartsAutomatically : l10n.planRenewsOn(renewalDate),
-                          textAlign: TextAlign.center,
-                          style: secondary,
-                        ),
-                        if (!hasScheduledUpgrade) const YearlySwitchPlansRow(),
+                        if (sub?.hasRecurringStripeSubscription == true) ...[
+                          const SizedBox(height: OmiSpacing.xs),
+                          Text(
+                            hasScheduledUpgrade ? l10n.annualPlanStartsAutomatically : l10n.planRenewsOn(renewalDate),
+                            textAlign: TextAlign.center,
+                            style: secondary,
+                          ),
+                          if (!hasScheduledUpgrade) const YearlySwitchPlansRow(),
+                        ] else if (knownFutureEnd) ...[
+                          const SizedBox(height: OmiSpacing.xs),
+                          Text(
+                            l10n.yourPlanEndsOn(currentPlanDisplayName(context, provider.subscription), renewalDate),
+                            textAlign: TextAlign.center,
+                            style: secondary,
+                          ),
+                        ],
                       ],
                       const SizedBox(height: OmiSpacing.xl),
                       // Features list - shown to all users
@@ -1342,7 +1357,7 @@ class _PlansSheetState extends State<PlansSheet> {
                           },
                         ),
                       const SizedBox(height: OmiSpacing.md),
-                      if (isUnlimited || sub?.stripeSubscriptionId?.isNotEmpty == true) ...[
+                      if (sub?.hasRecurringStripeSubscription == true) ...[
                         OmiButton.secondary(
                           label: l10n.managePaymentMethod,
                           icon: Icons.credit_card,

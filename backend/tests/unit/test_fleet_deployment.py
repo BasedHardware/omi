@@ -144,7 +144,10 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
     shared['spec']['targetLabels']['metadata'].append('revision')
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = keep['regex'].replace(
-        '|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1
+        '|batch_pipeline_.*|',
+        # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
+        '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
+        1,
     )
     assert integration == shared
 
@@ -164,7 +167,7 @@ def test_unnamed_backfill_ingress_validates_then_gets_named_by_patcher():
 
 
 def test_upload_metrics_include_byok_admission_rejection(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'local-only')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'local-only')
     monkeypatch.setattr(byok, '_validated_byok_keys', lambda uid, keys: ({}, 'mismatch'))
     app = FastAPI()
     app.add_middleware(BYOKMiddleware)

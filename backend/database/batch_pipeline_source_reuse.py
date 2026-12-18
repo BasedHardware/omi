@@ -21,6 +21,7 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.result_protocol import stamp
 from utils.batch_pipeline.contracts import WorkItem, WorkResult
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline import source_reuse
 
@@ -187,6 +188,7 @@ def enqueue_alias(tx, item, now, *, policy, proposal):
         'result': WorkResult(item.segment_id, proposal['result_uri']).to_dict(),
     }
     stamp(job, 'source_alias_version')
+    sync_input_age_deleted(job)
     tx.put('jobs', item.segment_id, job)
     owner['revision'] = owner.get('revision', 0) + 1
     tx.put('owners', key, owner)

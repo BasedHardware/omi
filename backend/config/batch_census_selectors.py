@@ -68,8 +68,9 @@ class SelectorException:
     body_digest: str
 
 
+# Renewed under the per-selector review in SCA-9212.
 def _legacy(reason, max_rows, cadence, removal, body_digest, *, owner='batch owner-state / lead2'):
-    return SelectorException(owner, reason, max_rows, cadence, date(2026, 12, 18), removal, body_digest)
+    return SelectorException(owner, reason, max_rows, cadence, date(2027, 1, 31), removal, body_digest)
 
 
 # Exceptions pin the executable builder and its response bound. A cursor in
@@ -109,7 +110,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        '7e18550445c6c42890ed44b7e003407c8fc922002ad471a4a395ee8bd8b3e3d1',
+        'a8c61f416f34203d3b2dc2f57269d72a16d527bfae22ab699b7daa267fc12642',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
@@ -117,14 +118,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'operator-paced one-off page',
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
-    ),
-    'utils.batch_pipeline.allowance_legacy_release.firestore_held_page': _legacy(
-        'SCA-6157 one-time legacy release walks each held owner once; the transaction fences every row',
-        100,
-        'operator-paced one-off owner walk',
-        'Delete the legacy release tool after the 2026-12 pass completes',
-        '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
-        owner='omi-pipeline',
     ),
     'database.batch_pipeline_admission_view.read_held_units': SelectorException(
         'batch-pipeline',
@@ -134,6 +127,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         date(2027, 3, 1),
         'Replace with held seconds kept on the allowance owner row',
         '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
+    ),
+    'database.missing_target_placement_reads.committed_between': SelectorException(
+        'omi-pipeline',
+        'One owner\'s committed units in the 18 minutes either side of a held unit: a grouping read, not a due selector',
+        256,
+        'one per missing-target placement decision (a released unit, or one judged by the release command)',
+        date(2027, 3, 1),
+        'Retire with missing-target placement once the held backlog drains',
+        '92d4cfd97c6eda28567311e01a166a1dfd769085213e000cec1dd8d76506b99f',
     ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
@@ -184,9 +186,30 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'their previous query state',
         64,
         'paced recovery windows and failed-hold parking on the recovery leader',
-        date(2026, 12, 18),
+        date(2027, 1, 31),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
         '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
+    ),
+    'database.batch_pipeline_quarantine_recovery.parked_empty_asr_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked empty_asr holds have no due clock. Bounded to <= 4 projected pages of <= 64 rows '
+        'only while the parked empty_asr switch and an owner scope are set, with a durable walk cursor; '
+        'unparking moves matching rows out of the parked state',
+        64,
+        'at most 4 projected pages per recovery sweep on the recovery leader, bounded by hourly unpark cap',
+        date(2027, 2, 1),
+        'Delete with the parked empty_asr pass once the parked empty_asr stock is recovered or past day 59',
+        '441dc71c2c6eb5022dcf2c8973eec18c8b9cca24aab40fdee22b73c7cf44309c',
+    ),
+    'database.batch_pipeline_quarantine_recovery.parked_language_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked language holds have no due clock. The page is read only while the parked language '
+        'switch and an owner scope are set, and unparking moves a row out of the parked state',
+        64,
+        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept in the control store across leaders',
+        date(2027, 2, 1),
+        'Delete with the parked language pass once the parked language stock is recovered or past day 59',
+        '5b58f0f1e747fc621bd1058e32f06385415238537351df431cbf141db3707917',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
@@ -326,9 +349,9 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'A Home read, not a worker selector: one owner, capture time bounded below, nothing is claimed or retried',
         160,
         'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
-        date(2026, 12, 18),
+        date(2027, 1, 31),
         'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
-        '21871315ebcda251f2aed7d564184b7dd90874baa03b10f378fe9273ffeafb10',
+        '5694697108e33d4186c0c7c4ef881365489dab913dae4cc9376767606115c242',
     ),
     'database.batch_pipeline_store.ready_pending': _legacy(
         'Compatibility sibling scan uses capture order',
@@ -349,7 +372,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
+        '3a17153d5facacd5fbb7e4b5b2f86a9ec96f3751fea44f3b266fb2e6ef4fb9ca',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',
@@ -370,7 +393,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        '007010141499393c3a16af93bf2795c13bb252966cfdfcca5d642d8bb40508f5',
+        '30569a6b145df9e409b8a26b01396f667c6f4969c04c1ccd503a0d9b5d52b0d1',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.walk': _legacy(
         'Bounded cohort page examines held debt',
@@ -447,7 +470,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         500,
         'provider wake backstop tick',
         'Select only actionable due provider wakes',
-        '20d5b1983d7ab4d57b781082ac89ed7b9b6d07c04fdd885f1bfa535c1184ec8f',
+        '123871599de1f3f74d96fe990212b67add7d80a4e5a1e97336aa10f0f1444c3a',
     ),
     'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_running': _legacy(
         'Old running jobs may lack an actionable deadline; paginate by their indexed enqueue age',

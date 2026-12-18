@@ -23,21 +23,17 @@ const (
 // Feeds lists every Feed value.
 func Feeds() []Feed { return []Feed{FeedFirmware, FeedDesktop} }
 
-// ErrReleasesUnavailable is what Releases.Load returns when the list could not be refreshed
-// and no last-known-good copy exists. It is not "no releases".
-var ErrReleasesUnavailable = errors.New("updates: release list unavailable")
-
 // ReleaseList is a release list and where it came from.
 type ReleaseList struct {
 	Releases []rules.Release
-	// Source is ListFresh, ListLastGood or ListEmpty; never ListUnavailable, which is
-	// ErrReleasesUnavailable.
+	// Source is ListFresh, ListLastGood, ListEmpty or ListPartial (a failed refresh with no
+	// last good list, served as Python serves it).
 	Source rules.ListSource
 }
 
 // Releases reads the release lists. The adapter owns the cache and the refresh from GitHub.
 type Releases interface {
-	// Load returns a feed's releases, or ErrReleasesUnavailable.
+	// Load returns a feed's releases; an error is the request's own end.
 	Load(ctx context.Context, call apix.Call, feed Feed) (ReleaseList, error)
 }
 

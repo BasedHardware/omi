@@ -985,13 +985,50 @@ class TestSyncRouterStructure:
         source = self._read('main.py')
         assert 'validate_account_deletion_dispatch_configuration()' in source
 
-    def test_timeout_override_wired(self):
-        main_src = self._read('main.py')
-        assert 'paths_timeout' in main_src
-        assert 'HTTP_SYNC_JOBS_RUN_TIMEOUT' in main_src
-        assert 'HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT' in main_src
-        timeout_src = self._read(os.path.join('utils', 'other', 'timeout.py'))
-        assert 'paths_timeout' in timeout_src
+    async def test_timeout_override_wired(self, monkeypatch):
+        from starlette.applications import Starlette
+        from starlette.requests import Request
+        from starlette.responses import PlainTextResponse
+        from config.request_timeouts import sync_jobs_path_timeouts
+        from utils.other.timeout import TimeoutMiddleware
+
+        paths = ('/v2/sync-jobs/run', '/v2/batch-census/run')
+
+        async def route_statuses(path_timeouts, *, blocked):
+            statuses = []
+
+            async def handler(_request):
+                if blocked:
+                    await asyncio.Event().wait()
+                return PlainTextResponse('ok')
+
+            for path in paths:
+                middleware = TimeoutMiddleware(Starlette(), paths_timeout=path_timeouts)
+                request = Request(
+                    {
+                        'type': 'http',
+                        'method': 'POST',
+                        'path': path,
+                        'headers': [],
+                        'scheme': 'http',
+                        'server': ('testserver', 80),
+                        'client': ('testclient', 50000),
+                        'query_string': b'',
+                    }
+                )
+                response = await middleware.dispatch(request, handler)
+                statuses.append(response.status_code)
+            return statuses
+
+        monkeypatch.delenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', raising=False)
+        default_timeouts = sync_jobs_path_timeouts()
+        assert default_timeouts == {path: 1_500 for path in paths}
+        assert await route_statuses(default_timeouts, blocked=False) == [200, 200]
+
+        monkeypatch.setenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', '0.5')
+        configured_timeouts = sync_jobs_path_timeouts()
+        assert configured_timeouts == {path: '0.5' for path in paths}
+        assert await route_statuses(configured_timeouts, blocked=True) == [504, 504]
 
     def test_account_deletion_handler_exists_with_oidc(self):
         source = self._read(os.path.join('routers', 'users.py'))

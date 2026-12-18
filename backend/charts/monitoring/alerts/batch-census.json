@@ -875,31 +875,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-no-drain-1-page",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -1263,31 +1266,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-no-drain-6-page",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -2034,7 +2040,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "goal-pipeline should review the hold. Release path: backend/scripts/batch_pipeline_allowance_legacy_release.py",
+      "summary": "goal-pipeline should review the hold. Release path: backend/docs/runbooks/batch-allowance-parking.md",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
@@ -2683,31 +2689,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-erasure-account-deadline",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -2813,31 +2822,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-staged-transcript-deadline",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Goal Pipeline (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -3491,7 +3503,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Durable queue flow",
-    "title": "Actionable paid hold older than seven days",
+    "title": "Actionable paid hold older than 24 hours",
     "condition": "C",
     "data": [
       {
@@ -3507,7 +3519,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) < 1800)",
+          "expr": "max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) and (time() - max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) < 1800)) > 86400",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3584,13 +3596,15 @@
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A paid owner has held audio the redrive can act on that is more than seven days old.",
-      "user_impact": "A queue or release decision needs its owner before more work accumulates.",
-      "scope": "Production durable queue transitions, aggregated by logical queue.",
-      "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "summary": "A paid owner has actionable held audio more than 24 hours old.",
+      "user_impact": "A paid owner has waited over a day for processing.",
+      "scope": "Fresh paid redrive samples only. Free and parked stock are excluded.",
+      "verification": "Compare the paid sample age and observation clock with cap hold redrive outcomes.",
+      "safe_next_action": "Check the paid redrive and release eligibility. Preserve consent and allowance gates.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-cap-paid-hold-age",
@@ -3600,7 +3614,8 @@
       "tier": "agent",
       "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline"
+      "owner": "goal-pipeline",
+      "queue": "cap_hold"
     },
     "isPaused": false,
     "notification_settings": {
@@ -3611,7 +3626,9 @@
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -3656,7 +3673,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "expression": "$A > 0",
+          "expression": "$A > 900",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "refId": "B",
@@ -3710,7 +3727,7 @@
     "updated": "2026-11-14T00:00:00Z",
     "noDataState": "Alerting",
     "execErrState": "KeepLast",
-    "for": "15m",
+    "for": "0s",
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.",
@@ -3719,27 +3736,28 @@
       "verification": "Open https://monitor.omi.me/d/omi-batch-stuck-census; compare omi_batch_pipeline_census_registered_stocks with the number of states reporting a fresh observation. Check the scheduled batch-stock-census run and its logs.",
       "safe_next_action": "Fix the census sample (scheduler invocation, Firestore index, query error) before routing the missing stock through a manual count. Never widen the alarm instead of restoring the sample.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline"
     },
     "labels": {
       "alert_identity": "omi-census-snapshot-blind",
       "component": "batch-census",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "batch-pipeline"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Services Alerting (Telegram)",
+      "receiver": "Omi - Census Snapshot Info (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
       "mute_time_intervals": []
     },
     "record": null

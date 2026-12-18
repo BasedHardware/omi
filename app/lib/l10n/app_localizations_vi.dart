@@ -973,10 +973,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get showShortConversationsDesc => 'Hiển thị cuộc trò chuyện ngắn hơn ngưỡng';
 
   @override
-  String get showDiscardedConversations => 'Hiển thị cuộc trò chuyện đã hủy';
+  String get showDiscardedConversations => 'Hiển thị các cuộc trò chuyện đã lọc';
 
   @override
-  String get showDiscardedConversationsDesc => 'Bao gồm cuộc trò chuyện được đánh dấu là đã hủy';
+  String get showDiscardedConversationsDesc =>
+      'Bao gồm các cuộc trò chuyện đã lọc và các cuộc trò chuyện có tiếng ồn nền trên Trang chủ';
 
   @override
   String get shortConversationThreshold => 'Ngưỡng cuộc trò chuyện ngắn';
@@ -7640,6 +7641,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Kết nối này cần đăng nhập lại.';
+
+  @override
   String get mcpConnectionFailed => 'Không thể kết nối đến máy chủ MCP';
 
   @override
@@ -12566,7 +12570,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Chưa có lượt nào';
 
   @override
-  String get dreamReportEmptyBody => 'Dream xem những gì đã thay đổi trong tài khoản của bạn khoảng mỗi giờ một lần.';
+  String get dreamReportEmptyBody =>
+      'Dream chạy một lượt trong nền khi có đủ hoạt động mới tích lũy, hoặc bất cứ khi nào bạn nhấn Chạy ngay.';
 
   @override
   String get dreamReportScheduled => 'Theo lịch';
@@ -15427,6 +15432,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Các bản tải lên đang chờ trên máy chủ';
 
   @override
+  String get syncSectionUploaded => 'Đã tải lên';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle =>
       'Âm thanh của bạn vẫn an toàn trên thiết bị hoặc điện thoại của bạn';
 
@@ -15942,7 +15950,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc trước rồi quay lại để dạy Omi giọng nói của bạn.';
+      'Omi đang ghi âm một cuộc trò chuyện. Hãy mở cuộc trò chuyện đó ở đầu Trang chủ và nhấn “Kết thúc cuộc trò chuyện”, rồi quay lại để dạy Omi giọng nói của bạn.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16404,6 +16412,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi của bạn đang tạm dừng. Hãy tiếp tục ghi âm để dạy Omi giọng nói của bạn.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Không thể tiếp tục ghi âm. Hãy thử lại.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
@@ -17482,4 +17496,89 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Dự án';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Đang chờ tải lên';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream dọn dẹp tài khoản của bạn trong nền. Nó sửa các lỗi đánh máy và tên bị nghe nhầm trong cuộc trò chuyện của bạn, gộp các mục trùng lặp, và biến những gì bạn trao đổi thành kỷ niệm và các nhiệm vụ được đề xuất.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Mỗi lần chạy là một lượt: một lần kiểm tra những gì đã thay đổi trong tài khoản của bạn kể từ lần trước. Bạn có thể hoàn tác bất kỳ thay đổi nào mà Dream thực hiện trong phần Thay đổi gần đây.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Bản ghi âm trên thiết bị';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Chọn bản ghi âm cần chuyển thành văn bản trên đám mây. Không có gì được gửi cho đến khi bạn xác nhận.';
+
+  @override
+  String get phoneRecordingsSearch => 'Tìm kiếm theo ngày hoặc thời gian';
+
+  @override
+  String get phoneRecordingFromOmi => 'Từ Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã chọn $count bản ghi âm',
+      one: 'Đã chọn 1 bản ghi âm',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Gửi $duration lên đám mây';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Gửi $count bản ghi âm lên đám mây?',
+      one: 'Gửi 1 bản ghi âm lên đám mây?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Bản sao lưu cuộc trò chuyện đã lưu';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Các cuộc trò chuyện của bạn đã được lưu. Xóa các bản sao trên điện thoại này sẽ giải phóng dung lượng, nhưng những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục.';
+
+  @override
+  String get storageDeleteBackups => 'Xóa bản sao lưu khỏi điện thoại này';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Xóa $duration bản sao lưu cuộc trò chuyện?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Các cuộc trò chuyện đã lưu của bạn vẫn được giữ nguyên. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục từ các bản sao này về sau. Việc đồng bộ tạm dừng trong khi xóa.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Đồng thời xóa $duration bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Lịch sử kết nối không khả dụng';
 }

@@ -4,6 +4,8 @@ import fnmatch
 import re
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOW = REPO / '.github/workflows/gcp_backend_pusher_auto_deploy.yml'
 PROMOTION_EVIDENCE = REPO / 'backend/scripts/verify_pusher_promotion_evidence.py'
@@ -55,8 +57,7 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         # Plan B B3: a qualification may deploy the backend-pusher role image.
         'backend/Dockerfile.roles',
         '.dockerignore',
-        # SCA-6392: admission treats the whole directory as deployment controls,
-        # so a finops or tooling script change must requalify like a probe change.
+        # The qualifier watches the directory, including all admission controls.
         'backend/scripts/**',
         'backend/cloud-run-guard.json',
         # Admission also compares the composed manifest's Pusher projection.
@@ -79,24 +80,55 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
     }
 
 
-def test_pusher_auto_deploy_triggers_on_every_source_admission_control_path():
-    # Source admission refuses a qualification whose CONTROL_PATHS differ from
-    # main, so a control path this lane does not watch strands the qualified
-    # digest until an unrelated push happens to requalify (SCA-6392).
+def _control_paths() -> set[str]:
     source = PROMOTION_EVIDENCE.read_text(encoding='utf-8')
     block = re.search(r'CONTROL_PATHS = \((.*?)\n\)', source, re.S)
     assert block is not None
-    controls = [
-        line.strip().strip('",')
-        for line in block.group(1).splitlines()
-        if line.strip() and not line.strip().startswith('#')
-    ]
+    return set(re.findall(r'^    "([^"]+)",$', block.group(1), re.M))
+
+
+def test_pusher_auto_deploy_triggers_on_every_source_admission_control_path():
+    # A control path this lane misses can strand an otherwise qualified digest.
+    source = PROMOTION_EVIDENCE.read_text(encoding='utf-8')
     manifest = re.search(r'RUNTIME_ENV_MANIFEST = ROOT / "([^"]+)"', source)
     assert manifest is not None
     triggers = _trigger_paths()
-    unwatched = [path for path in controls if not any(_covers(trigger, path) for trigger in triggers)]
+    unwatched = [path for path in sorted(_control_paths()) if not any(_covers(trigger, path) for trigger in triggers)]
     assert unwatched == []
     # Admission also refuses when the composed manifest's Pusher projection
     # differs, so the manifest and its composer must requalify the same way.
     assert any(_covers(trigger, manifest.group(1)) for trigger in triggers)
     assert any(_covers(trigger, 'backend/deploy/compose_runtime_env.py') for trigger in triggers)
+
+
+def test_pusher_workflow_script_references_are_admission_controls():
+    controls = _control_paths()
+    script_references = set()
+    for path in (
+        WORKFLOW,
+        WORKFLOW.with_name('gcp_backend_pusher.yml'),
+        REPO / '.github/actions/firestore-readiness/action.yml',
+    ):
+        workflow = yaml.load(path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        groups = workflow['jobs'].values() if 'jobs' in workflow else (workflow['runs'],)
+        for group in groups:
+            for step in group.get('steps', ()):
+                if step.get('if') == "env.SERVICE == 'llm-gateway'":
+                    continue
+                commands = step.get('run', '')
+                # The shared Helm step has a separate branch for llm-gateway.
+                if step.get('id') == 'deploy-gke' and path.name == 'gcp_backend_pusher.yml':
+                    commands = re.sub(
+                        r'^if \[\[ "\$\{\{ env\.SERVICE \}\}" == "llm-gateway" \]\]; then\n.*?^else\n',
+                        '',
+                        commands,
+                        count=1,
+                        flags=re.M | re.S,
+                    )
+                commands = re.sub(r'^\s*#.*$', '', commands, flags=re.M)
+                script_references.update(re.findall(r'backend/scripts/[\w./-]+\.(?:py|sh)\b', commands))
+
+    image_only = REPO / '.github/scripts/pusher_image_only.py'
+    script_references.update(re.findall(r'backend/scripts/[\w./-]+\.(?:py|sh)\b', image_only.read_text()))
+    assert script_references
+    assert sorted(path for path in script_references if not any(_covers(control, path) for control in controls)) == []

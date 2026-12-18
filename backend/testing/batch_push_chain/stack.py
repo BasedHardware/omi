@@ -157,8 +157,9 @@ class World:
         config = {
             'world': self.spec,
             'name': name,
-            'port': port or free_port(),
+            'port': port or 0,
             'tick': self.tick,
+            'pass_clock': str(self.dir / 'pass-clock.json') if (faults or {}).get('pass_clock') else None,
             'out': str(self.dir / f'{name}.json'),
             'faults': {
                 **files,
@@ -170,12 +171,14 @@ class World:
                 },
             },
         }
+        if config['pass_clock'] and not Path(config['pass_clock']).exists():
+            Path(config['pass_clock']).write_text('{"seconds": 0}')
         for key in files:
             if (faults or {}).get(key):
                 Path(files[key]).write_text('on')
         log = self.dir / f'{name}.log'
-        pid = self.stack.fork_instance(config, log)
-        made = Instance(name, config['port'], pid, Path(config['out']), log, files, config)
+        pid, bound_port = self.stack.fork_instance(config, log)
+        made = Instance(name, bound_port, pid, Path(config['out']), log, files, config)
         self.instances.append(made)
         return made
 
@@ -379,27 +382,32 @@ class Stack:
             raise
         return self
 
-    def fork_instance(self, config: dict, log: Path) -> int:
+    def fork_instance(self, config: dict, log: Path) -> tuple[int, int]:
         if self._zygote is None:
             path = Path(str(log) + '.config.json')
             path.write_text(json.dumps(config))
-            process = subprocess.Popen(
-                [sys.executable, '-m', 'testing.batch_push_chain.instance', str(path)],
-                cwd=BACKEND,
-                env=self.environment(INSTANCE_SERVICE),
-                stdout=open(log, 'ab'),
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            with socket.socket() as listener, log.open('ab') as output:
+                listener.bind(('127.0.0.1', config['port']))
+                port = listener.getsockname()[1]
+                process = subprocess.Popen(
+                    [sys.executable, '-m', 'testing.batch_push_chain.instance', str(path), str(listener.fileno())],
+                    cwd=BACKEND,
+                    env=self.environment(INSTANCE_SERVICE),
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    pass_fds=(listener.fileno(),),
+                )
             self._plain[process.pid] = process
-            return process.pid
+            return process.pid, port
         with self._lock:
             self._zygote.stdin.write(json.dumps({'config': config, 'log': str(log)}) + '\n')
             self._zygote.stdin.flush()
             answer = self._zygote.stdout.readline()
         if not answer:
             raise RuntimeError(f'zygote stopped; log: {self.root / "zygote.log"}')
-        return int(json.loads(answer)['pid'])
+        child = json.loads(answer)
+        return child['pid'], child['port']
 
     def world(
         self,

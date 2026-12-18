@@ -16,12 +16,24 @@ from utils.conversations.summary_delivery import present
 HEADER = 'X-Omi-Home-List-Transcript'
 VERSION = '1'
 CERTIFIED_OWNERS_ENV = 'OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS'
+PERCENT_ENV = 'OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT'
 
 
 def owner_certified(uid: str) -> bool:
-    """Check Release's version-specific receipt certification without a database read."""
+    """Admit explicit owner digests or a stable share of accounts without a database read."""
     owners = os.getenv(CERTIFIED_OWNERS_ENV, '')
-    return bool(owners) and sha256(uid.encode()).hexdigest() in {owner.strip() for owner in owners.split(',')}
+    if owners and sha256(uid.encode()).hexdigest() in {owner.strip() for owner in owners.split(',')}:
+        return True
+
+    try:
+        percent = float(os.getenv(PERCENT_ENV, '0'))
+    except ValueError:
+        return False
+    if not 0 < percent <= 100:
+        return False
+    # Match the Home visibility index bucket calculation with an independent salt.
+    digest = sha256(f'home-list-transcript-v1:{uid}'.encode()).digest()
+    return int.from_bytes(digest[:4], 'big') / 2**32 * 100 < percent
 
 
 def stamp(uid: str, segments: Sequence[Any], *, preview_needed: bool) -> str | None:

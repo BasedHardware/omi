@@ -116,9 +116,9 @@ def generate(
         looked_up = True
         if not compute_allowed:
             if existing and existing.get('status') == 'generated':
-                return existing, False, 'usage_budget_exhausted'
+                return existing, False, 'cloud_admission_refused'
             _state(n, uid, date_str, existing, 'not_generated')
-            return None, False, 'usage_budget_exhausted'
+            return None, False, 'cloud_admission_refused'
         now = datetime.now(timezone.utc)
         if not user_initiated and now < end_date_utc + GRACE:
             _state(n, uid, date_str, existing, 'pending')

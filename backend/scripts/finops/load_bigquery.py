@@ -248,6 +248,7 @@ SPEND_SOURCES = {
     "deepgram_billing_api",
     "stripe_api",
     "mercury",
+    "pinecone",
     "prometheus",
     "rate_card",
 }
@@ -260,16 +261,27 @@ SPEND_SOURCES = {
 MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
 # Option A (David 2026-12-06) makes every saas_* line memo without changing the basis
-# version string, so a saas_* row flagged all-in or variable can only be a pre-Option-A
-# row on a date no run has restated. Such a date is not current: every reader (usable,
-# the settled plan allocations, the TV wall) gaps it until a spend load restates it.
+# version string, except Redis (`saas_product_runtime`) and PostHog (`saas_posthog`),
+# which David 2026-12-16 moved into real prod COGS (in_all_in, not variable). A remaining
+# saas_* row flagged all-in or variable can only be a pre-Option-A row on a date no run
+# has restated. Such a date is not current: every reader gaps it until a spend load
+# restates it. Redis and PostHog are exempt so both generations count: historical rows
+# still have in_all_in false (the view ORs the line names) and a restatement that sets
+# in_all_in true does not gap the day or double-count.
 MARGIN_CURRENT_BASIS = (
     "(LOGICAL_AND(basis_version = '{v}')"
-    " AND COUNTIF(STARTS_WITH(line, 'saas_') AND (in_all_in OR in_margin_basis)) = 0)"
+    " AND COUNTIF(STARTS_WITH(line, 'saas_')"
+    " AND line NOT IN ('saas_product_runtime', 'saas_posthog')"
+    " AND (in_all_in OR in_margin_basis)) = 0)"
 )
+# Real prod COGS (David 2026-12-16). in_all_in already excludes prepaid Vertex PT,
+# gcp_dev, gcp_one_time and the memo vendors. OR the two product lines so a day whose
+# rows still carry in_all_in false (Option A) counts them once; a later day with
+# in_all_in true does not count them twice.
+_REAL_PROD_COGS = "SUM(IF(in_all_in OR line IN ('saas_product_runtime', 'saas_posthog'), usd, 0))"
 MARGIN_DAILY_VIEW = """
 CREATE OR REPLACE VIEW `{p}.{ds}.margin_daily`
-OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08). Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
+OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06; monthly software profit David 2026-12-16): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, real_prod_cogs = in_all_in plus saas_product_runtime and saas_posthog, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08). Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
 AS
 WITH spend AS (
   SELECT * FROM `{p}.{ds}.spend_daily`
@@ -282,8 +294,8 @@ WITH spend AS (
          COUNTIF(source = 'billing_export') > 0 AND COUNTIF(line = 'llm_openai') > 0
            AND COUNTIF(source = 'mercury') > 0
            AND COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete,
-         -- A day mixing basis versions, or holding a pre-Option-A saas_* cost row, is never
-         -- summed: old and new rows mean different things.
+         -- A day mixing basis versions, or holding a pre-Option-A saas_* cost row other
+         -- than Redis or PostHog, is never summed: old and new rows mean different things.
          -- Keep all_in_usd equal to SUM(IF(in_all_in, usd, 0)) so spend_daily, margin_daily,
          -- settled_plan_costs, and the TV wall stack-vs-totals gate always agree on every date;
          -- fixed_cloud_usd isolates Prod Fixed Cloud (excluding any legacy saas_* fixed rows).
@@ -293,6 +305,7 @@ WITH spend AS (
             SUM(IF(in_all_in AND NOT in_margin_basis AND NOT STARTS_WITH(line, 'saas_'), usd, 0)),
             NULL) AS fixed_cloud_usd,
          IF({cur}, SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd,
+         IF({cur}, {real_prod}, NULL) AS real_prod_cogs_usd,
          MAX(computed_at) AS computed_at
   FROM spend GROUP BY date
 ), revenue AS (
@@ -316,7 +329,12 @@ WITH spend AS (
     SUM(IF(usable, fixed_cloud_usd, NULL)) OVER w AS fixed_cloud_sum_7d,
     SUM(IF(usable, revenue_day_usd, NULL)) OVER w AS revenue_sum_7d,
     COUNTIF(trial_usable) OVER w AS trial_usable_7d,
-    SUM(IF(trial_usable, trial_credit_usd_day, NULL)) OVER w AS trial_credit_sum_7d
+    SUM(IF(trial_usable, trial_credit_usd_day, NULL)) OVER w AS trial_credit_sum_7d,
+    -- Usable mean (real_prod_cogs_usd_7d) and the trial-usable sum the monthly profit
+    -- uses. When trial_usable_7d = 7 every day in the frame is usable, so the two
+    -- populations are the same seven days.
+    SUM(IF(usable, real_prod_cogs_usd, NULL)) OVER w AS real_prod_cogs_usable_sum_7d,
+    SUM(IF(trial_usable, real_prod_cogs_usd, NULL)) OVER w AS real_prod_cogs_sum_7d
   FROM daily
   WINDOW w AS (ORDER BY UNIX_DATE(date) RANGE BETWEEN 6 PRECEDING AND CURRENT ROW)
 )
@@ -334,9 +352,44 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
        IF(usable_7d = 7, fixed_cloud_sum_7d / 7, NULL) AS fixed_cloud_usd_7d,
        trial_credit_usd_day,
        IF(trial_usable, 100 * (1 - SAFE_DIVIDE(variable_usd, revenue_day_usd + trial_credit_usd_day)), NULL) AS trial_adjusted_variable_margin_pct,
-       IF(trial_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(variable_sum_7d, revenue_sum_7d + trial_credit_sum_7d)), NULL) AS trial_adjusted_variable_margin_pct_7d
-FROM windowed
-""".replace("{cur}", MARGIN_CURRENT_BASIS)
+       IF(trial_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(variable_sum_7d, revenue_sum_7d + trial_credit_sum_7d)), NULL) AS trial_adjusted_variable_margin_pct_7d,
+       real_prod_cogs_usd,
+       IF(usable_7d = 7, real_prod_cogs_usable_sum_7d / 7, NULL) AS real_prod_cogs_usd_7d,
+       IF(trial_usable, revenue_day_usd + trial_credit_usd_day, NULL) AS trial_adjusted_revenue_day_usd,
+       IF(trial_usable_7d = 7, (revenue_sum_7d + trial_credit_sum_7d) / 7, NULL) AS trial_adjusted_revenue_day_usd_7d,
+       IF(trial_usable, (revenue_day_usd + trial_credit_usd_day - real_prod_cogs_usd) * {dpm}, NULL) AS monthly_software_profit_usd,
+       IF(trial_usable_7d = 7, ((revenue_sum_7d + trial_credit_sum_7d - real_prod_cogs_sum_7d) / 7) * {dpm}, NULL) AS monthly_software_profit_usd_7d,
+       IF(trial_usable, 100 * (1 - SAFE_DIVIDE(real_prod_cogs_usd, revenue_day_usd + trial_credit_usd_day)), NULL) AS trial_adjusted_gross_margin_pct,
+       IF(trial_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(real_prod_cogs_sum_7d, revenue_sum_7d + trial_credit_sum_7d)), NULL) AS trial_adjusted_gross_margin_pct_7d,
+       -- Median of the seven trial-usable days. PERCENTILE_CONT cannot use a RANGE
+       -- frame; ARRAY_AGG ordered inside a correlated subquery can. The fourth
+       -- sorted value is the middle of seven, so one spiked day cannot move it.
+       (
+         SELECT IF(ARRAY_LENGTH(sorted) = 7, sorted[OFFSET(3)], NULL)
+         FROM (
+           SELECT ARRAY_AGG(profit IGNORE NULLS ORDER BY profit) AS sorted
+           FROM (
+             SELECT (revenue_day_usd + trial_credit_usd_day - real_prod_cogs_usd) * {dpm} AS profit
+             FROM daily
+             WHERE trial_usable
+               AND date BETWEEN DATE_SUB(w.date, INTERVAL 6 DAY) AND w.date
+           )
+         )
+       ) AS monthly_software_profit_median_usd_7d,
+       (
+         SELECT IF(ARRAY_LENGTH(sorted) = 7, sorted[OFFSET(3)], NULL)
+         FROM (
+           SELECT ARRAY_AGG(margin IGNORE NULLS ORDER BY margin) AS sorted
+           FROM (
+             SELECT 100 * (1 - SAFE_DIVIDE(real_prod_cogs_usd, revenue_day_usd + trial_credit_usd_day)) AS margin
+             FROM daily
+             WHERE trial_usable
+               AND date BETWEEN DATE_SUB(w.date, INTERVAL 6 DAY) AND w.date
+           )
+         )
+       ) AS trial_adjusted_gross_margin_median_pct_7d
+FROM windowed AS w
+""".replace("{cur}", MARGIN_CURRENT_BASIS).replace("{real_prod}", _REAL_PROD_COGS)
 
 
 RECOGNIZED_NOTE = "billing period"
@@ -992,7 +1045,9 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
     """Backfill/refresh only the 4 nullable trial columns on existing plan_revenue_daily rows.
 
     Used by --spend-only backfills so historical MRR/plan rows stay byte-for-byte untouched
-    while Option A trial-conversion columns populate from 2026-11-08 onward.
+    while Option A trial-conversion columns populate from 2026-11-08 onward. Only days whose
+    trial credit is still NULL are filled: a settled day keeps the credit written beside its own
+    `mrr_usd`, never a later Stripe snapshot's view of which trials had converted.
     """
     tp = raw / "trial_conversion_daily.json"
     if not tp.exists():
@@ -1030,7 +1085,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
             "    trial_conversion_rate = s.trial_conversion_rate, "
             "    trial_credit_usd_day = s.trial_credit_usd_day "
             "FROM `{p}.{ds}.{stage}` AS s "
-            "WHERE t.date = s.date;"
+            "WHERE t.date = s.date AND t.trial_credit_usd_day IS NULL;"
         ).format(p=PROJECT, ds=DATASET, stage=stage)
         bq_fn(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))

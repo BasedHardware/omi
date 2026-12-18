@@ -137,7 +137,7 @@ func completed(w Work, r Result) apix.Output {
 		}
 	case v3 + "memory":
 		if r.Outcome == "lock" || r.Outcome == "claim" {
-			return detail(503, "Owner busy; retry")
+			return retry("locked")
 		}
 	case final:
 		return finalResponse(w, r)
