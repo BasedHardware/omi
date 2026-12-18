@@ -302,6 +302,18 @@ def late_cadence_relax_enabled() -> bool:
     return default_on(LATE_CADENCE_RELAX_ENV)
 
 
+# Margin 50 row #20. A conversation the builder creates stores ``has_photos: False``, like every other create path
+# (database.conversations). Without the marker each later get_conversation runs an empty photos subcollection query
+# (database.helpers.with_photos), one billed read per conversation read. Photos are only ever added to an existing
+# conversation, by a transaction that sets the marker True. Kill switch: on unless off; read per commit. Off stores
+# new rows without the marker, as before.
+NEW_ROW_PHOTO_MARKER_ENV = 'CONVERSATIONS_V3_NEW_ROW_PHOTO_MARKER'
+
+
+def new_row_photo_marker_enabled() -> bool:
+    return default_on(NEW_ROW_PHOTO_MARKER_ENV)
+
+
 def daily_synthesis_enabled() -> bool:
     """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
     return default_on(DAILY_SYNTHESIS_ENV)
