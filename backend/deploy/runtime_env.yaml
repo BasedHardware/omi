@@ -5737,6 +5737,10 @@ environments:
             SYNC_TASKS_QUEUE:
               value: sync-jobs-fresh
               category: reliability
+            PUSHD_APP_INTEGRATIONS_ENABLED: {value: 'false', category: rollout}
+            PUSHD_APP_INTEGRATIONS_INVOKER_SA:
+              value: ''
+              category: service_auth
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
