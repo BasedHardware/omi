@@ -6,6 +6,9 @@
 {{- end }}
 {{- /* Matches REDIS_DB_PORT and REDIS_DB_TLS in prod_omi_pusher_values.yaml (Memorystore, TLS). */ -}}
 {{- $port := 6378 }}
+{{- if or (empty .Values.redisAuth.secretName) (empty .Values.redisAuth.secretKey) }}
+{{- fail "redisAuth needs the Secret name and key that hold the Redis password" }}
+{{- end }}
 {{- if or (empty .Values.redisAddresses) (empty .Values.dnsResolverAddresses) }}
 {{- fail "Redis and DNS egress require nonempty lists of reviewed addresses" }}
 {{- end }}
@@ -73,8 +76,10 @@ spec:
                 secretKeyRef:
                   name: prod-omi-backend-secrets
                   key: REDIS_MEMORYSTORE_CA_CERT
+            {{- with .Values.redisAuth.username }}
             - name: REDIS_PROBE_USERNAME
-              value: omi-redis-serving-probe
+              value: {{ . | quote }}
+            {{- end }}
             - name: REDIS_PROBE_PASSWORD_FILE
               value: /run/redis-probe/password
           volumeMounts:
@@ -95,10 +100,10 @@ spec:
       volumes:
         - name: credential
           secret:
-            secretName: omi-redis-serving-probe-auth
+            secretName: {{ .Values.redisAuth.secretName | quote }}
             defaultMode: 0440
             items:
-              - key: password
+              - key: {{ .Values.redisAuth.secretKey | quote }}
                 path: password
 ---
 apiVersion: monitoring.coreos.com/v1

@@ -1494,7 +1494,8 @@ jobs:
             # Only these complete, fixed sets of intake bindings can be added to a running worker:
             # Memorystore (TLS) first, then the Redis Cloud set it replaces, so either side of the
             # endpoint switch (and its rollback) is admitted. Missing, mixed or substituted entries
-            # still fail the original queue input allowlist.
+            # still fail the original queue input allowlist. An intake candidate must carry one
+            # complete set; only the live worker may predate receipt bindings.
             def flags_env: [
               {name:"OMI_FLAGS_FIRESTORE_PROJECT",value:"based-hardware"},
               {name:"OMI_FLAGS_FIRESTORE_DATABASE",value:"omi-flags"}];
@@ -1509,9 +1510,11 @@ jobs:
                {name:"REDIS_DB_PORT",value:"13151"},
                {name:"REDIS_DB_PASSWORD",valueFrom:{secretKeyRef:{name:"prod-omi-backend-secrets",key:"REDIS_DB_PASSWORD"}}}]
                + flags_env];
-            def claims:
+            def receipt:
               .spec.template.spec.containers[0].env as $inputs |
-              (first(receipt_envs[] | select((. - $inputs) == [])) // null) as $receipt |
+              first(receipt_envs[] | select((. - $inputs) == [])) // null;
+            def claims:
+              .spec.template.spec.containers[0].env as $inputs | receipt as $receipt |
               if has_env("INTAKE_PORT") and $receipt != null
               then .spec.template.spec.containers[0].env -= $receipt else . end |
               .spec.template.spec as $pod | $pod.containers[0] as $worker |
@@ -1539,6 +1542,7 @@ jobs:
                    | not)]}
               end;
             (($enable_intake | not) or ($admission == ("enable-intake:" + $identity.rendered_sha256))) and
+            (($target[0] | has_env("INTAKE_PORT") | not) or ($target[0] | receipt != null)) and
             ((has_env("REDIS_DB_HOST") | not) or ($target[0] | has_env("REDIS_DB_HOST"))) and
             ($target[0].spec.template.spec.containers[0].image == $image) and
             (claims == ($target[0] | claims))

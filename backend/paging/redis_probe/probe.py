@@ -62,7 +62,9 @@ def ping(deadline: float) -> bool:
         options = dict(
             host=os.environ['REDIS_DB_HOST'],
             port=int(os.environ['REDIS_DB_PORT']),
-            username=os.environ['REDIS_PROBE_USERNAME'],
+            # Blank sends AUTH <password>: Memorystore Standard HA has one
+            # instance AUTH string and no named ACL users.
+            username=os.environ.get('REDIS_PROBE_USERNAME', '').strip() or None,
             password=Path(os.environ['REDIS_PROBE_PASSWORD_FILE']).read_text(),
             socket_connect_timeout=ATTEMPT_TIMEOUT,
             socket_timeout=ATTEMPT_TIMEOUT,

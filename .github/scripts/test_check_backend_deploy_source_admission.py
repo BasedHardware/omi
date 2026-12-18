@@ -693,13 +693,16 @@ class WorkflowContractTests(unittest.TestCase):
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
                 (root / "target").write_text(json.dumps(changed))
                 if port == "INTAKE_PORT":
+                    # An intake candidate with an empty receipt set is refused, approved or not.
                     self.assertNotEqual(run(preflight).returncode, 0)
-                    self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+                    self.assertNotEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
                 else:
                     self.assertEqual(run(preflight).returncode, 0)
             # A running intake can gain the exact receipt bindings, without changing queue inputs.
             current = json.loads(json.dumps(changed).replace(target, digest))
             (root / "live").write_text(json.dumps(current))
+            # An older live worker may predate receipt bindings; its candidate still may not.
+            self.assertNotEqual(run(preflight).returncode, 0)
             host = {"name": "REDIS_DB_HOST", "valueFrom": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}}
             flags = [
                 {"name": "OMI_FLAGS_FIRESTORE_PROJECT", "value": "based-hardware"},
@@ -749,12 +752,30 @@ class WorkflowContractTests(unittest.TestCase):
             (root / "live").write_text(legacy_candidate.replace(target, digest))
             (root / "target").write_text(candidate)
             self.assertEqual(run(preflight).returncode, 0)
-            # A mixed set (Memorystore port with the Redis Cloud password) is neither receipt.
-            mixed = json.loads(legacy_candidate)
-            mixed["spec"]["template"]["spec"]["containers"][0]["env"] = base_inputs + [
-                bindings[0], bindings[1], legacy[2], *flags]
-            (root / "target").write_text(json.dumps(mixed))
-            self.assertNotEqual(run(preflight).returncode, 0)
+            # Mixed sets (Memorystore port with the Redis Cloud password, or Redis Cloud plus TLS) and
+            # partial sets are neither receipt, from a live worker on either set or with none yet.
+            invalid_sets = {
+                "mixed-port": [bindings[0], bindings[1], legacy[2], *flags],
+                "mixed-tls": [*legacy, bindings[3], bindings[4]],
+                "memorystore-no-ca": [binding for binding in bindings if binding["name"] != "REDIS_DB_TLS_CA_CERT"],
+                "memorystore-no-tls": [binding for binding in bindings if binding["name"] != "REDIS_DB_TLS"],
+                "no-flags": bindings[:5],
+                "host-only": [host],
+                "flags-only": flags,
+            }
+            for live_env in (legacy_candidate.replace(target, digest), candidate.replace(target, digest), json.dumps(current)):
+                (root / "live").write_text(live_env)
+                for name, receipt_env in invalid_sets.items():
+                    invalid = json.loads(legacy_candidate)
+                    invalid["spec"]["template"]["spec"]["containers"][0]["env"] = base_inputs + receipt_env
+                    (root / "target").write_text(json.dumps(invalid))
+                    self.assertNotEqual(run(preflight).returncode, 0, name)
+                    self.assertNotEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0, name)
+            # A live worker without receipt bindings can move to either complete set.
+            (root / "live").write_text(json.dumps(current))
+            for complete in (candidate, legacy_candidate):
+                (root / "target").write_text(complete)
+                self.assertEqual(run(preflight).returncode, 0)
             (root / "live").write_text(json.dumps(current))
             inputs.append(bindings[0])
             (root / "target").write_text(json.dumps(changed))

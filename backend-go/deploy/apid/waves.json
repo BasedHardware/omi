@@ -43,7 +43,7 @@
         "secretRefs": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
       },
       "refusalCounter": "omi_apid_conversation_read_refused_total",
-      "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+      "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 6378, TLS) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
     },
     "usage-quota": {
       "why": "usagequotastore answers as Python does only with plan_catalog.json's chat limits (no legacy overlay), the pro alias kept, and the same customer database; BYOK requests stay on Python.",
