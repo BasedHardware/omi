@@ -1496,3 +1496,7 @@ misses, the builder checks displaced paid outlines against the owner, source rev
 language, policy and model contract. Replay rows share the encrypted lease and its 128-row limit. They
 come first for eviction and are capped at 16 rows and 32 KiB of JSON. Set the switch to `off` to skip
 replay and discard its rows on the next successful pass. No migration is required.
+
+A lookup includes the [pinned output language](changes/2026-12-09-v3-outline-output-language.md).
+Count hits separately from [outline call attribution](changes/2026-12-10-v3-outline-call-attribution.md),
+which records model dispatches only. A replay miss can still stop at the attempt or lease fence.
