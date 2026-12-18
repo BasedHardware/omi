@@ -518,6 +518,11 @@
     "BATCH_PIPELINE_SECOND_MULTILINGUAL_ENABLED": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-01-18",
+      "reason": "SCA-7495: keeps Python batch artifact cleanup running on backend-integration after the CR-2 serving-off flip; retire with the Python batch pipeline."
+    },
     "BATCH_PIPELINE_SERVING_ENABLED": {
       "seeded": "2026-10-25"
     },
