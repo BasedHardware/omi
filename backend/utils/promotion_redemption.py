@@ -290,6 +290,10 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
     updated: dict = subscription
     try:
         if schedule_target is not None:
+            # Accepted risk (David, 2026-12-18, PR #28561): two codes redeemed at the same instant onto one schedule
+            # can each write its phase snapshot, so the later coupon replaces the earlier one. Omi is never
+            # undercharged; the user can lose one of their own codes, which support restores. Closing it would
+            # need a per-subscription lock.
             schedule_id, schedule_status, active_phases, target_index = schedule_target
             serialized_phases = [
                 schedule_discounts.serialize_schedule_phase(

@@ -679,7 +679,8 @@ def test_new_promotion_code_without_existing_discount_is_applied(monkeypatch):
     assert env.sub_modify.call_args.kwargs['discounts'] == [{'promotion_code': 'promo_extra_10'}]
 
 
-def test_new_promotion_code_without_existing_discount_lands_on_schedule_phase_1(monkeypatch):
+def test_new_promotion_code_on_scheduled_interval_switch_is_refused(monkeypatch):
+    # A code goes only onto a started phase (David, 2026-12-18): never park it on the scheduled annual phase.
     env = _build_env(monkeypatch, promos={'EXTRA10': 'promo_extra_10'})
 
     response = env.client.post(
@@ -687,10 +688,23 @@ def test_new_promotion_code_without_existing_discount_lands_on_schedule_phase_1(
         json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
     )
 
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == 'Apply your code after your plan change starts.'
+    _assert_no_stripe_writes(env)
+
+
+def test_scheduled_interval_switch_without_code_is_unchanged(monkeypatch):
+    env = _build_env(monkeypatch)
+
+    response = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_YEAR})
+
     assert response.status_code == 200, response.text
+    assert response.json()['schedule_id'] == 'sched_new'
+    env.schedule_create.assert_called_once_with(from_subscription='sub_fixture')
     phases = env.schedule_modify.call_args.kwargs['phases']
     assert 'discounts' not in phases[0]
-    assert phases[1]['discounts'] == [{'promotion_code': 'promo_extra_10'}]
+    assert 'discounts' not in phases[1]
+    env.sub_modify.assert_not_called()
 
 
 def test_schedule_create_failure_restores_prior_schedule_and_preserves_end_behavior(monkeypatch):
