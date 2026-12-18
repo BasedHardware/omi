@@ -19,9 +19,16 @@ groups:
       - record: reservation:expected
         expr: |
           reservation_writer_expected == 1
+      # One independent fleet snapshot. Zero signals incomplete identity reconciliation.
+      - record: reservation:inventory_total
+        expr: |
+          max(reservation_inventory_complete_targets > 0)
+          and on () (count(reservation_inventory_complete_targets) == 1)
+          and on () (time() - timestamp(reservation_inventory_complete_targets) < 60)
       - record: reservation:covered
         expr: |
-          (count(reservation:expected) > 0)
+          (count(reservation:expected) == reservation:inventory_total)
+          unless on () (count by (writer, instance, worker_process) (reservation:expected) > 1)
           unless on () ((time() - timestamp(reservation_writer_expected) >= 60) and reservation:expected)
           unless on () (reservation:expected unless on (writer, instance, worker_process) reservation:observed)
           unless on () (

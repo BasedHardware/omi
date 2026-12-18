@@ -33,14 +33,30 @@ Verify live queue overrides and revision routing. Check operator image digest ag
 checkout, merge ancestry, imported modules, pinned SDK and effective override state. Require a verified operator freeze
 or continuous export including start and exit. Exclude a role only after proving the code path unreachable.
 
-Supply `reservation_writer_expected{writer,instance,worker_process}=1` every 30s from independent live orchestration
-and operator inventory. For supervised pods, preserve the supervisor's `worker_process` label and expect one entry
-per configured child (currently `0` and `1` per production pod). Omit that label for targets without child labels.
-A vanished entry outside Prometheus lookback or marked stale requires external inventory reconciliation.
-This PR does not provision that feed or deploy rules. Require complete inventory snapshots and reconcile
-revision and process counts independently. The reference checks all five initialized stages per process every 30s.
-It rejects missing, duplicate or unexpected active series, inventory aged 60s or more and samples aged 240s or more
-(two configured Cloud Run intervals). Treat any lost-candidate warning, target health failure, missing inventory,
+### Independent inventory contract
+
+Every 30s supply one `reservation_writer_expected{writer,instance,worker_process}=1` per expected identity.
+Preserve the supervisor's child label and omit it on unsupervised targets. Separately require a single fleet
+gauge `reservation_inventory_complete_targets` from an independent authority that persists when targets vanish.
+Its positive value is the size of the authoritative roster **only after exact identity reconciliation**.
+Compare the expected feed with each surface's complete roster in both directions for the same snapshot.
+A missing process replaced by a different one must fail even at equal cardinality. Never derive the gauge from
+surviving expected rows, counter series or scrape targets. Emit zero for a partial snapshot, unresolved routing,
+unverified exclusion or identity mismatch. Preserve source timestamps and never refresh a cached success.
+Reduce the roster only on confirmed removal after drain and final counter capture.
+
+| Surface | Evidence required for a complete snapshot (SCA-9722) |
+|---|---|
+| GKE batch workers | Join fresh KSM worker readiness by pod to the live deployment roster across all revisions, including surge and draining writers. Require ready count at least desired replicas per deployment. That floor alone cannot identify a lost surge pod. Map each pod to its scrape instance and expand its revision's configured processes (L4 children `0`, `1`, single-process T4 without a child label). |
+| Cloud Run and provider tasks | **Uncovered.** Require exact live instance identities by service and revision and verified queue routing. Revision counts can hide substitutions, sync-backfill lacks revision labels and live provider overrides are unverified. |
+| diarizer-batch | **Uncovered.** Reconcile KSM pods to scraped instances and configured processes or prove no reachable result writes. No target was observed. |
+| Operators and other writers | **Uncovered.** Require an independent execution roster through final export or a verified freeze for the entire window. Inventory any additional reachable deployment before claiming completeness. |
+
+These offline inputs are unprovisioned. Fleet coverage remains unavailable. The rules require one positive fleet
+sample younger than 60s matching the number of unique expected identities, reject expected samples aged 60s
+or more and check all five stages per process every 30s. Missing, duplicate or unexpected active series and
+counter samples aged 240s or more block coverage. Any failed check records zero health and invalidates the
+rolling day. Treat any lost-candidate warning, target health failure, missing inventory,
 unverified first/last scrape, unexplained reset, or rule evaluation gap as unavailable. Stop on
 `absent(reservation:covered)` or any of these external failures. Never substitute zero for missing evidence.
 Run `promtool test rules coverage.test.yml` in `backend/tests/promql/result_reservations` for the offline fixtures.
