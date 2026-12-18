@@ -82,7 +82,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   // Held recordings: confirmed on this phone, read only, before the page says so.
   final _held = HeldOnPhone();
-  final _blocks = RecordingBlocksMemo();
+  final _pending = PendingRecordingBlocks();
+  final _synced = RecordingBlocksMemo();
   void _heldChanged() {
     if (mounted) setState(() {});
   }
@@ -109,20 +110,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         final history = syncProvider.syncedHistory;
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
-        // Compute the lists once per build and pass them down — the
-        // SliverList.builder uses them via index, so filtering again inside
-        // itemBuilder would re-sort+re-filter on every visible row.
-        // A waiting or retrying backup copy of a saved conversation is internal custody, not pending
-        // user work (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed
-        // here, matching the status card's readyWals. A failed copy still lists under its attention title.
-        final toSync = hasAnyRecording ? offlineSyncListWals(syncProvider.displaySortedWals) : const <Wal>[];
-        final filteredWals = !hasAnyRecording
-            ? const <Wal>[]
-            : _filter == WalDisplayFilter.synced
-                // Older history lives in wal_index.sqlite; loaded pages join the list in place.
-                ? (history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
-                    syncProvider.walsForDisplayFilter(WalDisplayFilter.synced))
-                : toSync;
+        _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
+            // Older history lives in wal_index.sqlite; loaded pages join the list in place.
+            ? _synced.of(history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
+                syncProvider.walsForDisplayFilter(WalDisplayFilter.synced))
+            : _pending.rows;
 
         return Scaffold(
           // One name for the device-storage sync screen everywhere: "Offline Sync", as Settings calls it.
@@ -162,7 +155,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               ),
               if (hasAnyRecording)
                 ChangeNotifierProvider<HeldOnPhone>.value(
-                    value: _held, child: _buildWalListSliver(syncProvider, _blocks.of(filteredWals))),
+                    value: _held, child: _buildWalListSliver(syncProvider, blocks)),
               if (hasAnyRecording && _filter == WalDisplayFilter.synced && history?.hasMore == true)
                 SyncedHistoryFooterSliver(pager: history!),
               const SliverToBoxAdapter(child: SizedBox(height: 48)),
@@ -187,8 +180,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
     // Every upload is held for the monthly allowance: it waits, nothing is transcribing.
     final heldOnly = amounts.onlyAllowanceHeldUploads;
-    final sorted = p.displaySortedWals;
-    final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
     final waitingWals = p.derivedWals.pendingWork
         .where(
           (w) =>
@@ -271,8 +262,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       }
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (attentionWals.isNotEmpty) {
-      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
+    } else if (_pending.attentionCount > 0) {
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
       if (p.retryableAttentionWals.isNotEmpty) {
@@ -364,7 +355,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           Divider(height: 1, color: OmiColors.border),
           _cardLink(
             l.syncDetailsTitle,
-            () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)),
+            () => showSyncDetailsSheet(context, pending: _pending, onHowSyncingWorks: () => _showInfoSheet(context)),
           ),
         ],
       ),
@@ -385,8 +376,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       ),
     );
   }
-
-  static bool _needsAttention(WalSyncDisplayState s) => isAttentionSyncState(s);
 
   // ─────────────────────────────────────────
   //  Error card

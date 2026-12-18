@@ -379,7 +379,8 @@ def test_rendered_cap_keeps_every_rendered_hpa_at_the_same_replicas(arguments, n
     cap = int(caps.pop())
     worker_names = {worker['metadata']['name'] for worker in workers}
     queue_metric = (
-        'omi_batch_pipeline_claimable_ready_units'
+        # SCA-5987: prod sizes the backlog on FRESH + RECENT claimable units.
+        'omi_batch_pipeline_foreground_claimable_ready_units'
         if namespace == 'prod-omi-backend'
         else 'omi_batch_pipeline_admissible_ready_units'
     )

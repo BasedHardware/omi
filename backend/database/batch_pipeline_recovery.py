@@ -4,7 +4,8 @@ from typing import Any
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_account_authority_schema import account_recording_policy_denies
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
 
 # A provider-STT unit (C8) has no lease to revoke. Every fenced release (provider or GPU) clears
@@ -62,6 +63,92 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     if revoked:
         mirror_refresh(namespace, [('jobs', segment_id)])  # A2 shadow: no-op unless shadow mode
     return revoked
+
+
+def deleted_head_update(now: float, reason: BatchPrivacyReason = BatchPrivacyReason.CONVERSATION_DELETED) -> dict:
+    """The terminal fields of a retired ready FIFO head (SCA-9622)."""
+    return {
+        'state': 'privacy_blocked',
+        'token': '',
+        'lease_until': 0.0,
+        'merge_pending': False,
+        'next': '',
+        'privacy_blocked_at': now,
+        'privacy_blocked_reason': reason.value,
+    }
+
+
+def retirable_head_reason(client: Any, transaction: Any, job: dict) -> BatchPrivacyReason | None:
+    """The refusal that retires ``job`` as a dead head, or None to keep it parked.
+
+    Two refusals never clear while the unit waits, so its head would block the owner forever:
+    - ``conversation_deleted``: the owner deleted the conversation (any cloud sync setting).
+    - ``recording_privacy_changed`` while the owner's cloud sync is off now: a ``batch_live_v1``
+      recording the owner opted out of keeping (David, 2026-12-17, SCA-9622: erase these heads,
+      transcribe the units behind them).
+    Pending account deletion, privacy holds, a generation change and a recording-policy refusal
+    of a sync-on owner keep the head parked.
+    """
+    try:
+        assert_batch_write_allowed(
+            client,
+            transaction,
+            job['owner_id'],
+            conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+            expected_generation=job.get('privacy_generation'),
+        )
+    except BatchPrivacyBlocked as error:
+        reason = error.reason
+    else:
+        return None
+    if reason == BatchPrivacyReason.CONVERSATION_DELETED:
+        return reason
+    if reason != BatchPrivacyReason.RECORDING_PRIVACY_CHANGED:
+        return None
+    user = client.collection('users').document(job['owner_id']).get(transaction=transaction)
+    return reason if user.exists and account_recording_policy_denies(user.to_dict() or {}) else None
+
+
+def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: str, now: float) -> str | None:
+    """Unlink a dead ready FIFO head and make it terminal ``privacy_blocked``; return the reason.
+
+    The scheduler only rotates past a privacy-refused head, so every unit behind one waited
+    forever (SCA-9622). Preconditions are re-read in this transaction: still ``ready``, no lease,
+    still its queue's head, and the fence still refuses it for a retirable reason
+    (``retirable_head_reason``). The unlink is the conversation purge's own (``detach_job``);
+    erasure of the row and its objects stays with the conversation purge or the recording-policy
+    late sweep, as for every other fenced unit. A second caller finds the head moved and writes
+    nothing (None).
+    """
+    from database.batch_pipeline_detach import detach_job
+
+    reference = client.collection(f'{namespace}_jobs').document(segment_id)
+    touched: list[tuple[str, str]] = []
+
+    @track_queue_transaction(firestore.transactional)
+    def retire(transaction):
+        touched.clear()
+        job = reference.get(transaction=transaction).to_dict() or {}
+        if job.get('state') != 'ready' or job.get('token'):
+            return None
+        queue_key = f"{job['priority']}_{job['owner_key']}"
+        queue = client.collection(f'{namespace}_queues').document(queue_key).get(transaction=transaction)
+        if (queue.to_dict() or {}).get('head') != segment_id:
+            return None
+        reason = retirable_head_reason(client, transaction, job)
+        if reason is None:
+            return None
+        update = deleted_head_update(now, reason)
+        flow.stage_job(transaction, job, {**job, **update})
+        touched.extend(detach_job(client, namespace, segment_id, job, transaction))
+        transaction.update(reference, update)
+        touched.append(('jobs', segment_id))
+        return reason.value
+
+    retired = retire(client.transaction())
+    if retired:
+        mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
+    return retired
 
 
 # The ONLY fields a fence-exempt privacy defer may write, one field per defer, no user data:
