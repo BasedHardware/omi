@@ -675,6 +675,16 @@ overlay:
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
             secret: SUPERWALL_CUSTOM_STORE_API_KEY
             version: '1'
+          # SCA-9589 Shopify prepaid grants: Shopify admin webhook signing secret (store omidotme) for the
+          # orders/paid and refunds webhooks, and the shared Resend key for the claim email. backend-runtime
+          # holds secretAccessor on both (David, 2026-12-17).
+          SHOPIFY_WEBHOOK_SECRET:
+            secret: SHOPIFY_WEBHOOK_SECRET
+            version: latest
+          # Grant-only name: a plain RESEND_API_KEY would also switch on the share-by-email route here.
+          SHOPIFY_GRANT_RESEND_API_KEY:
+            secret: RESEND_API_KEY
+            version: latest
           GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
             secret: go-batch-session-edge-key
             version: '1'
@@ -1153,6 +1163,13 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
+          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
+          # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
+          # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
+          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout

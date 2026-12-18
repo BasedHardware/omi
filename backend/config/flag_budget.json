@@ -835,6 +835,12 @@
     "FIRESTORE_EMULATOR_HOST": {
       "seeded": "2026-10-25"
     },
+    "GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-24",
+      "reason": "SCA-9468 independent control for verified Record replay across engine pins",
+      "registry": "config/feature-flags.yaml"
+    },
     "HOME_EMPTY_OUTPUT_NOISE": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",
@@ -1433,6 +1439,16 @@
       "owner": "Goal: Pipeline / GPU efficiency",
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
+    },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_PORT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Chart-set port of the live /v2/embedding MPS client in batch L4 pods; unset serves none; SCA-5987"
+    },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Required device cap of the live embedding MPS client (2560M per the dev L4 Bench B); SCA-5987"
     },
     "BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED": {
       "owner": "batch-pipeline",
