@@ -132,7 +132,9 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
             : l.syncDetailsWaitingToUpload,
         dur(amounts.waitingOnPhoneSeconds)
       ),
-      (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
+      // Audio held for the monthly allowance waits; it is named apart, never as transcribing.
+      (l.syncDetailsTranscribing, dur(amounts.transcribingSeconds)),
+      if (amounts.allowanceHeldCount > 0) (l.heldAudioWaitingStatus, dur(amounts.allowanceHeldSeconds)),
       // Uploads past their confirmation window are out of every amount above; count them apart, as
       // the list's rows do. The file count stays in the support lines below.
       if (stalledLine != null) stalledLine,

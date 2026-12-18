@@ -85,6 +85,8 @@ from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
+from config import shopify_prepaid_grant as shopify_grant_config
+from utils import shopify_prepaid_grants
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
@@ -1454,8 +1456,31 @@ async def _get_user_subscription(
         response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
+        if await _auto_claim_shopify_grant(uid, response):
+            already_read.clear()
+            response = await _user_subscription_response(
+                uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
+            )
     await read_billing_db(_attach_subscription_allowance, response, uid, x_app_platform, x_app_build, already_read)
     return response, already_read
+
+
+async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse) -> bool:
+    """Claim a Shopify prepaid month bought with this user's verified email. Off: no read at all.
+
+    Fails open: any error logs a warning and the normal subscription response is returned."""
+    if shopify_grant_config.mode() == 'off' or response.subscription.plan != PlanType.basic:
+        return False
+    try:
+        claimed = await run_blocking(db_executor, shopify_prepaid_grants.auto_claim_for_user, uid)
+    except Exception as error:  # noqa: BLE001 - never break the subscription route
+        logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
+        return False
+    if claimed:
+        # Once per grant: refresh credits and unlock free-tier-locked content before answering. after_claim
+        # logs and swallows its own errors.
+        await run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid)
+    return claimed
 
 
 def _attach_subscription_allowance(

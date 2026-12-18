@@ -57,6 +57,12 @@ bool _orphanCloudConfigKnown(Object? value) {
 const orphanRecoveryStreamingInterval = Duration(hours: 2);
 const _orphanRecoveryWakePrefKey = 'lastOrphanRecoveryWakeMs';
 
+/// A census neither starts nor advances while the user touched the screen this recently.
+const orphanCensusTouchQuiet = Duration(seconds: 2);
+
+/// A census does not start until the user has left the screen alone this long.
+const orphanCensusStartQuiet = Duration(seconds: 10);
+
 bool _liveCaptureStreaming(DateTime now, DateTime? lastLiveFrame) =>
     lastLiveFrame != null && now.difference(lastLiveFrame) < const Duration(minutes: 1);
 
@@ -99,6 +105,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
 
   RecordingCensusCancellation _beginOrphanCensus() {
     final cancellation = RecordingCensusCancellation();
+    if (_lastUserTouchAt case final touched?) cancellation.holdUntil(touched.add(orphanCensusTouchQuiet));
     _orphanCensusCancellations.add(cancellation);
     return cancellation;
   }
@@ -115,6 +122,26 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     }
   }
 
+  /// A pointer down or move: hold every census in flight until the user has
+  /// left the screen alone for [orphanCensusTouchQuiet]. The census stats every
+  /// recording file; beside a scroll it competes for the disk, CPU and GC.
+  void _noteUserTouch(PointerEvent event) {
+    if (event is! PointerDownEvent && event is! PointerMoveEvent) return;
+    final now = _now();
+    _lastUserTouchAt = now;
+    for (final cancellation in _orphanCensusCancellations) {
+      cancellation.holdUntil(now.add(orphanCensusTouchQuiet));
+    }
+  }
+
+  @visibleForTesting
+  void testNoteUserTouch(PointerEvent event) => _noteUserTouch(event);
+
+  bool _userTouchedRecently(DateTime now) {
+    final touched = _lastUserTouchAt;
+    return touched != null && now.difference(touched) < orphanCensusStartQuiet;
+  }
+
   bool get _orphanForeground =>
       (_flushingTimer?.isActive ?? false) &&
       (_orphanForegroundOverride?.call() ?? WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
@@ -123,6 +150,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     if (!_orphanForeground || _headlessIndexLoad || _initialIndexAdmissionPending || !_walReady.isCompleted) return;
     final now = _now();
     if (_orphanReclaimInFlight != null) return;
+    // The ten-second pendant tick retries once the user stops scrolling.
+    if (_userTouchedRecently(now)) return;
     if (_orphanReclaimDue case final due?) {
       if (!now.isBefore(due) &&
           !_liveCaptureStreaming(now, _lastLiveFrameAt) &&

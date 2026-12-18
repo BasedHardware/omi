@@ -338,7 +338,7 @@ def listen_canary_checkout_is_bound(text: str) -> bool:
         and job.get("environment") == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
         and not any(key in job for key in ("needs", "outputs", "continue-on-error"))
         and jobs["helm-upgrade"].get("if")
-        == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}"
+        == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-') }}"
         and not any("if" in step or "continue-on-error" in step for step in steps)
         and guard.get("name") == "Require a pinned main dispatch"
         and guard.get("env", {}).get("DISPATCH_ENVIRONMENT") == "${{ inputs.environment }}"
@@ -369,13 +369,13 @@ def listend_dark_checkouts_are_bound(text: str) -> bool:
     if (
         admit.get("permissions") != {"contents": "read"}
         or admit.get("if")
-        != "${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}"
+        != "${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-') }}"
         or any(key in admit for key in ("environment", "continue-on-error"))
         or apply.get("needs") != "admit-listend-dark"
         or apply.get("environment") != "prod"
         or apply.get("if")
         != "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
-        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}"
+        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero') }}"
     ):
         return False
     steps = workflow_steps(text)

@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
+import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedProvider, UpgradeBillingProviderStage;
 import 'package:omi/providers/usage_provider.dart';
@@ -388,4 +390,32 @@ class PaywallPrice {
 
   /// Per-month equivalent in minor units (a yearly price divided by twelve).
   int get perMonthMinor => interval == 'year' ? (amountMinor / 12).round() : amountMinor;
+}
+
+void showRestoreNoPlanFeedback(BuildContext context) {
+  final usage = context.read<UsageProvider>();
+  final l10n = context.l10n;
+  final refusal = usage.lastPlayRestoreRefusal;
+  if (refusal != null) {
+    OmiFeedback.error(context, playRefusalMessage(l10n, refusal));
+    return;
+  }
+  // The order-email hint is for Omi owners (a Pro plan can come with an Omi order); a phone that
+  // never paired an Omi gets the plain answer.
+  final prefs = SharedPreferencesUtil();
+  if (prefs.btDevice.id.isEmpty && prefs.btDevices.isEmpty) {
+    OmiFeedback.info(context, l10n.freePlan);
+    return;
+  }
+  final canRedeem = usage.canRedeemPrepaidCode;
+  OmiFeedback.info(
+    context,
+    l10n.restoreNoPlanHint,
+    actionLabel: canRedeem ? l10n.restoreEnterCode : null,
+    onAction: canRedeem
+        ? () {
+            if (context.mounted && usage.canRedeemPrepaidCode) showPrepaidCodeSheet(context, prepaidOnly: true);
+          }
+        : null,
+  );
 }
