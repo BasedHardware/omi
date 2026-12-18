@@ -137,6 +137,7 @@ extension AuthService {
         },
         { defaults in
           attemptFence.commitIfCurrent(attempt) {
+            if isSignedIn { APIKeyService.bindBYOKOwner(userId) }
             defaults.set(isSignedIn, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)
             defaults.set(userId, forKey: .authUserId)
@@ -192,6 +193,7 @@ extension AuthService {
         { defaults in
           attemptFence.commitIfCurrent(attempt) {
             if let userId {
+              APIKeyService.bindBYOKOwner(userId)
               defaults.set(userId, forKey: .authUserId)
             } else {
               defaults.removeObject(forKey: .authUserId)

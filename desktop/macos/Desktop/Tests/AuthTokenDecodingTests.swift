@@ -76,6 +76,23 @@ final class AuthTokenDecodingTests: XCTestCase {
     }
   }
 
+  func testCallbackLogIncludesOnlyRoute() throws {
+    let url = try XCTUnwrap(URL(string: "omi-computer://auth/callback?code=private&state=other#fragment"))
+    XCTAssertEqual(AuthService.callbackRouteForLog(url), "omi-computer://auth/callback")
+  }
+
+  func testFirebaseTokenFailureLogIncludesOnlyStatusAndMissingFields() {
+    XCTAssertEqual(
+      AuthService.firebaseTokenFailureForLog(status: 200, data: Data(#"{"idToken":"private"}"#.utf8)),
+      "HTTP 200, missing or invalid: refreshToken")
+    XCTAssertEqual(
+      AuthService.firebaseTokenFailureForLog(status: 200, data: Data(#"{"refreshToken":"private"}"#.utf8)),
+      "HTTP 200, missing or invalid: idToken")
+    XCTAssertEqual(
+      AuthService.firebaseTokenFailureForLog(status: 200, data: Data("not JSON".utf8)),
+      "HTTP 200, missing or invalid: idToken, refreshToken")
+  }
+
   func testSignInWithIdpLogsWellFormedMalformedTokenResponses() throws {
     let source = try desktopSource(relativePath: "Sources/AuthService.swift")
 

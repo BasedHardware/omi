@@ -475,6 +475,8 @@ class AuthService {
               refreshToken: tokens.refreshToken,
               expiresIn: tokens.expiresIn,
               userId: tokens.localId)
+            // Bind before publishing the session, including its first backend request.
+            APIKeyService.bindBYOKOwner(tokens.localId)
             let defaults = UserDefaults.standard
             defaults.set(true, forKey: .authIsSignedIn)
             defaults.set(email, forKey: .authUserEmail)
@@ -1372,10 +1374,18 @@ class AuthService {
     oauthContinuation?.resume(throwing: error)
     oauthContinuation = nil
   }
+
+  nonisolated static func callbackRouteForLog(_ url: URL) -> String {
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      let scheme = parts.scheme, let host = parts.percentEncodedHost
+    else { return "<invalid route>" }
+    return "\(scheme)://\(host)\(parts.percentEncodedPath)"
+  }
+
   /// Called by AppDelegate when the app receives an OAuth callback URL
   @MainActor
   func handleOAuthCallback(url: URL) {
-    NSLog("OMI AUTH: Received OAuth callback: %@", url.absoluteString)
+    NSLog("OMI AUTH: Received OAuth callback: %@", Self.callbackRouteForLog(url))
 
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
       NSLog("OMI AUTH: Failed to parse callback URL")
@@ -2167,6 +2177,12 @@ class AuthService {
     )
   }
 
+  nonisolated static func firebaseTokenFailureForLog(status: Int, data: Data) -> String {
+    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let missing = ["idToken", "refreshToken"].filter { !(json?[$0] is String) }
+    return "HTTP \(status), missing or invalid: \(missing.joined(separator: ", "))"
+  }
+
   /// Exchange custom token for ID token using Firebase REST API
   private func exchangeCustomTokenForIdToken(customToken: String) async throws -> FirebaseTokenResult {
     let apiKey = try requireFirebaseApiKey()
@@ -2191,8 +2207,7 @@ class AuthService {
     }
 
     guard httpResponse.statusCode == 200 else {
-      let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Firebase REST API error: %@", errorBody)
+      NSLog("OMI AUTH: Firebase REST API error: HTTP %d", httpResponse.statusCode)
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -2203,7 +2218,9 @@ class AuthService {
       }
       return tokens
     } catch {
-      NSLog("OMI AUTH: Failed to parse Firebase response: %@", String(data: data, encoding: .utf8) ?? "nil")
+      NSLog(
+        "OMI AUTH: Failed to parse Firebase response: %@",
+        Self.firebaseTokenFailureForLog(status: httpResponse.statusCode, data: data))
       throw error
     }
   }
@@ -2705,8 +2722,7 @@ class AuthService {
     }
 
     guard httpResponse.statusCode == 200 else {
-      let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Firebase signInWithIdp error: %@", errorBody)
+      NSLog("OMI AUTH: Firebase signInWithIdp error: HTTP %d", httpResponse.statusCode)
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -2720,7 +2736,8 @@ class AuthService {
       tokens = try Self.decodeFirebaseTokenResult(from: data)
     } catch {
       NSLog(
-        "OMI AUTH: Failed to parse Firebase signInWithIdp response: %@", String(data: data, encoding: .utf8) ?? "nil")
+        "OMI AUTH: Failed to parse Firebase signInWithIdp response: %@",
+        Self.firebaseTokenFailureForLog(status: httpResponse.statusCode, data: data))
       throw error
     }
 

@@ -44,6 +44,24 @@ import XCTest
     APIKeyService.persistEnrolledFingerprints([:])
   }
 
+  func testClearRemovesPersistedBYOKKeysSelectionAndEnrollment() {
+    setAllBYOKKeys()
+    UserDefaults.standard.set(BYOKLLMProvider.openrouter.rawValue, forKey: .byokLLMProvider)
+    enroll(.openrouter)
+    enroll(.deepgram)
+    XCTAssertTrue(APIKeyService.isByokActive)
+    XCTAssertTrue(APIKeyService.hasTranscriptionBYOK)
+
+    APIKeyService.shared.clear()
+
+    for provider in BYOKProvider.allCases {
+      XCTAssertNil(UserDefaults.standard.object(forKey: provider.storageKey))
+    }
+    XCTAssertNil(UserDefaults.standard.string(forKey: .byokLLMProvider))
+    XCTAssertTrue(APIKeyService.enrolledFingerprints().isEmpty)
+    XCTAssertTrue(APIKeyService.activeBYOKSnapshot.isEmpty)
+  }
+
   func testByokActiveRequiresSelectedLLMKey() {
     clearAllBYOKKeys()
     XCTAssertFalse(APIKeyService.isByokActive)
