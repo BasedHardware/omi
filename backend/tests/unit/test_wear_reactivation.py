@@ -628,7 +628,7 @@ def test_an_enrolled_owner_past_the_first_week_days_gets_the_step(world: World) 
     assert world.run()['sent:r1'] == 1
 
 
-@pytest.mark.parametrize('gone', ['account', 'deleting', 'rows'])
+@pytest.mark.parametrize('gone', ['account', 'deleting'])
 def test_an_account_that_is_gone_leaves_the_sequence(world: World, gone: str) -> None:
     world.add(TEST_UID, silent_hours=80)
     world.now = NOW - timedelta(hours=3)
@@ -636,16 +636,43 @@ def test_an_account_that_is_gone_leaves_the_sequence(world: World, gone: str) ->
     world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
     if gone == 'account':
         del world.users[TEST_UID]
-    elif gone == 'deleting':
-        world.deleting.add(TEST_UID)
     else:
-        del world.last_end[TEST_UID]
+        world.deleting.add(TEST_UID)
     world.now = NOW
     outcomes = world.run()
-    expected = {'account': 'no_account', 'deleting': 'account_deletion', 'rows': 'no_pendant_row'}[gone]
+    expected = {'account': 'no_account', 'deleting': 'account_deletion'}[gone]
     assert outcomes[expected] == 1 and world.sent == []
     assert world.redis.keys('wear_reactivation:state:*') == []
     assert world.next_at(TEST_UID) is None and world.redis.zscore('wear_reactivation:owners', TEST_UID) is None
+
+
+def test_an_indexed_owner_with_no_pendant_conversation_keeps_their_place(world: World) -> None:
+    """An owner who paired a pendant and has no conversation from it (or none left) is still one."""
+    world.add(TEST_UID, silent_hours=80)
+    world.now = NOW - timedelta(hours=3)
+    world.run()
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    del world.last_end[TEST_UID]
+    world.now = NOW
+    assert world.run()['sent:r1'] == 1
+    assert world.redis.zscore('wear_reactivation:owners', TEST_UID) is not None
+    # The sweep leaves them as they are, and the next step keeps its gap.
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '', 'loops': '1'})
+    world.now = NOW + timedelta(days=1)
+    outcomes = world.run()
+    assert outcomes['sweep_no_pendant_row'] == 1 and len(world.sent) == 1
+    world.now = NOW + timedelta(days=4)
+    assert world.run()['sent:r2'] == 1
+
+
+def test_an_account_never_indexed_with_no_pendant_conversation_is_not_held(world: World) -> None:
+    world.add(TEST_UID, silent_hours=80)
+    del world.last_end[TEST_UID]
+    world.redis.zadd('wear_reactivation:next', {TEST_UID: int(NOW.timestamp()) - 60})
+    world.redis.hset(f'wear_reactivation:state:{TEST_UID}', mapping={'tz': LA})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    assert world.run()['no_pendant_row'] == 1 and world.sent == []
+    assert world.next_at(TEST_UID) is None
 
 
 def test_no_time_zone_no_step(world: World) -> None:
