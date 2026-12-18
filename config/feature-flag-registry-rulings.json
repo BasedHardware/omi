@@ -8,5 +8,10 @@
     "keys": ["OMI_INDEXED_LIST_READS_ENABLED"],
     "decision_ref": "David 2026-12-12, reconfirmed 2026-12-16 (SCA-7207 comment 01a28115-12f4-75ce-8ec1-a17568f339a1). Ramp Home slim reads to 100% of eligible accounts with automatic rollback. Pipeline aligns completion with OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT under SCA-4128. Release verifies the switch alone before expanding the owner cohort.",
     "done_by": "2026-12-30"
+  },
+  {
+    "keys": ["client_telemetry_transport_shadow"],
+    "decision_ref": "SCA-3922 / SCA-3921 (2026-12-15, R-20261128-01): replace the lapsed 2026-11-22 deadline with one 5% macOS beta shadow. Activate by Dec 18 or re-decide. Read out at activation + 8 UTC days, Dec 26 at the latest.",
+    "done_by": "2026-12-26"
   }
 ]

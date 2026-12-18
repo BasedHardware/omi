@@ -85,3 +85,22 @@ func TestLegacyWriteFence(t *testing.T) {
 		}
 	}
 }
+
+func TestRedisTLSFollowsPythonEnv(t *testing.T) {
+	env := map[string]string{"AUDIO_MERGE_WORKER_ENABLED": "true", "AUDIO_MERGE_HANDLER_URL": "https://worker.example/v2/audio-merge-jobs/run",
+		"GOOGLE_CLOUD_PROJECT": "demo", "REDIS_DB_HOST": "localhost", "SYNC_TASKS_PROJECT": "demo", "SYNC_TASKS_LOCATION": "test", "AUDIO_MERGE_TASKS_QUEUE": "test", "SYNC_TASKS_INVOKER_SA": "tasks@example.invalid", "BUCKET_PRIVATE_CLOUD_SYNC": "private", "ENCRYPTION_SECRET": "test", "OMI_ENV_STAGE": "dev"}
+	get := func(key string) string { return env[key] }
+	cfg, err := readConfig(get)
+	if err != nil || cfg.redis.TLS || cfg.redis.TLSCA != "" {
+		t.Fatalf("default redis = %+v, %v", cfg.redis, err)
+	}
+	env["REDIS_DB_TLS"], env["REDIS_DB_TLS_CA_CERT"] = "yes", "/etc/redis/ca.pem"
+	cfg, err = readConfig(get)
+	if err != nil || !cfg.redis.TLS || cfg.redis.TLSCA != "/etc/redis/ca.pem" || cfg.redis.Addr != "localhost:6379" {
+		t.Fatalf("TLS redis = %+v, %v", cfg.redis, err)
+	}
+	env["REDIS_DB_TLS"] = "enable"
+	if _, err = readConfig(get); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
+	}
+}

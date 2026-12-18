@@ -338,6 +338,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
         _boughtTimer = Timer(const Duration(seconds: 4), () => _pop(true));
         return SuperwallRestoreOutcome.paid;
       case RestoreOutcome.free:
+        if (mounted) showRestoreNoPlanFeedback(context);
         _emitAction(SuperwallPaywallActionAction.restore, SuperwallPaywallActionOutcome.none);
         return SuperwallRestoreOutcome.free;
       case RestoreOutcome.failed:

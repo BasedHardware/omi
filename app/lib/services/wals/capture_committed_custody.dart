@@ -1,6 +1,44 @@
 part of 'local_wal_sync.dart';
 
+// Per ledger: whether a full pass has judged every row since it opened, and the
+// rows a pass could not settle (still uploading, or an index save that failed).
+// A flush judges only these plus the rows it made durable, never the backlog.
+final _captureCommitSwept = Expando<bool>('captureCommitSwept');
+final _captureCommitRetry = Expando<Set<Wal>>('captureCommitRetry');
+
 extension CaptureCommittedCustody on LocalWalSyncImpl {
+  /// The flush's capture-commit pass. Receipts judge their own intervals and
+  /// startup judges every row, so a flush judges only [durableWals] (newly on
+  /// disk) and rows an earlier pass left unsettled. A ledger with no full pass
+  /// yet runs one first.
+  Future<void> _persistFlushedCaptureCommits(int generation, List<Wal> durableWals) async {
+    if (_captureCommitSwept[this] != true) {
+      await _persistCaptureCommits(generation);
+      return;
+    }
+    final rows = Set<Wal>.identity()..addAll(durableWals);
+    final retry = _captureCommitRetry[this];
+    if (retry != null && retry.isNotEmpty) {
+      for (final wal in retry.toList()) {
+        if (!_isTrackedWal(wal)) {
+          retry.remove(wal);
+        } else if (!wal.isSyncing) {
+          retry.remove(wal);
+          rows.add(wal);
+        }
+      }
+    }
+    if (rows.isEmpty) return;
+    // A pass that went stale or could not read the journal settled nothing: keep every row (retried and newly durable).
+    if (!await _persistCaptureCommits(generation, affected: rows.contains)) {
+      for (final wal in rows) {
+        if (_isTrackedWal(wal)) _retryCaptureCommit(wal);
+      }
+    }
+  }
+
+  void _retryCaptureCommit(Wal wal) => (_captureCommitRetry[this] ??= Set<Wal>.identity()).add(wal);
+
   /// The socket supplies its opening owner and session. Never attribute a late
   /// receipt to whichever account happens to be active when the queue drains.
   Future<void> recordCustodyReceipt(MessageEvent event, {required String owner, String? recordingSessionId}) {
@@ -26,37 +64,72 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   ///
   /// [includeReleased]: copies the saved transcript already released are judged only for new evidence (a receipt, or the
   /// journal at startup): proof changes how long retention keeps them, never their release.
-  Future<void> _persistCaptureCommits(int generation,
+  ///
+  /// False when the pass went stale or could not read the journal, so it settled nothing.
+  Future<bool> _persistCaptureCommits(int generation,
       {bool Function(Wal)? affected, bool includeReleased = false}) async {
     final owner = _currentWalOwnerUid();
     bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();
-    if (!current() || owner.isEmpty || owner == 'legacy' || _initialIndexAdmissionPending) return;
-    List<Wal> judgeable(List<Wal> rows) => [
-          for (final wal in rows)
-            if (wal.ownerUid == owner &&
-                !wal.isSyncing &&
-                !_isDiscardedRecording(wal) &&
-                wal.sourceFrameStart != null &&
-                (affected == null || affected(wal)) &&
-                captureEvidenceWalClaimable(wal))
-              wal,
-        ];
+    if (!current() || owner.isEmpty || owner == 'legacy' || _initialIndexAdmissionPending) return false;
+    // A row outside every stream the journal proves can only evaluate to
+    // unknown: skip it before claim validation, so even an unscoped pass
+    // costs one set lookup per unrelated row.
+    final streams = await captureCommits.activeStreams(owner);
+    // An unread journal proves nothing yet: the next flush runs the full pass again.
+    if (!current() || streams == null) return false;
+    if (streams.isEmpty) {
+      if (affected == null) _captureCommitSwept[this] = true;
+      return true;
+    }
+    // Each candidate is validated once here; its identity is revalidated after
+    // every await below before any custody change.
+    final identities = <Object?>[];
+    List<Wal> judgeable(List<Wal> rows) {
+      final judged = <Wal>[];
+      for (final wal in rows) {
+        final root = wal.captureRoot, epoch = wal.sourceClockEpoch;
+        if (wal.ownerUid != owner ||
+            wal.sourceFrameStart == null ||
+            root == null ||
+            epoch == null ||
+            !streams.contains((root, epoch)) ||
+            (affected != null && !affected(wal))) {
+          continue;
+        }
+        if (wal.isSyncing) {
+          // An upload holds the row: judge it on the first flush after it ends.
+          _retryCaptureCommit(wal);
+          continue;
+        }
+        if (_isDiscardedRecording(wal)) continue;
+        final identity = CaptureCommittedJournal.releaseIdentity(owner, wal);
+        if (identity == null && !captureEvidenceWalClaimable(wal)) continue;
+        judged.add(wal);
+        identities.add(identity);
+      }
+      return judged;
+    }
+
     final pending = judgeable(_commitCandidateDiskWals());
     final candidates = [...pending, if (includeReleased) ...judgeable(_transcriptReleasedWals())];
-    if (candidates.isEmpty) return;
+    if (candidates.isEmpty) {
+      if (affected == null) _captureCommitSwept[this] = true;
+      return true;
+    }
 
     final release = await ClientRefactorFlags.custodyRelease();
-    if (!current()) return;
-    final identities = [
-      for (final wal in candidates) CaptureCommittedJournal.releaseIdentity(owner, wal),
-    ];
+    if (!current()) return false;
+    var journalUnavailable = false;
     final decisions = await captureCommits.evaluateBatch(
       owner,
       candidates,
       shadow: !release,
       shouldContinue: current,
+      releaseIdentities: identities,
+      onJournalUnavailable: () => journalUnavailable = true,
     );
-    if (!current() || decisions.length != candidates.length) return;
+    if (!current() || journalUnavailable || decisions.length != candidates.length) return false;
+    if (affected == null) _captureCommitSwept[this] = true;
     final verified = <Wal, Object>{};
     var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
     var evidenceChanged = false;
@@ -92,6 +165,11 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         !_activeWals.containsIdentity(wal) ||
         !_captureCommitEligible(wal) ||
         identity != CaptureCommittedJournal.releaseIdentity(owner, wal));
+    // An upload that started while this pass awaited holds the row (no
+    // verified row is syncing): judge it on the first flush after it ends.
+    for (final wal in pending) {
+      if (wal.isSyncing) _retryCaptureCommit(wal);
+    }
     final now = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in verified.keys) {
       wal.status = WalStatus.synced;
@@ -103,11 +181,14 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         if (!await _saveWalsToFile(generation)) throw StateError('WAL index admission unavailable');
       } catch (_) {
         for (final wal in verified.keys) {
-          if (_isTrackedWal(wal)) _keepForTranscriptRepair(wal);
+          if (_isTrackedWal(wal)) {
+            _keepForTranscriptRepair(wal);
+            _retryCaptureCommit(wal);
+          }
         }
         rethrow;
       }
-      if (!current()) return;
+      if (!current()) return false;
       if (evidenceChanged) await _refreshWatchCoverageFor(candidates);
       _notifyUpdated(generation);
     } else if (evidenceChanged && includeReleased) {
@@ -117,10 +198,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       try {
         saved = await _saveWalsToFile(generation);
       } catch (_) {}
-      if (!current()) return;
+      if (!current()) return false;
       if (saved) await _refreshWatchCoverageFor(candidates);
     }
-    if (pending.isEmpty) return;
+    if (pending.isEmpty) return true;
     try {
       const TypedEvents().emit(WalCustodyAudit(
           agreeCovered: agreeCovered,
@@ -129,6 +210,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           unknown: unknown,
           released: verified.length));
     } catch (_) {/* Analytics availability never grants custody. */}
+    return true;
   }
 
   bool _captureCommitEligible(Wal wal) =>
