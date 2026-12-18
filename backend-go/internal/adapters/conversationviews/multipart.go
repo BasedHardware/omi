@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"unicode/utf16"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -22,11 +24,18 @@ const (
 
 // readMultipart opens the standard multipart form under the same snapshot as its
 // parent. Each referenced blob must match its immutable content address.
-func readMultipart(tx docstore.TenantReadTx, id string, manifest map[string]any) ([]any, error) {
+func readMultipart(tx docstore.TenantReadTx, owner, id string, manifest map[string]any, codec crypt.Codec) ([]any, error) {
 	partIDs, ok := manifest["parts"].([]any)
 	if manifest["format"] != multipartFormat || manifest["conversation_id"] != id ||
-		manifest["body_codec"] != nil || !ok || len(partIDs) == 0 || len(partIDs) > maxParts {
+		!ok || len(partIDs) == 0 || len(partIDs) > maxParts {
 		return nil, crypt.ErrUnreadable
+	}
+	var aad []byte
+	if kind := manifest["body_codec"]; kind != nil {
+		if kind != "owner_encrypted_binary_v2" {
+			return nil, crypt.ErrUnreadable
+		}
+		aad = multipartAAD(owner, id)
 	}
 	limits, err := partLimits(manifest["decoded_sizes"], len(partIDs)+1)
 	if err != nil {
@@ -48,15 +57,15 @@ func readMultipart(tx docstore.TenantReadTx, id string, manifest map[string]any)
 		if err != nil {
 			return nil, err
 		}
-		if err := appendPart(&parts, &total, blob, limits[i]); err != nil {
+		if err := appendPart(&parts, &total, blob, limits[i], codec, owner, aad); err != nil {
 			return nil, err
 		}
 	}
 	tail, ok := manifest["tail"].([]byte)
-	if !ok {
+	if !ok || len(tail) > maxEncodedPart {
 		return nil, crypt.ErrUnreadable
 	}
-	if err := appendPart(&parts, &total, tail, limits[len(partIDs)]); err != nil {
+	if err := appendPart(&parts, &total, tail, limits[len(partIDs)], codec, owner, aad); err != nil {
 		return nil, err
 	}
 	return parts, nil
@@ -84,8 +93,18 @@ func partLimits(raw any, count int) ([]int, error) {
 	return limits, nil
 }
 
-func appendPart(parts *[]any, total *int, blob []byte, limit int) error {
-	if len(blob) == 0 || len(blob) > maxEncodedPart {
+func appendPart(parts *[]any, total *int, blob []byte, limit int, codec crypt.Codec, owner string, aad []byte) error {
+	atomic := len(blob) > maxEncodedPart
+	if aad != nil {
+		if len(blob) > 896<<10 {
+			return crypt.ErrUnreadable
+		}
+		var err error
+		blob, err = codec.OpenBinaryAAD(owner, blob, aad)
+		if err != nil {
+			return err
+		}
+	} else if len(blob) == 0 || len(blob) > maxEncodedPart {
 		return crypt.ErrUnreadable
 	}
 	input := bytes.NewReader(blob)
@@ -99,8 +118,19 @@ func appendPart(parts *[]any, total *int, blob []byte, limit int) error {
 		return crypt.ErrUnreadable
 	}
 	var decoded []any
-	if err := json.Unmarshal(data, &decoded); err != nil || decoded == nil {
+	if err := json.Unmarshal(data, &decoded); err != nil || decoded == nil || (atomic && len(decoded) != 1) {
 		return crypt.ErrUnreadable
+	}
+	if aad != nil {
+		for _, item := range decoded {
+			turn, ok := item.(map[string]any)
+			if !ok {
+				return crypt.ErrUnreadable
+			}
+			if _, present := turn["is_user"]; !present {
+				turn["is_user"] = false
+			}
+		}
 	}
 	*parts = append(*parts, decoded...)
 	*total += len(data)
@@ -121,4 +151,23 @@ func checkedPart(tx docstore.TenantReadTx, id, key string) ([]byte, error) {
 		return nil, crypt.ErrUnreadable
 	}
 	return row.Blob, nil
+}
+
+// Match json.dumps(..., separators=(',', ':')) including ASCII escaping.
+func multipartAAD(owner, id string) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode([]string{multipartFormat, "owner_encrypted_binary_v2", owner, id})
+	var out bytes.Buffer
+	for _, r := range string(bytes.TrimSuffix(buf.Bytes(), []byte{10})) {
+		if r < 127 {
+			out.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&out, "\\u%04x", unit)
+		}
+	}
+	return out.Bytes()
 }

@@ -19,7 +19,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from database import conversations, conversations_v3 as store, redis_db
+from database import conversation_headroom, conversations, conversations_v3 as store, redis_db
 from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
@@ -310,25 +310,24 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
             )
         )
-        tx.update(
-            ref,
-            {
-                **patch,
-                **open_lock,
-                'summary_covers_through': covers,
-                **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
-                **(
-                    {'title_locked': True}
-                    if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
-                    else {}
-                ),
-                **({'v3_notes_written': True} if settled else {}),
-                **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
-                **({'v3_created_pending': True} if armed else {}),
-                **clearing,
-                **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
-            },
-        )
+        changes = {
+            **patch,
+            **open_lock,
+            'summary_covers_through': covers,
+            **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
+            **(
+                {'title_locked': True}
+                if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
+                else {}
+            ),
+            **({'v3_notes_written': True} if settled else {}),
+            **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
+            **({'v3_created_pending': True} if armed else {}),
+            **clearing,
+            **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
+        }
+        conversation_headroom.make_space(tx, ref, uid, current, changes)
+        tx.update(ref, changes)
         return armed
 
     with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
