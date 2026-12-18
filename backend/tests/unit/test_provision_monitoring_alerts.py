@@ -685,9 +685,44 @@ def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
 
 def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
     scopes = provisioner.monitoring_scope.load()
-    assert set(scopes) == {'census'}
+    assert set(scopes) == {'census', 'device-signals'}
     for scope in scopes.values():
         assert provisioner.monitoring_scope.select_uids(scope)
+
+
+@pytest.mark.parametrize('drift', ['missing', 'query', 'paused', None])
+def test_device_signals_updates_only_two_existing_shadow_routes(provisioner, tmp_path, drift):
+    scope = provisioner.monitoring_scope.resolve('device-signals')
+    assert scope.dashboards == ()
+    uids = ['omi-device-wal-backlog-over-cap-prom', 'omi-device-wedge-count-cap-prom']
+    original = 'omi-device-wedge-count-cap'
+    live = {uid: rule(uid) for uid in [*uids, original, 'omi-census-snapshot-blind']}
+    for item in live.values():
+        item['labels'].update(tier='page', audience='human')
+    desired = copy.deepcopy(provisioner.scoped_rules(live, scope))
+    assert list(desired) == uids
+    for item in desired.values():
+        item['labels'].update(tier='agent', audience='agent')
+        item['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+    if drift == 'missing':
+        del live[uids[1]]
+    elif drift == 'query':
+        live[uids[1]]['data'] = [{'refId': 'changed'}]
+    elif drift == 'paused':
+        live[uids[1]]['isPaused'] = True
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    if drift:
+        with pytest.raises(ValueError, match='missing shadow or drift'):
+            provisioner.reconcile(api, desired, backup=backup, scope=scope.name)
+        assert not api.writes
+        return
+    assert provisioner.reconcile(api, desired, backup=backup, scope=scope.name) == []
+    assert [(method, path) for method, path, *_ in api.writes] == [('PUT', provisioner.API + '/' + uid) for uid in uids]
+    assert json.loads(backup.read_text())['rules'] == [live[uid] for uid in uids]
+    api.writes.clear()
+    assert provisioner.reconcile(api, desired, backup=tmp_path / 'retry', scope=scope.name) == []
+    assert not api.writes
 
 
 def test_unknown_scope_and_absent_scope_rules_fail_closed(provisioner):

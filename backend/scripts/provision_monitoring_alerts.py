@@ -555,6 +555,29 @@ def load_soniox_snapshot(path: Path, expected_sha: str, expected_run_id: str) ->
     return snapshot
 
 
+def validate_device_signal_routes(desired: dict[str, dict], live: dict[str, dict]) -> None:
+    # A full-definition PUT must never overwrite independent edits or
+    # create a missing alert. Accept either the old route or a completed PUT.
+    if set(desired) != set(monitoring_scope.DEVICE_SIGNAL_SHADOWS):
+        raise ValueError('device-signals requires exactly the two reviewed shadows')
+    for uid, rule in desired.items():
+        target = comparable(rule)
+        labels = target.get('labels') or {}
+        settings = target.get('notification_settings') or {}
+        if (
+            target.get('isPaused') is not False
+            or labels.get('tier') != 'agent'
+            or labels.get('audience') != 'agent'
+            or settings.get('mute_time_intervals') != ['omi-tier-silent']
+        ):
+            raise ValueError(f'{uid}: expected an active silent agent shadow')
+        previous = copy.deepcopy(target)
+        previous['labels'].update(tier='page', audience='human')
+        del previous['notification_settings']['mute_time_intervals']
+        if uid not in live or comparable(live[uid]) not in (previous, target):
+            raise ValueError(f'{uid}: missing shadow or drift outside the approved routing change')
+
+
 def reconcile(
     api: Grafana,
     desired: dict[str, dict],
@@ -570,6 +593,8 @@ def reconcile(
         raise ValueError('Soniox writes require prepare, artifact upload, and single-rule apply steps')
     scoped = scope is not None
     live = api.rules()
+    if scope == 'device-signals' and backup is not None:
+        validate_device_signal_routes(desired, live)
     # The Redis phone cutover has its own approval and readback scope.
     bulk_desired = {uid: rule for uid, rule in desired.items() if uid != REDIS_PAGER_UID}
     retired = census_age_retirement.inspect_rules(live, comparable) if scope == 'census' else {}
