@@ -337,6 +337,24 @@ cpuCanary:
   cpu: "3"
   # Required when enabled, e.g. 5 when the primary floor is 6.
   mainReplicasWhenEnabled: null
+# SCA-5987 live speaker embedding on the batch L4s. When on, every primary
+# worker pod also runs diarizer.live_embedding_app (WeSpeaker v2, /v2/embedding)
+# as one more client of the pod's MPS daemon, capped at mpsMemoryLimit on the
+# device (MPS pinned limit and torch allocator alike). The pod gains the label
+# omi.ai/live-embedding=<release> and the container port "embedding"; the chart adds the
+# <release>-live-embedding Service (shared-Gateway backend with its health and
+# backend policies) and a PodDisruptionBudget of one. Traffic moves only when
+# the diarizer release's liveEmbeddingL4.percent points callers here. Needs
+# worker.processes >= 2 (the supervisor and MPS daemon). The CPU canary, the
+# primary pod with fewer cores, serves it too; the T4 fallback and borrowers
+# never do. Kill switch: enabled false
+# after the diarizer percent is back at 0.
+liveEmbedding:
+  enabled: false
+  port: 8090
+  mpsMemoryLimit: 2560M
+  # Shared-Gateway backend timeout, as the T4 /diarizer route.
+  gatewayTimeoutSeconds: 30
 podMonitoring:
   enabled: true
 recordSealRepair:

@@ -675,6 +675,16 @@ overlay:
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
             secret: SUPERWALL_CUSTOM_STORE_API_KEY
             version: '1'
+          # SCA-9589 Shopify prepaid grants: Shopify admin webhook signing secret (store omidotme) for the
+          # orders/paid and refunds webhooks, and the shared Resend key for the claim email. backend-runtime
+          # holds secretAccessor on both (David, 2026-12-17).
+          SHOPIFY_WEBHOOK_SECRET:
+            secret: SHOPIFY_WEBHOOK_SECRET
+            version: latest
+          # Grant-only name: a plain RESEND_API_KEY would also switch on the share-by-email route here.
+          SHOPIFY_GRANT_RESEND_API_KEY:
+            secret: RESEND_API_KEY
+            version: latest
           GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
             secret: go-batch-session-edge-key
             version: '1'
@@ -1153,6 +1163,13 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
+          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
+          # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
+          # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
+          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
@@ -2776,11 +2793,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 2 24h soak after clean 10/10 Stage 1b proof (#28891): bounded all-owners scan at 50/hr on backend-integration only (300-min monthly cap untouched); rollback: set ENABLED='false', OWNERS='', UNITS='', MAX_PER_HOUR='0'.
+          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
           # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
           # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
           BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
