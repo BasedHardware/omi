@@ -39,6 +39,7 @@ from database.batch_pipeline_shadow_hook import mirror_refresh
 from database import guarded_scan
 from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
 from database.batch_pipeline_staging import (
+    observe_reservation,
     RESULT_RESERVATION_OUTCOMES,
     RESULT_RESERVATION_READS,
     ResultReservationUnavailable,
@@ -371,7 +372,10 @@ def _register_batch_artifact(
             if provenance:
                 transaction.update(reference, provenance)
 
-    register(client.transaction())
+        return not existing.exists
+
+    if register(client.transaction()):
+        observe_reservation(kind)
     mirror_refresh(namespace, [('artifacts', artifact_id)])  # A2 shadow: no-op unless shadow mode
     return artifact_id
 

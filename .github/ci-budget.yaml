@@ -6359,7 +6359,7 @@
     "gcp_backend_pusher.yml": {
       "name": "Deploy Backend Pusher to GKE",
       "owner": "CI maintainers",
-      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs. SCA-8005 adds production image-only promotion on a successful main development qualification.",
+      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs. Development qualification no longer launches a second production writer. The deployer uses workflow_dispatch.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6455,17 +6455,6 @@
               "type": "boolean"
             }
           }
-        },
-        "workflow_run": {
-          "branches": [
-            "main"
-          ],
-          "types": [
-            "completed"
-          ],
-          "workflows": [
-            "Auto Deploy Backend Pusher to GKE (Development)"
-          ]
         }
       }
     },

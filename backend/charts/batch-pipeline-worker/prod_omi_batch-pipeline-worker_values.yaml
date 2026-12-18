@@ -64,6 +64,8 @@ autoscaling:
   enabled: true
   # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
   useClaimableReady: true
+  # Rollback: useGpuStageBusy: false (HPA-only Helm update, zero pod restarts)
+  useGpuStageBusy: true
   # SCA-5987: idle-only DEEP work no longer holds replicas through the backlog.
   # Rollback: claimableExcludesDeep: false (HPA-only Helm update, zero pod restarts)
   claimableExcludesDeep: true
