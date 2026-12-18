@@ -81,6 +81,8 @@ class Upload:
             + struct.pack('>d', capture_at + 0.0)
             + hashlib.sha256(audio).digest()
         ).hexdigest()
+        if metadata.get('partial_content'):
+            key = hashlib.sha256(f"partial:{metadata['partial_content']}:{key}".encode()).hexdigest()
         prefix = b'{"wav":"'
         suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
         wav = base64.b64encode(audio)
@@ -94,6 +96,9 @@ class Upload:
 
     def close(self):
         self._file.close()
+
+    def ordered_keys(self):
+        return [key for key, _ in self._chunks]
 
     def _keys(self):
         return sorted({key for key, _ in self._chunks})
@@ -123,7 +128,8 @@ class Upload:
             wire['content_id'] = content_id
         if record is not None:
             wire['kind'] = 'native_record'
-            wire['record_ranges'] = record['ranges']
+            if 'ranges' in record:
+                wire['record_ranges'] = record['ranges']
             if record.get('finish') is not None:
                 wire['finish'] = record['finish']
         envelope = _json_bytes(wire)
@@ -313,14 +319,18 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
-def native_record_ready(uid: str) -> bool:
+def native_record_ready(uid: str, *, partial=False) -> bool:
     """Only a serving Record handler can justify a new owner handoff."""
     try:
         reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
     except GoAdmissionUnavailable:
         return False
     return bool(
-        reply and type(reply.get('version')) is int and reply['version'] == 1 and reply.get('native_record') is True
+        reply
+        and type(reply.get('version')) is int
+        and reply['version'] == 1
+        and reply.get('native_record') is True
+        and (not partial or reply.get('partial_record') is True)
     )
 
 

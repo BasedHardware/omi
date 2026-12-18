@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -304,5 +305,37 @@ func TestCrashAfterStagePreservesSharedGeneration(t *testing.T) {
 	if err != nil || !receipt.Inserted || len(receipt.Chunks) != 1 || receipt.Chunks[0].Object.Generation != 1 ||
 		objects.creates != 1 || objects.deletes != 0 {
 		t.Fatalf("retry failed to reuse generation: %+v %v", receipt, err)
+	}
+}
+
+func TestPartialRecordReplayThenCompleteReseal(t *testing.T) {
+	b := openRecordBench(t, true)
+	audio := speechSessionWAV(1)
+	page := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord})
+	content := strings.Repeat("a", 64)
+	page.Chunks[0].Meta.PartialContent = content
+	fullKey := session.Key("owner", recordCapture, sha256.Sum256(audio))
+	sum := sha256.Sum256([]byte("partial:" + content + ":" + string(fullKey)))
+	page.Keys = []session.IdempotencyKey{session.IdempotencyKey(fmt.Sprintf("%x", sum))}
+	for range 2 {
+		if code := b.post("owner", page); code != http.StatusOK {
+			t.Fatalf("page: %d", code)
+		}
+	}
+	if b.count("SELECT count(*) FROM session_chunks WHERE metadata->>'partial_content' IS NOT NULL") != 1 || b.count("SELECT count(*) FROM sessions WHERE finish IS NOT NULL OR record_ranges != '[]'::jsonb") != 0 {
+		t.Fatal("replay changed custody or created seal evidence")
+	}
+	page.Finish = &session.Finish{JobID: "finish", Revision: 1, UploadRevision: 2, SealedAt: recordCapture + 60}
+	page.RecordRanges = []session.RecordRange{{Start: recordCapture, End: recordCapture + 1, Revision: 2}}
+	if code := b.post("owner", page); code != http.StatusUnprocessableEntity {
+		t.Fatal("partial page claimed Finish")
+	}
+	full := recordAdmission(audio, page.sessionRecordWire)
+	full.Keys = []session.IdempotencyKey{fullKey}
+	if code := b.post("owner", full); code != http.StatusOK {
+		t.Fatalf("reseal: %d", code)
+	}
+	if b.count("SELECT count(*) FROM session_chunks") != 2 || b.count("SELECT count(*) FROM sessions WHERE finish IS NOT NULL") != 1 {
+		t.Fatal("lost full replacement or Finish")
 	}
 }

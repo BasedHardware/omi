@@ -188,12 +188,13 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL
+        AND c.metadata->>'partial_published' IS NULL`, a.Tenant(), id)
 	if err != nil {
 		return err
 	}
 	var chunks []rules.Captured[session.Chunk]
-	var handles []string
+	var handles, fills []string
 	for results.Next() {
 		var c session.Chunk
 		var ids []string
@@ -203,6 +204,15 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		}
 		if c.Kind == session.ExternalUpload {
 			handles = append(handles, ids...)
+		} else if c.Kind == session.NativeRecord {
+			var meta session.Metadata
+			if decodeErr := json.Unmarshal(c.Metadata, &meta); decodeErr != nil {
+				results.Close()
+				return decodeErr
+			}
+			if meta.PartialContent != "" {
+				fills = append(fills, string(c.Key))
+			}
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
@@ -221,6 +231,14 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	}
 	if err != nil {
 		return err
+	}
+	// Once a fill is visible, rebuilding a later revision must never
+	// reinsert it over a subsequent user edit or complete replacement.
+	if len(fills) > 0 {
+		if _, err = tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"partial_published":true}'::jsonb
+            WHERE uid=$1 AND chunk_key=ANY($2)`, a.Tenant(), fills); err != nil {
+			return err
+		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
 		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)

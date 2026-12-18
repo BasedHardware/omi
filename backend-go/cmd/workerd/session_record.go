@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -55,13 +56,27 @@ func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire
 	if !known {
 		return "", http.StatusUnprocessableEntity
 	}
+	var page, target string
+	for i, c := range chunks {
+		if i == 0 {
+			page, target = c.Meta.PartialContent, c.Meta.ConversationID
+		}
+		if c.Meta.PartialContent != page || (page != "" && (c.Meta.ConversationID != target || c.Route != session.GPU)) {
+			return "", http.StatusUnprocessableEntity
+		}
+	}
+	if page != "" {
+		if kind != session.NativeRecord || !sessionstore.ValidKey(session.IdempotencyKey(page)) || len(w.RecordRanges) != 0 || w.Finish != nil {
+			return "", http.StatusUnprocessableEntity
+		}
+	}
 	if kind == session.ExternalUpload {
 		if len(w.RecordRanges) != 0 || w.Finish != nil {
 			return "", http.StatusUnprocessableEntity
 		}
 		return kind, 0
 	}
-	if _, ok := rules.MergeRanges(nil, w.RecordRanges); !ok || len(w.RecordRanges) == 0 {
+	if _, ok := rules.MergeRanges(nil, w.RecordRanges); page == "" && (!ok || len(w.RecordRanges) == 0) {
 		return "", http.StatusUnprocessableEntity
 	}
 	if f := w.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
