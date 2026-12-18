@@ -551,6 +551,7 @@ def _query_sources():
                     yield Path(directory) / name
 
 
+@pytest.mark.slow
 def test_no_source_queries_an_exempted_conversation_payload_field():
     # Drivers cover serving code; this also catches scripts, migrations and Go that no driver runs.
     paths = [path for _, path in _CONVERSATION_PAYLOAD_EXEMPTIONS]

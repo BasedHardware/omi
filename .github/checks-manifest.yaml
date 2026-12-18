@@ -1053,6 +1053,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "SCA-8950: voice-note cleanup (and its delayed retries) must not deactivate the shared AVAudioSession while a call, such as a minimized direct call, holds it, and must still release it once the call ends"
+  - id: ios-phone-call-audio-device-teardown
+    command: ["ruby", "app/ios/test/omi_recording_audio_device_test.rb"]
+    triggers: ["app/ios/Runner/PhoneCalls/OmiRecordingAudioDevice.swift", "app/ios/Runner/PhoneCalls/OmiPhoneCallsPlugin.swift", "app/ios/Runner/PhoneCalls/OmiAudioLock.swift", "app/ios/test/omi_recording_audio_device_test.*", "app/ios/test/fixtures/twilio_voice_audio_device.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "The phone-call VoiceProcessingIO unit was never stopped or disposed after a call, and a failed setup leaked it; the callbacks' retain kept the device alive, so mic I/O stayed armed for the process lifetime"
   - id: ios-rayban-audio-capture
     command: ["ruby", "app/ios/test/rayban_audio_capture_test.rb"]
     triggers: ["app/ios/Runner/RayBanMeta/RayBanMetaAudioCapture.swift", "app/ios/test/rayban_audio_capture_test.rb", "app/ios/test/rayban_audio_capture_test.swift", "app/ios/test/fixtures/rayban_audio_avfoundation.swift", ".github/checks-manifest.yaml"]
