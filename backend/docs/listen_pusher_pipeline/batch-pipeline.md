@@ -549,19 +549,12 @@ best-effort cleanup and may persist to documented 30-day expiry after a crash.
 `config/prerecorded_stt.py` owns the Soniox model/key requirement shared by
 runtime and deployment validation. The CPU recovery audience requires a bound
 `SONIOX_API_KEY` when this path is enabled. A missing key refuses before the
-independent claim; it cannot consume that attempt. David approved the existing
-secret's production backend-integration binding (lead ruling ce5485), included
-here; dev remains unbound. Op1 verifies the live binding and accessor permission
-before deployment. Any needed IAM grant requires separate approval. Both
+independent claim; it cannot consume that attempt. Both
 dev/prod CPU recovery manifests and code remain off under ruling 404ca5.
 The worker chart also pins `worker.independentLanguageRecoveryEnabled=false`,
 keeping the separately deployed reader aligned. The approved config change must
 align both controls; no new Soniox credential is exposed to the GPU worker.
-The rollout lead owns a 2026-10-26 morning review, then op1 uses an exact-ID
-one-unit canary, verifies recovered words or evidenced hold and clean T1/T2/T4,
-and expands the approved ten-unit prefix only after lead approval. Keep batch
-admission at its approved percentage until the existing ramp gates clear;
-report an unactivated path at the morning review rather than silently deferring it.
+Approval and canary plan: [rollout note](changes/2026-12-18-independent-language-recovery-rollout.md).
 
 The serving coordinator awaits Soniox requests and polling outside the shared
 sync executor, using the shared async STT client and releasing its semaphore
