@@ -219,9 +219,12 @@ connection wake if it was disabled, pauses the Scheduler job, and serves the
 fenced relay revision. Wait out in-flight requests before declaring the sender
 fenced. Retain Firestore and its audit history. To roll back the probe, restore
 the prior Grafana rule first if cut over, then remove the probe Helm release.
-Remove its credential binding and revoke its Redis user through the approved
-credential owner. Confirm the probe series go stale and the serving workload is
-healthy. The five-UID release and SCA-3098 have independent scope and approval.
+Remove only the probe's credential binding and preserve the shared Memorystore
+instance AUTH credential (`prod-omi-backend-secrets:REDIS_MEMORYSTORE_AUTH`)
+that serving workloads depend on; only revoke a Redis ACL user if the
+deployment used an independently provisioned, probe-only ACL user. Confirm the
+probe series go stale and the serving workload is healthy. The five-UID release
+and SCA-3098 have independent scope and approval.
 
 [Grafana HMAC](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/) ·
 [Bark API](https://github.com/Finb/bark-server/blob/master/docs/API_V2.md) ·

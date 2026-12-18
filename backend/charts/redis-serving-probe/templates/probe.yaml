@@ -6,8 +6,13 @@
 {{- end }}
 {{- /* Matches REDIS_DB_PORT and REDIS_DB_TLS in prod_omi_pusher_values.yaml (Memorystore, TLS). */ -}}
 {{- $port := 6378 }}
-{{- if or (empty .Values.redisAuth.secretName) (empty .Values.redisAuth.secretKey) }}
-{{- fail "redisAuth needs the Secret name and key that hold the Redis password" }}
+{{- $secretName := .Values.redisAuth.secretName | default "" -}}
+{{- $secretKey := .Values.redisAuth.secretKey | default "" -}}
+{{- if or (empty $secretName) (gt (len $secretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $secretName)) }}
+{{- fail "redisAuth.secretName must be a valid Kubernetes DNS-1123 subdomain Secret name (1-253 chars)" }}
+{{- end }}
+{{- if or (empty $secretKey) (gt (len $secretKey) 253) (not (regexMatch "^[-._A-Za-z0-9]+$" $secretKey)) (eq $secretKey ".") (hasPrefix ".." $secretKey) }}
+{{- fail "redisAuth.secretKey must be a valid Kubernetes Secret data key (1-253 chars, not '.' or '..'-prefixed)" }}
 {{- end }}
 {{- if or (empty .Values.redisAddresses) (empty .Values.dnsResolverAddresses) }}
 {{- fail "Redis and DNS egress require nonempty lists of reviewed addresses" }}

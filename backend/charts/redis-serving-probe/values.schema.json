@@ -15,8 +15,24 @@
       "required": ["username", "secretName", "secretKey"],
       "properties": {
         "username": {"type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]*)?$"},
-        "secretName": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
-        "secretKey": {"type": "string", "pattern": "^[-._A-Za-z0-9]+$"}
+        "secretName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        },
+        "secretKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[-._A-Za-z0-9]+$",
+          "not": {
+            "anyOf": [
+              {"const": "."},
+              {"pattern": "^\\.\\."}
+            ]
+          }
+        }
       }
     }
   },

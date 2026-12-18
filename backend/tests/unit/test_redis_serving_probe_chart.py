@@ -12,7 +12,7 @@ CHART = ROOT / 'backend/charts/redis-serving-probe'
 IMAGE = 'probe@sha256:' + 'a' * 64
 
 
-def _render(*overrides, check=True):
+def _render(*overrides, check=True, skip_schema=False):
     helm = shutil.which('helm')
     if helm is None:
         pytest.skip('helm is not installed')
@@ -30,6 +30,8 @@ def _render(*overrides, check=True):
         '--set',
         'dnsResolverAddresses={169.254.169.254}',
     ]
+    if skip_schema:
+        args.append('--skip-schema-validation')
     for override in overrides:
         args += ['--set-string', override]
     result = subprocess.run(args, check=False, capture_output=True, text=True)
@@ -77,6 +79,49 @@ def test_named_acl_user_stays_supported():
     assert credential['items'] == [{'key': 'password', 'path': 'password'}]
 
 
-@pytest.mark.parametrize('override', ['redisAuth.secretName=', 'redisAuth.secretKey=', 'redisAuth.username=bad user'])
+@pytest.mark.parametrize(
+    'override',
+    [
+        'redisAuth.secretName=',
+        'redisAuth.secretName=a..b',
+        'redisAuth.secretName=a.-b',
+        'redisAuth.secretName=a-.b',
+        'redisAuth.secretName=.a',
+        'redisAuth.secretName=a.',
+        f'redisAuth.secretName={"a" * 254}',
+        'redisAuth.secretKey=',
+        'redisAuth.secretKey=.',
+        'redisAuth.secretKey=..',
+        'redisAuth.secretKey=..bad',
+        f'redisAuth.secretKey={"k" * 254}',
+        'redisAuth.username=bad user',
+    ],
+)
 def test_unusable_credential_reference_refuses_to_render(override):
     assert _render(override, check=False).returncode != 0
+
+
+@pytest.mark.parametrize(
+    'override',
+    [
+        'redisAuth.secretName=',
+        'redisAuth.secretName=a..b',
+        'redisAuth.secretName=a.-b',
+        f'redisAuth.secretName={"a" * 254}',
+        'redisAuth.secretKey=',
+        'redisAuth.secretKey=.',
+        'redisAuth.secretKey=..',
+        'redisAuth.secretKey=..bad',
+        f'redisAuth.secretKey={"k" * 254}',
+    ],
+)
+def test_template_guard_refuses_invalid_secret_reference_even_without_schema(override):
+    assert _render(override, check=False, skip_schema=True).returncode != 0
+
+
+def test_boundary_valid_secret_name_and_key_render():
+    valid_name = 'a' * 253
+    valid_key = 'k' * 253
+    _, credential = _probe(_render(f'redisAuth.secretName={valid_name}', f'redisAuth.secretKey={valid_key}'))
+    assert credential['secretName'] == valid_name
+    assert credential['items'] == [{'key': valid_key, 'path': 'password'}]
