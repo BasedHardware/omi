@@ -130,7 +130,7 @@ from .firestore_index_registry import (
 )
 from .firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 from .firestore_read_origin import read_origin
-from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
+from .conversation_revisions import firestore_revision_datetime
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read, with_photos
 from .people_stats_cache import invalidate_people_stats_cache
 from .read_boundary import parse_payload_strict
@@ -4845,134 +4845,6 @@ def set_task_completion_on_action_items(
         invalidate_people_stats_cache(uid)
         _sync_conversation_search_index(uid, conversation_id)
     return changed
-
-
-def _page_eligible_action_item_count(conversation: dict, include_completed: bool) -> int:
-    """How many of a conversation's action items the flattening below would keep."""
-    kept = 0
-    for item in conversation.get('structured', {}).get('action_items', []):
-        if isinstance(item, dict):
-            if item.get('deleted', False):
-                continue
-            if not include_completed and item.get('completed', False):
-                continue
-        kept += 1
-    return kept
-
-
-def get_action_items(
-    uid: str,
-    limit: int = 100,
-    offset: int = 0,
-    include_completed: bool = True,
-    start_date: Optional[datetime] = None,
-    end_date: Optional[datetime] = None,
-):
-    """Fetch action items directly from conversations collection"""
-    conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
-
-    # Only get completed conversations with action items
-    conversations_ref = conversations_ref.where(filter=FieldFilter('status', '==', 'completed'))
-
-    # Apply date range filters if provided
-    if start_date:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('created_at', '>=', start_date))
-    if end_date:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('created_at', '<=', end_date))
-
-    # Sort by created_at descending
-    conversations_ref = conversations_ref.order_by('created_at', direction=firestore.Query.DESCENDING)
-
-    # Read only as far as the requested page needs. The stream is ordered by the
-    # same created_at the flattened items are sorted by, and every item inherits
-    # its conversation's timestamp, so the first offset+limit items collected here
-    # are the ones the slice at the end would have kept anyway.
-    needed = offset + limit
-    conversations = []
-    collected = 0
-    for doc in conversations_ref.stream():
-        conversation_data = doc.to_dict()
-        if is_soft_deleted(conversation_data):
-            continue
-
-        # Check if conversation has action items
-        structured = conversation_data.get('structured', {})
-        raw_action_items = structured.get('action_items', [])
-
-        if raw_action_items:
-            # Decrypt conversation data for proper reading
-            decrypted_data = prepare_conversation_for_read(conversation_data, uid)
-            conversations.append(decrypted_data)
-            collected += _page_eligible_action_item_count(decrypted_data, include_completed)
-            if needed > 0 and collected >= needed:
-                break
-
-    # Extract and flatten action items with metadata
-    action_items = []
-    for conversation in conversations:
-        conversation_id = conversation['id']
-        conversation_title = conversation.get('structured', {}).get('title', 'Untitled')
-        conversation_created_at = ensure_timezone_aware(conversation['created_at'])
-
-        raw_items = conversation.get('structured', {}).get('action_items', [])
-
-        for idx, item in enumerate(raw_items):
-            # Skip deleted items
-            if isinstance(item, dict) and item.get('deleted', False):
-                continue
-
-            # Skip completed items if not requested
-            is_completed = False
-            if isinstance(item, dict):
-                is_completed = item.get('completed', False)
-
-            if not include_completed and is_completed:
-                continue
-
-            # Handle backwards compatibility for dates
-            created_at = None
-            completed_at = None
-
-            if isinstance(item, dict):
-                created_at = item.get('created_at')
-                completed_at = item.get('completed_at')
-
-            # Ensure timezone awareness for action item dates
-            if created_at is not None:
-                created_at = ensure_timezone_aware(created_at)
-            if completed_at is not None:
-                completed_at = ensure_timezone_aware(completed_at)
-
-            # Fallback to conversation created_at if dates are missing
-            if created_at is None:
-                created_at = conversation_created_at
-
-            # If item is completed but no completed_at date, use conversation created_at
-            if is_completed and completed_at is None:
-                completed_at = conversation_created_at
-
-            action_item_data = {
-                'id': f"{conversation_id}_{idx}",
-                'conversation_id': conversation_id,
-                'conversation_title': conversation_title,
-                'conversation_created_at': conversation_created_at,
-                'index': idx,
-                'description': item.get('description', item) if isinstance(item, dict) else item,
-                'completed': is_completed,
-                'deleted': item.get('deleted', False) if isinstance(item, dict) else False,
-                'created_at': created_at,
-                'completed_at': completed_at,
-            }
-            action_items.append(action_item_data)
-
-    # Sort by newest first
-    action_items.sort(key=lambda x: -x['conversation_created_at'].timestamp())
-
-    # Apply pagination
-    start_idx = offset
-    end_idx = offset + limit
-
-    return action_items[start_idx:end_idx]
 
 
 # ******************************
