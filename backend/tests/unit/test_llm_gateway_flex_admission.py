@@ -81,10 +81,14 @@ async def test_refresh_publishes_once_and_closes_on_redis_error(monkeypatch):
             raise OSError('unavailable')
         return [30] * 90, [1] * 90
 
+    ticks = iter(range(3))
+
     async def tick(delay):
-        if len(calls) == 1:
+        index = next(ticks)
+        assert len(calls) == index
+        if index == 1:
             assert gate.healthy_since is not None
-        if len(calls) == 2:
+        if index == 2:
             raise StopAsyncIteration
 
     monkeypatch.setattr(admission, 'exchange', exchange)
