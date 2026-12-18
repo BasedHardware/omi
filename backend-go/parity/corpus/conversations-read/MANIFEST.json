@@ -37,6 +37,26 @@
       "sha256": "5706d87f80ba8e8277ca642097c38a7f56941e485121047ccbc2fbbbb340c58f"
     },
     {
+      "id": "conversations-read-capture-compact-empty",
+      "sha256": "93a347dcc91a1fcf3e52c92f58b435f3dec1417c1416353fe6f3523c788da5db"
+    },
+    {
+      "id": "conversations-read-capture-compact-locked",
+      "sha256": "683eaeae547fbb31db89af21dbcfaac16f8da542352ee6ec52edf834e7dddc11"
+    },
+    {
+      "id": "conversations-read-capture-compact-none",
+      "sha256": "ca9dcd1701f71aed70ae47823452eadcc74ad8a01b1dc59b71175434965d18f0"
+    },
+    {
+      "id": "conversations-read-capture-compact-one",
+      "sha256": "dcfc1d2a4e9938e8f7982cfc8492d98d3b95c98550e01cd0dbbb4655f5bf88f9"
+    },
+    {
+      "id": "conversations-read-capture-compact-unloaded",
+      "sha256": "90a63680b85b1fed6f124d6098258fdce939f969a57c2d23ed7822b7438b6461"
+    },
+    {
       "id": "conversations-read-capture-deleted",
       "sha256": "1c89b36b18a37ce961c7fcd46c29d8bd4d4225d586910cb8351f3dc1cf255eb8"
     },

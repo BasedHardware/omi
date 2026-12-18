@@ -276,6 +276,19 @@ def capture_owners() -> list[dict]:
         if name == 'deleting':
             owner.put(f'account_deletions/{owner.uid}', {'wipe_status': 'pending'})
         cases.append(case(f'capture-{name}', owner, CAPTURE, headers=[['X-Omi-Home-Ownership', '1']]))
+    # The app's poll with the compact capability under indexed list reads (SCA-7207 step 2a). With
+    # the owner certified (2b) Python answers the same body: in_progress rows carry no list evidence,
+    # so it re-reads them in full, charging the budget one more document per row.
+    compact = {'OMI_INDEXED_LIST_READS_ENABLED': 'true'}
+    for name in ('none', 'one', 'empty', 'locked', 'unloaded'):
+        owner = Owner(f'uid-test-conv-capture-compact-{name}')
+        for ident, over, at in owners.get(name, owners['one']):
+            _, stored = owner.row(ident, at, **{**live, **over})
+            if name == 'unloaded':  # a legacy row stored without a transcript
+                drop = ('transcript_segments', 'transcript_segments_compressed')
+                owner.put(f'users/{owner.uid}/conversations/{ident}', {k: v for k, v in stored.items() if k not in drop})
+        headers = [['X-Omi-Home-Ownership', '1'], ['X-Omi-Home-List-Transcript', '1']]
+        cases.append(case(f'capture-compact-{name}', owner, CAPTURE, headers=headers, env=compact))
     return cases
 
 
