@@ -370,6 +370,7 @@ async def _derive_outline(
         record_attempt('flex')
         return budget_ms
 
+    paid_digest = None
     try:
         if outline_cache_prefix_enabled():
             # Keep the existing result-cache key across prompt and transport experiments.
@@ -377,7 +378,6 @@ async def _derive_outline(
                 outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap, cache_prefix=True)
                 + messages[2:]
             )
-        paid_digest = None
         if replay is not None:
             rows, policy_key, recordings = replay
             paid_digest = outline_replay.digest(uid, group, messages, policy_key, recordings)

@@ -57,7 +57,11 @@ def test_identity_and_deletion(monkeypatch):
 
     original = key()
     assert original and original == key()
-    assert original not in (key('b'), key(messages=[('human', 'changed')]), key(policy='key_np'))
+    reserve = {original: {'entries': [{'title': 'private'}]}}
+    assert outline_replay.lookup(reserve, original, ()) == reserve[original]['entries']
+    other = key('b')
+    assert other and outline_replay.lookup(reserve, other, ()) is None
+    assert original not in (key(messages=[('human', 'changed')]), key(policy='key_np'))
     with monkeypatch.context() as patch:
         patch.setattr(outline_replay, 'CONTRACT', 'new-model-or-schema')
         assert key() != original

@@ -258,6 +258,10 @@ async def test_a_backfill_pass_never_keeps_unvisited_rows(builder, monkeypatch):
 def test_outline_counters_survive_gmp_relabeling(target):
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / f'deploy/cloud_run_gmp_{target}.yaml').read_text())
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
-    for counter in (service.metrics.OUTLINE_REUSE, service.metrics.OUTLINE_REPLAY, service.metrics.OUTLINE_REPLAY_INPUT):
+    for counter in (
+        service.metrics.OUTLINE_REUSE,
+        service.metrics.OUTLINE_REPLAY,
+        service.metrics.OUTLINE_REPLAY_INPUT,
+    ):
         assert re.fullmatch(keep['regex'], f'{counter._name}_total')
     assert service.metrics.OUTLINE_REUSE._name == 'omi_conversations_v3_outline_reuse'
