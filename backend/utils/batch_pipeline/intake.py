@@ -803,6 +803,27 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
+async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligible, replay, policy):
+    if (
+        not previous
+        or not pin
+        or not pin.admits_go
+        or not eligible
+        or previous.get('status') == 'owner_cancelled'
+        or not (conversation_id or previous.get('record_content_id'))
+        or not go_session_intake.external_record_enabled(uid, policy)
+    ):
+        return None
+    target = {}
+    if conversation_id:
+        target = await run_blocking(
+            db_executor, store.run, lambda tx: tx.get('conversations', f'{uid}/{conversation_id}')
+        )
+    if target.get('record_lane_owner') or previous.get('record_content_id'):
+        return await replay(pin, target)
+    return None
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -846,6 +867,26 @@ async def accept_upload(
     deterministic_key = None
     phase = 'receipt_read'
     started = time.monotonic()
+
+    async def replay_record(pin, target):
+        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+        if record_router is not None and not byok_enabled and session_log_configured():
+            response = await record_router(
+                uid=uid,
+                conversation_id=conversation_id,
+                content_id=content_id,
+                paths=paths,
+                source=source,
+                client_device_id=client_device_id,
+                loaded_conversation=target,
+                policy=policy,
+                evidence=evidence,
+                replay_pin=pin,
+            )
+            if isinstance(response, JSONResponse):
+                return response
+        return go_session_intake.record_refusal(target.get('record_lane_owner'), 'go_record_target')
+
     try:
         # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
         store = await run_blocking(
@@ -853,6 +894,16 @@ async def accept_upload(
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
+        # A lost reply can reach the generic content fast path before target
+        # discovery. Never acknowledge a Record alias as an ordinary batch job.
+        replay_eligible = all(
+            value is None for value in (decode, repair_job_id, _coalescing_group, release, admission_store)
+        )
+        early = await _prior_record_replay(
+            store, uid, conversation_id, previous, routing_pin, replay_eligible, replay_record, policy
+        )
+        if early is not None:
+            return early
         existing_response = await _existing_upload_response(
             store,
             previous,
@@ -968,6 +1019,11 @@ async def accept_upload(
                 # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
                 # Keep the hold intact instead of handing it to Go.
                 return sync_unavailable_response('go_missing_target')
+            record_owner = target.get('record_lane_owner')
+            if record_owner:
+                if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
+                    return await replay_record(pin, target)
+                go_session_intake.count_record_refusal(record_owner)
             phase = 'go_session_admit'
             return await admit_session_upload(
                 uid,

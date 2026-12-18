@@ -33,6 +33,10 @@ func TestShapeReason(t *testing.T) {
 		{"/v1/conversations", "statuses=in_progress", nil, ShapeLevers{CursorPartial: true}, ReasonCursorPartial},
 		{"/v1/conversations", "", http.Header{"X-Omi-Home-List-Transcript": {"1"}}, ShapeLevers{IndexedListReads: true}, ReasonCompactRows},
 		{"/v1/conversations", "", http.Header{"X-Omi-Home-List-Transcript": {"1"}}, ShapeLevers{}, ""},
+		{"/v1/conversations", "statuses=completed", http.Header{"X-Omi-Home-List-Transcript": {"1"}}, ShapeLevers{IndexedListReads: true}, ReasonCompactRows},
+		{"/v1/conversations", "statuses=in_progress,completed", http.Header{"X-Omi-Home-List-Transcript": {"1"}}, ShapeLevers{IndexedListReads: true}, ReasonCompactRows},
+		// The capture poll can carry no list evidence: served under the flag (P1).
+		{"/v1/conversations", "statuses=in_progress&limit=1&offset=0", http.Header{"X-Omi-Home-List-Transcript": {"1"}}, ShapeLevers{IndexedListReads: true}, ""},
 		{"/v1/conversations", "statuses=in_progress&limit=1&offset=1", nil, ShapeLevers{}, ReasonUnsupportedShape},
 		{"/v1/conversations", "offset=00", nil, ShapeLevers{}, ""},
 		// The owner-dependent Home refusals: a negotiated first page or indexed cursor page, and

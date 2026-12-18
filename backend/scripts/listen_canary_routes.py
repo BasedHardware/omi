@@ -183,9 +183,9 @@ def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int)
     return patch
 
 
-def active_backend(snapshot: dict) -> str:
+def active_backend(snapshot: dict, *, allow_listend: bool = False) -> str:
     """Resolve a stable Listen route after verifying every Listen path."""
-    rule = listen_rule(snapshot, snapshot['pathMatchers'])
+    rule = listen_rules(snapshot, snapshot['pathMatchers'], allow_listend=allow_listend)[0]
     backend = rule.get('service')
     action = rule.get('routeAction', {})
     if backend not in (INCUMBENT, SECOND_SLOT) or not isinstance(action, dict) or 'weightedBackendServices' in action:
