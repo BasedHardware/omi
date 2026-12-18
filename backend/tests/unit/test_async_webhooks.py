@@ -504,6 +504,65 @@ class TestCircuitBreakerIntegration:
             mock_client.post.assert_not_called()
 
 
+class TestConversationCreatedCircuitOpenDlq:
+    """An open breaker must park memory_created deliveries in the DLQ, not drop them."""
+
+    @staticmethod
+    def _memory():
+        memory = MagicMock()
+        memory.is_locked = False
+        memory.client_platform = None
+        return memory
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_enqueues_payload_to_dlq(self):
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+        mock_client = AsyncMock()
+        payload = {"id": "conversation-1"}
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
+        ), patch("utils.webhooks._build_conversation_webhook_payload_sync", return_value=payload):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        mock_client.post.assert_not_called()
+        webhooks_module.enqueue_dev_webhook_dlq.assert_called_once()
+        kwargs = webhooks_module.enqueue_dev_webhook_dlq.call_args.kwargs
+        assert kwargs["webhook_name"] == "memory_created_webhook"
+        assert kwargs["webhook_url"] == "https://example.com/webhook?uid=uid-1"
+        assert kwargs["status_code"] == 0
+        assert kwargs["error"] == "circuit_open"
+        assert kwargs["uid"] == "uid-1"
+        assert kwargs["payload"] == payload
+        assert kwargs["idempotency_key"]
+        mock_cb.record_failure.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_privacy_block_skips_dlq(self):
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", side_effect=RuntimeError("blocked")
+        ), patch("utils.webhooks._is_privacy_blocked", return_value=True):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_payload_build_failure_does_not_raise(self):
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", side_effect=RuntimeError("firestore down")
+        ):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
+
+
 class TestWebhookFirstTimeSetup:
     """#11365: a stored setting with no endpoint must not toggle the webhook on."""
 
