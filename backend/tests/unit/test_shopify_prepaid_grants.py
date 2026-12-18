@@ -113,7 +113,8 @@ def env(monkeypatch):
         return SimpleNamespace(status_code=resend.status_code, text='{}')
 
     monkeypatch.setattr(grants.httpx, 'post', post)
-    monkeypatch.setenv('RESEND_API_KEY', 're_test')
+    monkeypatch.setenv(grant_config.RESEND_KEY_ENV, 're_test')
+    monkeypatch.delenv('RESEND_API_KEY', raising=False)
     monkeypatch.setenv(grant_config.SECRET_ENV, SECRET)
     monkeypatch.setenv(grant_config.ENV, 'pilot')
     users = {UID: {'email': EMAIL.strip(), 'email_verified': True}}
