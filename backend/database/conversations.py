@@ -825,8 +825,7 @@ def prepare_conversation_for_read(
     if not conversation_data:
         return None
 
-    data = copy.deepcopy(conversation_data)
-    conversation_headroom.restore_metadata(data)
+    data = conversation_headroom.restore_metadata(conversation_data)
     data.pop('transcription_admission', None)  # Only the current job lookup can supply this wire field.
     # Separate encrypted card data must not leak into hydrated detail or be
     # replayed as stale projection metadata by a logical-state writer.

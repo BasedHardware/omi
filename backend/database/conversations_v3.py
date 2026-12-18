@@ -2737,8 +2737,7 @@ def commit_projection(
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
                     )
-                if key == 'builder':
-                    conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update)
+                conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
@@ -2794,8 +2793,7 @@ def commit_projection(
                 update = {'claims': claims}
             if not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
-            if key == 'builder':
-                conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update)
+            conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
@@ -2972,16 +2970,8 @@ def commit_projection(
                 if recordings[rid].get('_v3_derive'):
                     # Our own committed conversion, not an external change.
                     owned |= {'recording', home_visibility_index.FIELD, 'v3_backfill_run', 'v3_backfill_prior'}
-                # A fenced promotion can change the physical transcript or binary metadata.
-                # Accept only the exact values this batch staged. A later edit still conflicts.
-                for field, value in staged['recordings'].get(rid, ({}, {}))[1].items():
-                    if field in current and current[field] == value:
-                        owned.add(field)
-                changed = sorted(
-                    k
-                    for k in set(current) | set(observed[rid])
-                    if k not in owned
-                    and ((k in current) != (k in observed[rid]) or current.get(k) != observed[rid].get(k))
+                changed = conversation_headroom.unexpected_changes(
+                    observed[rid], current, owned, staged['recordings'].get(rid, ({}, {}))[1]
                 )
                 if changed:
                     # Claims are ours between batches; any other protected change still conflicts.
