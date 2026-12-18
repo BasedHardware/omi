@@ -1003,6 +1003,22 @@ def test_indexed_list_reads_bind_only_the_list_wave():
         f"backend-prod-00001 (conversation-list-indexed-reads): {flag} is None on backend, 'true' in apid's chart values"]
 
 
+
+@pytest.mark.parametrize("name", ["OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"])
+def test_transcript_v1_owner_vars_hold_only_p1(name):
+    # SCA-9191 lead decision (2026-12-18): P1 serves only while both owner variables are unset on
+    # every serving backend; P2 and D1 do not read them.
+    p1 = wave_plan.wave("P1")
+    assert name in wave_plan.backend_env_names(p1)
+    assert not any(name in wave_plan.backend_env_names(wave_plan.wave(n)) for n in ("P2", "D1"))
+    on = matching_backend(p1)
+    assert wave_plan.backend_drift(p1, on)[0] == []
+    held = {r: [*entries, {"name": name, "value": "0"}] for r, entries in on.items()}
+    assert wave_plan.backend_drift(p1, held)[0] == [
+        f"backend-prod-00001 (conversation-list-indexed-reads): {name} is set; Go assumes it unset"]
+    with pytest.raises(ValueError, match=f"{name} is set"):
+        wave_plan.plan(snapshot(), "P1", 0, 10, backend_env=held, apid_manifest=installed_manifest(p1["env"]))
+
 @pytest.mark.parametrize("changes, refused", [
     ({"OMI_LIST_READ_MAX_DOCUMENTS": "100"}, "OMI_LIST_READ_MAX_DOCUMENTS is set"),
     ({"OMI_INDEXED_LIST_READS_ENABLED": "true"}, "OMI_INDEXED_LIST_READS_ENABLED is 'true' on backend, None in apid"),

@@ -885,6 +885,10 @@ write_map() {
    - `OMI_INDEXED_LIST_READS_ENABLED` on `backend` differing from apid's chart value, for the list
      route only (`conversation-list-indexed-reads`; P1). The detail route does not read it. Chart
      env carries `true` from P1 on: roll apid after `backend` serves the flag (#28953), then plan P1;
+   - set on `backend` while P1 serves: `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`,
+     `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` (list route only; P2 and D1 do not read them).
+     With either set, Python re-reads each returned row and charges the list budget for it, which Go
+     does not, so P1 stays at 0 until both are unset (SCA-9191, 2026-12-18);
    - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
