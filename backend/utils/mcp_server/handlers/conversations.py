@@ -666,7 +666,7 @@ def get_conversation_by_id(
         uid,
         conversation_id,
         extra_field_paths=['structured.sections'] if view == 'outline' else None,
-        **({'expected_transcript_revision': revision or ''} if has_cursor else {}),
+        expected_transcript_revision=(revision or '') if has_cursor else None,
     )
     if conversation is None:
         raise ToolExecutionError(
