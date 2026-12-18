@@ -3673,7 +3673,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "expression": "$A > 900",
+          "expression": "$A > 0",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "refId": "B",
@@ -3727,7 +3727,7 @@
     "updated": "2026-11-14T00:00:00Z",
     "noDataState": "Alerting",
     "execErrState": "KeepLast",
-    "for": "0s",
+    "for": "15m",
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.",

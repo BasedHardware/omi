@@ -31,7 +31,6 @@ CENSUS = (
     'job="omi-cloud-run-application-metrics",namespace="backend-sync"}'
 )
 FRESH_SECONDS = 1800
-SNAPSHOT_FRESH_SECONDS = 15 * 60
 BLIND_UID = 'omi-census-stocks-blind'
 SNAPSHOT_BLIND_UID = 'omi-census-snapshot-blind'
 QUEUE_SILENT_REVIEW_BY = '2026-12-23'
@@ -98,7 +97,7 @@ def _reduce(ref_id: str, expression: str) -> dict:
     }
 
 
-def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m') -> dict:
+def _blind_rule(uid: str, title: str, expr: str, summary: str) -> dict:
     return {
         'uid': uid,
         'orgID': 1,
@@ -106,11 +105,11 @@ def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int
         'ruleGroup': RULE_GROUP,
         'title': title,
         'condition': 'C',
-        'data': [_query('A', expr), _math('B', f'$A > {threshold}'), _reduce('C', 'B')],
+        'data': [_query('A', expr), _math('B', '$A > 0'), _reduce('C', 'B')],
         'updated': '2026-11-14T00:00:00Z',
         'noDataState': 'Alerting',
         'execErrState': 'KeepLast',
-        'for': pending,
+        'for': '15m',
         'keep_firing_for': '0s',
         'annotations': {
             'summary': summary,
@@ -325,13 +324,13 @@ def rules() -> list[dict]:
     # Join both operands to the same completed pass. An ungrouped count
     # can't subtract from a labeled gauge. Missing inputs must reach Alerting.
     newest = f'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})'
+    # Keep the live age > 0 and 15m pending together during the reader migration.
+    # SCA-2119 owns the separate 900s / zero-pending change after delivery proof.
     snapshot_blind = _blind_rule(
         SNAPSHOT_BLIND_UID,
         'Batch stuck-state census has not completed',
         f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})) or vector(1e9)',
         'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
-        threshold=SNAPSHOT_FRESH_SECONDS,
-        pending='0s',
     )
     snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
     snapshot_blind['annotations'].update(owner='Pipeline')

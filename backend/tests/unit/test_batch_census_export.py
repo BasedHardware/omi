@@ -667,19 +667,17 @@ def test_checked_in_alert_export_matches_the_registry():
         assert by_uid[rule['uid']] == rule
 
 
-def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
+def test_snapshot_migration_preserves_live_condition_and_pending():
     module = _rendered_rules()
     by_uid = {item['uid']: item for item in module.rules()}
     rule = by_uid[module.SNAPSHOT_BLIND_UID]
 
-    assert rule['for'] == '0s'
     assert by_uid[module.BLIND_UID]['for'] == '15m'
-    assert module.SNAPSHOT_FRESH_SECONDS == 900
     assert rule['data'][0]['model']['expr'] == (
         f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{module.CENSUS})) or vector(1e9)'
     )
-    assert rule['data'][1]['model']['expression'] == '$A > 900'
-    assert rule['for'] == '0s' and rule['isPaused'] is False
+    assert rule['data'][1]['model']['expression'] == '$A > 0'
+    assert rule['for'] == '15m' and rule['isPaused'] is False
     assert rule['labels']['severity'] == 'warning'
     assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
     assert rule['labels']['owner'] == 'goal-pipeline'

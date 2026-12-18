@@ -53,7 +53,7 @@ block removal. Probe missing namespaces and a stale publisher separately.
 #### Replay with the authorized Grafana reader
 
 From the reviewed checkout, supply the current provisioning rules array
-as `live.json`. Save the pre-migration source to identify the changed UIDs.
+or grouped Grafana export as `live.json`. Save the pre-migration source to identify the changed UIDs.
 Use the scheduler's actual tick phase and interval in whole seconds for each
 UID in `schedule.json` (for example `{"example-uid":{"interval":60,"anchor":1797555600}}`).
 An anchor is a scheduled evaluation time in Unix seconds, independent of
@@ -71,39 +71,73 @@ python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
 ```
 
 The read-only comparison warms pending state before each window, includes
-both endpoints and emits one JSON row per changed rule. Differences, shared
+both endpoints and emits one JSON row per changed reader. It also reports
+active, missing or unreviewed historical census age UIDs as removal blockers.
+Check `route_diff` independently of the decision counts. The two directional
+firing counts can overlap when different instances fire. Differences, shared
 empty ticks, missing schedules, unsupported queries and proxy errors give
 a nonzero exit. Require the full UID set. Paused rows are hypothetical.
 Compare instance eviction, NoData alerts, live state history and delivery
 separately. This replay estimates condition and hold transitions and cannot
 certify those Grafana behaviors.
 
-#### Known blockers
+#### Dec 18 release hold
 
-The Dec 17 01:00–Dec 18 01:00 UTC five-minute shadow used local Prometheus
-and Google's managed API. It is insufficient for acceptance. Chat warning
-matched 289/289 in that window after an earlier 10/289 discrepancy. Chat
-critical differed on four conditions and five sampled firing states. In the
-preceding 24h ending Dec 17 01:00 UTC, warning differed on 29 conditions
-and 35 sampled firing states, critical on eight and six respectively. Other
-open differences include held-row age, timeliness, pair drift, Firestore
-and census. The old labeled registry minus an unlabeled count returned
-−58. The direct rule selects the latest completed pass and compares 61
-registrations with 58 observations. Missing data must still trigger the
-blind alarm. Resolve the missing keys and paging differences before rollout.
-Sync, device and idle-backlog queries with no results need positive evidence.
-Never tune thresholds to clear a comparison.
+The Dec 18 grouped export has 277 live rules. Of the 63 changed readers,
+61 are active. There are also 27 active historical census age rules outside
+both source exports. The candidate contains 31 definitions absent from live,
+including 28 census and queue replacements. Review those separately before
+any full import. Keep all 27 active until queue coverage and delivery are
+verified. Only then use the reviewed hash-checked pause procedure in
+`scripts/census_age_retirement.py`. Never delete the rules.
 
-After #28968, 36 consecutive ten-minute passes ending Dec 18 01:41 UTC
-reported 58/61. Each failed `count_aggregation` with `DEADLINE_EXCEEDED` for
-`batch:committed`, `batch:ready_runnable` and `batch_projection:completed`.
-Coordinate publisher repair with SCA-2119. The candidate requires units,
-oldest age (including documented -1) and a fresh observation on the same
-replica. It must not count an orphan timestamp. Separately, at 01:42 UTC
-on Dec 17 the newest queued lifecycle clock had no matching bulk stock
-on GMP. The blind alert now detects a missing payload on a fresh leg even
-when another leg reports zero. Require explicit acceptance of both corrections
-and reconcile every remaining paging difference before any writer runs.
+Release replayed the two 24h windows beginning at 01:00 UTC on Dec 16 and
+17 against `9159bce3503`. These are simulated firing differences at the
+live evaluation phase, including pending warmup. They do not count messages.
+The snapshot row was blocked before comparison and needs a new proxy replay.
+
+| Reader | Dec 16–17 | Dec 17–18 | What to check |
+| --- | ---: | ---: | --- |
+| Stocks | 126 | 1,441 | The old subtraction returned −58. Keep the same-replica completeness correction and 15m hold. Require 61/61 and a separate stocks page receipt. |
+| Held row | 127 | 75 | Coverage differed on 54 then 28 ticks. Gaps reset the 10m per-leg hold. Keep the six-hour threshold. |
+| Projection drain (paused) | 153 | 90 | Only input C moved. The same 54 then 28 condition differences restart a 15m hold. Leave paused. |
+| Unpublished unit | 14 | 6 | A and B moved. C and F stay local. One clear tick resets five minutes of pending in the second window. |
+| Enrichment fresh dwell / record pending dwell | 19 / 16 | 0 / 0 | Verify handoff and input gaps in the earlier window. |
+| Chat critical | 26 | 16 | Later window had one live-only and 15 candidate-only firing ticks. Compare counter resets and increases in both burn windows. |
+| Chat warning | 170 | HTTP 502 | Repeat through both proxies. Keep the long lookbacks and 15m hold. |
+
+For held, drain and unpublished, inspect the newest worker clock and matching
+payload on each side of every handoff. Both backend-integration and GKE
+published in both windows. Never fill a missing leg from an older replica.
+Preserve the 1,200s freshness limit. For chat, the Dec 17 04:39 UTC one-hour
+failure and acceptance increases were 4.083/45.349 locally and 4/47.436 on
+GMP. These fall on opposite sides of 8.64%. Changing the threshold would
+hide a measurement difference.
+
+The live snapshot condition is **age > 0 for 15m**. A new timestamp that
+still has positive age does not reset pending. Keep that behavior during
+migration. The checked-in silent route differs from the live human page.
+Do not apply it here. SCA-2119 owns the separate move to age > 900s with
+zero pending after silent delivery proof. If that change lands first, refresh
+the baseline and replay the new live policy before proceeding. Never roll
+back an approved timing or route change with a stale export.
+
+Both worker deployments had `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`.
+The promotion scan publishes the idle age with a 1,200s expiry. The other
+held legs cannot stand in for idle backlog. Require positive producer proof.
+For the 11 mostly empty comparisons, two sync counters and the hourly device
+family used by eight rules were absent on both paths. Verify real events and
+NoData behavior. Firestore had source samples on both sides, but different
+families crossed the doubling and 100/s filters. Compare 2h rates and their
+24h offsets. Keep all thresholds intact.
+
+Require a completed scheduled pass with count, oldest age (including the
+documented −1 sentinel) and a fresh observation on the same winning replica.
+SCA-2119 owns the failed aggregations for `batch:committed`,
+`batch:ready_runnable` and `batch_projection:completed`. A fresh snapshot
+alone is insufficient. Keep the companion alarm for a fresh lifecycle leg
+with no matching bulk value. Owners accepted these two detection corrections.
+Reconcile the other differences and replacement probe semantics separately.
 
 ### 3. Move readers with both copies still serving
 
