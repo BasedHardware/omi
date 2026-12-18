@@ -293,6 +293,23 @@ jobs:
           fi
           cat /tmp/changed-files.txt
 
+      - name: Guard production levers, activation pins and batch admission
+        if: github.event_name == 'pull_request'
+        env:
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: |
+          if grep -Eq \
+            -e '^backend/deploy/runtime_env/prod\.overlay\.yaml$' \
+            -e '^backend/charts/.*/prod_.*_values\.yaml$' \
+            -e '^backend/utils/(batch_pipeline/|backfill_hours_cap\.py$)' \
+            -e '^scripts/(test_)?(check_(firestore_lever_fanout|prod_activation_pin|admission_local_state)|prod_guard_diff)\.py$' \
+            /tmp/changed-files.txt; then
+            base=$(git merge-base "$DIFF_BASE" HEAD)
+            python scripts/check_firestore_lever_fanout.py --base "$base" --head HEAD
+            python scripts/check_prod_activation_pin.py --base "$base" --head HEAD
+            python scripts/check_admission_local_state.py
+          fi
+
       - *listend_helm
 
       - name: Run shared PR contract preflight
