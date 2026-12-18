@@ -237,3 +237,38 @@ def test_vanished_row_uses_page_kind(scan, monkeypatch):
     before = sample('visits', kind='voice_evidence', reason='absent_deadline')
     assert staging.reap(scan, NOW) == 0
     assert sample('visits', kind='voice_evidence', reason='absent_deadline') == before + 1
+
+
+def test_cursor_flags_on_the_existing_pass_log(scan, monkeypatch, caplog):
+    caplog.set_level('INFO', logger=guarded_scan.__name__)
+    _, key = stage(scan)
+    row = scan.rows['artifacts', key]
+    deadline = row['write_pending_until']
+    monkeypatch.setenv(guarded_scan.LEGACY_ENV, 'staging_reaper')
+    row['erasure_requested'] = True
+    assert staging.reap(scan, NOW, limit=1) == 0
+    monkeypatch.delenv(guarded_scan.LEGACY_ENV)
+    scan.rows['artifacts', key]['erasure_requested'] = False
+    assert staging.reap(scan, NOW, limit=1) == 1
+    assert staging.REAP_SCAN.cursor == (deadline, key)
+    assert staging.reap(scan, NOW) == 0
+    assert staging.REAP_SCAN.cursor is None
+    assert staging.reap(scan, NOW) == 0
+    stage(scan)
+    monkeypatch.setattr(staging.REAP_SCAN, '_past_deadline', Mock(return_value=True))
+    assert staging.reap(scan, NOW) == 0
+    monkeypatch.setattr(staging, '_due_page', Mock(side_effect=RuntimeError('fetch')))
+    with pytest.raises(RuntimeError, match='fetch'):
+        staging.reap(scan, NOW)
+
+    passes = [line for line in caplog.messages if 'event=scan_loop_pass loop=staging_reaper' in line]
+    flags = {'start_head=1', 'start_resume=1', 'advanced=1', 'unchanged=1', 'wrapped=1'}
+    assert [flags.intersection(line.split()) for line in passes] == [
+        {'start_head=1', 'unchanged=1'},  # Legacy
+        {'start_head=1', 'advanced=1'},
+        {'start_resume=1', 'wrapped=1'},
+        {'start_head=1', 'wrapped=1'},
+        {'start_head=1', 'unchanged=1'},  # Deadline
+        {'start_head=1', 'unchanged=1'},  # Fetch failure
+    ]
+    assert all(key not in line for line in passes)

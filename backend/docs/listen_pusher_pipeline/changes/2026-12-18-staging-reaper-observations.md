@@ -46,9 +46,12 @@ skips to read minus scanned, and all non-short endings to omi_scan_loop_saturate
 Allow for scrape boundaries and failed exports.
 
 In scan_loop_pass logs, start_head or start_resume identifies the first fetch.
-In guarded mode complete means wrap, otherwise scanned rows advance the cursor
-past stays and caught failures. With no scanned rows it stays put. Legacy always
-starts at the head. A retained first page can therefore hide the tail indefinitely.
+Each pass also logs one movement flag. In guarded mode, wrapped=1 marks a
+completed short page, including an empty page at the head. Otherwise advanced=1
+means the cursor moved past handled rows, including stays and caught errors.
+Unchanged cursors log unchanged=1, including a deadline before the first handler.
+Legacy always logs start_head=1 and unchanged=1. A retained first page can
+therefore hide the tail indefinitely.
 Check repeated head starts, no wraps, errors, restarts, leader changes and
 omi_scan_loop_last_pass_timestamp_seconds freshness. These are clues, not evidence
 of distinct row counts or unseen depth.

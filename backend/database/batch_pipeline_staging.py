@@ -296,7 +296,9 @@ def reap(store: Any, now: datetime, *, limit: int = 100) -> int:
 
     ending = 'error'
     try:
-        result = REAP_SCAN.run(fetch, handle, key=lambda row: (row[1], row[0]), page_size=size, extra=extra)
+        result = REAP_SCAN.run(
+            fetch, handle, key=lambda row: (row[1], row[0]), page_size=size, extra=extra, log_cursor=True
+        )
         ending = _pass_ending(result, size)
         return result.progressed
     finally:
