@@ -80,7 +80,7 @@ from utils.batch_pipeline.source_audio import (
     validate_reference,
     batch_timing_store,
 )
-from utils.batch_pipeline.record_barrier import validate_record_tail
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
@@ -857,6 +857,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        _admission_stage.set('tail')
+        precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,

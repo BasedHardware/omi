@@ -1960,7 +1960,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_listen_helm.yml/admit-listend-dark": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "admit-listend-dark",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 2,
@@ -1969,7 +1969,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-8046 validates manual scope and exact main identity before any production token. Five-minute allowance includes checkout and ancestry check; no PR execution. The weighted mode adds one dispatch-inventory bookkeeping minute and is excluded by this job's condition. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 budgets one promotion and one rollback under the existing manual lock.",
+      "rationale": "SCA-8046 validates manual scope and exact main identity before any production token. Five-minute allowance includes checkout and ancestry check; no PR execution. The weighted mode adds one dispatch-inventory bookkeeping minute and is excluded by this job's condition. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 budgets one promotion and one rollback under the existing manual lock. SCA-9683 adds the listend-image mode (image digest upgrade and its inverse); one bookkeeping minute.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1978,16 +1978,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_listen_helm.yml/apply-listend-dark": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "apply-listend-dark",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 2,
-      "if": "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero') }}",
+      "if": "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero' || inputs.mode == 'listend-image') }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "admit-listend-dark",
       "owner": "CI maintainers",
-      "rationale": "SCA-8046 handles one initial dark Helm install or its inverse under the existing production gate. Five-minute p50 includes credential setup and zero-replica readback; no PR execution. The weighted mode adds one dispatch-inventory bookkeeping minute and is excluded by this job's condition. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 budgets one promotion and one rollback under the existing manual lock.",
+      "rationale": "SCA-8046 handles one initial dark Helm install or its inverse under the existing production gate. Five-minute p50 includes credential setup and zero-replica readback; no PR execution. The weighted mode adds one dispatch-inventory bookkeeping minute and is excluded by this job's condition. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 budgets one promotion and one rollback under the existing manual lock. SCA-9683 adds the listend-image mode (image digest upgrade and its inverse); one bookkeeping minute.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1996,7 +1996,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_listen_helm.yml/canary-permission-readback": {
-      "budget_p50_minutes": 7,
+      "budget_p50_minutes": 8,
       "display_name": "canary-permission-readback",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -2005,7 +2005,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-5567 adds a protected manual readback of existing IAM permissions. Production uses one checkout, WIF setup and bounded Compute API reads. Non-prod dispatches fail before checkout. No production rollout, PR trigger or scheduled run. SCA-8046 adds manual dark listend apply/rollback inputs only; one bookkeeping minute for the dispatch inventory and no extra legacy job execution. SCA-6672 reserves one additional minute for the manual dispatch inventory change. Weighted mode does not start this isolated permission job. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 adds one minute of planning headroom for the dispatch contract change. Live listend modes skip this job.",
+      "rationale": "SCA-5567 adds a protected manual readback of existing IAM permissions. Production uses one checkout, WIF setup and bounded Compute API reads. Non-prod dispatches fail before checkout. No production rollout, PR trigger or scheduled run. SCA-8046 adds manual dark listend apply/rollback inputs only; one bookkeeping minute for the dispatch inventory and no extra legacy job execution. SCA-6672 reserves one additional minute for the manual dispatch inventory change. Weighted mode does not start this isolated permission job. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 adds one minute of planning headroom for the dispatch contract change. Live listend modes skip this job. SCA-9683 adds the listend-image mode (image digest upgrade and its inverse); one bookkeeping minute.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2014,7 +2014,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_listen_helm.yml/deploy-neg-coverage-exporter": {
-      "budget_p50_minutes": 18,
+      "budget_p50_minutes": 19,
       "display_name": "Deploy NEG coverage exporter",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1,
@@ -2023,7 +2023,7 @@
       "matrix_size": 1,
       "needs": "helm-upgrade",
       "owner": "Omi backend maintainers",
-      "rationale": "Production-only follow-up after a successful listen rollout; the resolver emits its image-digest output only for explicit deploys, while kept-image and rollback paths leave it empty. Budget covers WIF setup and the exporter Helm rollout capped at five minutes, with no PR-run cost. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input; this job is unchanged and stays manual-only with no PR runs, and the one-minute bump records the trigger change. 2026-10-29 ghguards adds the expected_sha dispatch input upstream of this job; this job is unchanged, and the one-minute bump records the trigger change SCA-2225 excludes evidence mode explicitly; deploy-only exporter eligibility is narrower. No exporter is started by evidence, and the numeric bookkeeping is explicitly dispositioned by ruling 01a1e09e. SCA-2225 ruling 01a1e09e explicitly sets 12 to 11 as conservative bookkeeping for the narrowed condition; exporter code/timeout/frequency are unchanged and no runtime improvement is claimed. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option; this job is deploy-only and unchanged, and the one-minute bump records the trigger change. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The runner and expected run count are unchanged. SCA-4091 records one bookkeeping minute. Image-only dispatch excludes this job. The increment records the trigger inventory change. SCA-4091 2026-11-29 adds one bookkeeping minute for the image_reference dispatch input. The job now runs when the resolver emits the admitted image digest (from image_reference, or the digest an explicit image_tag resolves to) and pins the exporter by that digest; kept-image and rollback paths still leave it empty. Exporter code, timeout and frequency are unchanged. SCA-5567 records one trigger-inventory bookkeeping minute for the protected canary permission readback mode. This job cannot run in that mode and its execution frequency is unchanged. SCA-8046 adds manual dark listend apply/rollback inputs only; one bookkeeping minute for the dispatch inventory and no extra legacy job execution. SCA-6672 reserves one additional minute for the manual dispatch inventory change. Weighted mode does not start the exporter job. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 adds one minute of planning headroom for the dispatch contract change. Live listend modes skip this job.",
+      "rationale": "Production-only follow-up after a successful listen rollout; the resolver emits its image-digest output only for explicit deploys, while kept-image and rollback paths leave it empty. Budget covers WIF setup and the exporter Helm rollout capped at five minutes, with no PR-run cost. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input; this job is unchanged and stays manual-only with no PR runs, and the one-minute bump records the trigger change. 2026-10-29 ghguards adds the expected_sha dispatch input upstream of this job; this job is unchanged, and the one-minute bump records the trigger change SCA-2225 excludes evidence mode explicitly; deploy-only exporter eligibility is narrower. No exporter is started by evidence, and the numeric bookkeeping is explicitly dispositioned by ruling 01a1e09e. SCA-2225 ruling 01a1e09e explicitly sets 12 to 11 as conservative bookkeeping for the narrowed condition; exporter code/timeout/frequency are unchanged and no runtime improvement is claimed. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option; this job is deploy-only and unchanged, and the one-minute bump records the trigger change. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The runner and expected run count are unchanged. SCA-4091 records one bookkeeping minute. Image-only dispatch excludes this job. The increment records the trigger inventory change. SCA-4091 2026-11-29 adds one bookkeeping minute for the image_reference dispatch input. The job now runs when the resolver emits the admitted image digest (from image_reference, or the digest an explicit image_tag resolves to) and pins the exporter by that digest; kept-image and rollback paths still leave it empty. Exporter code, timeout and frequency are unchanged. SCA-5567 records one trigger-inventory bookkeeping minute for the protected canary permission readback mode. This job cannot run in that mode and its execution frequency is unchanged. SCA-8046 adds manual dark listend apply/rollback inputs only; one bookkeeping minute for the dispatch inventory and no extra legacy job execution. SCA-6672 reserves one additional minute for the manual dispatch inventory change. Weighted mode does not start the exporter job. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 adds one minute of planning headroom for the dispatch contract change. Live listend modes skip this job. SCA-9683 adds the listend-image mode (image digest upgrade and its inverse); one bookkeeping minute.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2032,7 +2032,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_listen_helm.yml/helm-upgrade": {
-      "budget_p50_minutes": 23,
+      "budget_p50_minutes": 24,
       "display_name": "helm-upgrade",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 3,
@@ -2041,7 +2041,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input: when set, the job also admits the digest (one image-config read) and helm-upgrades backend/charts/listen-edge with a 600-second rollout wait after the listen rollout; manual-only, no PR runs, 15-minute placeholder p50. 2026-10-29 ghguards adds the expected_sha dispatch input: the admission step gains a SHA format/object check plus one merge-base containment test before any mutation (seconds on the full clone); the one-minute bump records the trigger change SCA-2225 rollout-lead ruling 01a1e09e (2026-11-15): one existing deploy forecast plus at most one manually requested evidence run/day, evidence ceiling 10 minutes within retained p50 allowance 16; no automatic evidence retry. No runtime improvement is asserted. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option (one-time, about 5 minutes, no rollout wait) and one pre-roll guard step that reads one Secret and the serving ReplicaSets (seconds); the one-minute bump records the trigger change. Manual-only, no PR runs. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The expected run count is unchanged. SCA-2225 disposition 01a1e274 permits the evidence-only Ubuntu 22.04 runtime and verified staging, within the current budget and evidence timeout. Reconstruction uses the existing private read-only manual workflow per 01a1e267. Shipping approved one additional budget minute for the evidence-only runner on 2026-11-25. Dispatch frequency and runtime caps are unchanged. SCA-4091 records one bookkeeping minute. The existing manual rollout forecast includes the protected runtime and image-only admission. SCA-4091 2026-11-29 adds one bookkeeping minute for the image_reference dispatch input, as the trigger inventory policy requires. A digest deploy reads one image config in the existing resolve step; the runner and expected run count are unchanged. SCA-5567 records one trigger-inventory bookkeeping minute for the protected canary permission readback mode. This job cannot run in that mode and its execution frequency is unchanged. SCA-8046 adds manual dark listend apply/rollback inputs only; one bookkeeping minute for the dispatch inventory and no extra legacy job execution. SCA-6672 reserves one additional manual production run per day for planning. The weighted bake runs only after an explicit dispatch and uses the existing job timeout. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 adds one minute of planning headroom for the dispatch contract change. Live listend modes skip this job.",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input: when set, the job also admits the digest (one image-config read) and helm-upgrades backend/charts/listen-edge with a 600-second rollout wait after the listen rollout; manual-only, no PR runs, 15-minute placeholder p50. 2026-10-29 ghguards adds the expected_sha dispatch input: the admission step gains a SHA format/object check plus one merge-base containment test before any mutation (seconds on the full clone); the one-minute bump records the trigger change SCA-2225 rollout-lead ruling 01a1e09e (2026-11-15): one existing deploy forecast plus at most one manually requested evidence run/day, evidence ceiling 10 minutes within retained p50 allowance 16; no automatic evidence retry. No runtime improvement is asserted. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option (one-time, about 5 minutes, no rollout wait) and one pre-roll guard step that reads one Secret and the serving ReplicaSets (seconds); the one-minute bump records the trigger change. Manual-only, no PR runs. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The expected run count is unchanged. SCA-2225 disposition 01a1e274 permits the evidence-only Ubuntu 22.04 runtime and verified staging, within the current budget and evidence timeout. Reconstruction uses the existing private read-only manual workflow per 01a1e267. Shipping approved one additional budget minute for the evidence-only runner on 2026-11-25. Dispatch frequency and runtime caps are unchanged. SCA-4091 records one bookkeeping minute. The existing manual rollout forecast includes the protected runtime and image-only admission. SCA-4091 2026-11-29 adds one bookkeeping minute for the image_reference dispatch input, as the trigger inventory policy requires. A digest deploy reads one image config in the existing resolve step; the runner and expected run count are unchanged. SCA-5567 records one trigger-inventory bookkeeping minute for the protected canary permission readback mode. This job cannot run in that mode and its execution frequency is unchanged. SCA-8046 adds manual dark listend apply/rollback inputs only; one bookkeeping minute for the dispatch inventory and no extra legacy job execution. SCA-6672 reserves one additional manual production run per day for planning. The weighted bake runs only after an explicit dispatch and uses the existing job timeout. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 adds one minute of planning headroom for the dispatch contract change. Live listend modes skip this job. SCA-9683 adds the listend-image mode (image digest upgrade and its inverse); one bookkeeping minute.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6239,7 +6239,7 @@
     "gcp_backend_listen_helm.yml": {
       "name": "Upgrade Backend Listen Helm Chart",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock (2026-10-19): break_glass_lock dispatch input added; triggers otherwise unchanged. 2026-10-22 plan D D2 (lane p41-d2): listen_edge_image_digest dispatch input (blank by default) rolls backend/charts/listen-edge by admitted digest after the listen rollout; no new event trigger, no PR runs. 2026-10-29 ghguards: expected_sha dispatch input (blank default) admits only a checked-out tree that contains the pinned commit before any mutation; no new event trigger, no PR runs SCA-2225 approved overlay-evidence design adds evidence mode and two request bindings in this existing workflow only; evidence cannot reach deploy, rollback, index, build or downstream exporter work. Numeric disposition is explicitly authorized by SCA-2225 ruling 01a1e09e; global caps stay unchanged. 2026-11-18 listen-private-values: private-env-migrate mode (prod, manual, one-time) writes the retired private overlay into Secret Manager and syncs its ExternalSecret without any listen roll; the deploy path stops reading the overlay secret and gains one in-job guard step. No new event trigger, no PR runs. SCA-3516 adds the opt-in control_sha input to the existing manual dispatch. It selects the immutable dispatch checkout and an exact SHA check before production mutation. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-4091 adds an opt-in image-only dispatch in the existing prod-train group. Event filters, frequency, and all caps stay unchanged. SCA-4091 2026-11-29 adds the opt-in image_reference input to the existing manual dispatch: a deploy can name the Listen image by digest instead of by tag. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-5567 adds a manual main-ref production IAM readback job isolated from Helm and exporter jobs. It does not run for PRs, chart pushes or normal deploys. SCA-8046 adds two manual dark listend modes on the existing prod-train lock with a credentialless admission job and one protected Helm job; legacy Listen jobs skip the new modes. SCA-6672 adds a default-off weighted mode to the existing manual production dispatch. The workflow keeps its event types, runners and PR budget. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 reserves two manual live edge dispatches on a rollout day, including the inverse.",
+      "rationale": "B5 prod-train lock (2026-10-19): break_glass_lock dispatch input added; triggers otherwise unchanged. 2026-10-22 plan D D2 (lane p41-d2): listen_edge_image_digest dispatch input (blank by default) rolls backend/charts/listen-edge by admitted digest after the listen rollout; no new event trigger, no PR runs. 2026-10-29 ghguards: expected_sha dispatch input (blank default) admits only a checked-out tree that contains the pinned commit before any mutation; no new event trigger, no PR runs SCA-2225 approved overlay-evidence design adds evidence mode and two request bindings in this existing workflow only; evidence cannot reach deploy, rollback, index, build or downstream exporter work. Numeric disposition is explicitly authorized by SCA-2225 ruling 01a1e09e; global caps stay unchanged. 2026-11-18 listen-private-values: private-env-migrate mode (prod, manual, one-time) writes the retired private overlay into Secret Manager and syncs its ExternalSecret without any listen roll; the deploy path stops reading the overlay secret and gains one in-job guard step. No new event trigger, no PR runs. SCA-3516 adds the opt-in control_sha input to the existing manual dispatch. It selects the immutable dispatch checkout and an exact SHA check before production mutation. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-4091 adds an opt-in image-only dispatch in the existing prod-train group. Event filters, frequency, and all caps stay unchanged. SCA-4091 2026-11-29 adds the opt-in image_reference input to the existing manual dispatch: a deploy can name the Listen image by digest instead of by tag. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-5567 adds a manual main-ref production IAM readback job isolated from Helm and exporter jobs. It does not run for PRs, chart pushes or normal deploys. SCA-8046 adds two manual dark listend modes on the existing prod-train lock with a credentialless admission job and one protected Helm job; legacy Listen jobs skip the new modes. SCA-6672 adds a default-off weighted mode to the existing manual production dispatch. The workflow keeps its event types, runners and PR budget. SCA-2225 releases one dispatch inventory minute for the two removed modes. The remaining modes retain their existing runners and frequency. SCA-9616 reserves two manual live edge dispatches on a rollout day, including the inverse. SCA-9683 adds the manual listend-image mode (digest upgrade and its inverse) to the same protected listend job; event types, runners and PR budget stay the same.",
       "triggers": {
         "push": {
           "branches": [
@@ -6341,7 +6341,7 @@
               "type": "string"
             },
             "listend_image": {
-              "description": "Dark apply or live edge: gcr.io/based-hardware/listend@sha256 digest reference",
+              "description": "Dark apply or live edge: gcr.io/based-hardware/listend@sha256 digest reference. listend-image: the target digest",
               "required": "false",
               "type": "string"
             },
@@ -6362,7 +6362,7 @@
             },
             "mode": {
               "default": "deploy",
-              "description": "Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or listend dark/install and live edge operations",
+              "description": "Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or listend dark/install, live edge and live image operations",
               "options": [
                 "deploy",
                 "rollback",
@@ -6372,7 +6372,8 @@
                 "listend-dark-apply",
                 "listend-dark-rollback",
                 "listend-edge-one",
-                "listend-edge-zero"
+                "listend-edge-zero",
+                "listend-image"
               ],
               "required": "true",
               "type": "choice"
@@ -6396,7 +6397,7 @@
     "gcp_backend_pusher.yml": {
       "name": "Deploy Backend Pusher to GKE",
       "owner": "CI maintainers",
-      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs. SCA-8005 adds production image-only promotion on a successful main development qualification.",
+      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs. Development qualification no longer launches a second production writer. The deployer uses workflow_dispatch.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6492,17 +6493,6 @@
               "type": "boolean"
             }
           }
-        },
-        "workflow_run": {
-          "branches": [
-            "main"
-          ],
-          "types": [
-            "completed"
-          ],
-          "workflows": [
-            "Auto Deploy Backend Pusher to GKE (Development)"
-          ]
         }
       }
     },
