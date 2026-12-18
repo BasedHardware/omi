@@ -54,8 +54,10 @@ and wires it the way the other `prod-omi-backend` pods do (`pusher`,
 
 ```yaml
 redisHostConfigMap: {name: prod-omi-backend-config, key: REDIS_DB_HOST}
-redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
-redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
+redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_AUTH}
+redisPort: "6378"  # literal in every prod chart; the ConfigMap has no port key
+redisTLS: true     # Memorystore serves TLS only; the CA below is the only trust anchor
+redisCACertSecret: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_CA_CERT}
 ```
 
 `values-prod.yaml` carries that wiring at six replicas with the canary enabled at

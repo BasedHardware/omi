@@ -72,7 +72,11 @@ grep -A2 -Fx '            - name: PUSHER_SHARED_SECRET' <<<"$authenticated" |
 # Live settings: Redis from one Secret, read-only Firestore identity, prod database.
 live="$(render --set enabled=true --set-string "image.digest=$digest" --set settings=live \
   --set redisSecret=prod-omi-pushd-redis --set firestoreServiceAccount=omi-pushd@based-hardware.iam.gserviceaccount.com)"
-test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 3
+test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 5
+# Only the TLS keys are optional: a Secret without them keeps plain TCP.
+test "$(grep -cF 'optional: true' <<<"$live")" = 2
+grep -qF 'secretKeyRef: {name: "prod-omi-pushd-redis", key: REDIS_DB_TLS, optional: true}' <<<"$live"
+grep -qF 'secretKeyRef: {name: "prod-omi-pushd-redis", key: REDIS_DB_TLS_CA_CERT, optional: true}' <<<"$live"
 grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"

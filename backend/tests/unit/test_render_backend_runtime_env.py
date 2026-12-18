@@ -231,13 +231,21 @@ def test_prod_notifications_job_renders_recap_bindings(monkeypatch):
     secrets = {
         'GOOGLE_MAPS_API_KEY',
         'LANGCHAIN_API_KEY',
-        'REDIS_DB_PASSWORD',
     }
-    assert {f'{name}={name}:latest' for name in secrets} <= set(_job_secret_lines(output, 'notifications_job'))
-    assert secrets.isdisjoint(line.partition('=')[0] for line in env_lines)
+    secret_lines = set(_job_secret_lines(output, 'notifications_job'))
+    assert {f'{name}={name}:latest' for name in secrets} <= secret_lines
+    # Memorystore (TLS): AUTH and server CA from their own secrets; the Redis Cloud secret stays unbound.
     assert {
-        'REDIS_DB_HOST=redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com',
-        'REDIS_DB_PORT=13151',
+        'REDIS_DB_PASSWORD=REDIS_MEMORYSTORE_AUTH:latest',
+        'REDIS_DB_TLS_CA_CERT=REDIS_MEMORYSTORE_CA_CERT:latest',
+    } <= secret_lines
+    assert (secrets | {'REDIS_DB_PASSWORD', 'REDIS_DB_TLS_CA_CERT'}).isdisjoint(
+        line.partition('=')[0] for line in env_lines
+    )
+    assert {
+        'REDIS_DB_HOST=172.25.30.4',
+        'REDIS_DB_PORT=6378',
+        'REDIS_DB_TLS=true',
         'LANGCHAIN_ENDPOINT=https://api.smith.langchain.com',
         'LANGCHAIN_PROJECT=production',
         'LANGCHAIN_TRACING_V2=true',
@@ -864,7 +872,13 @@ def test_phase_a_keeps_cloud_run_credentials_and_isolates_gke_v2_redis():
         assert host['env']['MENTOR_PIPELINE']['value'] == 'cohort'
         assert not any(k.startswith('COMMITMENT_FOLLOWUP_TASKS_') for k in host['env'])
     for host in gke:
-        assert host['env']['PROACTIVITY_REDIS_PORT']['value'] == '13151'
+        # Memorystore over TLS: an explicit v2 host reads only the PROACTIVITY_REDIS_TLS* keys.
+        assert host['env']['PROACTIVITY_REDIS_PORT']['value'] == '6378'
+        assert host['env']['PROACTIVITY_REDIS_TLS']['value'] == 'true'
+        assert host['env']['PROACTIVITY_REDIS_TLS_CA_CERT']['secret'] == {
+            'name': 'prod-omi-backend-secrets',
+            'key': 'REDIS_MEMORYSTORE_CA_CERT',
+        }
     for host in gke:
         assert host['env']['PROACTIVITY_REDIS_HOST']['config_map'] == {
             'name': 'prod-omi-backend-config',
@@ -872,7 +886,7 @@ def test_phase_a_keeps_cloud_run_credentials_and_isolates_gke_v2_redis():
         }
         assert host['env']['PROACTIVITY_REDIS_PASSWORD']['secret'] == {
             'name': 'prod-omi-backend-secrets',
-            'key': 'REDIS_DB_PASSWORD',
+            'key': 'REDIS_MEMORYSTORE_AUTH',
         }
     for host in run + [prod['desktop_backend']]:
         for block in ('env', 'secrets'):
@@ -893,10 +907,15 @@ def test_phase_a_keeps_cloud_run_credentials_and_isolates_gke_v2_redis():
         'name': 'prod-omi-backend-config',
         'key': 'REDIS_DB_HOST',
     }
-    assert env['REDIS_DB_PORT']['value'] == '13151'
+    assert env['REDIS_DB_PORT']['value'] == '6378'
+    assert env['REDIS_DB_TLS']['value'] == 'true'
     assert env['REDIS_DB_PASSWORD']['valueFrom']['secretKeyRef'] == {
         'name': 'prod-omi-backend-secrets',
-        'key': 'REDIS_DB_PASSWORD',
+        'key': 'REDIS_MEMORYSTORE_AUTH',
+    }
+    assert env['REDIS_DB_TLS_CA_CERT']['valueFrom']['secretKeyRef'] == {
+        'name': 'prod-omi-backend-secrets',
+        'key': 'REDIS_MEMORYSTORE_CA_CERT',
     }
 
 
@@ -995,7 +1014,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'GOOGLE_MAPS_API_KEY',
             'LANGCHAIN_API_KEY',
             'PINECONE_API_KEY',
-            'REDIS_DB_PASSWORD',
         },
         'x-connector-sync-job': {
             'OMI_LLM_GATEWAY_SERVICE_TOKEN',
@@ -1004,7 +1022,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'PINECONE_API_KEY',
             'X_OAUTH_CLIENT_SECRET',
             'RAPID_API_KEY',
-            'REDIS_DB_PASSWORD',
         },
         'frame-request-retention-job': {'POSTHOG_PROJECT_API_KEY', 'SERVICE_ACCOUNT_JSON'},
         'day3-reengagement-email-job': {
@@ -1039,8 +1056,18 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
         '1',
     )
+    # Memorystore Standard HA (private IP, TLS): AUTH and server CA on every Redis client; the services also read
+    # the host from Secret Manager (the jobs set it as a value). The Redis Cloud secrets stay unbound for rollback.
+    memorystore_job = {
+        ('REDIS_DB_PASSWORD', 'REDIS_MEMORYSTORE_AUTH', 'latest'),
+        ('REDIS_DB_TLS_CA_CERT', 'REDIS_MEMORYSTORE_CA_CERT', 'latest'),
+    }
+    memorystore = memorystore_job | {('REDIS_DB_HOST', 'REDIS_MEMORYSTORE_HOST', 'latest')}
     pinned = {
-        ('services', 'backend'): {
+        ('jobs', 'notifications-job'): memorystore_job,
+        ('jobs', 'x-connector-sync-job'): memorystore_job,
+        ('services', 'backend'): memorystore
+        | {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
             settle_older,
             locked_owners,
@@ -1049,10 +1076,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         }
         | batch_step0,
         **{
-            ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
+            ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0 | memorystore
             for name in ('backend-sync', 'backend-sync-backfill')
         },
-        ('services', 'backend-integration'): {
+        ('services', 'backend-integration'): memorystore
+        | {
             settle_older,
             locked_owners,
             recovery_dsn,

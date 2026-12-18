@@ -32,13 +32,36 @@ overlay:
         config_map:
           name: prod-omi-backend-config
           key: REDIS_DB_HOST
+      # Memorystore Standard HA (TLS with its server CA). An explicit PROACTIVITY_REDIS_HOST reads only
+      # the PROACTIVITY_REDIS_TLS* keys, so both families are set. Keep in sync with the chart values.
       PROACTIVITY_REDIS_PORT:
-        value: '13151'
+        value: '6378'
+        category: service_discovery
+      PROACTIVITY_REDIS_TLS:
+        value: 'true'
         category: service_discovery
       PROACTIVITY_REDIS_PASSWORD:
         secret:
           name: prod-omi-backend-secrets
-          key: REDIS_DB_PASSWORD
+          key: REDIS_MEMORYSTORE_AUTH
+      PROACTIVITY_REDIS_TLS_CA_CERT:
+        secret:
+          name: prod-omi-backend-secrets
+          key: REDIS_MEMORYSTORE_CA_CERT
+      REDIS_DB_PORT:
+        value: '6378'
+        category: service_discovery
+      REDIS_DB_TLS:
+        value: 'true'
+        category: service_discovery
+      REDIS_DB_PASSWORD:
+        secret:
+          name: prod-omi-backend-secrets
+          key: REDIS_MEMORYSTORE_AUTH
+      REDIS_DB_TLS_CA_CERT:
+        secret:
+          name: prod-omi-backend-secrets
+          key: REDIS_MEMORYSTORE_CA_CERT
       LLM_GATEWAY_ACCOUNTING_ENABLED:
         value: 'true'
         category: rollout
@@ -244,13 +267,36 @@ overlay:
           config_map:
             name: prod-omi-backend-config
             key: REDIS_DB_HOST
+        # Memorystore Standard HA (TLS with its server CA). An explicit PROACTIVITY_REDIS_HOST reads only
+        # the PROACTIVITY_REDIS_TLS* keys, so both families are set. Keep in sync with the chart values.
         PROACTIVITY_REDIS_PORT:
-          value: '13151'
+          value: '6378'
+          category: service_discovery
+        PROACTIVITY_REDIS_TLS:
+          value: 'true'
           category: service_discovery
         PROACTIVITY_REDIS_PASSWORD:
           secret:
             name: prod-omi-backend-secrets
-            key: REDIS_DB_PASSWORD
+            key: REDIS_MEMORYSTORE_AUTH
+        PROACTIVITY_REDIS_TLS_CA_CERT:
+          secret:
+            name: prod-omi-backend-secrets
+            key: REDIS_MEMORYSTORE_CA_CERT
+        REDIS_DB_PORT:
+          value: '6378'
+          category: service_discovery
+        REDIS_DB_TLS:
+          value: 'true'
+          category: service_discovery
+        REDIS_DB_PASSWORD:
+          secret:
+            name: prod-omi-backend-secrets
+            key: REDIS_MEMORYSTORE_AUTH
+        REDIS_DB_TLS_CA_CERT:
+          secret:
+            name: prod-omi-backend-secrets
+            key: REDIS_MEMORYSTORE_CA_CERT
         POSTHOG_HOST:
           value: https://us.posthog.com
           category: telemetry
@@ -506,13 +552,36 @@ overlay:
           config_map:
             name: prod-omi-backend-config
             key: REDIS_DB_HOST
+        # Memorystore Standard HA (TLS with its server CA). An explicit PROACTIVITY_REDIS_HOST reads only
+        # the PROACTIVITY_REDIS_TLS* keys, so both families are set. Keep in sync with the chart values.
         PROACTIVITY_REDIS_PORT:
-          value: '13151'
+          value: '6378'
+          category: service_discovery
+        PROACTIVITY_REDIS_TLS:
+          value: 'true'
           category: service_discovery
         PROACTIVITY_REDIS_PASSWORD:
           secret:
             name: prod-omi-backend-secrets
-            key: REDIS_DB_PASSWORD
+            key: REDIS_MEMORYSTORE_AUTH
+        PROACTIVITY_REDIS_TLS_CA_CERT:
+          secret:
+            name: prod-omi-backend-secrets
+            key: REDIS_MEMORYSTORE_CA_CERT
+        REDIS_DB_PORT:
+          value: '6378'
+          category: service_discovery
+        REDIS_DB_TLS:
+          value: 'true'
+          category: service_discovery
+        REDIS_DB_PASSWORD:
+          secret:
+            name: prod-omi-backend-secrets
+            key: REDIS_MEMORYSTORE_AUTH
+        REDIS_DB_TLS_CA_CERT:
+          secret:
+            name: prod-omi-backend-secrets
+            key: REDIS_MEMORYSTORE_CA_CERT
         POSTHOG_HOST:
           value: https://us.posthog.com
           category: telemetry
@@ -670,6 +739,17 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Memorystore Standard HA (private IP, TLS with its server CA). The Redis Cloud secrets
+          # (REDIS_DB_HOST, REDIS_DB_PASSWORD) stay in Secret Manager for rollback.
+          REDIS_DB_HOST: &memorystore_host
+            secret: REDIS_MEMORYSTORE_HOST
+            version: latest
+          REDIS_DB_PASSWORD: &memorystore_auth
+            secret: REDIS_MEMORYSTORE_AUTH
+            version: latest
+          REDIS_DB_TLS_CA_CERT: &memorystore_ca_cert
+            secret: REDIS_MEMORYSTORE_CA_CERT
+            version: latest
           # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
           # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
@@ -747,6 +827,8 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          REDIS_DB_PORT: &memorystore_port {value: '6378', category: service_discovery}
+          REDIS_DB_TLS: &memorystore_tls {value: 'true', category: service_discovery}
           # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
           # the task runs on backend-integration, which answers Cloud Tasks the way it does for enrichment.
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: &superwall_first_report_queue {value: superwall-first-report, category: reliability}
@@ -1277,6 +1359,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          REDIS_DB_HOST: *memorystore_host
+          REDIS_DB_PASSWORD: *memorystore_auth
+          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1307,6 +1392,8 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          REDIS_DB_PORT: *memorystore_port
+          REDIS_DB_TLS: *memorystore_tls
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -1807,6 +1894,9 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          REDIS_DB_HOST: *memorystore_host
+          REDIS_DB_PASSWORD: *memorystore_auth
+          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1868,6 +1958,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          REDIS_DB_PORT: *memorystore_port
+          REDIS_DB_TLS: *memorystore_tls
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
@@ -2301,6 +2393,9 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          REDIS_DB_HOST: *memorystore_host
+          REDIS_DB_PASSWORD: *memorystore_auth
+          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
           SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
@@ -2352,6 +2447,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          REDIS_DB_PORT: *memorystore_port
+          REDIS_DB_TLS: *memorystore_tls
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
@@ -2799,9 +2896,8 @@ overlay:
           LANGCHAIN_API_KEY:
             secret: LANGCHAIN_API_KEY
             version: latest
-          REDIS_DB_PASSWORD:
-            secret: REDIS_DB_PASSWORD
-            version: latest
+          REDIS_DB_PASSWORD: *memorystore_auth
+          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
         env:
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
           DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
@@ -2814,10 +2910,11 @@ overlay:
           LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
+          # Memorystore Standard HA (private IP, TLS); the job's VPC egress reaches it.
           REDIS_DB_HOST:
-            value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
-          REDIS_DB_PORT:
-            value: '13151'
+            value: 172.25.30.4
+          REDIS_DB_PORT: *memorystore_port
+          REDIS_DB_TLS: *memorystore_tls
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           # One push to a paying owner whose Omi recorded nothing for 24 hours, at most 300 a UTC day.
@@ -2855,16 +2952,20 @@ overlay:
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
+        secrets:
+          REDIS_DB_PASSWORD: *memorystore_auth
+          REDIS_DB_TLS_CA_CERT: *memorystore_ca_cert
         env:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           PINECONE_INDEX_NAME:
             value: memories-backend
+          # Memorystore Standard HA (private IP, TLS); the job's VPC egress reaches it.
           REDIS_DB_HOST:
-            value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
-          REDIS_DB_PORT:
-            value: '13151'
+            value: 172.25.30.4
+          REDIS_DB_PORT: *memorystore_port
+          REDIS_DB_TLS: *memorystore_tls
           MEMORY_ENABLED:
             value: 'on'
           OMI_CUSTOMER_DATA_PROJECT:

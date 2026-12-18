@@ -225,10 +225,11 @@ def test_gateway_redis_bindings_use_required_shared_backend_config(environment):
         'name': f'{environment}-omi-backend-config',
         'key': 'REDIS_DB_HOST',
     }
+    # Prod serves Memorystore over TLS; dev keeps the plain Redis Cloud endpoint.
     assert bindings['REDIS_DB_PASSWORD']['valueFrom']['secretKeyRef'] == {
         'name': f'{environment}-omi-backend-secrets',
-        'key': 'REDIS_DB_PASSWORD',
+        'key': 'REDIS_MEMORYSTORE_AUTH' if environment == 'prod' else 'REDIS_DB_PASSWORD',
     }
-    assert bindings['REDIS_DB_PORT']['value'] == '13151'
+    assert bindings['REDIS_DB_PORT']['value'] == ('6378' if environment == 'prod' else '13151')
     for name in ['REDIS_DB_HOST', 'REDIS_DB_PORT', 'REDIS_DB_PASSWORD']:
         assert 'optional' not in next(iter(bindings[name].get('valueFrom', {}).values()), {})

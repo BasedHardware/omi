@@ -117,8 +117,8 @@ redisProbe:
   dockerfile: backend/paging/redis_probe/Dockerfile
   endpoint:
     hostRef: configmap/prod-omi-backend-config:REDIS_DB_HOST
-    port: 13151
-    transport: Redis RESP over TCP
+    port: 6378
+    transport: Redis RESP over TLS (Memorystore server CA from prod-omi-backend-secrets:REDIS_MEMORYSTORE_CA_CERT)
   credential:
     redisUsername: omi-redis-serving-probe
     permission: PING only

@@ -22,8 +22,10 @@ resources:
 # enabled canary refuses it. Prod uses the backend's existing Redis, as the
 # other prod-omi-backend pods do:
 #   redisHostConfigMap: {name: prod-omi-backend-config, key: REDIS_DB_HOST}
-#   redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
-#   redisPort: "13151"
+#   redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_AUTH}
+#   redisPort: "6378"
+#   redisTLS: true
+#   redisCACertSecret: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_CA_CERT}
 redisHost: redis-dark
 redisPort: "6379"
 # When name is set, REDIS_DB_HOST comes from this ConfigMap key instead of redisHost.
@@ -34,6 +36,13 @@ redisHostConfigMap:
 redisPasswordSecret:
   name: ""
   key: REDIS_DB_PASSWORD
+# true sets REDIS_DB_TLS=true (verified TLS); false leaves it unset (plain TCP).
+redisTLS: false
+# When name is set (requires redisTLS), REDIS_DB_TLS_CA_CERT comes from this Secret key
+# and is the only trust anchor; otherwise the system roots apply.
+redisCACertSecret:
+  name: ""
+  key: REDIS_DB_TLS_CA_CERT
 # The first Go API canary: GET /v2/desktop/update-policy only. Off and at weight 0
 # by default. canary.json and canary.py own the URL-map stages and the SLO gate;
 # weight here records the stage the deployer applied. Setting weight to 0 is the

@@ -4,8 +4,8 @@
 {{- if not (regexMatch "^[^@]+@sha256:[a-f0-9]{64}$" .Values.image) }}
 {{- fail "image must pin the reviewed probe image digest" }}
 {{- end }}
-{{- /* Matches REDIS_DB_PORT in prod_omi_pusher_values.yaml. */ -}}
-{{- $port := 13151 }}
+{{- /* Matches REDIS_DB_PORT and REDIS_DB_TLS in prod_omi_pusher_values.yaml (Memorystore, TLS). */ -}}
+{{- $port := 6378 }}
 {{- if or (empty .Values.redisAddresses) (empty .Values.dnsResolverAddresses) }}
 {{- fail "Redis and DNS egress require nonempty lists of reviewed addresses" }}
 {{- end }}
@@ -66,6 +66,13 @@ spec:
                   key: REDIS_DB_HOST
             - name: REDIS_DB_PORT
               value: {{ $port | quote }}
+            - name: REDIS_DB_TLS
+              value: "true"
+            - name: REDIS_DB_TLS_CA_CERT
+              valueFrom:
+                secretKeyRef:
+                  name: prod-omi-backend-secrets
+                  key: REDIS_MEMORYSTORE_CA_CERT
             - name: REDIS_PROBE_USERNAME
               value: omi-redis-serving-probe
             - name: REDIS_PROBE_PASSWORD_FILE
