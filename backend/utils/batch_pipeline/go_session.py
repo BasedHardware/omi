@@ -153,7 +153,11 @@ class Upload:
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
+        # Record is one request. Funding belongs only in its authenticated proof.
+        funded = record is not None and record.get('byok') is True
+        accepted = (
+            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=funded) or accepted
+        )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
@@ -309,6 +313,17 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
+def native_record_ready(uid: str) -> bool:
+    """Only a serving Record handler can justify a new owner handoff."""
+    try:
+        reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
+    except GoAdmissionUnavailable:
+        return False
+    return bool(
+        reply and type(reply.get('version')) is int and reply['version'] == 1 and reply.get('native_record') is True
+    )
+
+
 def require_ready_transport(uid):
     """An operator handoff must prove both the route and the shared owner key."""
     from database.batch_engine_pin import GoCohortRefused
@@ -321,9 +336,9 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed')
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
     bound = {} if send_by is None else {'send_by': send_by}
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False, **bound)
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None

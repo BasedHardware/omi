@@ -108,7 +108,7 @@ def cohort(monkeypatch):
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', OWNER)
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external: True)
+    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external, byok: True)
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
 
 
@@ -1361,3 +1361,110 @@ def test_external_record_funding_changes_while_building_audio(external_record, m
     )
     assert result is None
     assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
+
+
+@pytest.fixture
+def live_only(external_record, monkeypatch):
+    from database import batch_engine_pin
+
+    store = external_record
+    store.rows[PIN] = {'revision': 42}
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store: batch_engine_pin.read_pin(store.rows[PIN]))
+    monkeypatch.setattr(batch_engine_pin, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(batch_engine_pin, 'account_authority_writer_enabled', lambda: True)
+    return store
+
+
+def test_first_live_only_capture_enrolls_with_one_record_claim(live_only, monkeypatch):
+    store = live_only
+    requests = []
+
+    def call(method, path, uid, body=None, **kwargs):
+        requests.append(path)
+        assert uid == OWNER
+        if method == 'GET':
+            assert path == '/internal/batch/session-native-ready'
+            assert store.rows[PIN] == {'revision': 42}
+            return {'version': 1, 'native_record': True}
+        assert store.rows[PIN]['revision'] == 42
+        assert store.rows[PIN]['batch_engine'] == 'to_go'
+        assert store.rows[PIN]['go_batch_external'] is True
+        assert store.rows['go_custody', PIN[1]] == {'go_batch_custody': True}
+        assert store.rows[FENCE]['engine_epoch'] == store.rows[PIN]['batch_engine_epoch'] == 1
+        assert all(c['meta']['engine_epoch'] == 1 for c in json.loads(body)['chunks'])
+        return workerd([])(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', call)
+    result = external_submit(store)
+    assert result and result['outcome'] == 'go'
+    assert requests == ['/internal/batch/session-native-ready', go_session.ADMISSION_PATH]
+
+
+@pytest.mark.parametrize(
+    'reply',
+    [
+        None,
+        {'version': 1, 'ready': True},
+        {'version': 1, 'native_record': False},
+        {'version': 1, 'native_record': 1},
+        GoAdmissionUnavailable(),
+    ],
+)
+def test_unready_record_handler_never_enrolls(live_only, monkeypatch, reply):
+    def call(method, *a, **kw):
+        assert method == 'GET'
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(go_session, '_call', call)
+    assert external_submit(live_only) is None
+    assert live_only.rows[PIN] == {'revision': 42} and FENCE not in live_only.rows
+
+
+@pytest.mark.parametrize(
+    'race', ['rollback', 'epoch', 'ledger', 'legacy', 'writer', 'byok', 'deletion', 'byok_receipt']
+)
+def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypatch, race):
+    from database import batch_engine_pin
+
+    store = live_only
+
+    def probe(method, *args, **kwargs):
+        assert method == 'GET'
+        if race == 'rollback':
+            monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+        elif race == 'epoch':
+            store.rows[PIN].update(batch_engine='python', batch_engine_epoch=2)
+        elif race == 'ledger':
+            store.rows[FENCE] = {'job_id': 'python'}
+        elif race == 'legacy':
+            monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'on')
+        elif race == 'writer':
+            monkeypatch.setattr(batch_engine_pin, 'account_authority_writer_enabled', lambda: False)
+        elif race == 'byok':
+            store.rows['users', OWNER] = {'byok': {'active': True}}
+        elif race == 'deletion':
+            store.rows[TARGET]['deleted'] = True
+        elif race == 'byok_receipt':
+            store.rows[JOB]['record_validated_byok'] = True
+        return {'version': 1, 'native_record': True}
+
+    monkeypatch.setattr(go_session, '_call', probe)
+    assert external_submit(store) is None
+    assert store.rows[PIN].get('batch_engine', 'python') == 'python'
+    assert ('go_custody', PIN[1]) not in store.rows
+    assert store.rows.get(FENCE) == ({'job_id': 'python'} if race == 'ledger' else None)
+
+
+def test_record_custody_marker_merges_without_replacing_revocation_state():
+    from database.batch_pipeline_store import FirestoreTransaction
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    key = ('batch_pipeline_privacy', PIN[1])
+    client = StrictFirestore({key: {'generation': 7, 'account_epoch': 3}})
+    view = FirestoreTransaction(client, 'batch_pipeline_test_live', client.transaction())
+    view.put('go_custody', PIN[1], {'go_batch_custody': True})
+    view.flush()
+    assert client.rows[key] == {'generation': 7, 'account_epoch': 3, 'go_batch_custody': True}

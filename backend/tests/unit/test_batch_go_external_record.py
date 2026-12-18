@@ -235,9 +235,10 @@ async def test_external_pin_rechecks_custody_after_staging(monkeypatch, race):
     assert not any(table in {'queues', 'intakes'} for table, _ in store.rows)
 
 
-@pytest.mark.parametrize('byok', [False, True])
-async def test_external_native_live_admission_preserves_sync_pin_and_funding(monkeypatch, byok):
+@pytest.mark.parametrize('byok,validated_owner', [(False, None), (True, None), (True, 'synthetic'), (True, 'other')])
+async def test_external_native_live_admission_preserves_sync_pin_and_funding(monkeypatch, byok, validated_owner):
     import hashlib
+    from utils import byok as funding
 
     uid = 'synthetic'
     store: Any = MemoryStore()
@@ -246,10 +247,13 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
     pin = {'batch_engine': 'go', 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
     store.rows[owner] = dict(pin)
     _, posts, sync_handle = await _sync_upload(monkeypatch, uid, store, owner)
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setattr(funding, 'has_validated_byok_keys', lambda: validated_owner is not None)
+    monkeypatch.setattr(funding, 'get_byok_uid', lambda: validated_owner)
     content, segment, pending, staged, _ = _reserve_record(monkeypatch, store, uid)
+    assert pending.get('record_validated_byok', False) == (validated_owner == uid)
     store.client.rows['users', uid]['byok'] = {'active': byok}
     store.rows['users', uid] = store.client.rows['users', uid]
-    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setattr(live.go_native_record, 'session_log_configured', lambda: True)
     pcm = bytes(4 * RATE)
     ref = dict(
@@ -268,6 +272,7 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
         assert method == 'POST' and path == go_session.ADMISSION_PATH and owner_id == uid
         wire = json.loads(body)
         assert wire['kind'] == 'native_record' and wire['lane'] == 'fresh'
+        assert kwargs['byok'] is byok and 'byok' not in wire
         assert wire['chunks'][0]['meta']['engine_epoch'] == 7
         handle = 'bp_go_' + wire['chunk_keys'][0]
         posts.append(handle)
@@ -275,8 +280,9 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
 
     monkeypatch.setattr(go_session, '_call', workerd)
     result = await live.admit_recording(store, pending, now=110)
-    assert result['outcome'] == ('batch' if byok else 'go')
-    assert posts == ([sync_handle] if byok else [sync_handle, result['job_id']])
-    assert bool(staged) == byok
+    fallback = byok and validated_owner != uid
+    assert result['outcome'] == ('batch' if fallback else 'go')
+    assert posts == ([sync_handle] if fallback else [sync_handle, result['job_id']])
+    assert bool(staged) == fallback
     assert store.rows['content', f'{uid}/{content}']['job_id'] == result['job_id']
     assert pin_fields(store.rows[owner]) == pin
