@@ -1140,7 +1140,15 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
-            not_ready = failure_backs_off(error)
+            # Both strict inventories use a count limit and no wall-clock
+            # deadline. Repeating an oversized scan every minute re-lists
+            # both chunk buckets and can fetch thousands of manifests.
+            not_ready = failure_backs_off(error) or (
+                _admission_stage.get() in ('discovery', 'partial')
+                and type(error) is TimeoutError
+                and _attempt_reason(error) == 'inventory_limit'
+                and default_on('RECORD_DRAIN_INVENTORY_BACKOFF')
+            )
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
