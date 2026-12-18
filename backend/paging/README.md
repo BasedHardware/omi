@@ -152,25 +152,21 @@ The candidate is Deployment `omi-redis-serving-probe` in
 `prod-omi-gke / prod-omi-backend`, with Kubernetes identity
 `system:serviceaccount:prod-omi-backend:omi-redis-serving-probe` and no mounted
 Kubernetes API token. It uses the serving host from
-`prod-omi-backend-config/REDIS_DB_HOST` and TCP port 6378 over TLS (Memorystore
-server CA from `prod-omi-backend-secrets/REDIS_MEMORYSTORE_CA_CERT`), as declared by the
+`prod-omi-backend-config/REDIS_DB_HOST` and TCP port 13151, as declared by the
 production pusher values. Release must verify the live serving host reference,
 port and supported transport before approving placement. The client uses
-authenticated Redis RESP over TLS, matching the serving transport. The workload
+authenticated Redis RESP over TCP, matching the serving transport. The workload
 opens a fresh connection every 30 seconds and stops waiting after two seconds
 including DNS and authentication. Kubernetes restarts an exporter whose sampler
 has stopped publishing attempts. Redis failures still count as live sampler results.
 
-- **Credential approval** covers the Memorystore instance AUTH string on the
-  prescribed endpoint. Memorystore Standard HA has one AUTH string and blocks
-  `ACL SETUSER`, so there is no PING-only probe user: the chart mounts only key
-  `REDIS_MEMORYSTORE_AUTH` of `prod-omi-backend-secrets` and sends
-  `AUTH <password>` with no username. The probe still only sends PING. Chart
-  value `redisAuth.username` (with its own Secret name and key) restores a
-  named ACL user for a Redis endpoint that has one. Verify that namespace
-  admission and access controls enforce the binding before introducing it.
+- **Credential approval** covers Redis user `omi-redis-serving-probe` on the
+  prescribed endpoint with only PING access. Store only its password in the
+  namespaced Secret `omi-redis-serving-probe-auth`, key `password`. Mount the
+  Secret only on this workload. Verify that namespace admission and access
+  controls enforce the binding before introducing it.
 - **Network approval** covers `omi-redis-serving-probe` pods only. The chart
-  requires individual address CIDRs for the serving host on TCP 6378 and the
+  requires individual address CIDRs for the serving host on TCP 13151 and the
   workload's resolver on UDP/TCP 53. Scrape ingress is TCP 9090 from the
   production Prometheus pods in `prod-omi-monitoring`. Confirm DNS translation,
   effective ingress and egress policy, and the procedure for reviewing address
@@ -219,12 +215,9 @@ connection wake if it was disabled, pauses the Scheduler job, and serves the
 fenced relay revision. Wait out in-flight requests before declaring the sender
 fenced. Retain Firestore and its audit history. To roll back the probe, restore
 the prior Grafana rule first if cut over, then remove the probe Helm release.
-Remove only the probe's credential binding and preserve the shared Memorystore
-instance AUTH credential (`prod-omi-backend-secrets:REDIS_MEMORYSTORE_AUTH`)
-that serving workloads depend on; only revoke a Redis ACL user if the
-deployment used an independently provisioned, probe-only ACL user. Confirm the
-probe series go stale and the serving workload is healthy. The five-UID release
-and SCA-3098 have independent scope and approval.
+Remove its credential binding and revoke its Redis user through the approved
+credential owner. Confirm the probe series go stale and the serving workload is
+healthy. The five-UID release and SCA-3098 have independent scope and approval.
 
 [Grafana HMAC](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/) ·
 [Bark API](https://github.com/Finb/bark-server/blob/master/docs/API_V2.md) ·

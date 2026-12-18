@@ -103,22 +103,14 @@ spec:
             {{- with .Values.firestoreDatabaseId }}
             - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
             {{- end }}
-            # Python's pusher sources: host from the backend ConfigMap, configured port, password (and optional TLS CA) from redisSecret.
+            # Python's pusher sources: host from the backend ConfigMap, the fixed port, the password Secret.
             - name: REDIS_DB_HOST
               valueFrom:
                 configMapKeyRef: {name: {{ printf "%s-omi-backend-config" .Values.environment | quote }}, key: REDIS_DB_HOST}
-            - {name: REDIS_DB_PORT, value: {{ .Values.redisPort | toString | quote }}}
+            - {name: REDIS_DB_PORT, value: "13151"}
             - name: REDIS_DB_PASSWORD
               valueFrom:
-                secretKeyRef: {name: {{ .Values.redisSecret | quote }}, key: {{ .Values.redisPasswordKey | quote }}}
-            {{- if .Values.redisTLS }}
-            - {name: REDIS_DB_TLS, value: "true"}
-            {{- end }}
-            {{- if .Values.redisCACertKey }}
-            - name: REDIS_DB_TLS_CA_CERT
-              valueFrom:
-                secretKeyRef: {name: {{ .Values.redisSecret | quote }}, key: {{ .Values.redisCACertKey | quote }}}
-            {{- end }}
+                secretKeyRef: {name: {{ .Values.redisSecret | quote }}, key: REDIS_DB_PASSWORD}
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}

@@ -45,9 +45,7 @@ after those readbacks are recorded.
   audio per socket. At 512Mi set `maxSessions: 13` or lower. The shadow default of
   1000 fails live validation.
 - **Live settings** (`settings: live`) need `redisSecret` (the Secret holding
-  `redisPasswordKey` and, when `redisTLS: true`, optional `redisCACertKey`, matching the Python
-  pusher; `values-prod.yaml` wires port `6378` with `REDIS_MEMORYSTORE_AUTH` and
-  `REDIS_MEMORYSTORE_CA_CERT`) and,
+  `REDIS_DB_PASSWORD`, the Python pusher's) and,
   with custody off, `firestoreServiceAccount` (a read-only Firestore identity). Each socket costs the
   reads listed in `internal/adapters/pushdsettings/README.md`; state the read budget on the
   issue before enabling it.
@@ -63,9 +61,7 @@ ClusterIP Service and a CPU HPA at 10–12 pods (the 10 × 140 floor carries Pyt
 It refuses to render until the app-integration approvals, the speaker-learning readback and
 bindings, and `recordProducerProofCoverage: "pusher,pushd"` are set, and Listen sends pushd no
 traffic while `LISTEN_PUSHD_ROUTE_MODE=off`. Live settings read Redis as the Python pusher
-does: host from `<env>-omi-backend-config`, port from `redisPort` (`6378` in `values-prod.yaml`,
-`13151` default), password (`redisPasswordKey`) and optional TLS CA (`redisCACertKey`, with
-`redisTLS: true`) from `redisSecret`. Live
+does: host from `<env>-omi-backend-config`, port 13151, password from `redisSecret`. Live
 custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
 `OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
 backend ConfigMap, and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED` (`regionalRawLive`). The overlay

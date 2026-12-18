@@ -261,10 +261,9 @@ jobs:
           for secret in \
             DESKTOP_GEMINI_API_KEY \
             DESKTOP_FIREBASE_API_KEY \
-            REDIS_MEMORYSTORE_AUTH \
-            REDIS_MEMORYSTORE_HOST \
-            REDIS_MEMORYSTORE_PORT \
-            REDIS_MEMORYSTORE_CA_CERT \
+            DESKTOP_REDIS_DB_PASSWORD \
+            DESKTOP_REDIS_DB_HOST \
+            DESKTOP_REDIS_DB_PORT \
             METRICS_SECRET \
             POSTHOG_PROJECT_API_KEY; do
             gcloud secrets describe "$secret" \
@@ -397,7 +396,6 @@ jobs:
             OMI_FLAGS_FIRESTORE_PROJECT=${{ vars.GCP_PROJECT_ID }}
             OMI_FLAGS_FIRESTORE_DATABASE=omi-flags
             OMI_FLAGS_SOURCE=dual
-            REDIS_DB_TLS=true
             FIREBASE_PROJECT_ID=${{ env.FIREBASE_AUTH_PROJECT_ID }}
             USE_VERTEX_AI=true
             TTS_PROVIDER=gemini
@@ -431,10 +429,9 @@ jobs:
             GEMINI_API_KEY=DESKTOP_GEMINI_API_KEY:latest
             OPENAI_API_KEY=OPENAI_API_KEY:latest
             ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest
-            REDIS_DB_PASSWORD=REDIS_MEMORYSTORE_AUTH:latest
-            REDIS_DB_HOST=REDIS_MEMORYSTORE_HOST:latest
-            REDIS_DB_PORT=REDIS_MEMORYSTORE_PORT:latest
-            REDIS_DB_TLS_CA_CERT=REDIS_MEMORYSTORE_CA_CERT:latest
+            REDIS_DB_PASSWORD=DESKTOP_REDIS_DB_PASSWORD:latest
+            REDIS_DB_HOST=DESKTOP_REDIS_DB_HOST:latest
+            REDIS_DB_PORT=DESKTOP_REDIS_DB_PORT:latest
             FIREBASE_API_KEY=DESKTOP_FIREBASE_API_KEY:latest
             ANTHROPIC_API_KEY=DESKTOP_ANTHROPIC_API_KEY:latest
             GOOGLE_CALENDAR_API_KEY=DESKTOP_GOOGLE_CALENDAR_API_KEY:latest

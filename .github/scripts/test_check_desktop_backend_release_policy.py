@@ -283,27 +283,13 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
         errors = POLICY.validate_deploy_workflow(mutated, production=True)
         self.assertTrue(any("manual" in error or "outside" in error for error in errors), errors)
 
-    def test_requires_memorystore_tls_bindings(self) -> None:
-        # Memorystore serves TLS only: the switch, the server CA and each endpoint secret are required.
-        for binding in (
-            "            REDIS_DB_TLS=true\n",
-            "            REDIS_DB_TLS_CA_CERT=REDIS_MEMORYSTORE_CA_CERT:latest\n",
-            "            REDIS_DB_PASSWORD=REDIS_MEMORYSTORE_AUTH:latest\n",
-            "            REDIS_DB_HOST=REDIS_MEMORYSTORE_HOST:latest\n",
-            "            REDIS_DB_PORT=REDIS_MEMORYSTORE_PORT:latest\n",
-        ):
-            self.assertIn(binding, self.prod)
-            with self.subTest(binding=binding.strip()):
-                errors = POLICY.validate_deploy_workflow(self.prod.replace(binding, "", 1), production=True)
-                self.assertTrue(any(binding.strip() in error for error in errors), errors)
-
     def test_rejects_legacy_production_secret_bindings(self) -> None:
         generic_mappings = (
             ("GEMINI_API_KEY", "DESKTOP_GEMINI_API_KEY"),
             ("FIREBASE_API_KEY", "DESKTOP_FIREBASE_API_KEY"),
-            ("REDIS_DB_PASSWORD", "REDIS_MEMORYSTORE_AUTH"),
-            ("REDIS_DB_HOST", "REDIS_MEMORYSTORE_HOST"),
-            ("REDIS_DB_PORT", "REDIS_MEMORYSTORE_PORT"),
+            ("REDIS_DB_PASSWORD", "DESKTOP_REDIS_DB_PASSWORD"),
+            ("REDIS_DB_HOST", "DESKTOP_REDIS_DB_HOST"),
+            ("REDIS_DB_PORT", "DESKTOP_REDIS_DB_PORT"),
         )
         for environment_key, secret_name in generic_mappings:
             legacy = f"{environment_key}={environment_key}:latest"

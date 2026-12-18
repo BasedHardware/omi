@@ -87,29 +87,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- else if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
 {{- fail "live settings need redisSecret and firestoreServiceAccount" -}}
 {{- end -}}
-{{- if not (kindIs "bool" .Values.redisTLS) -}}
-{{- fail "redisTLS must be true or false" -}}
-{{- end -}}
-{{- $redisPort := toString .Values.redisPort -}}
-{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $redisPort)) (gt (int $redisPort) 65535) -}}
-{{- fail "redisPort must be a TCP port" -}}
-{{- end -}}
-{{- $redisPasswordKey := .Values.redisPasswordKey -}}
-{{- if or (not (kindIs "string" $redisPasswordKey)) (not (regexMatch "^[-._a-zA-Z0-9]{1,253}$" $redisPasswordKey)) (eq $redisPasswordKey ".") (hasPrefix ".." $redisPasswordKey) -}}
-{{- fail "redisPasswordKey must be a valid Secret key" -}}
-{{- end -}}
-{{- $redisCACertKey := .Values.redisCACertKey -}}
-{{- if not (kindIs "string" $redisCACertKey) -}}
-{{- fail "redisCACertKey must be a string" -}}
-{{- end -}}
-{{- if $redisCACertKey -}}
-{{- if not .Values.redisTLS -}}
-{{- fail "redisCACertKey requires redisTLS" -}}
-{{- end -}}
-{{- if or (not (regexMatch "^[-._a-zA-Z0-9]{1,253}$" $redisCACertKey)) (eq $redisCACertKey ".") (hasPrefix ".." $redisCACertKey) -}}
-{{- fail "redisCACertKey must be a valid Secret key" -}}
-{{- end -}}
-{{- end -}}
 {{- if and .Values.firestoreDatabaseId (ne .Values.environment "prod") -}}
 {{- fail "firestoreDatabaseId selects a production database and is allowed only in prod" -}}
 {{- end -}}

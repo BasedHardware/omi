@@ -1,10 +1,5 @@
 environment: prod
 # Live settings read omi-uc1, as the Python pusher does. Unused while settings: fixed.
 firestoreDatabaseId: "omi-uc1"
-# Memorystore Standard HA over TLS; unused while settings: fixed.
-redisPort: "6378"
-redisPasswordKey: "REDIS_MEMORYSTORE_AUTH"
-redisTLS: true
-redisCACertKey: "REDIS_MEMORYSTORE_CA_CERT"
 # Only used with custody=live, mode=serve and settings=live.
 custodyServiceAccount: pushd-runtime@based-hardware.iam.gserviceaccount.com

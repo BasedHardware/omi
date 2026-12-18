@@ -4,16 +4,8 @@
 {{- if not (regexMatch "^[^@]+@sha256:[a-f0-9]{64}$" .Values.image) }}
 {{- fail "image must pin the reviewed probe image digest" }}
 {{- end }}
-{{- /* Matches REDIS_DB_PORT and REDIS_DB_TLS in prod_omi_pusher_values.yaml (Memorystore, TLS). */ -}}
-{{- $port := 6378 }}
-{{- $secretName := .Values.redisAuth.secretName | default "" -}}
-{{- $secretKey := .Values.redisAuth.secretKey | default "" -}}
-{{- if or (empty $secretName) (gt (len $secretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $secretName)) }}
-{{- fail "redisAuth.secretName must be a valid Kubernetes DNS-1123 subdomain Secret name (1-253 chars)" }}
-{{- end }}
-{{- if or (empty $secretKey) (gt (len $secretKey) 253) (not (regexMatch "^[-._A-Za-z0-9]+$" $secretKey)) (eq $secretKey ".") (hasPrefix ".." $secretKey) }}
-{{- fail "redisAuth.secretKey must be a valid Kubernetes Secret data key (1-253 chars, not '.' or '..'-prefixed)" }}
-{{- end }}
+{{- /* Matches REDIS_DB_PORT in prod_omi_pusher_values.yaml. */ -}}
+{{- $port := 13151 }}
 {{- if or (empty .Values.redisAddresses) (empty .Values.dnsResolverAddresses) }}
 {{- fail "Redis and DNS egress require nonempty lists of reviewed addresses" }}
 {{- end }}
@@ -74,17 +66,8 @@ spec:
                   key: REDIS_DB_HOST
             - name: REDIS_DB_PORT
               value: {{ $port | quote }}
-            - name: REDIS_DB_TLS
-              value: "true"
-            - name: REDIS_DB_TLS_CA_CERT
-              valueFrom:
-                secretKeyRef:
-                  name: prod-omi-backend-secrets
-                  key: REDIS_MEMORYSTORE_CA_CERT
-            {{- with .Values.redisAuth.username }}
             - name: REDIS_PROBE_USERNAME
-              value: {{ . | quote }}
-            {{- end }}
+              value: omi-redis-serving-probe
             - name: REDIS_PROBE_PASSWORD_FILE
               value: /run/redis-probe/password
           volumeMounts:
@@ -105,10 +88,10 @@ spec:
       volumes:
         - name: credential
           secret:
-            secretName: {{ .Values.redisAuth.secretName | quote }}
+            secretName: omi-redis-serving-probe-auth
             defaultMode: 0440
             items:
-              - key: {{ .Values.redisAuth.secretKey | quote }}
+              - key: password
                 path: password
 ---
 apiVersion: monitoring.coreos.com/v1

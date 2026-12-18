@@ -116,12 +116,11 @@ the ticket; the agent checks the uid matches the ticket's contact first.
 
 Load the production Redis settings before running the export: `REDIS_DB_HOST`
 and `REDIS_DB_PORT` must match the shared production plugins Redis target in
-`backend/deploy/runtime_env/prod.overlay.yaml` (currently Memorystore at
-`172.25.30.4:6378`, reachable only from the production VPC), `REDIS_DB_TLS`
-must be on with `REDIS_DB_TLS_CA_CERT` set to the Memorystore server CA, and
-`REDIS_DB_PASSWORD` (the Memorystore AUTH string) must come from the
-production operator secrets. The command refuses an unset, local, dev or
-legacy Redis target, plain TCP, or a missing password. Plugin-state reads use bounded Redis
+`backend/deploy/runtime_env/prod.overlay.yaml` (currently
+`redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com:13151`), and
+`REDIS_DB_PASSWORD` (plus `REDIS_DB_USERNAME` when configured) must come from
+the production operator secrets. The command refuses an unset, local, or dev
+Redis target or a missing password. Plugin-state reads use bounded Redis
 timeouts.
 
 ## Account operations

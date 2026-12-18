@@ -91,12 +91,9 @@ def _validate_production_python_runtime(text: str, *, workflow: str) -> list[str
         "POSTHOG_PROJECT_API_KEY=POSTHOG_PROJECT_API_KEY:latest",
         "GEMINI_API_KEY=DESKTOP_GEMINI_API_KEY:latest",
         "FIREBASE_API_KEY=DESKTOP_FIREBASE_API_KEY:latest",
-        # Memorystore Standard HA (TLS with its server CA); the DESKTOP_REDIS_DB_* secrets stay for rollback.
-        "REDIS_DB_PASSWORD=REDIS_MEMORYSTORE_AUTH:latest",
-        "REDIS_DB_HOST=REDIS_MEMORYSTORE_HOST:latest",
-        "REDIS_DB_PORT=REDIS_MEMORYSTORE_PORT:latest",
-        "REDIS_DB_TLS_CA_CERT=REDIS_MEMORYSTORE_CA_CERT:latest",
-        "REDIS_DB_TLS=true",
+        "REDIS_DB_PASSWORD=DESKTOP_REDIS_DB_PASSWORD:latest",
+        "REDIS_DB_HOST=DESKTOP_REDIS_DB_HOST:latest",
+        "REDIS_DB_PORT=DESKTOP_REDIS_DB_PORT:latest",
         "--remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json",
         "--remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,",
     ):

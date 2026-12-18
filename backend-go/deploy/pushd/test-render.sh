@@ -69,43 +69,13 @@ test "$(grep -cF 'secretKeyRef:' <<<"$authenticated")" = 1
 grep -A2 -Fx '            - name: PUSHER_SHARED_SECRET' <<<"$authenticated" |
   grep -Fq 'secretKeyRef: {name: "mirror", key: PUSHER_SHARED_SECRET}'
 
-# Live settings (prod): Memorystore TLS via Python's Redis sources, read-only Firestore identity, prod database.
+# Live settings: Python's Redis sources, read-only Firestore identity, prod database.
 live="$(render --set enabled=true --set-string "image.digest=$digest" --set settings=live \
   --set redisSecret=prod-omi-backend-secrets --set firestoreServiceAccount=omi-pushd@based-hardware.iam.gserviceaccount.com)"
-test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 2
+test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 1
 grep -qF 'configMapKeyRef: {name: "prod-omi-backend-config", key: REDIS_DB_HOST}' <<<"$live"
-grep -qF '{name: REDIS_DB_PORT, value: "6378"}' <<<"$live"
-grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: "REDIS_MEMORYSTORE_AUTH"}' <<<"$live"
-grep -qF '{name: REDIS_DB_TLS, value: "true"}' <<<"$live"
-grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: "REDIS_MEMORYSTORE_CA_CERT"}' <<<"$live"
-
-# Default (dev) live settings stay plain TCP on 13151 with no TLS vars.
-dev_live="$(helm template dev-omi-pushd "$chart" --namespace dev-omi-backend --set enabled=true \
-  --set-string "image.digest=$digest" --set settings=live \
-  --set redisSecret=dev-omi-backend-secrets --set firestoreServiceAccount=omi-pushd@based-hardware-dev.iam.gserviceaccount.com)"
-test "$(grep -cE 'secretKeyRef:' <<<"$dev_live")" = 1
-grep -qF 'configMapKeyRef: {name: "dev-omi-backend-config", key: REDIS_DB_HOST}' <<<"$dev_live"
-grep -qF '{name: REDIS_DB_PORT, value: "13151"}' <<<"$dev_live"
-grep -qF 'secretKeyRef: {name: "dev-omi-backend-secrets", key: "REDIS_DB_PASSWORD"}' <<<"$dev_live"
-if grep -qE 'REDIS_DB_TLS|REDIS_DB_TLS_CA_CERT' <<<"$dev_live"; then
-  echo "default live settings must not render TLS vars" >&2
-  exit 1
-fi
-
-# Redis wiring fails closed on malformed port, TLS flag, or Secret keys.
-fails "redisTLS must be true or false" --set enabled=true --set-string "image.digest=$digest" --set-string redisTLS=true
-fails "redisPort must be a TCP port" --set enabled=true --set-string "image.digest=$digest" --set redisPort=0
-fails "redisPort must be a TCP port" --set enabled=true --set-string "image.digest=$digest" --set redisPort=65536
-fails "redisPort must be a TCP port" --set enabled=true --set-string "image.digest=$digest" --set-string redisPort=abc
-fails "redisCACertKey requires redisTLS" --set enabled=true --set-string "image.digest=$digest" --set redisTLS=false
-fails "redisPasswordKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set redisPasswordKey=
-fails "redisPasswordKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set redisPasswordKey=..
-fails "redisPasswordKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set redisPasswordKey=..bad
-fails "redisPasswordKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set-string "redisPasswordKey=$(printf 'a%.0s' {1..254})"
-fails "redisCACertKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set redisCACertKey=..
-fails "redisCACertKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set redisCACertKey=..bad
-fails "redisCACertKey must be a valid Secret key" --set enabled=true --set-string "image.digest=$digest" --set-string "redisCACertKey=$(printf 'a%.0s' {1..254})"
-fails "redisCACertKey must be a string" --set enabled=true --set-string "image.digest=$digest" --set redisCACertKey=true
+grep -qF '{name: REDIS_DB_PORT, value: "13151"}' <<<"$live"
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: REDIS_DB_PASSWORD}' <<<"$live"
 grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"
@@ -246,10 +216,6 @@ grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-h
 for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
   grep -qF "{name: $adapter, value: \"live\"}" <<<"$cutover"
 done
-grep -qF '{name: REDIS_DB_PORT, value: "6378"}' <<<"$cutover"
-grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: "REDIS_MEMORYSTORE_AUTH"}' <<<"$cutover"
-grep -qF '{name: REDIS_DB_TLS, value: "true"}' <<<"$cutover"
-grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: "REDIS_MEMORYSTORE_CA_CERT"}' <<<"$cutover"
 fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
 echo "pushd chart render checks passed"
