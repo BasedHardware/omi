@@ -37960,12 +37960,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wal-backlog-over-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -38058,12 +38058,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wedge-count-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {

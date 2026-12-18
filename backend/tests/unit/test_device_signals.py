@@ -120,6 +120,7 @@ def test_device_signal_shadow_rules_evaluate_without_notifying():
     assert len(rules) == 8
     for rule in rules:
         assert rule["isPaused"] is False, rule["uid"]
+        assert rule["labels"]["tier"] == rule["labels"]["audience"] == "agent", rule["uid"]
         assert rule["notification_settings"].get("mute_time_intervals") == ["omi-tier-silent"], rule["uid"]
 
 
