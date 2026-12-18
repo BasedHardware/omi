@@ -27,8 +27,8 @@ names and `same`/`changed` only.
 ## Change a private value (audited operation, not a deploy)
 
 Who: the owner of the value's ruling, with a human or `prod-operator` login that
-holds `secretmanager.versions.add` on `LISTEN_PRIVATE_ENV`. Off-peak for listen
-(the restart reconnects every live stream: before 13:00Z or after 22:00Z).
+holds `secretmanager.versions.add` on `LISTEN_PRIVATE_ENV`. Coordinate the restart
+with Release because it reconnects live streams.
 
 1. Write the whole new document as a new version, from a file that never lands in
    Git or a log (`umask 077`; delete it afterwards):
