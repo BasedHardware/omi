@@ -878,6 +878,7 @@ and an explicit empty literal renders as `''`.
 | `client_telemetry_posthog_retirement` | Kill switch that stops moved infrastructure telemetry on PostHog after parity; desktop_health_event and connection-balance events are structurally exempt | macos | posthog | inverted | — | — | — | absent (enable) | keep | keep | — | auditfix |
 | `desktop-rating-prompt-disabled` | Stop the rating prompt | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
 | `free-tier-kill-switch-v1` | Remote free-tier stop | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
+| `listen_foreground_legacy` | Default off; true restores the old listen client_state rule where inactive and an unreported lifecycle (an iOS background launch) count as foreground | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `meeting_calendar_screen_confirmation_kill` | Omi flag store (/v1/flags, omi_flags.py): stop Only Meetings confirmation from an in-progress Google Meet calendar event with its audible call on screen | macos | posthog | inverted | — | — | — | absent (kill) | keep | keep | — | desktop |
 | `mobile-battery-display-guard-off` | True shows every Omi battery percentage exactly as the pendant reports it; false or absent keeps hiding unbelievable readings (low while charging, stuck near-empty after a charge or on first pairing) | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | mobile-device |
 | `mobile-cv1-wal-repair-off` | Stop new on-device repairs of CV1 legacy-ring recordings the server refused as undecodable | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
@@ -900,6 +901,7 @@ and an explicit empty literal renders as `''`.
 | `pendant_stop_question_off` | True suppresses the in-app pendant-stop question. False, absent or unreadable keeps it on. | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Churn |
 | `screen_activity_lossless_sync_kill` | Beta lossless screen sync stop | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | auditfix |
 | `screen_task_jev_gate` | Default-on screen OCR text dedupe gate using Jev; explicit false is the kill switch; flag read failures keep it on | macos | posthog | open | — | — | — | expected (enable) | keep | keep | — | auditfix |
+| `task_presence_identity_key` | Default off; true restores Home's task-badge re-read on every list read (object identities and loading flags as the invalidation key) instead of only when a row's badge inputs change or the 5-minute revalidation is due | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `wal_sqlite_store_off` | True keeps the iOS and Android recording index in wals.json and the pendant custody checkpoints in their JSON files; false or absent keeps them in wal_index.sqlite; unreadable uses the last resolved value | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
 
 ### config_switch
