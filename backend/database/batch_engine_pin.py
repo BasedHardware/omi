@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from config.go_batch import (
+    byok_sync_route_contains,
     external_batch_rollback_active,
     record_wal_route_enabled,
     session_cohort_contains,
@@ -102,7 +103,7 @@ def require_go_cohort(uid: str, user: Mapping) -> None:
     """Check owner settings that still require Python admission."""
     if not user:
         raise GoCohortRefused('owner settings unavailable')
-    if requires_python_byok(user):
+    if requires_python_byok(user) and not byok_sync_route_contains(uid):
         raise GoCohortRefused('BYOK active or unknown')
     if not session_cohort_contains(uid) or not session_log_configured():
         raise GoCohortRefused('Go session cohort or transport unavailable')

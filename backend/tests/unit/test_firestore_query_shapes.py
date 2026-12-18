@@ -26,6 +26,7 @@ import ast
 from dataclasses import replace
 import inspect
 import json
+import re
 import socket
 import sys
 import textwrap
@@ -40,6 +41,7 @@ import pytest
 import database.conversations
 from scripts import firestore_query_shapes as export_mod
 from config.batch_census_selectors import EXCEPTIONS
+from database.firestore_index_registry import FIELD_INDEXING_EXEMPTIONS
 from tests.support.batch_census_selector_guard import requires_exception, violation as selector_violation
 from tests.support.firestore_index_rules import is_served, required_index
 from tests.support.firestore_caller_witnesses import (
@@ -514,6 +516,38 @@ def test_swallowed_socket_attempt_still_fails(monkeypatch):
     assert any('network connection attempt' in error.error for error in result.errors)
 
 
+_CONVERSATION_PAYLOAD_EXEMPTIONS = frozenset(
+    (group, path) for group, path in FIELD_INDEXING_EXEMPTIONS if group == 'conversations'
+)
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_QUERY_CALL = re.compile(
+    r"""(?:where|order_by|FieldFilter|FirestoreQueryFilter|Where|OrderBy|_asc|_desc|_contains)"""
+    r"""\(\s*(?:filter\s*=\s*)?(?:firestore\.)?(?:FieldFilter\(\s*)?(?:field_path\s*=\s*)?['"]([A-Za-z_][\w.]*)['"]"""
+)
+# Go docstore queries name fields in struct literals: docstore.Filter{Field: ...}, docstore.ScanOrder{Field: ...}.
+_GO_FIELD_LITERAL = re.compile(r'\bField:\s*"([A-Za-z_][\w.]*)"')
+
+
+def test_no_source_queries_an_exempted_conversation_payload_field():
+    # Drivers cover serving code; this also catches scripts, migrations and Go that no driver runs.
+    paths = [path for _, path in _CONVERSATION_PAYLOAD_EXEMPTIONS]
+    assert 'transcript_segments' in paths and 'structured.overview' in paths
+    offenders = []
+    sources = [*(_REPO_ROOT / 'backend').rglob('*.py'), *(_REPO_ROOT / 'backend-go').rglob('*.go')]
+    for source in sources:
+        if 'tests' in source.parts or '.venv' in source.parts or source.name.endswith('_test.go'):
+            continue
+        text = source.read_text(encoding='utf-8', errors='ignore')
+        matches = [*_QUERY_CALL.finditer(text)]
+        if source.suffix == '.go':
+            matches.extend(_GO_FIELD_LITERAL.finditer(text))
+        for match in matches:
+            field = match.group(1)
+            if any(field == path or field.startswith(path + '.') or path.startswith(field + '.') for path in paths):
+                offenders.append(f'{source.relative_to(_REPO_ROOT)}: {match.group(0)}')
+    assert not offenders, 'query on an exempted conversations field (SCA-6847):\n' + '\n'.join(offenders)
+
+
 def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(driver_results):
     # Include operator-only queries. In particular, enrichment redrive needs a job binding subfield.
     manifest = export_mod.load_manifest(MANIFEST_PATH)
@@ -522,12 +556,21 @@ def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(
         ('batch_pipeline_prod_jobs', 'policy_parts'),
         ('batch_pipeline_prod_results', 'projection'),
         ('transcript_parts', 'blob'),
+        *_CONVERSATION_PAYLOAD_EXEMPTIONS,
     }
+
+    def is_exempt(group: str, field: str) -> bool:
+        # An exemption covers the path and its subfields; querying a parent map compares the exempted subfield too.
+        return any(
+            group == exempt_group and (field == path or field.startswith(path + '.') or path.startswith(field + '.'))
+            for exempt_group, path in exempt
+        )
+
     for group, field in exempt:
         assert {'collectionGroup': group, 'fieldPath': field, 'ttl': False, 'indexes': []} in manifest['fieldOverrides']
     for index in manifest['indexes']:
         for field in index['fields']:
-            assert (index['collectionGroup'], field['fieldPath'].split('.')[0]) not in exempt
+            assert not is_exempt(index['collectionGroup'], field['fieldPath'])
 
     redrive_seen = False
     for result in driver_results.values():
@@ -535,7 +578,7 @@ def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(
             fields = {f.field for f in shape.filters} | {name for name, _ in shape.orders}
             fields.update(a.field for a in shape.aggregations if a.field)
             for field in fields:
-                assert (shape.collection_group, field.split('.')[0]) not in exempt, (shape.calling_function, field)
+                assert not is_exempt(shape.collection_group, field), (shape.calling_function, field)
             if (
                 shape.collection_group == 'batch_pipeline_prod_jobs'
                 and 'projection_binding.target_conversation_id' in fields

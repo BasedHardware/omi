@@ -1,0 +1,64 @@
+{{- /* SCA-5987: the live embedding backend for callers. Pods match only while their
+supervisor serves /v2/embedding and /ready passes (models loaded in every child). */}}
+{{- /* The primary-only preview is template-only and never applied, so it leaves these live objects alone. */}}
+{{- if and .Values.enabled (.Values.liveEmbedding | default dict).enabled (not (.Values.rollout | default dict).primaryOnlyPreview) }}
+{{- $name := printf "%s-live-embedding" .Release.Name | trunc 63 | trimSuffix "-" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: batch-pipeline-worker
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  ports:
+    - {name: http, port: 8080, targetPort: embedding, protocol: TCP}
+  selector:
+    app.kubernetes.io/name: batch-pipeline-worker
+    omi.ai/live-embedding: {{ .Release.Name | quote }}
+---
+# Shared-Gateway backend policies, as the T4 diarizer's -gw Service has them.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  default:
+    checkIntervalSec: 10
+    timeoutSec: 5
+    config:
+      type: HTTP
+      httpHealthCheck:
+        portSpecification: USE_SERVING_PORT
+        requestPath: /health
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ $name }}
+---
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  default:
+    timeoutSec: {{ int .Values.liveEmbedding.gatewayTimeoutSeconds }}
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ $name }}
+---
+# Voluntary evictions (node upgrades, autoscaler drains) take one embedding host at a time.
+# HPA scale-down and rolling updates are not evictions; rollout.maxUnavailable bounds rolls.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: batch-pipeline-worker
+      omi.ai/live-embedding: {{ .Release.Name | quote }}
+{{- end }}

@@ -80,7 +80,7 @@ from utils.batch_pipeline.source_audio import (
     validate_reference,
     batch_timing_store,
 )
-from utils.batch_pipeline.record_barrier import validate_record_tail
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
@@ -857,6 +857,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        _admission_stage.set('tail')
+        precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -1140,7 +1143,15 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
-            not_ready = failure_backs_off(error)
+            # Both strict inventories use a count limit and no wall-clock
+            # deadline. Repeating an oversized scan every minute re-lists
+            # both chunk buckets and can fetch thousands of manifests.
+            not_ready = failure_backs_off(error) or (
+                _admission_stage.get() in ('discovery', 'partial')
+                and type(error) is TimeoutError
+                and _attempt_reason(error) == 'inventory_limit'
+                and default_on('RECORD_DRAIN_INVENTORY_BACKOFF')
+            )
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))

@@ -127,6 +127,12 @@ while IFS= read -r git_env_name; do
   [[ -n "$git_env_name" ]] && unset "$git_env_name"
 done < <(git rev-parse --local-env-vars 2>/dev/null || true)
 
+# Unit runs never use the caller's Google credentials: an agent shell sourced on
+# a GCP tier would otherwise let an unstubbed client reach prod Firestore.
+# tests/unit/conftest.py adds a rejecting ADC stub per process; emulator runs need
+# only FIRESTORE_EMULATOR_HOST and a project id, which are left alone.
+unset GOOGLE_APPLICATION_CREDENTIALS CLOUDSDK_CONFIG CLOUDSDK_CORE_PROJECT
+
 PYTHON_BIN="${PYTHON:-}"
 if [[ -z "$PYTHON_BIN" ]]; then
   if [[ -x ".venv/bin/python" ]]; then

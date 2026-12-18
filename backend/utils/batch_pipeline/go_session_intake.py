@@ -294,7 +294,7 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
     raise GoReceiptPagePending('Go Batch receipt scan incomplete')
 
 
-def _submit_admitted(uid, upload, total_files, lane, journal):
+def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
     """Recheck the cohort when the queued task runs, then send within the admission deadline (SCA-9064)."""
     # Taken before the check: a stall between the two can only shorten the deadline.
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
@@ -304,7 +304,7 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
     if external:
         batch_rollout.go_external_submit_attempted.inc()
     try:
-        return upload.submit(total_files, lane, send_by=admit_by, **journal)
+        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, **journal)
     except go_session.AdmissionNotSent:
         batch_rollout.go_intake_deadline.inc()
         if external:
@@ -343,6 +343,7 @@ async def admit_session_upload(
     user,
     content_id=None,
     wal_target=None,
+    byok=False,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -355,7 +356,7 @@ async def admit_session_upload(
     route, provider, _ = select_intake_route(
         language,
         uid=uid,
-        byok=False,
+        byok=byok,
         policy=policy,
         mode=LegacySyncMode.DARK,
         vendor_table=vendor_table,
@@ -450,7 +451,7 @@ async def admit_session_upload(
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:
-            receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal)
+            receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal, byok)
         except BatchPrivacyBlocked:
             raise
         except Exception as error:
@@ -461,6 +462,8 @@ async def admit_session_upload(
         if receipt is None:
             return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
+        if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
+            batch_rollout.observe_byok_intake('go', byok, user)
     finally:
         await run_blocking(sync_executor, upload.close)
     if wal_target is not None:
