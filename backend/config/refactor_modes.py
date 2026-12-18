@@ -28,6 +28,7 @@ from datetime import date, datetime, timezone
 from typing import Literal
 from collections.abc import Mapping
 
+from config.flag_evaluations import record as record_evaluation
 from config.policy.batch import cohort_bucket
 from config.shadow_expiry import SHADOW_EXPIRES
 
@@ -137,7 +138,8 @@ def _shadow_expired(name: str, today: date | None = None) -> bool:
 def mode(name: str, default: Mode | None = None, *, environ: Mapping[str, str] | None = None) -> Mode:
     resolved = _parse_mode(name, default, environ)
     if resolved == 'shadow' and _shadow_expired(name):
-        return 'off'
+        resolved = 'off'
+    record_evaluation(name, resolved != 'off')
     return resolved
 
 
@@ -160,21 +162,21 @@ def _parse_mode(name: str, default: Mode | None, environ: Mapping[str, str] | No
 def default_on(name: str, *, environ: Mapping[str, str] | None = None) -> bool:
     """A kill switch: on unless explicitly set to a false word. Unknown values stay on."""
     raw = (os.environ if environ is None else environ).get(name, '').strip().lower()
-    if raw in _FALSE:
-        return False
-    if raw and raw not in _TRUE:
+    enabled = raw not in _FALSE
+    if raw and enabled and raw not in _TRUE:
         _warn_once(name, raw)
-    return True
+    record_evaluation(name, enabled)
+    return enabled
 
 
 def default_off(name: str, *, environ: Mapping[str, str] | None = None) -> bool:
     """An opt-in switch: off unless explicitly set to a true word. Unknown values stay off."""
     raw = (os.environ if environ is None else environ).get(name, '').strip().lower()
-    if raw in _TRUE:
-        return True
-    if raw and raw not in _FALSE:
+    enabled = raw in _TRUE
+    if raw and not enabled and raw not in _FALSE:
         _warn_once(name, raw)
-    return False
+    record_evaluation(name, enabled)
+    return enabled
 
 
 def quiet_empty_exit_enabled() -> bool:
