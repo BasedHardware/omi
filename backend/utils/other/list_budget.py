@@ -296,7 +296,10 @@ class ListReadBudget:
         if self._remaining_documents < 0:
             self._exhaustion = 'documents'
             raise ListReadBudgetExhausted('documents')
-        if self._clock() >= self._deadline:
+        # Once the scan ceiling has been charged, callers still need to filter
+        # and serialize the rows already fetched. The budgeted read helpers
+        # enforce the zero remaining scan allowance before starting another RPC.
+        if not self._scan_cap_reached and self._clock() >= self._deadline:
             self._exhaustion = 'deadline'
             raise ListReadBudgetExhausted('deadline')
 

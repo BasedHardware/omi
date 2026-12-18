@@ -3030,8 +3030,14 @@ class MemoryService:
             while True:
                 if authoritative and budget is not None and budget.scan_cap_enabled:
                     remaining_scan_rows = budget.remaining_scan_rows or 0
-                    index_allowance = max(1, remaining_scan_rows // 4)
-                    budget.reserve_scan_rows(max(0, remaining_scan_rows - index_allowance))
+                    # The historical index has two ordered windows. Reserve
+                    # three reads per candidate for status (item + override)
+                    # and later hydration, then let the index spend the rest.
+                    # This keeps both windows complete for pages that fit
+                    # under the aggregate cap without a fixed stage fraction.
+                    candidate_capacity = min(bounded_limit, remaining_scan_rows // 5)
+                    index_allowance = min(remaining_scan_rows, candidate_capacity * 2)
+                    budget.reserve_scan_rows(remaining_scan_rows - index_allowance)
                 try:
                     historical = self.history.read(
                         uid,
@@ -3063,13 +3069,12 @@ class MemoryService:
                 ]
                 status_read_ids = unread_ids
                 if authoritative and budget is not None and budget.scan_cap_enabled:
-                    remaining_scan_rows = budget.remaining_scan_rows or 0
-                    hydration_reserve = min(remaining_scan_rows // 3, bounded_limit)
-                    budget.reserve_scan_rows(hydration_reserve)
+                    # The supported get_all path checks each id in at most two
+                    # collections (canonical item, then override when missing).
+                    # Spend the actual post-index allowance on those checks;
+                    # hydration uses whatever remains after status verification.
                     status_allowance = budget.available_scan_rows or 0
-                    # Allow for the item batch plus the point-read fallback's
-                    # item, deletion receipt, and override checks per id.
-                    status_read_ids = unread_ids[: status_allowance // 4]
+                    status_read_ids = unread_ids[: status_allowance // 2]
                     if len(status_read_ids) < len(unread_ids):
                         budget.mark_scan_truncated()
                 try:
