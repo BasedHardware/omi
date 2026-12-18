@@ -57,6 +57,7 @@ def test_arrival_stamped_empty_frame_is_the_overlap_regression():
     frames = _frame_table([('audio', 1000.0), ('empty', 1000.030), ('audio', 1000.050)])
     # The old arrival-clock position for the empty row overlaps the next decoded frame.
     frames[1]['start'] = 1000.030
+    frames[1]['gap_before'] = True
 
     with pytest.raises(ValueError, match='capture frames overlap'):
         validate_frames(frames, RATE, allow_empty=True)
