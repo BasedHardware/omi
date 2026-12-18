@@ -2050,19 +2050,27 @@ class AdmissionGate(unittest.TestCase):
         apid = "backend-go/cmd/apid/syncupload.go"
         self.write(apid, 'package main\nconst (\n\tEnvHomeDark = "HOME_CONST_DARK_ENABLED"\n\tEnvDormant = "DORMANT_CONST_ENABLED"\n)\n'
                          'func on(env func(string) string) bool { _ = env(EnvHomeDark); return env("SYNC_DARK_MODE") == "serve" }\n'
-                         'var _ = lookupEnv("FIRESTORE_PROJECT")\nvar _ = envPercent("SYNC_DARK_PERCENT", 0)\n')
+                         'var _ = lookupEnv("FIRESTORE_PROJECT")\nvar _ = envPercent("SYNC_DARK_PERCENT", 0)\n'
+                         'var _ = intEnv(lookup, "PUSHD_DARK_PERCENT", 0)\nvar _ = defaultOn(env, "HOME_DARK_ENABLED")\n'
+                         'var _ = env["MAP_DARK_MODE"]\n')
         errors = self.errors()
         self.assertIn(f"{gateway}:3: unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", errors)
         self.assertIn(f"{apid}:3: unregistered feature flag: HOME_CONST_DARK_ENABLED", errors)
         self.assertNotIn("DORMANT_CONST_ENABLED", errors)
         self.assertIn(f"{apid}:6: unregistered feature flag: SYNC_DARK_MODE", errors)
         self.assertIn(f"{apid}:8: unregistered feature flag: SYNC_DARK_PERCENT", errors)
+        self.assertIn(f"{apid}:9: unregistered feature flag: PUSHD_DARK_PERCENT", errors)
+        self.assertIn(f"{apid}:10: unregistered feature flag: HOME_DARK_ENABLED", errors)
+        self.assertIn(f"{apid}:11: unregistered feature flag: MAP_DARK_MODE", errors)
         self.assertNotIn("FIRESTORE_PROJECT", errors)
         fast = self.fast_errors(gateway, apid)
         self.assertIn("unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", fast)
         self.assertIn("unregistered feature flag: HOME_CONST_DARK_ENABLED", fast)
         self.assertNotIn("DORMANT_CONST_ENABLED", fast)
         self.assertIn("unregistered feature flag: SYNC_DARK_MODE", fast)
+        self.assertIn("unregistered feature flag: PUSHD_DARK_PERCENT", fast)
+        self.assertIn("unregistered feature flag: HOME_DARK_ENABLED", fast)
+        self.assertIn("unregistered feature flag: MAP_DARK_MODE", fast)
 
     def test_generic_or_unrelated_ramp_samples_fail_and_exact_flag_series_passes(self) -> None:
         for samples in (

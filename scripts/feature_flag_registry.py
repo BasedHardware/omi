@@ -76,13 +76,18 @@ NODE_RUNTIME_ENV = re.compile(r"\bprocess\.env\.((?!NEXT_PUBLIC_)[A-Z][A-Z0-9_]*
 # Go and app-wide Dart reads (dark-code ruling, David 2026-12-18): runtime env and build defines whose
 # name follows the flag naming convention, plus the client `_off` kill-switch suffix.
 CLIENT_FLAG_SUFFIX = re.compile(FLAG_SUFFIX.pattern[:-2] + r"|_OFF|_DISABLED)$")
-# Go services wrap the os.Getenv read in local helpers (gatewayd `get`, apid `env`, workerd `lookup`,
-# syncintake `value`/`percent`); a flag-named literal passed to any of them is a read, whatever follows.
+# Go services read env vars via os.Getenv/LookupEnv, local wrappers (get, env, lookup, value, percent,
+# defaultOn/defaultOff, *Env / env*), optional leading lookup/map arg (intEnv(lookup, "KEY", ...),
+# defaultOn(env, "KEY")), or map indexing (env["KEY"]).
 GO_ENV_READ = re.compile(
-    r'\b(?:os\.(?:Getenv|LookupEnv)'
-    r'|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv)'
-    r'|(?:env|lookup|get|getEnv|must)[A-Z]\w*)'
-    r'\s*\(\s*"([A-Z][A-Z0-9_]*)"\s*[,)]'
+    r"(?:"
+    r"\b(?:os\.(?:Getenv|LookupEnv)"
+    r"|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv|defaultOn|defaultOff)"
+    r"|(?:env|lookup|get|getEnv|must|default)[A-Z]\w*"
+    r"|[a-z]\w*Env)"
+    r'\s*\(\s*(?:[\w.]+\s*,\s*)?"([A-Z][A-Z0-9_]*)"\s*[,)]'
+    r'|\b(?:env|environ)\s*\[\s*"([A-Z][A-Z0-9_]*)"\s*\]'
+    r")"
 )
 # Go env key constants passed indirectly to lookup(key) (e.g. homemode.EnvIndexEnabled = "OMI_...").
 # Only counted as reads when the constant identifier is actually referenced alongside an env lookup.
@@ -930,6 +935,8 @@ def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool 
                         and len(re.findall(r"\b" + re.escape(const_name) + r"\b", text)) >= 2
                     ):
                         continue
+                elif pattern is GO_ENV_READ:
+                    key = match[1] or match[2]
                 else:
                     key = (
                         ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
