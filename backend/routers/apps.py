@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from html import escape
 from datetime import datetime, timezone
 
@@ -547,7 +548,8 @@ def _write_file(path: str, data: bytes):
 def _upload_logo(app_id: str, contents: bytes) -> str:
     """Stage the logo only for the upload; the staging file never outlives the call."""
     os.makedirs('_temp/apps', exist_ok=True)
-    file_path = _logo_temp_path(app_id)
+    # Unique per call: concurrent uploads for one app must not unlink each other's staging file.
+    file_path = f"{_logo_temp_path(app_id)[:-len('.png')]}-{uuid.uuid4().hex}.png"
     try:
         _write_file(file_path, contents)
         return upload_app_logo(file_path, app_id)

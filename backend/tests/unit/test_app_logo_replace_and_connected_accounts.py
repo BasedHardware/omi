@@ -53,6 +53,7 @@ def storage(monkeypatch, staging):
 
     def _upload(path, app_id):
         assert os.path.exists(path), 'logo must be staged before upload'
+        assert os.path.dirname(path) == os.path.join('_temp', 'apps') and app_id in os.path.basename(path)
         events.append(('upload', app_id))
         return NEW_LOGO
 
@@ -94,14 +95,14 @@ def test_app_patch_upload_failure_keeps_old_logo_and_db_and_cleans_staging(monke
         _app_patch(monkeypatch, storage)
 
     assert storage == []  # no delete of the old logo, no DB write
-    assert not (staging / 'app-1.png').exists()
+    assert not list(staging.iterdir())
 
 
 def test_app_patch_success_deletes_old_logo_only_after_db_write(monkeypatch, storage, staging):
     assert _app_patch(monkeypatch, storage) == {'status': 'ok'}
 
     assert storage == [('upload', 'app-1'), ('db', NEW_LOGO), ('delete', OLD_LOGO)]
-    assert not (staging / 'app-1.png').exists()
+    assert not list(staging.iterdir())
 
 
 def test_app_patch_same_url_overwrite_does_not_delete_the_new_logo(monkeypatch, storage):
@@ -156,14 +157,14 @@ def test_persona_patch_upload_failure_keeps_old_logo_and_cleans_staging(monkeypa
         _persona_patch(monkeypatch, storage, {'name': 'Ada'}, file=_Upload())
 
     assert storage == []
-    assert not (staging / 'persona-1.png').exists()
+    assert not list(staging.iterdir())
 
 
 def test_persona_patch_success_deletes_old_logo_after_db_write(monkeypatch, storage, staging):
     _persona_patch(monkeypatch, storage, {'name': 'Ada'}, file=_Upload())
 
     assert storage == [('upload', 'persona-1'), ('db', NEW_LOGO), ('delete', OLD_LOGO)]
-    assert not (staging / 'persona-1.png').exists()
+    assert not list(staging.iterdir())
 
 
 @pytest.mark.parametrize('stored_accounts', [None, 'absent'])
@@ -187,12 +188,12 @@ def test_persona_patch_tolerates_null_or_absent_connected_accounts(monkeypatch, 
 
 def test_upload_logo_unlinks_staging_on_success_and_failure(monkeypatch, storage, staging):
     assert apps_router._upload_logo('app-1', b'png') == NEW_LOGO
-    assert not (staging / 'app-1.png').exists()
+    assert not list(staging.iterdir())
 
     monkeypatch.setattr(apps_router, 'upload_app_logo', MagicMock(side_effect=RuntimeError('gcs down')))
     with pytest.raises(RuntimeError):
         apps_router._upload_logo('app-1', b'png')
-    assert not (staging / 'app-1.png').exists()
+    assert not list(staging.iterdir())
 
 
 # ---------- connected_accounts migration ----------

@@ -1646,6 +1646,8 @@ async def update_calendar_event_tool(
 
         if new_start_dt and not new_end_dt:
             new_end_dt = _shifted_end(current_event, new_start_dt)
+            if new_end_dt is None:  # all-day or malformed event: never send a start-only PATCH
+                return "Error: Could not keep this event's duration. Please also provide new_end."
         update_fields: Dict[str, Any] = {
             'summary': update_summary,
             'start_time': new_start_dt,

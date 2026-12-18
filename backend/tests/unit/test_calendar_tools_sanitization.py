@@ -805,6 +805,15 @@ class TestUpdateCalendarEventReschedule(unittest.IsolatedAsyncioTestCase):
         api.assert_not_called()
         self.assertTrue(result.startswith("Error: No changes were provided."), result)
 
+    async def test_new_start_alone_on_all_day_event_asks_for_new_end(self):
+        api = AsyncMock()
+        p1, p2, p3, p4 = self._patches(api)
+        all_day = {"id": "evt_1", "summary": "Offsite", "start": {"date": "2026-09-28"}, "end": {"date": "2026-09-29"}}
+        with p1, p2, p3, p4, patch.object(ct, "get_google_calendar_event", new=AsyncMock(return_value=all_day)):
+            result = await ct.update_calendar_event_tool.func(event_id="evt_1", new_start="2026-09-30T00:00:00Z")
+        api.assert_not_called()
+        self.assertEqual("Error: Could not keep this event's duration. Please also provide new_end.", result)
+
     async def test_end_before_start_is_rejected(self):
         api = AsyncMock()
         p1, p2, p3, p4 = self._patches(api)
