@@ -1115,8 +1115,9 @@ class ProviderSttStage:
                 self._release_slot(segment_id, service, lease)
 
     def _prepare_call(self, segment_id: str, slots: dict[str, float]) -> UnitOutcome | _Call:
-        if slot_precheck.may_skip_fence(self.slot_streak):
-            waiting = self._still_full(segment_id, self.slot_streak)
+        streak = self.slot_streak
+        if streak is not None and slot_precheck.may_skip_fence(streak):
+            waiting = self._still_full(segment_id, streak)
             if waiting is not None:
                 return waiting
         job = self.protocol.read(segment_id)
