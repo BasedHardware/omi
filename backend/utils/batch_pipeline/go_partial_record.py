@@ -7,7 +7,6 @@ from config.audio_archive import derived_audio_bucket
 from config.record_wal_storage import canonical_regional_bucket
 from utils.batch_pipeline import go_native_record as native
 from utils.batch_pipeline.source_audio import read_reference
-from utils.executors import db_executor, run_blocking
 from utils.other.storage import private_cloud_sync_bucket
 
 

@@ -76,9 +76,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		if held && !deleted {
 			parked++
 		}
-		if pageKey != "" && (deleted || state == session.Failed) {
-			status.FailedPageKeys = append(status.FailedPageKeys, pageKey)
-		}
+		status.notePageFailure(pageKey, deleted, state)
 		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
 	}
 	if err := rows.Err(); err != nil {
@@ -194,4 +192,10 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 		}
 	}
 	return finished, nil
+}
+
+func (status *UploadStatus) notePageFailure(pageKey string, deleted bool, state session.State) {
+	if pageKey != "" && (deleted || state == session.Failed) {
+		status.FailedPageKeys = append(status.FailedPageKeys, pageKey)
+	}
 }

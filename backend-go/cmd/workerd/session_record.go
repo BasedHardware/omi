@@ -56,19 +56,9 @@ func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire
 	if !known {
 		return "", http.StatusUnprocessableEntity
 	}
-	var page, target string
-	for i, c := range chunks {
-		if i == 0 {
-			page, target = c.Meta.PartialContent, c.Meta.ConversationID
-		}
-		if c.Meta.PartialContent != page || (page != "" && (c.Meta.ConversationID != target || c.Route != session.GPU)) {
-			return "", http.StatusUnprocessableEntity
-		}
-	}
-	if page != "" {
-		if kind != session.NativeRecord || !sessionstore.ValidKey(session.IdempotencyKey(page)) || len(w.RecordRanges) != 0 || w.Finish != nil {
-			return "", http.StatusUnprocessableEntity
-		}
+	page, valid := w.partialPage(kind, chunks)
+	if !valid {
+		return "", http.StatusUnprocessableEntity
 	}
 	if kind == session.ExternalUpload {
 		if len(w.RecordRanges) != 0 || w.Finish != nil {
@@ -152,4 +142,22 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+func (w sessionRecordWire) partialPage(kind session.Kind, chunks []sessionAudioWire) (string, bool) {
+	var page, target string
+	for i, c := range chunks {
+		if i == 0 {
+			page, target = c.Meta.PartialContent, c.Meta.ConversationID
+		}
+		if c.Meta.PartialContent != page || (page != "" && (c.Meta.ConversationID != target || c.Route != session.GPU)) {
+			return "", false
+		}
+	}
+	if page != "" {
+		if kind != session.NativeRecord || !sessionstore.ValidKey(session.IdempotencyKey(page)) || len(w.RecordRanges) != 0 || w.Finish != nil {
+			return "", false
+		}
+	}
+	return page, true
 }

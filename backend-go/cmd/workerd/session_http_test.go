@@ -79,27 +79,7 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 		return subject + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	}
 	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
-	for _, enabled := range []bool{false, true} {
-		edge := s
-		edge.nativeRecord = enabled
-		mux := http.NewServeMux()
-		edge.mount(mux)
-		const readyPath = "/internal/batch/session-native-ready"
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, readyPath, nil)
-		denied := httptest.NewRecorder()
-		mux.ServeHTTP(denied, req)
-		if denied.Code != http.StatusUnauthorized {
-			t.Fatal("unsigned native readiness request accepted")
-		}
-		req.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, readyPath, subject+":125"))
-		response := httptest.NewRecorder()
-		mux.ServeHTTP(response, req)
-		var ready map[string]any
-		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil ||
-			ready["version"] != float64(1) || ready["native_record"] != enabled {
-			t.Fatal("native readiness did not match the admission switch")
-		}
-	}
+	checkRecordReadiness(t, s, subject, proof)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":125"))
 	if got := s.owner(request).uid; got != "owner" {

@@ -184,7 +184,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		return err
 	}
 	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids, c.metadata->>'partial_content' IS NOT NULL,
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
@@ -198,21 +198,15 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	for results.Next() {
 		var c session.Chunk
 		var ids []string
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+		var fill bool
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &fill, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
 		}
 		if c.Kind == session.ExternalUpload {
 			handles = append(handles, ids...)
-		} else if c.Kind == session.NativeRecord {
-			var meta session.Metadata
-			if decodeErr := json.Unmarshal(c.Metadata, &meta); decodeErr != nil {
-				results.Close()
-				return decodeErr
-			}
-			if meta.PartialContent != "" {
-				fills = append(fills, string(c.Key))
-			}
+		} else if fill {
+			fills = append(fills, string(c.Key))
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
@@ -232,13 +226,8 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil {
 		return err
 	}
-	// Once a fill is visible, rebuilding a later revision must never
-	// reinsert it over a subsequent user edit or complete replacement.
-	if len(fills) > 0 {
-		if _, err = tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"partial_published":true}'::jsonb
-            WHERE uid=$1 AND chunk_key=ANY($2)`, a.Tenant(), fills); err != nil {
-			return err
-		}
+	if err = markFillsPublished(ctx, tx, a.Tenant(), fills); err != nil {
+		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
 		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
@@ -289,4 +278,16 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func markFillsPublished(ctx context.Context, tx pgx.Tx, uid string, fills []string) error {
+	// Once a fill is visible, rebuilding a later revision must never
+	// reinsert it over a subsequent user edit or complete replacement.
+	if len(fills) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"partial_published":true}'::jsonb
+            WHERE uid=$1 AND chunk_key=ANY($2)`, uid, fills); err != nil {
+			return err
+		}
+	}
+	return nil
 }
