@@ -20,13 +20,14 @@ def test_refactor_mode_and_boolean_parsers_count_on_and_off():
     ]
     before = {key: _count(*key) for key in series}
     assert refactor_modes.mode('EVAL_TEST_MODE', environ={'EVAL_TEST_MODE': 'serve'}) == 'serve'
+    assert refactor_modes.mode('EVAL_TEST_MODE', environ={'EVAL_TEST_MODE': 'shadow'}) == 'shadow'
     assert refactor_modes.mode('EVAL_TEST_MODE', 'off', environ={}) == 'off'
     assert refactor_modes.default_off('EVAL_TEST_ENABLED', environ={}) is False
     assert refactor_modes.default_on('EVAL_TEST_KILL', environ={'EVAL_TEST_KILL': 'false'}) is False
     assert refactor_modes.default_on('EVAL_TEST_KILL', environ={'EVAL_TEST_KILL': 'bogus'}) is True
     assert {key: _count(*key) - before[key] for key in series} == {
         ('EVAL_TEST_MODE', 'on'): 1,
-        ('EVAL_TEST_MODE', 'off'): 1,
+        ('EVAL_TEST_MODE', 'off'): 2,
         ('EVAL_TEST_ENABLED', 'on'): 0,
         ('EVAL_TEST_ENABLED', 'off'): 1,
         ('EVAL_TEST_KILL', 'on'): 1,
@@ -66,8 +67,16 @@ def test_serving_for_counts_once_and_composites_never_double_count():
     assert counts() == (on + 1, off)
     assert not refactor_modes.serving_for('EVAL_TEST_SERVE_MODE', 'uid-1', environ={'EVAL_TEST_SERVE_MODE': 'off'})
     assert counts() == (on + 1, off + 1)
-    # shadow_sampled consults the serving cohort and the mode, but is one logical evaluation.
-    shadow = {'EVAL_TEST_SERVE_MODE': 'shadow', 'EVAL_TEST_SERVE_MODE_SHADOW_PERCENT': '0'}
-    with mock.patch.dict('os.environ', shadow):
+    # shadow_sampled consults the serving cohort and the mode, and only live serving counts as outcome="on".
+    shadow_off = {'EVAL_TEST_SERVE_MODE': 'shadow', 'EVAL_TEST_SERVE_MODE_SHADOW_PERCENT': '0'}
+    with mock.patch.dict('os.environ', shadow_off):
         assert refactor_modes.shadow_sampled('EVAL_TEST_SERVE_MODE', 'uid-1', 100) is False
     assert counts() == (on + 1, off + 2)
+    shadow_on = {'EVAL_TEST_SERVE_MODE': 'shadow', 'EVAL_TEST_SERVE_MODE_SHADOW_PERCENT': '100'}
+    with mock.patch.dict('os.environ', shadow_on):
+        assert refactor_modes.shadow_sampled('EVAL_TEST_SERVE_MODE', 'uid-1', 100) is True
+    assert counts() == (on + 1, off + 3)
+    serve_on = {'EVAL_TEST_SERVE_MODE': 'serve'}
+    with mock.patch.dict('os.environ', serve_on):
+        assert refactor_modes.shadow_sampled('EVAL_TEST_SERVE_MODE', 'uid-1', 0) is True
+    assert counts() == (on + 2, off + 3)

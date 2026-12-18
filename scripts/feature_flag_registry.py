@@ -85,9 +85,13 @@ GO_ENV_READ = re.compile(
     r'\s*\(\s*"([A-Z][A-Z0-9_]*)"\s*[,)]'
 )
 # Go env key constants passed indirectly to lookup(key) (e.g. homemode.EnvIndexEnabled = "OMI_...").
+# Only counted as reads when the constant identifier is actually referenced alongside an env lookup.
 GO_ENV_CONST = re.compile(
-    r'(?:^|\b(?:const|var)\s+)\s*(?:[Ee]nv\w*|\w*Env\w*|\w*Flag\w*)\s*(?:string\s*)?=\s*"([A-Z][A-Z0-9_]*)"',
+    r'(?:^|\b(?:const|var)\s+)\s*([Ee]nv\w*|\w*Env\w*|\w*Flag\w*)\s*(?:string\s*)?=\s*"([A-Z][A-Z0-9_]*)"',
     re.MULTILINE,
+)
+GO_LOOKUP_CALL = re.compile(
+    r"\b(?:os\.(?:Getenv|LookupEnv)|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv)|(?:env|lookup|get|getEnv|must)[A-Z]\w*)\s*\("
 )
 DART_ENV_READ = re.compile(r"\b(?:bool|String|int)\.fromEnvironment\s*\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
 DART_FLAG_READ = re.compile(
@@ -919,12 +923,20 @@ def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool 
             for match in pattern.finditer(text):
                 if _in_client_comment(text, match.start()):
                     continue
-                key = (
-                    ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
-                    + match[1]
-                    if pattern is BUILD_DEFINE
-                    else match[1]
-                )
+                if pattern is GO_ENV_CONST:
+                    const_name, key = match[1], match[2]
+                    if not (
+                        GO_LOOKUP_CALL.search(text)
+                        and len(re.findall(r"\b" + re.escape(const_name) + r"\b", text)) >= 2
+                    ):
+                        continue
+                else:
+                    key = (
+                        ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
+                        + match[1]
+                        if pattern is BUILD_DEFINE
+                        else match[1]
+                    )
                 # Only cataloged runtime environment reads are flag paths here.
                 if pattern in (NODE_RUNTIME_ENV, SWIFT_RUNTIME_ENV) and key not in known:
                     continue

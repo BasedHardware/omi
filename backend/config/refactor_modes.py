@@ -137,7 +137,7 @@ def _shadow_expired(name: str, today: date | None = None) -> bool:
 
 def mode(name: str, default: Mode | None = None, *, environ: Mapping[str, str] | None = None) -> Mode:
     resolved = _mode(name, default, environ)
-    record_evaluation(name, resolved != 'off')
+    record_evaluation(name, resolved == 'serve')
     return resolved
 
 
@@ -311,13 +311,18 @@ def shadow_sampled(name: str, uid: str | None, default_percent: float, default: 
     Shadow exists to measure; paying a database write for every user is not needed for that.
     ``<NAME>_SHADOW_PERCENT`` overrides ``default_percent`` (0 to 100).
     """
-    sampled = _shadow_sampled(name, uid, default_percent, default)
-    record_evaluation(name, sampled)
+    serving = _serving(name, uid, default, os.environ)
+    sampled = True if serving else _shadow_sampled(name, uid, default_percent, default, serving=False)
+    record_evaluation(name, serving)
     return sampled
 
 
-def _shadow_sampled(name: str, uid: str | None, default_percent: float, default: Mode | None) -> bool:
-    if _serving(name, uid, default, os.environ):
+def _shadow_sampled(
+    name: str, uid: str | None, default_percent: float, default: Mode | None, *, serving: bool | None = None
+) -> bool:
+    if serving is None:
+        serving = _serving(name, uid, default, os.environ)
+    if serving:
         return True
     if _mode(name, default, None) != 'shadow' or not uid:
         return False
