@@ -743,7 +743,7 @@ class TranscriptSocketServiceFactory {
         requestConfig['params'] != null ? Map<String, String>.from(requestConfig['params']) : (config.params ?? {});
 
     // Build WebSocket URL with query params
-    final wsUrl = _buildUrlWithParams(url, params);
+    final wsUrl = buildUrlWithParams(url, params);
 
     return PureStreamingSttSocket(
       config: StreamingSttConfig.schemaBased(
@@ -772,7 +772,7 @@ class TranscriptSocketServiceFactory {
     final requestType = config.effectiveRequestType;
 
     // Build URL with query params for raw_binary type
-    final effectiveUrl = requestType == SttRequestType.rawBinary ? _buildUrlWithParams(url, params) : url;
+    final effectiveUrl = requestType == SttRequestType.rawBinary ? buildUrlWithParams(url, params) : url;
 
     // Special handling for On-Device Whisper
     if (config.provider == SttProvider.onDeviceWhisper) {
@@ -826,14 +826,22 @@ class TranscriptSocketServiceFactory {
   }
 
   /// Build URL with query parameters
-  static String _buildUrlWithParams(String baseUrl, Map<String, String> params) {
+  @visibleForTesting
+  static String buildUrlWithParams(String baseUrl, Map<String, String> params) {
     if (params.isEmpty) return baseUrl;
     final uri = Uri.tryParse(baseUrl);
     if (uri == null) {
       Logger.warning('[STTFactory] Invalid URL, cannot append params: $baseUrl');
       return baseUrl;
     }
-    return uri.replace(queryParameters: {...uri.queryParameters, ...params}).toString();
+    final query = <String, dynamic>{...uri.queryParameters, ...params};
+    // Deepgram takes one `keyterm` param per term, but config params hold one string each,
+    // so `a|b` stands for several terms. `|` because a term can be a phrase with spaces or commas.
+    final keyterm = params['keyterm'];
+    if (keyterm != null && keyterm.contains('|')) {
+      query['keyterm'] = keyterm.split('|').map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
+    }
+    return uri.replace(queryParameters: query).toString();
   }
 
   /// Create composite service: primary STT socket + Omi backend for conversation processing
