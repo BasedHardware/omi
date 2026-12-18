@@ -399,6 +399,10 @@ Counting it in the backlog signal let a 175k-unit overnight DEEP backlog, and th
 bounded census's 1,024 cap, hold all 12 replicas while foreground work needed 6 to 8.
 DEEP now drains on the capacity foreground work leaves idle. On 12-18 the replay
 modeled the morning DEEP drain finishing about 20 to 50 minutes later.
+Release order: the adapter upgrade first. Before the batch Helm update, confirm that
+`/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_batch_pipeline_foreground_claimable_ready_units`
+returns an item. An unserved External metric leaves the HPA at FailedGetExternalMetric,
+holding its current replica count in both directions.
 Rollback: `autoscaling.claimableExcludesDeep=false`, an HPA-only Helm update with zero
 pod restarts. Watch `omi_batch_pipeline_admissible_ready_units_uncapped{priority="deep"}`
 and the deep ready age: a DEEP stock that no longer reaches zero once foreground work
