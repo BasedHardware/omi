@@ -11,22 +11,22 @@ from __future__ import annotations
 try:
     from prometheus_client import REGISTRY, Counter
 except ImportError:  # pragma: no cover - the backend image ships prometheus_client
-    _TOTAL = None
+    _counter = None
 else:
     try:
-        _TOTAL = Counter(
+        _counter = Counter(
             'omi_flag_evaluations_total',
             'Flag evaluations by registry key and answer; a flag never answering on is dark code',
             ['flag', 'outcome'],
         )
     except ValueError:  # already registered by an earlier import of this module (reload in tests)
-        _TOTAL = getattr(REGISTRY, '_names_to_collectors', {}).get('omi_flag_evaluations')
+        _counter = getattr(REGISTRY, '_names_to_collectors', {}).get('omi_flag_evaluations')
 
 
 def record(flag: str, on: bool) -> None:
-    if _TOTAL is None:
+    if _counter is None:
         return
     try:
-        _TOTAL.labels(flag=flag, outcome='on' if on else 'off').inc()
+        _counter.labels(flag=flag, outcome='on' if on else 'off').inc()
     except Exception:  # noqa: BLE001 - telemetry must never change a flag answer
         return

@@ -50,11 +50,11 @@ def test_omi_flag_evaluate_counts_by_rule_key():
 
 
 def test_record_is_a_no_op_without_a_counter_and_swallows_errors():
-    with mock.patch.object(flag_evaluations, '_TOTAL', None):
+    with mock.patch.object(flag_evaluations, '_counter', None):
         flag_evaluations.record('EVAL_TEST_ENABLED', True)
     broken = mock.Mock()
     broken.labels.side_effect = RuntimeError('registry gone')
-    with mock.patch.object(flag_evaluations, '_TOTAL', broken):
+    with mock.patch.object(flag_evaluations, '_counter', broken):
         flag_evaluations.record('EVAL_TEST_ENABLED', True)
 
 
