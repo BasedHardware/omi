@@ -804,6 +804,20 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
+async def _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target) -> JSONResponse | None:
+    if backfill is not None and go_session_intake.step0_session_cohort_contains(uid):
+        # Protected Step 0 sends no content manifest, so it cannot own this acknowledgement.
+        return sync_unavailable_response('go_intake_ineligible')
+    if await run_blocking(db_executor, requires_python_byok, user):
+        return sync_unavailable_response('go_byok')
+    if (intake_context or {}).get('origin') == 'cap_hold' and conversation_id and (not target or target.get('deleted')):
+        # Go's SessionWriter.Initialize treats a missing or merged-donor target row as
+        # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
+        # Keep the hold intact instead of handing it to Go.
+        return sync_unavailable_response('go_missing_target')
+    return None
+
+
 async def _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane):
     # Replay before coverage can change the decoded manifest. An old worker
     # without generation and receipt support cannot take the first pin.
@@ -1045,20 +1059,9 @@ async def accept_upload(
                 ),
             )
         if pin.admits_go and not previous:
-            if backfill is not None and go_session_intake.step0_session_cohort_contains(uid):
-                # Protected Step 0 sends no content manifest, so it cannot own this acknowledgement.
-                return sync_unavailable_response('go_intake_ineligible')
-            if await run_blocking(db_executor, requires_python_byok, user):
-                return sync_unavailable_response('go_byok')
-            if (
-                (intake_context or {}).get('origin') == 'cap_hold'
-                and conversation_id
-                and (not target or target.get('deleted'))
-            ):
-                # Go's SessionWriter.Initialize treats a missing or merged-donor target row as
-                # ErrDeleted, tombstoning the session and rejecting sibling holds with 410 deleted.
-                # Keep the hold intact instead of handing it to Go.
-                return sync_unavailable_response('go_missing_target')
+            refusal = await _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target)
+            if refusal is not None:
+                return refusal
             record_owner = target.get('record_lane_owner')
             if record_owner:
                 if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
