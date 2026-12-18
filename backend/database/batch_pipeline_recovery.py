@@ -7,6 +7,7 @@ from google.cloud import firestore
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 
 # A provider-STT unit (C8) has no lease to revoke. Every fenced release (provider or GPU) clears
 # merge_pending so OrderedMerge stops holding the owner's later captures behind it (no purge
@@ -33,7 +34,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 client,
                 transaction,
                 job['owner_id'],
-                conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+                conversation_ids=job_privacy_conversation_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
             # A revoked journal generation leaves the account privacy row unchanged.
@@ -94,7 +95,7 @@ def retirable_head_reason(client: Any, transaction: Any, job: dict) -> BatchPriv
             client,
             transaction,
             job['owner_id'],
-            conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+            conversation_ids=job_privacy_conversation_ids(job),
             expected_generation=job.get('privacy_generation'),
         )
     except BatchPrivacyBlocked as error:
@@ -210,7 +211,7 @@ def defer_privacy_blocked_record(client: Any, namespace: str, segment_id: str, u
                 client,
                 transaction,
                 job['owner_id'],
-                conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+                conversation_ids=job_privacy_conversation_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
         except BatchPrivacyBlocked:
@@ -250,7 +251,7 @@ def defer_privacy_blocked_overflow(client: Any, namespace: str, segment_id: str,
                 client,
                 transaction,
                 job['owner_id'],
-                conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+                conversation_ids=job_privacy_conversation_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
         except BatchPrivacyBlocked:
