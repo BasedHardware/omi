@@ -29,7 +29,7 @@ from database.batch_engine_pin import (
     finish_external_go_handback,
     park_external_go_owner,
 )
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.batch_pipeline.intake_support import (
@@ -186,6 +186,32 @@ def pin_unavailable_response(error, *, handback=False):
     if isinstance(error, GoReceiptPagePending):
         return sync_unavailable_response('go_receipt_page')
     return sync_unavailable_response('go_handback_unavailable' if handback else 'go_pin_unavailable')
+
+
+def check_replay_target(store, uid, cid):
+    """Projected Go receipts lack a Record binding. Check the original target even after rollback."""
+
+    def read(tx):
+        snapshots = {}
+        read_batch_owner_snapshot(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=(cid,),
+            expected_generation=None,
+            snapshots=snapshots,
+            read_budget=tx.read_budget,
+        )
+        _refuse_denied_recording_policy(snapshots['user'])
+        # The privacy walk permits new documents and follows server merges.
+        # Neither proves that the original upload target is still present.
+        target = snapshots['conversations'][cid]
+        if not target or target.get('deleted') or target.get('sync_merged_into'):
+            raise BatchPrivacyBlocked('conversation_deleted', conversation_id=cid)
+        if target.get('private_cloud_sync_enabled') is False:
+            raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=cid)
+
+    store.run_read_only(read)
 
 
 async def prior_go_response(uid, previous):

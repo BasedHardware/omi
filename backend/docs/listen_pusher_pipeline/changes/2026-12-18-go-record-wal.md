@@ -22,15 +22,22 @@ polls. The synthetic tests use strict read-before-write transactions.
 
 | Case | Reads | Writes |
 | --- | ---: | ---: |
-| Disabled or ordinary targeted upload, incremental | 0 | 0 |
+| Disabled or ordinary fresh targeted upload, incremental | 0 | 0 |
 | Sync-owned WAL on a pin, content lookup and final proof | 8 | 0 |
 | First external sync enrollment, additional to above on uncached privacy walk | 6 | 2 |
 | Native proof, completed and identical | 18 | 1 |
 | Native miss after handle comparison | 9 | 0 |
 | Replay of that alias under external pin | 14 | 0 |
+| Generic targeted Go receipt replay in intake, external settlement on / off | 7 / 6 | 0 |
 | Existing receipt repair, incremental over Python repair | 0 | 0 |
 | New coalescing hold, incremental | 1 | 0 |
 | Existing coalescing drain, incremental | 0 | 0 |
+
+Projected journal receipts omit the Record binding. Before generic status lookup,
+intake reads the original target and account in a five-document privacy snapshot
+even after WAL rollback. A missing, deleted, redirected or private target cannot
+acknowledge the old handle. The ledger lookup adds one read. External settlement
+also reads the target once to select the Record handler.
 
 The 8 reads include the initial ledger lookup and a second snapshot of the
 pin, ledger and five privacy documents. The shared initial authorization and

@@ -366,3 +366,68 @@ def test_wal_cannot_be_detached_from_its_record():
     assert go_record_wal.overlaps_target(TARGET, UNIT, UNIT.capture_at)
     assert not go_record_wal.overlaps_target(TARGET, UNIT, UNIT.capture_at - 10)
     assert not go_record_wal.overlaps_target(TARGET, SimpleNamespace(recovery_id='untrusted'), UNIT.capture_at)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('rollback', ['none', 'wal', 'both'])
+@pytest.mark.parametrize('case', ['missing', 'merged', 'tombstone', 'ordinary', 'private', 'target_private'])
+async def test_projected_go_receipt_checks_current_target(monkeypatch, enabled, reads, case, rollback):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    if rollback != 'none':
+        monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'off')
+    if rollback == 'both':
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'false')
+    content = 'a' * 64
+    handle = 'bp_go_' + 'b' * 64
+    target = ('users', UID, 'conversations', CID)
+    rows = {
+        ('users', UID): {'private_cloud_sync_enabled': case != 'private'},
+        ('batch_pipeline_dev_owners', privacy_owner_key(UID)): OWNER,
+        ('users', UID, 'sync_content_ledger_dev', content): dict(
+            engine='go', engine_epoch=2, job_id=handle, status='go_session_receipt'
+        ),
+        target: {'source': 'omi'},
+    }
+    if case == 'missing':
+        del rows[target]
+    elif case == 'merged':
+        rows[target] = dict(deleted=True, sync_merged_into='replacement')
+        rows['users', UID, 'conversations', 'replacement'] = {'source': 'omi'}
+    elif case == 'target_private':
+        rows[target] = {'private_cloud_sync_enabled': False}
+    elif case == 'tombstone':
+        rows['users', UID, 'deleted_conversations', CID] = {'deleted': True}
+    client = StrictFirestore(rows)
+    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
+    calls = []
+
+    def status(uid, job):
+        calls.append((uid, job))
+        return dict(job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
+
+    monkeypatch.setattr(go_session, 'status', status)
+    response = await intake.accept_upload(
+        uid=UID,
+        job_id='original',
+        content_id=content,
+        paths=['one'],
+        lane='fresh',
+        recording_age_seconds=1,
+        source='omi',
+        should_lock=False,
+        conversation_id=CID,
+        client_device_id='device',
+        client_platform='ios',
+        policy=POLICY,
+        routing_pin=PIN,
+    )
+    assert response is not None
+    assert not any(tx.has_written for tx in client.transactions)
+    if case == 'ordinary':
+        assert response.status_code == 202 and json.loads(bytes(response.body))['job_id'] == handle
+        assert calls == [(UID, handle)]
+        assert len(reads) == (6 if rollback == 'both' else 7)
+    else:
+        assert calls == []
+        assert response.status_code == 409

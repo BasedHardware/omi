@@ -1653,6 +1653,9 @@ async def _existing_upload_response(
     store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
 ) -> JSONResponse | None:
     if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
+        cid = binding.get('conversation_id')
+        if cid and previous.get('status') == 'go_session_receipt':
+            await run_blocking(db_executor, go_session_intake.check_replay_target, store, uid, cid)
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
         return await go_session_intake.prior_go_response(uid, previous)
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
