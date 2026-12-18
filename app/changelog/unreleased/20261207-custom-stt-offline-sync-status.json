@@ -1,0 +1,3 @@
+{
+  "change": "Offline Sync now says when automatic upload is off because you use your own transcription provider or turned Auto-Sync off, instead of showing those recordings as waiting to sync."
+}

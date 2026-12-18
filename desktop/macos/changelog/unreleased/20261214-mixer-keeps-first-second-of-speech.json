@@ -1,0 +1,3 @@
+{
+  "change": "Fixed the first second of your speech being dropped when system audio capture stops delivering sound"
+}

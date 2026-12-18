@@ -1,0 +1,127 @@
+{
+  "name": "home_short_before_full",
+  "description": "A real short talk publishes first. A full neighbour arrives later. An isolated tiny background fragment stays off Home and an isolated short talk stays listed.",
+  "origins": [
+    {
+      "id": "Device",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Short",
+      "origin": "Device",
+      "audio": [
+        0,
+        32
+      ],
+      "transcript_at": 47,
+      "speech": [
+        {
+          "fill": [
+            1,
+            28
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Alone",
+      "origin": "Device",
+      "audio": [
+        3800,
+        3832
+      ],
+      "transcript_at": 3847,
+      "speech": [
+        {
+          "fill": [
+            3801,
+            3828
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "Full",
+      "origin": "Device",
+      "audio": [
+        180,
+        310
+      ],
+      "arrives_at": 1700,
+      "speech": [
+        {
+          "fill": [
+            181,
+            309
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Noise",
+      "origin": "Device",
+      "audio": [
+        1900,
+        1908
+      ],
+      "arrives_at": 3200,
+      "speech": [
+        {
+          "at": 1901,
+          "end": 1906,
+          "text": "tundra tundra velvet cobalt fennel",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "conversation_of": "Short",
+      "at": 1600,
+      "on_home": true
+    },
+    {
+      "conversation_of": "Full",
+      "on_home": true
+    },
+    {
+      "conversation_of": "Short",
+      "on_home": false,
+      "hidden_reason": "below_word_minimum"
+    },
+    {
+      "conversation_of": "Noise",
+      "on_home": false,
+      "hidden_reason": "uncertain_background_below_word_minimum"
+    },
+    {
+      "conversation_of": "Alone",
+      "on_home": true,
+      "hidden_reason": "below_word_minimum"
+    }
+  ]
+}

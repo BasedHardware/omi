@@ -155,6 +155,10 @@ def precision_diagnostic(off_peak: dict, peak: dict) -> dict | None:
 def query_for(selector: str, minutes: int) -> str:
     metric, _, filters = selector.partition('{')
     matchers = ','.join(filter(None, (INCUMBENT, filters.removesuffix('}'))))
+    if metric == 'omi_listen_rollout_socket_ends_total':
+        # The shared counters are replicated across pods, with a settlement delay.
+        series = f'max by (backend,revision,outcome) ({metric}{{{matchers},backend="a"}})'
+        return f'sum(increase(({series})[{minutes}m:15s] offset -150s))'
     return f'sum(increase({metric}{{{matchers}}}[{minutes}m]))'
 
 
@@ -176,7 +180,7 @@ def measure(token: str, observed_at: datetime) -> dict:
     for minutes in (30, 20):
         step = minutes * 60
         # Leave time for ingestion and include only complete, aligned windows.
-        end = (int(observed_at.timestamp()) - 120) // step * step
+        end = (int(observed_at.timestamp()) - 270) // step * step
         start = end - DAYS * DAY + step
         bounds = {
             'start': datetime.fromtimestamp(start - step, timezone.utc).isoformat(),

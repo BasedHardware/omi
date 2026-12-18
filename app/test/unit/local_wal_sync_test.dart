@@ -1,6 +1,7 @@
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -72,6 +73,75 @@ void main() {
     SyncRateLimiter.instance.clear();
     SyncRateLimiter.instance.clockForTesting = null;
     SyncJobPoller.instance.resetForTesting();
+  });
+
+  test('pendant counts follow durable WAL admission, dispatch and server receipt', () async {
+    final directory = await Directory.systemTemp.createTemp('pendant-counts');
+    addTearDown(() => directory.delete(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => directory.path,
+    );
+    SharedPreferencesUtil().uid = 'owner';
+    var tick = 120000;
+    final local = LocalWalSyncImpl(
+      listener,
+      loadWals: () async => [],
+      persistWals: (_) async {},
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          tick += 100;
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      ),
+    );
+    late final CaptureIntervals report;
+    report = CaptureIntervals.active = CaptureIntervals(
+      owner: 'owner',
+      consent: 1000,
+      saved: '',
+      now: () => tick,
+      eligible: () => true,
+      pendingRanges: () => null,
+      pendingWals: () => local.pendingPendantWals(report),
+      save: (_) async => true,
+    );
+    addTearDown(() => CaptureIntervals.active = null);
+    addTearDown(local.stop);
+    local.start();
+    await local.walReady;
+    const name = 'audio_omimobilebatchabc_opus_16000_1_fs320_100.bin';
+    await File('${directory.path}/$name').writeAsBytes([1, 2, 3]);
+    final wal = Wal(
+        timerStart: 100,
+        seconds: 1,
+        totalFrames: 50,
+        storage: WalStorage.disk,
+        device: 'omimobilebatchabc',
+        deviceModel: 'Omi',
+        filePath: name,
+        status: WalStatus.miss,
+        ownerUid: 'owner',
+        codec: BleAudioCodec.opus);
+    await local.addExternalWal(wal, admittedGeneration: local.sessionGeneration);
+    expect(report.intervals(1000, tick).single['persisted_frames'], 50);
+    expect(report.intervals(1000, tick).single['pending_wals'], 1);
+    await local.syncWal(wal: wal);
+    final uploaded = report.intervals(1000, tick).single;
+    expect(uploaded['upload_attempts'], 1);
+    expect(uploaded['receipts'], 1);
+    expect(uploaded['pending_wals'], 0);
+    expect(uploaded['ble_frames'], isNull);
   });
 
   for (final origin in [WalStorage.sdcard, WalStorage.flashPage]) {
@@ -941,6 +1011,18 @@ void main() {
       expect(sync.testWals.map((wal) => wal.id), isNot(contains(old.id)));
     });
 
+    test('legacy sweep keeps flagged audio until day 60 after confirmation', () async {
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final ordinary = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
+      final protected = syncedCopy(syncedAt: now - 59 * Duration.secondsPerDay)..markSpeechDetectedNoText();
+      final expired = syncedCopy(syncedAt: now - 60 * Duration.secondsPerDay)..markSpeechDetectedNoText();
+      sync.testWals = [ordinary, protected, expired];
+
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+      expect(sync.testWals, [protected]);
+    });
+
     test('never removes synced copies with an unknown sync time (syncedAt == 0)', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final legacy = Wal(
@@ -1300,6 +1382,7 @@ void main() {
         },
       );
       await WalFileManager.init();
+      await WalFileManager.clearAll();
       await DebugLogManager.setEnabled(true);
       await DebugLogManager.clear();
       staleReports.clear();
@@ -1354,6 +1437,7 @@ void main() {
       List<String> newIds = const [],
       List<String> updatedIds = const [],
       bool missingResult = false,
+      bool? speechDetectedNoText,
       int processedSegments = 0,
       String? reasonCode,
     }) =>
@@ -1364,7 +1448,11 @@ void main() {
           reasonCode: reasonCode,
           result: missingResult
               ? null
-              : SyncLocalFilesResponse(newConversationIds: newIds, updatedConversationIds: updatedIds),
+              : SyncLocalFilesResponse.fromJson({
+                  'new_memories': newIds,
+                  'updated_memories': updatedIds,
+                  if (speechDetectedNoText != null) 'speech_detected_no_text': speechDetectedNoText,
+                }),
         );
 
     Future<List<Map<String, dynamic>>> readEvents() async {
@@ -1538,6 +1626,29 @@ void main() {
       expect(polls, 2, reason: 'the acknowledged terminal job is detached');
       expect(listener.syncedWals, [wal]);
       expect((await readEvents()).where((event) => event['type'] == 'reconcile_completed_empty'), hasLength(1));
+    });
+
+    test('speech verdict persists for all members and survives a replay without the verdict', () async {
+      final local = build(completed(speechDetectedNoText: true));
+      final members = List.generate(2, (index) => member(index: index)..jobId = 'eab86592');
+      expect(members.first.toJson().containsKey('speech_detected_no_text'), isFalse);
+      local.testWals = members;
+
+      await local.reconcileUploadedWals();
+
+      final restored = await WalFileManager.loadWals();
+      expect(restored.map((wal) => wal.status), everyElement(WalStatus.synced));
+      expect(restored.map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
+
+      final replay = build(completed(speechDetectedNoText: false));
+      for (final wal in restored) {
+        wal.status = WalStatus.uploaded;
+        wal.jobId = 'eab86592';
+      }
+      replay.testWals = restored;
+      await replay.reconcileUploadedWals();
+
+      expect((await WalFileManager.loadWals()).map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
     });
 
     test('completed without a result acknowledges and reports existing retry accounting', () async {
@@ -3726,7 +3837,8 @@ void main() {
       expect(bounds.last.$3, (timerStart + 1).toDouble());
     });
 
-    test('a claimable filename collision inserts the discriminator before the timestamp token', () async {
+    test('a claimable filename collision keeps the managed write discriminator before the terminal timestamp',
+        () async {
       const timerStart = 1735689600;
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
       final uploaded = <(List<String>, String?)>[];
@@ -3776,11 +3888,13 @@ void main() {
       final wal = local.testWals.last;
       expect(
         wal.filePath,
-        matches(RegExp(r'_u\d+_\d+\.bin$')),
-        reason: 'the _u<seq> discriminator stays ahead of the terminal timestamp token',
+        matches(RegExp(r'_wr[a-f0-9]{32}_\d+(?:\.\d+)?\.bin$')),
+        reason: 'the managed write ID stays ahead of the terminal timestamp token',
       );
       await local.syncAll();
       final names = uploaded.expand((upload) => upload.$1).toList();
+      expect(names, hasLength(2));
+      expect(names.toSet(), hasLength(2), reason: 'same-second claimable runs keep distinct managed filenames');
       expect(names, contains(wal.filePath));
       final parsed = jsonDecode(uploaded.single.$2!) as Map<String, dynamic>;
       expect(

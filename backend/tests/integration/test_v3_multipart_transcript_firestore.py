@@ -1027,8 +1027,7 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
 
     @firestore.transactional
     def retire_again(tx):
-        ref, payload = retirement.plan_marker(tx, card, frozenset({renewed}))
-        tx.set(ref, payload)
+        retirement.plan_marker(tx, card, frozenset({renewed})).stage(tx)
         return Operations(1, 1)
 
     def sweep(expected_deleted, expected_writes):
@@ -1046,8 +1045,7 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
         @firestore.transactional
         def exceed_cap(tx):
             extra = frozenset(f'{number + 1000:064x}' for number in range(retirement.MAX_QUEUED_PARTS))
-            ref, payload = retirement.plan_marker(tx, card, extra)
-            tx.set(ref, payload)
+            retirement.plan_marker(tx, card, extra).stage(tx)
 
         with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='queue is full'):
             exceed_cap(client.transaction())
@@ -1307,7 +1305,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         children.document(key).set({'blob': blob})
         return key
 
-    options = {'conversation_id': card.id, 'max_segments': 1}
+    options = {'conversation_id': card.id, 'max_segments': 1, 'format': 'segments'}
 
     def read(expected_reads, cursor=None, error=None, *, concurrent_writes=0):
         transcript_pointer.clear_memo()

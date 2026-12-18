@@ -14,10 +14,10 @@ sweep. A provider unit is admitted exactly once, so a second ``enqueue`` of an o
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import math
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal, Mapping
 
 from google.cloud import firestore
@@ -26,7 +26,8 @@ from google.cloud.firestore_v1 import FieldFilter
 from config.batch_pipeline_retention import LIFECYCLE_SECONDS
 from config.policy import sweep_age
 from database.outbox import Claim, EnqueueResult, OutboxKind, Outcome, SweepCounts
-from utils.batch_pipeline.input_retention import invalid_staged_clock, staged_enqueue
+from utils.batch_pipeline.input_retention import age_deleted, invalid_staged_clock, staged_enqueue
+from utils.observability.queue_flow import record_queue_rows
 from utils.observability.sweep_age import skip_ancient
 
 Row = dict[str, Any]
@@ -37,6 +38,7 @@ TABLE = 'provider_stt_outbox'
 TASK_PREFIX = 'pst'
 OUTBOX_SUFFIX = f'_{TABLE}'
 CLOSED_RETENTION = timedelta(days=14)
+HOLD_REASONS = ('funding_hold', 'vendor_hold')
 RUNNING_RECOVERY_PAGE_SIZE = 25
 # Held jobs are cheap to page (one field read each); 100 per two-minute pass rotates ~3,000 holds an hour.
 HELD_RECOVERY_PAGE_SIZE = 100
@@ -94,14 +96,16 @@ def _held_overdue(job: Mapping[str, Any], now: float) -> bool:
 
 
 def _held_inside_retention(job: Mapping[str, Any], now: float) -> bool:
-    """The staged audio is provably inside the lifecycle, by the input-retention contract's staging clock.
+    """The staged audio is provably kept, or inside the lifecycle by the input-retention contract's staging clock.
 
     ``staged_enqueue`` prefers ``audio_staged_at`` and falls back to the legacy enqueue time; an invalid staging
-    clock, audio outside the staging bucket, or audio staged at or past the lifecycle is not provable, so the hold
-    is left for its owner's expiry instead of re-armed.
+    clock, audio outside the staging bucket, or ``session-staging/`` audio at or past the lifecycle is not provable,
+    so the hold is left for its owner's expiry instead of re-armed.
     """
     staged = staged_enqueue(dict(job))
-    return not invalid_staged_clock(dict(job)) and staged is not None and now - staged < LIFECYCLE_SECONDS
+    if invalid_staged_clock(dict(job)) or staged is None:
+        return False
+    return not age_deleted(dict(job)) or now - staged < LIFECYCLE_SECONDS
 
 
 def _held_recoverable(job: Mapping[str, Any], now: float) -> bool:
@@ -110,6 +114,24 @@ def _held_recoverable(job: Mapping[str, Any], now: float) -> bool:
 
 def _rearm_wake(row: Row, now: float) -> Row:
     return {**row, 'task_token': uuid.uuid4().hex, 'woken_at': now, 'lease_token': None, 'lease_until': 0.0}
+
+
+def _flow_events(old: Row | None, new: Row | None) -> tuple[str, ...]:
+    def membership(row):
+        if row and row.get('state') == OPEN:
+            return 'parked' if row.get('deferred_reason') in HOLD_REASONS else 'live'
+        return None
+
+    before, after = membership(old), membership(new)
+    if before == 'live' and after != 'live':
+        return ('parked',) if after == 'parked' else ('done',)
+    if after == 'live' and before != 'live':
+        return ('released',) if before == 'parked' else ('in',)
+    if before == 'parked' and new and new.get('state') == CLOSED and new.get('closed_reason') == 'processed':
+        # A lease only permits another policy check. A fenced processed ack proves
+        # that the worker progressed past the hold and drained it on the same visit.
+        return ('released', 'done')
+    return ()
 
 
 def _claim(row: Mapping[str, Any]) -> Claim:
@@ -172,10 +194,30 @@ class FirestoreProviderSttOutbox:
     def _ref(self, row_id: str, client: Any = None) -> Any:
         return (client or self._client()).collection(self._collection or collection_name()).document(row_id)
 
-    def _mutate(self, row_id: str, operation: Callable[[Row | None], tuple[Row | None, Any]]) -> Any:
+    def _mutate(
+        self, row_id: str, operation: Callable[[Row | None], tuple[Row | None, Any]], *, deferred_visit: bool = False
+    ) -> Any:
         from database.outbox_cas import mutate
 
-        return mutate(self._ref(row_id), operation)
+        def planned(old):
+            new, result = operation(old)
+            return new, (
+                result,
+                _flow_events(old, new),
+                (old or {}).get('created_at'),
+                (new or {}).get('closed_reason'),
+            )
+
+        result, events, created_at, closed_reason = mutate(self._ref(row_id), planned)
+        if deferred_visit and result and not events:
+            events = ('noop',)
+        for event in events:
+            if event == 'done':
+                disposition = {'privacy_blocked': 'deleted', 'superseded': 'retired'}.get(closed_reason, 'done')
+                record_queue_rows('provider_stt_outbox', event, accepted_at=created_at, disposition=disposition)
+            else:
+                record_queue_rows('provider_stt_outbox', event)
+        return result
 
     def _wake(self, row: Mapping[str, Any]) -> None:
         self._create_wake(row['segment_id'], row['task_token'], float(row['due_at']))
@@ -270,6 +312,9 @@ class FirestoreProviderSttOutbox:
                 defer = getattr(tx, 'defer_set', None)
                 if defer is not None:
                     defer(ref, new)
+                    admissions = getattr(tx, 'provider_admissions', None)
+                    if not coalesced and admissions is not None:
+                        admissions.add(dedupe_key)
                 else:
                     transaction.set(ref, new)
         token = None if coalesced else row['task_token']
@@ -314,6 +359,8 @@ class FirestoreProviderSttOutbox:
             return row, (None, row)
 
         outcome, row = self._mutate(row_id, claim)
+        if outcome is not None and current and current.get('state') == OPEN:
+            record_queue_rows('provider_stt_outbox', 'noop')
         if outcome is Outcome.DEFERRED:
             self._wake(row)
             return outcome
@@ -361,6 +408,7 @@ class FirestoreProviderSttOutbox:
         def rearm(old: Row | None) -> tuple[Row | None, Row | None]:
             if not _holds(old, claim):
                 return old, None
+            reason_key = reason[:40]
             row = {
                 **old,  # type: ignore[dict-item]
                 'due_at': available_at,
@@ -368,11 +416,13 @@ class FirestoreProviderSttOutbox:
                 'woken_at': now,
                 'lease_token': None,
                 'lease_until': 0.0,
-                'deferred_reason': reason[:40],
+                'deferred_reason': reason_key,
             }
+            if reason_key in HOLD_REASONS or old.get('deferred_reason') in HOLD_REASONS or old.get('hold_retained'):  # type: ignore[union-attr]
+                row['hold_retained'] = True
             return row, row
 
-        row = self._mutate(claim.row_id, rearm)
+        row = self._mutate(claim.row_id, rearm, deferred_visit=True)
         if row is None:
             return None
         self._wake(row)
@@ -384,7 +434,7 @@ class FirestoreProviderSttOutbox:
                 return old, False
             return {**old, 'lease_token': None, 'lease_until': 0.0}, True  # type: ignore[dict-item]
 
-        return self._mutate(claim.row_id, drop)
+        return self._mutate(claim.row_id, drop, deferred_visit=True)
 
     def sweep(self, *, now: float, limit: int = 100) -> SweepCounts:
         """Re-wake due open rows whose lease is absent or expired; discard privacy-fenced rows."""
@@ -413,7 +463,12 @@ class FirestoreProviderSttOutbox:
                     continue
                 if not _ready_to_rewake(row, now):
                     continue
-                if skip_ancient(row, 'provider-stt', now=now):
+                # A hold's audio is kept, so its lost wake is recovered at any age (#27930).
+                if (
+                    row.get('deferred_reason') not in HOLD_REASONS
+                    and not row.get('hold_retained')
+                    and skip_ancient(row, 'provider-stt', now=now)
+                ):
                     continue
                 if row.get('lease_token'):
                     expired += 1
@@ -530,23 +585,32 @@ class FirestoreProviderSttOutbox:
         def commit(transaction):
             job = job_ref.get(transaction=transaction, timeout=5, retry=None).to_dict() or {}
             if not stranded(job):
-                return None
+                return None, False
             row = outbox_ref.get(transaction=transaction, timeout=5, retry=None).to_dict()
             owner = job['owner_id']
             if row is not None:
                 if row.get('owner_id') != owner or row.get('closed_reason') == 'privacy_blocked':
-                    return None
+                    return None, False
                 if row.get('state') == OPEN and not _ready_to_rewake(row, now):
-                    return None
+                    return None, False
             if self._blocked(row_id, owner, transaction=transaction):
-                return None
+                return None, False
             # The normal consumer reconciles the existing intent and fences late results.
             # Keep its open obligation's history even when created_at is beyond the normal age gate.
             if row is not None and row.get('state') == OPEN:
                 fresh = _rearm_wake(row, now)
+                if (
+                    job.get('state') in {'vendor_held', 'provider_running'}
+                    and staged_enqueue(dict(job)) is not None
+                    and not age_deleted(dict(job))
+                ):
+                    fresh['hold_retained'] = True
             else:
                 fresh = _new_row(row_id, owner, now, job.get('policy_id'), now)
             transaction.set(outbox_ref, fresh)
-            return fresh
+            return fresh, row is None or row.get('state') != OPEN
 
-        return commit(client.transaction(max_attempts=3))
+        fresh, admitted = commit(client.transaction(max_attempts=3))
+        if admitted:
+            record_queue_rows('provider_stt_outbox', 'in')
+        return fresh

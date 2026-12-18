@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/utils/device.dart';
+import 'package:omi/widgets/ambient_motion.dart';
 
 class DeviceAnimationWidget extends StatefulWidget {
   final bool animatedBackground;
@@ -26,19 +27,50 @@ class DeviceAnimationWidget extends StatefulWidget {
   State<DeviceAnimationWidget> createState() => _DeviceAnimationWidgetState();
 }
 
-class _DeviceAnimationWidgetState extends State<DeviceAnimationWidget> with TickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
+class _DeviceAnimationWidgetState extends State<DeviceAnimationWidget>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _controller;
+  late final Animation<double> _animation;
 
   @override
   void initState() {
-    _controller = AnimationController(duration: const Duration(milliseconds: 2000), vsync: this)..repeat(reverse: true);
-    _animation = Tween<double>(begin: 1, end: 0.8).animate(_controller);
     super.initState();
+    _controller = AnimationController(duration: const Duration(milliseconds: 2000), vsync: this);
+    _animation = Tween<double>(begin: 1, end: 0.8).animate(_controller);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(DeviceAnimationWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _sync(lifecycle: state);
+  }
+
+  /// The blob is a large image. It scales on vsync only while this screen asked
+  /// for it and the app is in front. A still device picture schedules nothing.
+  void _sync({AppLifecycleState? lifecycle}) {
+    final allow = widget.animatedBackground && ambientMotionAllowed(context, lifecycle: lifecycle);
+    if (allow) {
+      if (!_controller.isAnimating) _controller.repeat(reverse: true);
+      return;
+    }
+    _controller.stop();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

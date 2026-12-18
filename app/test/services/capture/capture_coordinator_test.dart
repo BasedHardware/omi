@@ -730,6 +730,22 @@ Future<List<ScriptStep>> shrinkEffects(List<ScriptStep> failing, String failure,
 }
 
 void main() {
+  test('explicit microphone start is live and cannot displace another owner', () {
+    final idle = CaptureCoordinatorState.idle();
+    final started = transitionCapture(idle, const MicrophoneStartRequested(), environment(idle));
+    expect(started.state.active?.source, CaptureSource.phone);
+    expect(started.state.active?.mode, CaptureTransport.live);
+    expect(started.state.active?.accountId, 'account-1');
+    final device = transitionCapture(idle, DeviceStartRequested(device: pendant), environment(idle)).state;
+    for (final busy in [device, started.state]) {
+      final denied = transitionCapture(busy, const MicrophoneStartRequested(), environment(busy));
+      expect(denied.effects, isEmpty);
+      expect(denied.state, same(busy));
+    }
+    expect(transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, call: true)).effects, isEmpty);
+    expect(
+        transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, signedIn: false)).effects, isEmpty);
+  });
   test('short same-device link loss preserves the recording identity', () async {
     final fake = HarnessPorts();
     late CaptureCoordinator coordinator;

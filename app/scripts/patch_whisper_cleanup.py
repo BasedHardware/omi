@@ -11,7 +11,7 @@ import tempfile
 
 MARKER = 'OMI_WHISPER_RESOURCE_GUARDS_V1'
 
-def patch(source: str) -> str:
+def patch_resources(source: str) -> str:
     if MARKER in source:
         return source
     replacements = {
@@ -43,11 +43,23 @@ def patch(source: str) -> str:
         source = source.replace(old, new)
     return source
 
+def patch(source: str) -> str:
+    source = patch_resources(source)
+    # Whisper segment boundaries can split a multi-byte UTF-8 sequence.
+    # Strict JSON serialization throws inside noexcept and terminates the app.
+    original = 'std::string result = jsonData.dump();'
+    repaired = "std::string result = jsonData.dump(-1, ' ', false, json::error_handler_t::replace);"
+    if repaired in source:
+        return source
+    if source.count(original) != 1:
+        raise ValueError('Pinned Whisper result serializer changed')
+    return source.replace(original, repaired)
+
 if __name__ == '__main__':
     for arg in sys.argv[1:]:
         path = Path(arg)
         old = path.read_text()
-        new = patch(old)
+        new = patch(old) if path.name == "main.cpp" else patch_resources(old)
         if new != old:
             with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as output:
                 output.write(new)

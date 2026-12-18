@@ -35,6 +35,9 @@ const _output = String.fromEnvironment('RECORDING_SETTINGS_RENDER_OUTPUT');
 final _boundary = GlobalKey();
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   final paired = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
   @override

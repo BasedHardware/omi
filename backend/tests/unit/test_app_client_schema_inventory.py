@@ -251,8 +251,14 @@ def test_inventory_separates_generated_backed_adapters_from_raw_manual_dtos(repo
     )
 
 
-def test_inventory_normalizes_interpolated_dart_route_segments():
-    routes = inventory_app_client_schemas.scan_app_routes()
+@pytest.fixture(scope='module')
+def app_routes():
+    # One scan of the Flutter API sources, shared by the route tests below as setup.
+    return tuple(inventory_app_client_schemas.scan_app_routes())
+
+
+def test_inventory_normalizes_interpolated_dart_route_segments(app_routes):
+    routes = app_routes
     routes_by_file = {}
     for route in routes:
         routes_by_file.setdefault(route.path.name, set()).add(route.normalized_route)
@@ -262,8 +268,8 @@ def test_inventory_normalizes_interpolated_dart_route_segments():
     assert '/v1/conversations/{param}/reprocess' in routes_by_file['conversations.dart']
 
 
-def test_inventory_scopes_record_return_type_route_functions():
-    routes = inventory_app_client_schemas.scan_app_routes()
+def test_inventory_scopes_record_return_type_route_functions(app_routes):
+    routes = app_routes
     route = next(
         item
         for item in routes
@@ -277,10 +283,10 @@ def test_inventory_scopes_record_return_type_route_functions():
     assert route.function_end_line is not None
 
 
-def test_inventory_ignores_static_base_url_field_routes():
+def test_inventory_ignores_static_base_url_field_routes(app_routes):
     routes = [
         route
-        for route in inventory_app_client_schemas.scan_app_routes()
+        for route in app_routes
         if route.path.name == 'knowledge_graph_api.dart' and route.normalized_route == '/v1/knowledge-graph'
     ]
 

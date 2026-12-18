@@ -43,7 +43,7 @@ def module(name, **attributes):
 
 stubs = {
     "dotenv": module("dotenv", load_dotenv=lambda: None),
-    "fastapi": module("fastapi", FastAPI=Framework, Request=Framework, Query=Framework, HTTPException=Exception),
+    "fastapi": module("fastapi", FastAPI=Framework, Request=Framework, Query=Framework, Depends=Framework, HTTPException=Exception),
     "fastapi.responses": module("fastapi.responses", HTMLResponse=Response, RedirectResponse=Response, JSONResponse=Response),
     "simple_storage": module("simple_storage", SimpleUserStorage=Mock(), SimpleSessionStorage=Mock()),
     "clickup_client": module("clickup_client", ClickUpClient=Mock),
@@ -54,6 +54,9 @@ spec = importlib.util.spec_from_file_location("clickup_main_under_test", Path(__
 main = importlib.util.module_from_spec(spec)
 with patch.dict(sys.modules, stubs):
     spec.loader.exec_module(main)
+# Account binding is covered by plugins/test_omi_plugin_auth.py; let the page render here.
+main.page_account = lambda request, uid, omi_token=None: uid
+main.start_session = lambda response, uid: response
 
 
 def user_with(lists, team_name="Acme", timezone="UTC"):
@@ -69,7 +72,7 @@ def user_with(lists, team_name="Acme", timezone="UTC"):
 class SettingsPageTests(unittest.TestCase):
     def render(self, lists, uid="u1", team_name="Acme", timezone="UTC"):
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user_with(lists, team_name=team_name, timezone=timezone)):
-            return asyncio.run(main.root(uid=uid)).content
+            return asyncio.run(main.root(None, uid=uid)).content
 
     def test_folder_lists_are_labelled_by_folder(self):
         page = self.render([
@@ -114,7 +117,7 @@ class SettingsPageTests(unittest.TestCase):
     def test_uid_serialized_safely_in_script_and_unauthenticated_page(self):
         # Unauthenticated: uid is properly URL-encoded and attribute-escaped in connect link
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            unauth_page = asyncio.run(main.root(uid='user"123<script>')).content
+            unauth_page = asyncio.run(main.root(None, uid='user"123<script>')).content
             self.assertIn('href="/auth?uid=user%22123%3Cscript%3E"', unauth_page)
             self.assertNotIn('href="/auth?uid=user"123<script>"', unauth_page)
 

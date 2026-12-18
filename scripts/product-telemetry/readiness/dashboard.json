@@ -1,7 +1,7 @@
 {
   "dashboard": {
     "name": "Churn factors",
-    "description": "Compare three five-minute conversation readiness measures, inspect delays, and track paid subscriber churn."
+    "description": "Use grouped by with Timeline set to Chart default to switch between day, week and month. An explicit Timeline preset overrides grouping. Compare conversation readiness, delays, and paid subscriber churn."
   },
   "variable": {
     "name": "Conversation readiness",
@@ -14,6 +14,21 @@
     "default_value": "Card and transcript",
     "is_multi": false
   },
+  "timeline_variable": {
+    "name": "Timeline",
+    "type": "List",
+    "values": [
+      "Chart default",
+      "Daily · 30 days",
+      "Weekly · 12 weeks",
+      "Monthly · 6 months"
+    ],
+    "default_value": "Chart default",
+    "is_multi": false
+  },
+  "append_groups": [
+    "phone-resources"
+  ],
   "tiles": [
     {
       "layout": {
@@ -22,7 +37,7 @@
         "x": 0,
         "y": 0
       },
-      "body": "## Churn\n\nPaying subscribers lost, from Stripe (trials left out). These charts are live and update by themselves. Dashed line: the target, **8% a month**. Vertical marks are releases and rollouts."
+      "body": "## Churn\n\nPaying subscribers lost, from Stripe (trials excluded). The target line is equivalent to **8% per month**. Vertical marks show releases and rollouts."
     },
     {
       "layout": {
@@ -31,10 +46,11 @@
         "x": 0,
         "y": 2
       },
-      "name": "Churn by day: paying subscribers lost",
-      "description": "Subscriptions that ended that day, as a share of those paying at the start of the day (Stripe, trials left out). Thick line: 7-day average. Dashed line: the target, 8% a month, which is 0.28% a day. Updates by itself. Marks show releases.",
+      "name": "Paying subscribers lost · daily default",
+      "description": "Share of subscriptions paying at period start that ended during that period. Trials are excluded. Only complete periods are shown. The target is 8% per month. The moving average covers seven days in daily view.",
       "sql": "churn-by-day-paying-subscribers-lost",
-      "visual": "churn-by-day-paying-subscribers-lost"
+      "visual": "churn-by-day-paying-subscribers-lost",
+      "timeline": true
     },
     {
       "layout": {
@@ -43,10 +59,14 @@
         "x": 6,
         "y": 2
       },
-      "name": "Churn by week: paying subscribers lost",
-      "description": "Subscriptions that ended during the week, as a share of those paying on its Monday (Stripe, trials left out). Complete weeks only. Dashed line: the target, 8% a month, which is 1.93% a week. Updates by itself. Marks show releases.",
+      "name": "Paying subscribers lost · weekly default",
+      "description": "Share of subscriptions paying at period start that ended during that period. Trials are excluded. Only complete periods are shown. The target is 8% per month.",
       "sql": "churn-by-week-paying-subscribers-lost",
-      "visual": "churn-by-week-paying-subscribers-lost"
+      "visual": "churn-by-week-paying-subscribers-lost",
+      "timeline": true,
+      "parameters": {
+        "default_grain": "week"
+      }
     },
     {
       "layout": {
@@ -55,29 +75,50 @@
         "x": 0,
         "y": 7
       },
-      "name": "Churn in the two test groups: paying subscribers lost, by week",
-      "description": "Subscriptions that ended during the week, as a share of those paying on its Monday in each rollout group. Trials are excluded. Each point represents a complete week.",
+      "name": "Churn in the two test groups · weekly default",
+      "description": "Share of subscriptions paying at period start that ended during that period. Trials are excluded. Only complete periods are shown. The target is 8% per month. Each group has 200 accounts. The flags went on for the first group on 2 Dec.",
       "sql": "churn-in-the-two-test-groups-paying-subscribers-lost-by-week",
-      "visual": "churn-in-the-two-test-groups-paying-subscribers-lost-by-week"
+      "visual": "churn-in-the-two-test-groups-paying-subscribers-lost-by-week",
+      "timeline": true,
+      "parameters": {
+        "default_grain": "week"
+      }
     },
     {
       "layout": {
         "h": 6,
-        "w": 12,
+        "w": 6,
         "x": 0,
         "y": 12
       },
-      "name": "Conversation readiness within 5 minutes",
-      "description": "Daily, New York time. Record created is the median account rate for accounts with at least five eligible records. Transcript and combined are shares of automatically ended v3 conversations eventually listed on Home. The last day is partial.",
+      "name": "Fresh audio · Conversation readiness within 5 minutes",
+      "description": "Fresh audio means every required audio piece reached the server less than 10 minutes after its recording ended. Each line shows the share of automatically ended v3 conversations in this group that later appeared on Home and reached that milestone within 5 minutes of the last speech. Periods use New York time. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "conversation-readiness-within-5-minutes",
-      "filters": {
-        "dateRange": {
-          "date_from": "-8d",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
+      "visual": "conversation-readiness-within-5-minutes",
+      "parameters": {
+        "audio": "fresh"
       },
-      "visual": "conversation-readiness-within-5-minutes"
+      "show_description": true,
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 12
+      },
+      "name": "Old audio · Conversation readiness within 5 minutes",
+      "description": "Old audio means at least one required audio piece reached the server 10 minutes or more after its recording ended. Each line shows the share of automatically ended v3 conversations in this group that later appeared on Home and reached that milestone within 5 minutes of the last speech. Periods use New York time. Snapshot covers @@coverage@@. Boundary periods are partial.",
+      "sql": "conversation-readiness-within-5-minutes",
+      "visual": "conversation-readiness-within-5-minutes",
+      "parameters": {
+        "audio": "old"
+      },
+      "show_description": true,
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
@@ -86,7 +127,7 @@
         "x": 0,
         "y": 18
       },
-      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The seven speed charts follow your choice. The comparison above shows all three. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
+      "body": "## Choose what “ready” means\n\n[Card and transcript](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Card%20and%20transcript%22%7D)　•　[Transcript ready](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Transcript%20ready%22%7D)　•　[Record created](@@dashboard_url@@?query_variables=%7B%22conversation_readiness%22%3A%22Record%20created%22%7D)\n\nSelect a definition here or use **Conversation readiness** in the toolbar. The six speed charts follow your choice. The two charts above show all three measures separately for fresh and old audio. Conversations without enough information to classify their audio are excluded from both charts. The checkpoint table and deadline breakdown always explain **Card and transcript**.\n\nThe time charts below show fixed percentile lines. Record creation uses Firestore’s creation timestamp.\n\nThe clock starts at the last recorded speech. Firestore can create the record before or after the server stores the transcript. **Card and transcript** requires both. The app displays the card on Home separately.\n\nSpeed data through **@@cutoff_label@@**. The latest day is partial. Firestore snapshots are refreshed manually."
     },
     {
       "layout": {
@@ -144,7 +185,7 @@
         "y": 24
       },
       "name": "Five-minute readiness funnel · today",
-      "description": "Both paths start with the same eligible conversations and meet at metric 3. The middle bars show the independent record-creation and transcript checkpoints. Record creation uses the funnel population. The original account median is on the comparison chart.",
+      "description": "Both paths start with the same eligible conversations and meet at metric 3. The middle bars show the independent record-creation and transcript checkpoints. Record creation uses the funnel population.",
       "sql": "five-minute-readiness-funnel-today",
       "visual": "five-minute-readiness-funnel-today"
     },
@@ -179,10 +220,11 @@
         "x": 6,
         "y": 29
       },
-      "name": "Batch checkpoints reached within five minutes · by day",
-      "description": "Each line is the share of that day’s matched batch conversations with sufficient speech coverage at the named checkpoint by five minutes. All lines use the same daily denominator. The last day is partial.",
+      "name": "Batch checkpoints reached within five minutes",
+      "description": "Each line is the share of the period’s matched batch conversations with sufficient speech coverage at the named checkpoint by five minutes. All lines use the same denominator. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "batch-checkpoints-reached-within-five-minutes-by-day",
-      "visual": "batch-checkpoints-reached-within-five-minutes-by-day"
+      "visual": "batch-checkpoints-reached-within-five-minutes-by-day",
+      "timeline": true
     },
     {
       "layout": {
@@ -191,10 +233,11 @@
         "x": 0,
         "y": 35
       },
-      "name": "Where the first five minutes went · by day",
-      "description": "Mean seconds per complete ordered batch trace, from last speech until both are ready, capped at 300 seconds. Only time still waiting for a record after the transcript is counted in the last segment. Daily coverage is in the chart data.",
+      "name": "Where the first five minutes went",
+      "description": "Mean seconds per complete ordered batch trace, from last speech until both are ready, capped at 300 seconds. Only time still waiting for a record after the transcript is counted in the last segment. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "where-the-first-five-minutes-went-by-day",
-      "visual": "where-the-first-five-minutes-went-by-day"
+      "visual": "where-the-first-five-minutes-went-by-day",
+      "timeline": true
     },
     {
       "layout": {
@@ -204,13 +247,15 @@
         "y": 40
       },
       "name": "Time to each batch checkpoint · median",
-      "description": "Minutes from last recorded speech to each conversation checkpoint, with no upper time limit. Each stage includes conversations with matched batch audio and an observed timestamp for that stage. Latest day is partial. The final series also requires record creation.",
+      "description": "Minutes from last recorded speech to each conversation checkpoint, with no upper time limit. Each stage includes conversations with matched batch audio and an observed timestamp for that stage. The final series also requires record creation. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "batch-checkpoint-duration",
       "parameters": {
         "stat": "p50_s",
-        "mode": "elapsed"
+        "mode": "elapsed",
+        "calendar_metric": "elapsed_p50"
       },
-      "visual": "time-to-each-batch-checkpoint-median"
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
     },
     {
       "layout": {
@@ -220,13 +265,10 @@
         "y": 40
       },
       "name": "Time in each batch stage · median",
-      "description": "Uncapped minutes spent in each interval after last speech, per matched batch conversation with both timestamps present and in order. Late record creation contributes only after the transcript is ready. Each point is calculated from individual intervals.",
-      "sql": "batch-checkpoint-duration",
-      "parameters": {
-        "stat": "p50_s",
-        "mode": "interval"
-      },
-      "visual": "time-in-each-batch-stage-median"
+      "description": "Median minutes between adjacent checkpoints for matched batch conversations with both timestamps in order. To change only this tile, open ⋯ → Set override → Properties. Set age_bucket to Fresh audio or Old audio. Clear the property for All audio. Snapshot covers @@coverage@@. Boundary periods are partial.",
+      "sql": "batch-stage-median-by-audio",
+      "visual": "time-in-each-batch-stage-median",
+      "timeline": true
     },
     {
       "layout": {
@@ -236,13 +278,15 @@
         "y": 46
       },
       "name": "Time to each batch checkpoint · P90",
-      "description": "Minutes from last recorded speech to each conversation checkpoint, with no upper time limit. Each stage includes conversations with matched batch audio and an observed timestamp for that stage. Latest day is partial. The final series also requires record creation.",
+      "description": "Minutes from last recorded speech to each conversation checkpoint, with no upper time limit. Each stage includes conversations with matched batch audio and an observed timestamp for that stage. The final series also requires record creation. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "batch-checkpoint-duration",
       "parameters": {
         "stat": "p90_s",
-        "mode": "elapsed"
+        "mode": "elapsed",
+        "calendar_metric": "elapsed_p90"
       },
-      "visual": "time-to-each-batch-checkpoint-median"
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
     },
     {
       "layout": {
@@ -252,13 +296,15 @@
         "y": 46
       },
       "name": "Time in each batch stage · P90",
-      "description": "Uncapped minutes spent in each interval after last speech, per matched batch conversation with both timestamps present and in order. Late record creation contributes only after the transcript is ready. Each point is calculated from individual intervals.",
+      "description": "Uncapped minutes spent in each interval after last speech, per matched batch conversation with both timestamps present and in order. Late record creation contributes only after the transcript is ready. Each point is calculated from individual intervals. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "batch-checkpoint-duration",
       "parameters": {
         "stat": "p90_s",
-        "mode": "interval"
+        "mode": "interval",
+        "calendar_metric": "interval_p90"
       },
-      "visual": "time-in-each-batch-stage-median"
+      "visual": "time-in-each-batch-stage-median",
+      "timeline": true
     },
     {
       "layout": {
@@ -268,13 +314,15 @@
         "y": 52
       },
       "name": "Time to each batch checkpoint · P99",
-      "description": "Minutes from last recorded speech to each conversation checkpoint, with no upper time limit. Each stage includes conversations with matched batch audio and an observed timestamp for that stage. Latest day is partial. The final series also requires record creation.",
+      "description": "Minutes from last recorded speech to each conversation checkpoint, with no upper time limit. Each stage includes conversations with matched batch audio and an observed timestamp for that stage. The final series also requires record creation. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "batch-checkpoint-duration",
       "parameters": {
         "stat": "p99_s",
-        "mode": "elapsed"
+        "mode": "elapsed",
+        "calendar_metric": "elapsed_p99"
       },
-      "visual": "time-to-each-batch-checkpoint-median"
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
     },
     {
       "layout": {
@@ -284,13 +332,15 @@
         "y": 52
       },
       "name": "Time in each batch stage · P99",
-      "description": "Uncapped minutes spent in each interval after last speech, per matched batch conversation with both timestamps present and in order. Late record creation contributes only after the transcript is ready. Each point is calculated from individual intervals.",
+      "description": "Uncapped minutes spent in each interval after last speech, per matched batch conversation with both timestamps present and in order. Late record creation contributes only after the transcript is ready. Each point is calculated from individual intervals. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "batch-checkpoint-duration",
       "parameters": {
         "stat": "p99_s",
-        "mode": "interval"
+        "mode": "interval",
+        "calendar_metric": "interval_p99"
       },
-      "visual": "time-in-each-batch-stage-median"
+      "visual": "time-in-each-batch-stage-median",
+      "timeline": true
     },
     {
       "layout": {
@@ -311,10 +361,11 @@
         "x": 0,
         "y": 66
       },
-      "name": "Record created · daily readiness time",
-      "description": "Seconds from last recorded speech to Firestore document creation. Records already created at speech end take zero seconds. Every timed record counts once for accounts with 5+ eligible records that day. Read subsecond medians in the tooltip.",
+      "name": "Record created · readiness time",
+      "description": "Seconds from last recorded speech to Firestore document creation. Records already created at speech end take zero seconds. Every timed record counts once for accounts with 5+ eligible records that period. Read subsecond medians in the tooltip. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "record-created-daily-readiness-time",
-      "visual": "record-created-daily-readiness-time"
+      "visual": "record-created-daily-readiness-time",
+      "timeline": true
     },
     {
       "layout": {
@@ -323,28 +374,51 @@
         "x": 6,
         "y": 66
       },
-      "name": "Transcript ready · daily readiness time",
-      "description": "Minutes after last recorded speech among conversations with an observed completion. Each line is a fixed statistic. The latest day has less follow-up. See the completion coverage table for the eligible and timed counts.",
+      "name": "Transcript ready · readiness time",
+      "description": "Minutes after last recorded speech among conversations with an observed completion. Each line is a fixed statistic. Recent conversations have less follow-up. See the completion coverage table for the eligible and timed counts. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "daily-readiness-minutes",
       "parameters": {
-        "metric": "Transcript ready"
+        "metric": "Transcript ready",
+        "calendar_metric": "latency_text"
       },
-      "visual": "transcript-ready-daily-readiness-time"
+      "visual": "transcript-ready-daily-readiness-time",
+      "timeline": true
     },
     {
       "layout": {
         "h": 5,
-        "w": 12,
+        "w": 6,
         "x": 0,
         "y": 72
       },
-      "name": "Card and transcript · daily readiness time",
-      "description": "Minutes after last recorded speech among conversations with an observed completion. Each line is a fixed statistic. The latest day has less follow-up. See the completion coverage table for the eligible and timed counts.",
+      "name": "Card and transcript · readiness time",
+      "description": "Minutes after last recorded speech among conversations with an observed completion. Each line is a fixed statistic. Recent conversations have less follow-up. See the completion coverage table for the eligible and timed counts. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "daily-readiness-minutes",
       "parameters": {
-        "metric": "Card and transcript"
+        "metric": "Card and transcript",
+        "calendar_metric": "latency_both"
       },
-      "visual": "transcript-ready-daily-readiness-time"
+      "visual": "transcript-ready-daily-readiness-time",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "x": 6,
+        "y": 72,
+        "w": 6,
+        "h": 5
+      },
+      "name": "Home live transcript · verified passage on open",
+      "description": "Sampled first detail results after a mobile Home live-card tap. Ready is the earliest observed matching cached passage or its verified render. Render requires the tapped speech endpoint on screen. Times include waiting to open the app. Missing verification is counted separately. Older builds supply no observations.",
+      "sql": "home-live-passage",
+      "filters": {
+        "dateRange": {
+          "date_from": "-7d",
+          "explicitDate": false,
+          "excludeIncompletePeriods": false
+        }
+      },
+      "visual": "home-live-passage"
     },
     {
       "layout": {
@@ -360,10 +434,170 @@
     },
     {
       "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 0,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · median",
+      "description": "Median minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p50_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 4,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · P90",
+      "description": "P90 minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p90_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 8,
+        "y": 82
+      },
+      "name": "Manually ended · time to each batch checkpoint · P99",
+      "description": "P99 minutes from last recorded speech to each checkpoint, only for conversations a person closed with End. Same calculation and clock as the batch checkpoint chart, which covers conversations that ended by themselves. Each stage counts conversations with matched batch audio and a timestamp for that stage. No upper time limit. Data through @@cutoff_label@@.",
+      "sql": "manual-end-batch-checkpoints",
+      "parameters": {
+        "stat": "p99_seconds"
+      },
+      "visual": "time-to-each-batch-checkpoint-median",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 0,
+        "y": 88
+      },
+      "name": "After End · time to each stage · median",
+      "description": "Median minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
+      "sql": "after-end-time-to-each-stage",
+      "parameters": {
+        "stat": "p50_seconds"
+      },
+      "visual": "after-end-time-to-each-stage",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 4,
+        "y": 88
+      },
+      "name": "After End · time to each stage · P90",
+      "description": "P90 minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
+      "sql": "after-end-time-to-each-stage",
+      "parameters": {
+        "stat": "p90_seconds"
+      },
+      "visual": "after-end-time-to-each-stage",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 4,
+        "x": 8,
+        "y": 88
+      },
+      "name": "After End · time to each stage · P99",
+      "description": "P99 minutes from the End request reaching the server to each stage, for conversations a person closed with End. Conversation ready is the later of the card and the stored transcript; post-processing is delivery to apps and integrations. History starts Dec 3, 2026. The latest period lacks its slowest Ends. Data through @@cutoff_label@@.",
+      "sql": "after-end-time-to-each-stage",
+      "parameters": {
+        "stat": "p99_seconds"
+      },
+      "visual": "after-end-time-to-each-stage",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 94
+      },
+      "name": "After End · conversation ready (card and transcript)",
+      "description": "Minutes from the End request reaching the server until the card exists and its transcript is stored, for conversations a person closed with End. Each line is a fixed statistic, log scale; already stored at End counts as zero. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "1"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 94
+      },
+      "name": "After End · title",
+      "description": "Minutes from the End request reaching the server until the conversation has its first valid title, for conversations a person closed with End. Each line is a fixed statistic, log scale; already titled at End counts as zero. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "2"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 100
+      },
+      "name": "After End · summary",
+      "description": "Minutes from the End request reaching the server until the summary is stored, for conversations a person closed with End. Each line is a fixed statistic, log scale. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "3"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 100
+      },
+      "name": "After End · post-processing (apps and integrations)",
+      "description": "Minutes from the End request reaching the server until the finished conversation is delivered to the person's apps and integrations, the last step the row records. Each line is a fixed statistic, log scale. Only Ends with a stored End time are timed. The latest period lacks its slowest Ends until a later refresh. Data through @@cutoff_label@@.",
+      "sql": "after-end-stage-times",
+      "parameters": {
+        "stage": "4"
+      },
+      "visual": "after-end-stage-times",
+      "timeline": true
+    },
+    {
+      "layout": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 106
       },
       "name": "Where time goes before five-minute readiness",
       "description": "Each rate uses the path and denominator on its row. Unknown timing stays in the denominator. Batch and fallback transcript counts add to metric 2. Record creation and transcript can happen in either order. The final all-paths row equals metric 3. Today and trailing seven days end at the dashboard snapshot cutoff.",
@@ -375,56 +609,31 @@
         "h": 5,
         "w": 12,
         "x": 0,
-        "y": 90
+        "y": 114
       },
       "body": "### Where we still need timing\n\n**Capture and upload.** Link the device’s last speech, file seal and first upload attempt to the server’s existing upload-arrival timestamp. Count eligible capture windows even when they never produce a Home record.\n\n**Batch and live transcription.** Link the first worker lease and result to each audio piece to separate queue wait from processing. For live audio, link the last required frame received, final words returned and transcript written.\n\n**Conversation builder.** Link the first eligible wake and first pass to the existing record-creation timestamp using stable capture, recording and conversation IDs. Track intentional settling separately from queue time.\n\nUse the original event time and deduplicate retries. The Home render is a separate client-side measure."
     },
     {
       "layout": {
         "h": 5,
-        "w": 12,
-        "x": 0,
-        "y": 95
-      },
-      "name": "Readiness by hour and audio age",
-      "description": "Latest 48 hours. Fresh audio reached the server within 10 minutes of capture. Record creation covers all audio and has no audio-age split.",
-      "sql": "readiness-by-hour-and-audio-age",
-      "selector": true,
-      "filters": {
-        "dateRange": {
-          "date_from": "-2d",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "readiness-by-hour-and-audio-age"
-    },
-    {
-      "layout": {
-        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 100
+        "y": 119
       },
       "name": "Readiness by rollout group",
-      "description": "All audio, by New York day. Compare the reliability-flag rollout group with its matched control. Each line uses the selected definition within its own group.",
+      "description": "All audio, in New York time. Compare the reliability-flag rollout group with its matched control. Each line uses the selected definition within its own group. Snapshot covers @@coverage@@. Boundary periods are partial.",
       "sql": "readiness-by-rollout-group",
       "selector": true,
-      "filters": {
-        "dateRange": {
-          "date_from": "-8d",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "readiness-by-rollout-group"
+      "visual": "readiness-by-rollout-group",
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
         "h": 5,
         "w": 6,
         "x": 6,
-        "y": 100
+        "y": 119
       },
       "name": "Readiness at the five-minute deadline",
       "description": "All audio. Transcript mode also shows how long late transcripts took. Record and combined modes split each window into ready and missed.",
@@ -437,7 +646,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 105
+        "y": 124
       },
       "name": "Which deadline did we miss?",
       "description": "Percentage points of the selected metric missed for each reason. Transcript misses use one observed reason per conversation. Combined adds records that arrived late despite an on-time transcript. Record creation only identifies a missed creation deadline.",
@@ -448,7 +657,7 @@
     {
       "layout": {
         "x": 0,
-        "y": 111,
+        "y": 130,
         "w": 12,
         "h": 2
       },
@@ -457,134 +666,184 @@
     {
       "layout": {
         "x": 0,
-        "y": 113,
+        "y": 132,
         "w": 6,
         "h": 5
       },
-      "name": "Diagnostic screen opens and unique openers · by day",
+      "name": "Diagnostic screen opens and unique openers · daily default",
       "description": "Mobile diagnostic screen entries, including repeat visits, and distinct people who opened the screen in the period. Partial periods include only events in the selected date range.",
       "sql": "diagnostic-opens",
       "parameters": {
-        "bucket": "toDate(timestamp)"
+        "default_grain": "day",
+        "default_start": "today() - 30"
       },
-      "filters": {
-        "dateRange": {
-          "date_from": "-30d",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "diagnostic-screen-opens-and-unique-openers-by-day"
+      "visual": "diagnostic-screen-opens-and-unique-openers-by-day",
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
         "x": 6,
-        "y": 113,
+        "y": 132,
         "w": 6,
         "h": 5
       },
-      "name": "Diagnostic openers per 100 conversation readers · by day",
+      "name": "Diagnostic openers per 100 conversation readers · daily default",
       "description": "Distinct mobile diagnostic openers divided by distinct mobile conversation readers in the same period. The two groups can overlap. This reproduces the ratio used in the churn analysis.",
       "sql": "diagnostic-opens",
       "parameters": {
-        "bucket": "toDate(timestamp)"
+        "default_grain": "day",
+        "default_start": "today() - 30"
       },
-      "filters": {
-        "dateRange": {
-          "date_from": "-30d",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "diagnostic-openers-per-100-conversation-readers-by-day"
+      "visual": "diagnostic-openers-per-100-conversation-readers-by-day",
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
         "x": 0,
-        "y": 118,
+        "y": 137,
         "w": 6,
         "h": 5
       },
-      "name": "Diagnostic screen opens and unique openers · by week",
+      "name": "Diagnostic screen opens and unique openers · weekly default",
       "description": "Mobile diagnostic screen entries, including repeat visits, and distinct people who opened the screen in the period. Partial periods include only events in the selected date range.",
       "sql": "diagnostic-opens",
       "parameters": {
-        "bucket": "toStartOfWeek(timestamp, 1)"
+        "default_grain": "week",
+        "default_start": "today() - 84"
       },
-      "filters": {
-        "dateRange": {
-          "date_from": "-12w",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "diagnostic-screen-opens-and-unique-openers-by-day"
+      "visual": "diagnostic-screen-opens-and-unique-openers-by-day",
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
         "x": 6,
-        "y": 118,
+        "y": 137,
         "w": 6,
         "h": 5
       },
-      "name": "Diagnostic openers per 100 conversation readers · by week",
+      "name": "Diagnostic openers per 100 conversation readers · weekly default",
       "description": "Distinct mobile diagnostic openers divided by distinct mobile conversation readers in the same period. The two groups can overlap. This reproduces the ratio used in the churn analysis.",
       "sql": "diagnostic-opens",
       "parameters": {
-        "bucket": "toStartOfWeek(timestamp, 1)"
+        "default_grain": "week",
+        "default_start": "today() - 84"
       },
-      "filters": {
-        "dateRange": {
-          "date_from": "-12w",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "diagnostic-openers-per-100-conversation-readers-by-day"
+      "visual": "diagnostic-openers-per-100-conversation-readers-by-day",
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
         "x": 0,
-        "y": 123,
+        "y": 142,
         "w": 6,
         "h": 5
       },
-      "name": "Diagnostic screen opens and unique openers · by month",
+      "name": "Diagnostic screen opens and unique openers · monthly default",
       "description": "Mobile diagnostic screen entries, including repeat visits, and distinct people who opened the screen in the period. Partial periods include only events in the selected date range.",
       "sql": "diagnostic-opens",
       "parameters": {
-        "bucket": "toStartOfMonth(timestamp)"
+        "default_grain": "month",
+        "default_start": "addMonths(today(), -6)"
       },
-      "filters": {
-        "dateRange": {
-          "date_from": "-6m",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
-      },
-      "visual": "diagnostic-screen-opens-and-unique-openers-by-day"
+      "visual": "diagnostic-screen-opens-and-unique-openers-by-day",
+      "timeline": true,
+      "filters": {}
     },
     {
       "layout": {
         "x": 6,
-        "y": 123,
+        "y": 142,
         "w": 6,
         "h": 5
       },
-      "name": "Diagnostic openers per 100 conversation readers · by month",
+      "name": "Diagnostic openers per 100 conversation readers · monthly default",
       "description": "Distinct mobile diagnostic openers divided by distinct mobile conversation readers in the same period. The two groups can overlap. This reproduces the ratio used in the churn analysis.",
       "sql": "diagnostic-opens",
       "parameters": {
-        "bucket": "toStartOfMonth(timestamp)"
+        "default_grain": "month",
+        "default_start": "addMonths(today(), -6)"
       },
-      "filters": {
-        "dateRange": {
-          "date_from": "-6m",
-          "explicitDate": false,
-          "excludeIncompletePeriods": false
-        }
+      "visual": "diagnostic-openers-per-100-conversation-readers-by-day",
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 147,
+        "w": 12,
+        "h": 8
       },
-      "visual": "diagnostic-openers-per-100-conversation-readers-by-day"
+      "name": "Automatic cards · saved words to creation · trailing 7 days",
+      "description": "Pooled durations for eventually listed automatic conversations. Creation uses Firestore createTime. Sampled writes show builder decisions and observed finished publication. Counts include every eligible card and show missing timing.",
+      "sql": "automatic-card-builder-week",
+      "visual": "automatic-card-builder-week"
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 155,
+        "w": 12,
+        "h": 2
+      },
+      "body": "## New accounts: first week\n\nEach point groups accounts by their sign-up day in New York, from 30 days ago through today. Activity counts during the first seven UTC calendar days, including the sign-up day. Recent cohorts are still accumulating activity. Reading means opening a conversation in the mobile or Mac app. MCP retrieval means a successful call from a connected assistant.",
+      "agent_context": "Rebuild these four insights from scripts/product-telemetry/readiness/dashboard.json and its new-accounts queries and visuals. The denominator counts people with Account Created on each New York sign-up date. Each outcome uses the first seven UTC dates. Keep dates without sign-ups blank. Capture Day Marked, Add MCP Server Opened and MCP Active switched to full collection on Dec 6, 2026 at 05:02 UTC."
+    },
+    {
+      "layout": {
+        "x": 0,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · 2+ reading days in the first week",
+      "description": "Share of new accounts that opened a conversation on at least one or two distinct days in their first 7 UTC calendar days. Grouped by sign-up date in New York. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-reading",
+      "visual": "new-accounts-reading",
+      "show_description": false
+    },
+    {
+      "layout": {
+        "x": 3,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · 3+ capture days in the first week",
+      "description": "Share of new accounts with capture marks on at least one or three of their first 7 UTC calendar days. Dates before Dec 5, 2026 are blank because capture tracking was incomplete. Dec 5–6 may undercount during the switch from sampled to full collection. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-capture",
+      "visual": "new-accounts-capture",
+      "show_description": true
+    },
+    {
+      "layout": {
+        "x": 6,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · aha moments in the first week, by type",
+      "description": "Share of new accounts that reached each value moment in their first 7 UTC calendar days. Grouped by sign-up date in New York. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-aha-moments",
+      "visual": "new-accounts-aha-moments",
+      "show_description": false
+    },
+    {
+      "layout": {
+        "x": 9,
+        "y": 157,
+        "w": 3,
+        "h": 5
+      },
+      "name": "New accounts · MCP set-up in the first week",
+      "description": "Share of new accounts that opened MCP set-up, connected a client or retrieved through MCP in their first 7 UTC calendar days. Earlier cohorts may undercount opens and connections because coverage became complete on Dec 6, 2026. Recent cohorts are still accumulating activity.",
+      "sql": "new-accounts-mcp-setup",
+      "visual": "new-accounts-mcp-setup",
+      "show_description": true
     }
   ]
 }

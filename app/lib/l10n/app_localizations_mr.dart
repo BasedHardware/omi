@@ -13,7 +13,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'साधारण दर १२ तासांनी प्रत्येक भागाच्या रेकॉर्डिंगच्या अचूक वेळा, अपलोड आणि पुष्टीची स्थिती तसेच डिव्हाइसची स्थिती Omi सहाय्य टीमसोबत शेअर करा. अहवाल तुमच्या खात्याशी जोडलेले असतात आणि ३० दिवस ठेवले जातात. त्यात ऑडिओ किंवा संभाषणाचा मजकूर नसतो. ही स्क्रीन उघडल्यावरही अहवाल पाठवला जातो, दर मिनिटाला जास्तीत जास्त एकदा.';
+      'गहाळ रेकॉर्डिंगची तपासणी करण्यासाठी रेकॉर्डिंगची वेळ, अपलोडची स्थिती आणि डिव्हाइसची स्थिती Omi सपोर्टला पाठवा. अहवालांमध्ये ऑडिओ किंवा प्रतिलेख नसतात.';
 
   @override
   String get sessionExpiredSignInAgain => 'सत्राची मुदत संपली — पुन्हा साइन इन करा.';
@@ -225,34 +225,34 @@ class AppLocalizationsMr extends AppLocalizations {
   String get tapSyncToStart => 'सुरू करण्यासाठी सिंक टॅप करा';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'तुम्ही पेंडेंट घालणे का बंद केले?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'घालण्यास अस्वस्थ वाटते';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'विसरायचे किंवा सवयच झाली नाही';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'चार्ज करणे त्रासदायक आहे';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'पुरेसे उपयुक्त नाही';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'डिव्हाइसची समस्या';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'इतर';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'टीप जोडा (ऐच्छिक)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'टीप पाठवा';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'तुमची प्रतिक्रिया सामायिक केल्याबद्दल धन्यवाद';
 
   @override
   String get pendantNotConnected => 'पेंडेंट कनेक्ट नाही. सिंक करण्यासाठी कनेक्ट करा.';
@@ -291,7 +291,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'यामुळे $count संभाषण एकात विलीन होतील. सर्व सामग्री विलीन आणि पुनः निर्मित केली जाईल.';
+    return 'यामुळे $count संभाषणे एकात विलीन होतील. मूळ संभाषणे हटवली जातील आणि ती पुनर्संचयित करता येणार नाहीत.';
   }
 
   @override
@@ -477,7 +477,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get integrations => 'एकीकरण';
 
   @override
-  String get feedbackBug => 'प्रतिक्रिया / बग';
+  String get suggestFeature => 'वैशिष्ट्य सुचवा';
 
   @override
   String get helpCenter => 'मदत केंद्र';
@@ -959,16 +959,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'या महिन्यात $used of $limit शब्द वापरले';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'या महिन्यात $used of $limit अंतर्दृष्टी मिळवली';
-  }
-
-  @override
   String get visibility => 'दृश्यमानता';
 
   @override
@@ -981,10 +971,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get showShortConversationsDesc => 'मर्यादेपेक्षा लहान संभाषण प्रदर्शित करा';
 
   @override
-  String get showDiscardedConversations => 'त्याग केलेले संभाषण दाखवा';
+  String get showDiscardedConversations => 'फिल्टर केलेली संभाषणे दाखवा';
 
   @override
-  String get showDiscardedConversationsDesc => 'त्याग केलेले चिन्हांकित संभाषण समाविष्ट करा';
+  String get showDiscardedConversationsDesc => 'फिल्टर केलेली आणि पार्श्वभूमी आवाजाची संभाषणे होमवर समाविष्ट करा';
 
   @override
   String get shortConversationThreshold => 'लघु संभाषण मर्यादा';
@@ -1462,9 +1452,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi मध्ये मोफत. तुम्ही तुमच्या ट्रान्स्क्रिप्शन प्रदात्याला थेट पैसे देता.';
-
-  @override
-  String get freeMinutesMonth => '300 मुक्त मिनिटे/महिना समाविष्ट. अमर्यादित ';
 
   @override
   String get omiUnlimited => 'Omi अमर्यादित';
@@ -4595,9 +4582,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'कोणतेही विशिष्ट डेटा प्रवेश कॉन्फ़िगर केलेला नाही.';
 
   @override
-  String get basicPlanDescription => '३०० प्रीमियम मिनिटे + डिव्हाइसवर अनलिमिटेड';
-
-  @override
   String get minutes => 'मिनिटे';
 
   @override
@@ -5866,10 +5850,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get cloudProvider => 'क्लाउड प्रदाता';
 
   @override
-  String get premiumMinutesInfo =>
-      'दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा.';
-
-  @override
   String get viewUsage => 'वापर पहा';
 
   @override
@@ -5946,10 +5926,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'बॅटरी ड्रेन लक्षणीयरित्या वाढेल.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7674,6 +7650,9 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'या कनेक्शनसाठी पुन्हा साइन इन करणे आवश्यक आहे.';
+
+  @override
   String get mcpConnectionFailed => 'MCP सर्व्हरशी जोडणे अयशस्वी झाले';
 
   @override
@@ -8413,6 +8392,14 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'तुमची मोफत चाचणी $date पर्यंत चालेल. त्यापूर्वी तुम्ही काहीही भरत नाही.';
+  }
+
+  @override
+  String get keepMyTrial => 'माझी चाचणी ठेवा';
+
+  @override
   String get ifYouCancel => 'जर तू रद्द करतोस:';
 
   @override
@@ -9070,6 +9057,17 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'सिंक होण्याची प्रतीक्षा';
+
+  @override
+  String get syncStatusAutoUploadOff => 'स्वयंचलित अपलोड बंद आहे';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'तुम्ही तुमचा स्वतःचा ट्रान्सक्रिप्शन प्रदाता वापरता, त्यामुळे स्वयंचलित अपलोड बंद आहे. “सिंक करा” ही रेकॉर्डिंग Omi कडे पाठवते.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“स्वयंचलित सिंक” बंद असल्यामुळे स्वयंचलित अपलोड बंद आहे. “सिंक करा” ही रेकॉर्डिंग Omi कडे पाठवते.';
 
   @override
   String get syncStatusRetrying => 'प्रक्रिया करता आली नाही — पुन्हा प्रयत्न';
@@ -10174,6 +10172,17 @@ class AppLocalizationsMr extends AppLocalizations {
       locale: localeName,
       other: '$count कार्ये',
       one: '1 कार्य',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'तुमची $count कामे अपूर्ण आहेत',
+      one: 'तुमचे १ काम अपूर्ण आहे',
     );
     return '$_temp0';
   }
@@ -11966,6 +11975,19 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi अपडेट करा';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version आवृत्ती तयार आहे';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version तयार आहे';
+  }
+
+  @override
   String get updateAvailableTitle => 'अपडेट उपलब्ध आहे';
 
   @override
@@ -12556,7 +12578,8 @@ class AppLocalizationsMr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'अजून एकही पास नाही';
 
   @override
-  String get dreamReportEmptyBody => 'Dream साधारण दर तासाला तुमच्या खात्यात काय बदलले ते पाहते.';
+  String get dreamReportEmptyBody =>
+      'नवीन ऍक्टिव्हिटी जमा झाल्यावर, किंवा तुम्ही आता चालवा टॅप केल्यावर, Dream पार्श्वभूमीवर एक फेरी चालवते.';
 
   @override
   String get dreamReportScheduled => 'शेड्यूल केलेले';
@@ -13345,9 +13368,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get connectAnAgent => 'एजंट कनेक्ट करा';
 
   @override
-  String get connectAnAgentSubtitle => 'Claude, ChatGPT, Codex किंवा कोणत्याही एजंटसाठी सेटअप प्रॉम्प्ट मिळवा';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return '$amount ऑडिओ सिंक होत आहे';
   }
@@ -13582,29 +13602,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get activityAttentionSemantics => 'अ‍ॅक्टिव्हिटी, लक्ष द्या';
 
   @override
-  String get connectAgentHeadline => 'ChatGPT आणि तुमच्या AI एजंट्समध्ये तुमची Omi स्मृती वापरा';
-
-  @override
-  String get connectAgentIntro =>
-      'एकदा कनेक्ट करा. मग त्यांना तुमच्या संभाषणांबद्दल, स्मृतींबद्दल आणि कार्यांबद्दल विचारा.';
-
-  @override
-  String get connectAgentOneTap => 'एका टॅपमध्ये';
-
-  @override
-  String get connectAgentComputerAgents => 'स्वतःचा संगणक असलेले एजंट';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'एक प्रॉम्प्ट कॉपी करा. Omi फक्त त्या एजंटसाठी एक की तयार करते आणि ती सुरक्षितपणे पाठवते.';
-
-  @override
-  String get connectAgentOtherAgent => 'इतर एजंट';
-
-  @override
-  String get connectAgentKeyActive => 'की सक्रिय';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'शेवटचा वापर $time';
   }
@@ -13622,26 +13619,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT कनेक्ट करा';
 
   @override
-  String get connectChatGptSubtitle =>
-      'सुमारे 30 सेकंद लागतात. तुम्ही ChatGPT मध्येच मंजुरी देता आणि ते तुमच्या फोन व संगणकावर चालते.';
-
-  @override
   String get connectChatGptStepOpen => 'आम्ही ChatGPT मध्ये Omi उघडतो';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT थेट Omi अ‍ॅप पेजवर उघडते.';
 
   @override
   String get connectChatGptStepApprove => '\"कनेक्ट करा\" वर टॅप करा, मग Omi मध्ये साइन इन करा';
 
   @override
-  String get connectChatGptStepApproveBody => 'इथे वापरता तेच खाते वापरा.';
-
-  @override
   String get connectChatGptStepReturn => 'Omi वर परत या';
-
-  @override
-  String get connectChatGptStepReturnBody => 'आम्ही कनेक्शन आपोआप तपासतो.';
 
   @override
   String get openChatGpt => 'ChatGPT उघडा';
@@ -13680,25 +13664,9 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'एक प्रॉम्प्ट पेस्ट करा. $name स्वतःच्या संगणकावर Omi सेट अप करते.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'एक प्रॉम्प्ट पेस्ट करा. तुमचा एजंट स्वतःच्या संगणकावर Omi सेट अप करतो.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '“$name” की तयार केली';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'प्रॉम्प्टमध्ये की नसते, फक्त एकदाच वापरता येणारी लिंक असते. ती एकदाच उघडते आणि 1 तासात कालबाह्य होते. की इथून कधीही रद्द करा.';
-
-  @override
-  String get connectAgentPreparing => 'की आणि सुरक्षित लिंक तयार होत आहे…';
 
   @override
   String get connectAgentPrepareFailed => 'की तयार करता आली नाही. तुमचे कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.';
@@ -13707,16 +13675,8 @@ class AppLocalizationsMr extends AppLocalizations {
   String get copyPrompt => 'प्रॉम्प्ट कॉपी करा';
 
   @override
-  String get connectAgentNewLink => 'लिंक कालबाह्य झाली? नवीन तयार करा';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name कनेक्ट आहे';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name कडे Omi की आहे. प्रवेश थांबवण्यासाठी ती रद्द करा. तुम्ही कधीही पुन्हा कनेक्ट करू शकता.';
   }
 
   @override
@@ -13730,41 +13690,10 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'या संभाषणाबद्दल विचारा';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'तुमचा प्रश्न तयार ठेवून ChatGPT उघडते. ते Omi द्वारे संभाषण शोधते, त्यामुळे तुम्हाला ट्रान्सक्रिप्ट पेस्ट करावे लागत नाही.';
-
-  @override
-  String get askYourQuestion => 'तुमचा प्रश्न';
-
-  @override
-  String get askSuggestFollowUp => 'या संभाषणावरून फॉलो-अप ईमेलचा मसुदा तयार कर.';
-
-  @override
-  String get askSuggestCommitments => 'या संभाषणात मी काय करण्याचे वचन दिले?';
-
-  @override
-  String get askSuggestDoc => 'या संभाषणाचा एक छोटा दस्तऐवज बनव.';
-
-  @override
-  String get askInChatGpt => 'ChatGPT ला विचारा';
-
-  @override
-  String get copyForAnyApp => 'कोणत्याही अ‍ॅपसाठी कॉपी करा';
-
-  @override
-  String get askConnectChatGptFirst => 'तुमच्या संभाषणांबद्दल विचारण्यासाठी एकदा ChatGPT कनेक्ट करा.';
-
-  @override
   String get reconnect => 'पुन्हा कनेक्ट करा';
 
   @override
   String get chatGptNeedsReconnect => 'अधिक प्रवेश आवश्यक आहे. निराकरणासाठी पुन्हा कनेक्ट करा.';
-
-  @override
-  String get connectAgentWaiting => 'एजंटने त्याची की वापरण्याची प्रतीक्षा आहे';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -14173,16 +14102,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'तुम्ही या महिन्याची मर्यादा गाठली आहे. तुमच्या रेकॉर्डिंग जतन केल्या आहेत आणि मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिल्या जातील.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'नवीन रेकॉर्डिंग या फोनवर लिहिल्या जातील. प्रतीक्षेतील रेकॉर्डिंग मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिल्या जातील.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'रेकॉर्डिंग, $time';
   }
@@ -14204,18 +14123,8 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिले जाईल';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration प्रतीक्षेत';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'मर्यादा $date रोजी रीसेट झाल्यानंतर लिहिले जाईल';
   }
 
   @override
@@ -14690,6 +14599,16 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'वार्षिक: पहिल्या वर्षी दरमहा $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'वार्षिक बिल: पहिल्या वर्षी $price, नंतर दरवर्षी $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'तोच प्लॅन, वर्षातून एकदा पेमेंट';
 
   @override
@@ -14701,10 +14620,23 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'पहिले वर्ष';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'दरमहा $monthly, वार्षिक $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'आज देय';
 
   @override
   String get yearlySwitchRenews => 'नूतनीकरण';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date रोजी $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'या महिन्याच्या उरलेल्या कालावधीचे क्रेडिट समाविष्ट आहे.';
@@ -15284,6 +15216,22 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'तुमचे $yearly चे वार्षिक पेमेंट पूर्ण झाले नाही. $date रोजी किंवा त्यानंतर आम्ही तुम्हाला दरमहा $monthly च्या मासिक प्लॅनवर हलवू. वार्षिक प्लॅनवर राहण्यासाठी तुमचे कार्ड अपडेट करा, किंवा $settings मध्ये रद्द करा.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'तुम्ही आता मासिक प्लॅनवर आहात';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date रोजी $price आकारले गेले आणि हे दरमहा नूतनीकरण होते. $settings मध्ये रद्द करा. परताव्यासाठी $email वर लिहा.';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan परत मिळवण्यासाठी कार्ड अपडेट करा';
   }
@@ -15370,12 +15318,7 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'या महिन्याची $minutes मिनिटे वापरली गेली आहेत';
-  }
-
-  @override
-  String get freeCapBody => 'Omi अजूनही रेकॉर्ड करत आहे. ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा.';
+  String get freeCapBody => 'Omi अजूनही रेकॉर्ड करत आहे.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15388,6 +15331,12 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'तुमची प्रतीक्षेतील रेकॉर्डिंग्ज ट्रान्सक्राइब करते';
+
+  @override
+  String get planChoiceRowTitle => 'Omi अजूनही रेकॉर्ड करत आहे';
+
+  @override
+  String get planChoiceRowSubtitle => 'ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा';
 
   @override
   String get freeCapPhoneSubtitle => 'मोफत. तुम्ही परत बदलेपर्यंत चालू राहते.';
@@ -15466,6 +15415,9 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'सर्व्हरवर प्रतीक्षेत असलेले अपलोड';
+
+  @override
+  String get syncSectionUploaded => 'अपलोड झाले';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'तुमचा ऑडिओ तुमच्या डिव्हाइसवर किंवा फोनवर सुरक्षित आहे';
@@ -15664,6 +15616,12 @@ class AppLocalizationsMr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ऑर्डर दिली आहे. पुष्टीकरणासाठी तुमचा ईमेल तपासा.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'प्रीपेड कोड वापरा';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'येथे फक्त पूर्ण आगाऊ पैसे भरलेले कोड वापरता येतात.';
+
+  @override
   String get prepaidCodeEntry => 'कोड आहे?';
 
   @override
@@ -15737,19 +15695,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'रिफ्रेश करण्यासाठी Omi पुनः सुरू करा';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'आपले मिनिटे नूतनीकृत झाल्यावर $date रोजी प्रक्रिया होईल';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'किंवा प्लॅन अपग्रेड करून त्यांची लगेच प्रक्रिया करा';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date रोजी प्रक्रिया';
-  }
 
   @override
   String get transcriptHoldLineHint => 'कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.';
@@ -15903,6 +15848,15 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pairingConnected => 'कनेक्ट झाले';
 
   @override
+  String get pairingClosedCheckLight => 'दिवा नाही? चालू करण्यासाठी बटण एकदा दाबा.';
+
+  @override
+  String get pairingClosedCheckCharge => 'अजूनही दिवा नाही? काही मिनिटे चार्ज करा.';
+
+  @override
+  String get pairingClosedCheckNear => 'तुमचे डिव्हाइस फोनजवळ धरा आणि पुन्हा प्रयत्न करा.';
+
+  @override
   String get pairingPickerClosed => 'पेअरिंग विंडो बंद झाली.';
 
   @override
@@ -15966,7 +15920,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
+      'Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16085,7 +16039,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get homeLockedSubtitle => 'सुरक्षित ठेवले आहे · वाचण्यासाठी अनलॉक करा';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'तुमची मर्यादा रीसेट होईपर्यंत सुरक्षित ठेवले आहे';
+  String get homeLockedSubtitleNoPlans => 'सुरक्षित साठवले · प्रक्रियेसाठी अपग्रेड करा';
 
   @override
   String get homeTakingLonger => 'सामान्यपेक्षा जास्त वेळ लागत आहे';
@@ -16215,28 +16169,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get connectClaudeTitle => 'Claude कनेक्ट करा';
 
   @override
-  String get connectClaudeSubtitle =>
-      'सुमारे एक मिनिट लागतो. Claude मध्ये Omi एकदाच जोडा; ते तुमच्या फोन आणि संगणकावर काम करेल.';
-
-  @override
   String get connectClaudeStepCopy => 'आम्ही Omi सर्व्हरची लिंक कॉपी करतो';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Claude उघडल्यावर लिंक तुमच्या क्लिपबोर्डवर असेल.';
 
   @override
   String get connectClaudeStepAdd => 'ती कस्टम कनेक्टरमध्ये पेस्ट करा';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude मध्ये कस्टम कनेक्टर जोडा हा फॉर्म उघडेल. त्याचे नाव Omi ठेवा आणि लिंक पेस्ट करा.';
-
-  @override
   String get connectClaudeStepApprove => 'जोडा, मग कनेक्ट करा टॅप करा आणि Omi मध्ये साइन इन करा';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'तुम्ही इथे वापरता तेच खाते वापरा आणि मग परत या. आम्ही कनेक्शन आपोआप तपासू.';
 
   @override
   String get connectClaudeOpen => 'लिंक कॉपी करा आणि Claude उघडा';
@@ -16251,32 +16190,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude यापुढे तुमच्या Omi स्मृती, संभाषणे किंवा कार्ये वाचू शकणार नाही.';
 
   @override
-  String get connectAiPromptTitle => 'तुम्ही आधीपासून वापरत असलेल्या AI मध्ये Omi आणा';
-
-  @override
-  String get connectAiPromptSubtitle => 'एकदा कनेक्ट करा, मग तुमची संभाषणे, स्मृती आणि कार्यांबद्दल विचारा.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'एक टॅप';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'सुमारे एक मिनिट';
-
-  @override
-  String get connectAiPromptNoAiTools => 'मी AI टूल्स वापरत नाही';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Claude ने OAuth क्लायंट ID विचारल्यास, $clientId टाका आणि क्लायंट सिक्रेट रिकामे ठेवा.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'सेटिंग्ज › $destination मध्ये कधीही कनेक्ट करू शकता.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor आणि आणखी';
 
   @override
   String get connectAiPromptGearHint => 'सेटिंग्जमध्ये कधीही ChatGPT, Claude किंवा तुमचे एजंट कनेक्ट करा.';
@@ -16351,7 +16267,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा.';
+      'या फोनवर आधीच सेट केलेली डिव्हाइस वरील यादीत दिसतात आणि नवीन डिव्हाइस जोडताना ती दिसणार नाहीत. यादीत नाहीत का? डिव्हाइस चालू करा, तुमच्या फोनजवळ धरा आणि नंतर जोडा.';
 
   @override
   String get voiceSetupTitle => 'आवाज ओळखण्यासाठी Omi ला शिकवा';
@@ -16467,6 +16383,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'संभाषण संपवा आणि शिकवा';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.';
 
   @override
@@ -16525,6 +16448,18 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'प्रक्रियेसाठी प्रतीक्षा';
+
+  @override
+  String get heldAudioWaitingStatus => 'प्रक्रियेसाठी प्रतीक्षा';
+
+  @override
+  String get heldAudioKeptNotice => 'आपल्या फोनवर साठवले आहे. आमचे सर्व्हर ते 60 दिवस साठवून ठेवतात.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'आता प्रक्रिया करण्यासाठी अपग्रेड करा';
+
+  @override
   String get cloudHeldAudioBody =>
       'आत्ताच प्रक्रिया केल्यास या महिन्याची मिनिटे वापरली जातील; सर्वात नवीन रेकॉर्डिंग आधी.';
 
@@ -16546,29 +16481,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'प्रक्रियेसाठी काहीही प्रतीक्षेत नाही';
-
-  @override
-  String get onTheWayCloudHeldTitle => 'मिनिटे रीसेट होण्याची प्रतीक्षा';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date नंतर मोफत प्रक्रिया होईल';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा';
-  }
 
   @override
   String get onDeviceChargingOnly => 'चार्जिंग सुरू असतानाच डाउनलोड करा';
@@ -16655,4 +16567,997 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get recapNoTasks => 'या रिकॅपमध्ये नवीन कार्ये नाहीत.';
+
+  @override
+  String get newOwnerOfferTitle => 'जाण्यापूर्वी';
+
+  @override
+  String get newOwnerOfferSubtitle => 'नवीन मालकांसाठी एकदाच मिळणाऱ्या किमतीत Omi Pro चे पहिले वर्ष मिळवा.';
+
+  @override
+  String get newOwnerOfferPeriod => 'पहिल्या वर्षासाठी';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'नंतर $regular/वर्ष. कधीही रद्द करा.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'ऑफर $date रोजी संपेल';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'ऑफर घ्या';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'आज $price आकारले जातील. सेटिंग्ज > योजना आणि वापर मध्ये रद्द न केल्यास $regular/वर्ष दराने नूतनीकरण होईल.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro चे पहिले वर्ष $price मध्ये, $date पर्यंत';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'नवीन मालक किमतीचा शेवटचा दिवस';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return '$price मध्ये Pro चे पहिले वर्ष ही ऑफर $date रोजी संपेल';
+  }
+
+  @override
+  String get connectAgentAdd => 'एजंट जोडा';
+
+  @override
+  String get connectAgentAddTitle => 'एजंट जोडा';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, माझा असिस्टंट…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'एजंटसाठी नाव टाका.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max अक्षरे किंवा त्याहून कमी वापरा.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)” न वापरता दुसरे नाव द्या.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '$name या नावाचा एजंट आधीच जोडला आहे. त्याऐवजी यादीतून तो उघडा.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'की कॉपी झाली. ती फक्त तुमच्या एजंटच्या गुपित-व्हॉल्टमध्ये पेस्ट करा आणि मग क्लिपबोर्ड साफ करा.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'की स्वतः कॉपी करायची का?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'ही की असलेला कोणीही तुम्ही ती रद्द करेपर्यंत तुमची Omi स्मृती आणि संभाषणे वाचू शकतो. ती फक्त $name च्या गुपित-व्हॉल्टमध्ये पेस्ट करा, चॅटमध्ये कधीही नाही.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'की कॉपी करा';
+
+  @override
+  String get connectAgentKeyWhat => 'की';
+
+  @override
+  String get connectAgentYourAgents => 'इतर एजंट';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name ची जोडणी तोडायची का?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'प्रॉम्प्ट Muse मध्ये पेस्ट करा';
+
+  @override
+  String get connectMuseStepClientId => 'Omi चा क्लायंट आयडी टाका';
+
+  @override
+  String get connectMuseStepApprove => 'लिंक उघडा आणि Omi मध्ये साइन इन करा';
+
+  @override
+  String get connectMuseCopyClientId => 'क्लायंट आयडी कॉपी करा';
+
+  @override
+  String get connectMuseClientIdWhat => 'क्लायंट आयडी';
+
+  @override
+  String get homeAgentCardTitle => 'आपण आधीच वापरत असलेली AI टूल्स Omi शी कनेक्ट करा';
+
+  @override
+  String get onboardingAiToolsTitle => 'तुम्ही कोणते AI वापरता?';
+
+  @override
+  String get onboardingAiToolsOther => 'इतर';
+
+  @override
+  String get connectAgentAgents => 'एजंट्स';
+
+  @override
+  String get connectAgentWaitingToConnect => 'कनेक्ट होण्याची प्रतीक्षा';
+
+  @override
+  String get connectAgentLinkOnce => 'हा लिंक फक्त एकदाच काम करतो आणि 1 तासात कालबाह्य होतो.';
+
+  @override
+  String get connectAgentNewLinkShort => 'नवीन लिंक';
+
+  @override
+  String get onboardingAiToolsNone => 'मी AI टूल्स वापरत नाही';
+
+  @override
+  String get onboardingAiToolsPick => 'Omi शी कनेक्ट करण्यासाठी एक निवडा.';
+
+  @override
+  String get deviceLinkNotConnected => 'कनेक्ट नाही';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time पासून कनेक्ट नाही';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device जवळ नाही';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'ते जवळ आणा किंवा चार्ज आहे का ते तपासा';
+
+  @override
+  String get yourDaysTitle => 'तुमचे दिवस';
+
+  @override
+  String get yourDaysPreviousWeek => 'मागील आठवडा';
+
+  @override
+  String get yourDaysNextWeek => 'पुढील आठवडा';
+
+  @override
+  String get yourDaysPreviousMonth => 'मागील महिना';
+
+  @override
+  String get yourDaysNextMonth => 'पुढील महिना';
+
+  @override
+  String get yourDaysLoadFailed => 'तुमचे दिवस लोड करता आले नाही';
+
+  @override
+  String get yourDaysCountsPartial => 'या मोजणीत काही संभाषणे गहाळ असू शकतात';
+
+  @override
+  String get yourDaysAskAboutWeek => 'या आठवड्याबद्दल विचारा';
+
+  @override
+  String get yourDaysTodaySoFar => 'आज आतापर्यंत';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'आज रात्री $time वाजता सारांश';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'अजून सारांश नाही';
+
+  @override
+  String get yourDaysWriteRecap => 'सारांश लिहा';
+
+  @override
+  String get yourDaysWriting => 'लिहित आहे…';
+
+  @override
+  String get yourDaysNothingRecorded => 'काहीही रेकॉर्ड झाले नाही';
+
+  @override
+  String get yourDaysLight => 'कमी';
+
+  @override
+  String get yourDaysBusy => 'जास्त';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count दिवस',
+      one: '1 दिवस',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'या दिवसांचा सारांश करा';
+
+  @override
+  String get yourDaysAsk => 'त्यांबद्दल विचारा';
+
+  @override
+  String get yourDaysSeeConversations => 'संभाषणे पहा';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'माझ्या दिवसांचा सारांश ($range): काय घडले, मी काय ठरवले आणि काय अजून बाकी आहे.';
+  }
+
+  @override
+  String get activityLogTitle => 'गतिविधी लॉग';
+
+  @override
+  String get activityLogChangesTitle => 'Omi ने केलेले बदल';
+
+  @override
+  String get activityLogHistoryTitle => 'प्रक्रिया इतिहास';
+
+  @override
+  String get activityLogHistoryEmpty => 'दाखवण्यासाठी काही नाही';
+
+  @override
+  String get activityLogAllChanges => 'सर्व बदल';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count व्यक्तींची व्यवस्था केली',
+      one: '1 व्यक्तीची व्यवस्था केली',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count स्मृती अद्ययावत केल्या',
+      one: '1 स्मृती अद्ययावत केली',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count कार्ये अद्ययावत केली',
+      one: '1 कार्य अद्ययावत केले',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count शुद्धलेखने दुरुस्त केली',
+      one: '1 शुद्धलेखन दुरुस्त केले',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count संभाषणे अद्ययावत केली',
+      one: '1 संभाषण अद्ययावत केले',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count बदल केले',
+      one: '1 बदल केला',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'रेकॉर्डिंग · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ने $count व्यक्तींची व्यवस्था केली',
+      one: 'Dream ने 1 व्यक्तीची व्यवस्था केली',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ने $count बदल केले',
+      one: 'Dream ने 1 बदल केला',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'फक्त या फोनवरील $count रेकॉर्डिंग',
+      one: 'फक्त या फोनवरील 1 रेकॉर्डिंग',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date पर्यंत पाठवा';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'पुन्हा प्रयत्न करण्यासाठी टॅप करा';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'रेकॉर्डिंग विरामावस्थेत आहे';
+
+  @override
+  String get phoneOnlySheetTitle => 'फक्त या फोनवर';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi 60 दिवसांपर्यंत जुने ऑडिओ ट्रान्सक्राइब करू शकतो.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count दिवस बाकी',
+      one: '1 दिवस बाकी',
+      zero: 'शेवटचा दिवस',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'सर्व ट्रान्सक्राइब करा';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'दोन्ही ट्रान्सक्राइब करा';
+
+  @override
+  String get phoneOnlyRemindLater => '3 दिवसांनी आठवण करा';
+
+  @override
+  String get phoneOnlySaveAudio => 'ऑडिओ सेव्ह करा';
+
+  @override
+  String get phoneOnlySaveAll => 'सर्व सेव्ह करा';
+
+  @override
+  String get phoneOnlySaveFailed => 'ऑडिओ सेव्ह करण्यात अयशस्वी.';
+
+  @override
+  String get phoneOnlyTooOld => 'ट्रांसक्राइब करण्यासाठी खूप जुने';
+
+  @override
+  String get yourDaysAskWeekDraft => 'या आठवड्याचा सारांश द्या';
+
+  @override
+  String get yourDaysAskDaysDraft => 'या दिवसांचा सारांश द्या';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count अधिक',
+      one: '+1 अधिक',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectAgentIntroTitle => 'Omi तुमच्या AI एजंटशी जोडा';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'तुमच्या AI ला आठवण ठेवायला शिकवा';
+
+  @override
+  String get onboardingAgentExample1 => 'प्रियाला गुरुवारपर्यंत हॅल्व्होर्सेनचं बिल हवंय. मसुदा तयार करू?';
+
+  @override
+  String get onboardingAgentExample2 => 'मार्कसला मंगळवारी १० वाजता किमतीवर बोलायचंय. निमंत्रण पाठवू?';
+
+  @override
+  String get onboardingAgentExample3 => 'डॅना म्हणाली, ऑनबोर्डिंग सुधारलं तरच करार वाढेल. उत्तराचा मसुदा करू?';
+
+  @override
+  String get onboardingAgentExample4 => 'लेना म्हणाली, टीमची सहल ॲशव्हिलला हलवली. हॉटेलचं बुकिंग बदलू?';
+
+  @override
+  String get onboardingAgentExample5 => 'ॲक्मीच्या कॉलआधी जूनला सुरक्षा प्रश्नावली हवीय. भरायला सुरुवात करू?';
+
+  @override
+  String get onboardingAgentExample6 => 'बोर्डाला महसूल नको, किती ग्राहक सोडून गेले ते हवंय. अहवाल बदलू?';
+
+  @override
+  String get onboardingAgentExample7 => 'टॉमने तुमची भेट बुधवारी ठेवली. त्याआधी त्याला योजनेचा मसुदा हवाय.';
+
+  @override
+  String get onboardingAgentExample8 => 'केन्जीला १४ तारखेपर्यंत मुलाखतीसाठी ५ जण हवेत. निवड करू?';
+
+  @override
+  String get onboardingAgentExample9 => 'कॉलनंतर पायलटच्या किमतीवर बेनला उत्तर देणार होतात. मसुदा करू?';
+
+  @override
+  String get onboardingAgentExample10 => 'सोमवारच्या आढाव्याआधी रोझाच्या टीमला स्थलांतराची लेखी योजना हवीय.';
+
+  @override
+  String get onboardingAgentExample11 => 'मियाचा वाढदिवस शनिवारी आहे. तिने निळ्या जॅकेटचा उल्लेख केला. शोधू?';
+
+  @override
+  String get onboardingAgentExample12 => 'जूनमध्ये आजी ९० वर्षांची होईल. त्या आठवड्यात तिला फोन करायला आठवण देऊ?';
+
+  @override
+  String get onboardingAgentExample13 => 'जोनाला वाढदिवसाला लाल रोबोट बनवायचं किट हवंय. शोधू?';
+
+  @override
+  String get onboardingAgentExample14 => 'केकोचा कार्यक्रम गुरुवारी संध्याकाळी ६ वाजता आहे. तुमचा कॉल हलवू?';
+
+  @override
+  String get onboardingAgentExample15 => 'रवीची बहीण शुक्रवारी येतेय. चौघांच्या जेवणासाठी काही सुचवू?';
+
+  @override
+  String get onboardingAgentExample16 =>
+      'तुमचा वर्धापनदिन १४ तारखेला आहे. मारेंला रेकॉर्ड प्लेअर हवा आहे, असं तुम्ही सांगितलं होतं.';
+
+  @override
+  String get onboardingAgentExample17 => 'हानाने तुमची सॉरडो स्टार्टरची रेसिपी मागितली. पाठवू?';
+
+  @override
+  String get onboardingAgentExample18 => 'आई एप्रिलमध्ये ६० वर्षांची होईल. क्योटोच्या सहलीची योजना सुरू करू?';
+
+  @override
+  String get onboardingAgentExample19 => 'तुम्ही नूरला ईदचे फोटो देणार होतात. आता पाठवू?';
+
+  @override
+  String get onboardingAgentExample20 => 'देवचं विमान शुक्रवारी ९:४० ला उतरेल. त्याला घ्यायला जाणार होतात. नोंद करू?';
+
+  @override
+  String get onboardingAgentExample21 => 'प्लंबर मंगळवारी ८ ते १२ दरम्यान येईल. सकाळचा वेळ राखून ठेवू?';
+
+  @override
+  String get onboardingAgentExample22 => 'मार्चपर्यंत ब्रेक बदलावेत, खर्च \$६४०, असं मेकॅनिक म्हणाला. आठवण देऊ?';
+
+  @override
+  String get onboardingAgentExample23 => 'ओकाफोर मॅडम म्हणाल्या, सहलीचा फॉर्म सोमवारपर्यंत द्यायचा. आठवण देऊ?';
+
+  @override
+  String get onboardingAgentExample24 => '१ फेब्रुवारीपासून भाडं \$१,८५० होईल. नोटीसची तारीख तपासू?';
+
+  @override
+  String get onboardingAgentExample25 => 'अंडी आणि ओटचं दूध संपलंय, असं म्हणालात. दोन्ही यादीत घालू?';
+
+  @override
+  String get onboardingAgentExample26 => 'तुमच्या पासपोर्टची मुदत मेमध्ये संपतेय. नूतनीकरण सुरू करू?';
+
+  @override
+  String get onboardingAgentExample27 => 'पियानोचा वर्ग दर गुरुवारी ४:१५ ला होईल. मायाला आणायची वेळ बदलू?';
+
+  @override
+  String get onboardingAgentExample28 => 'बिस्किटची लस ३ मार्चला द्यायची, असं पशुवैद्य म्हणाले. वेळ ठरवू?';
+
+  @override
+  String get onboardingAgentExample29 => 'परवाना कार्यालय शुक्रवारी ४ वाजता बंद होतं. गुरुवारी जाल?';
+
+  @override
+  String get onboardingAgentExample30 => 'अकाउंटंटला ३१ जानेवारीपर्यंत पावत्या हव्यात. फोल्डर तयार करू?';
+
+  @override
+  String get onboardingAgentExample31 => 'तुम्हाला पोर्तुगीज शिकायचंय. रोज १० मिनिटं ठेवू?';
+
+  @override
+  String get onboardingAgentExample32 => '५व्या रस्त्यावरचं रामेन शहरातलं सगळ्यात छान, असं म्हणालात. ठिकाण सेव्ह केलं.';
+
+  @override
+  String get onboardingAgentExample33 => 'या आठवड्यात मॅरेथॉनचा तीनदा उल्लेख केलात. सरावाची योजना करू?';
+
+  @override
+  String get onboardingAgentExample34 => 'तिघांनी क्योटोवरचं तेच पुस्तक सुचवलं. तुमच्या वाचनयादीत घातलंय.';
+
+  @override
+  String get onboardingAgentExample35 => 'बाबांना परत फोन करणार होतात. रविवारी २० मिनिटं राखून ठेवू?';
+
+  @override
+  String get onboardingAgentExample36 => 'घरी चालत येतानाची कल्पना जतन केली. लॉबीमध्ये एक छोटंसं वाचनालय.';
+
+  @override
+  String get onboardingAgentExample37 => 'गुरुवारी मायाला नोकरीबद्दल विचारायचंय. बोलण्यासाठी मुद्दे तयार करू?';
+
+  @override
+  String get onboardingAgentExample38 => 'व्याख्यानाचा सारांश तयार आहे. तीन मुख्य मुद्दे आणि तुमचा प्रश्न. दाखवू?';
+
+  @override
+  String get onboardingAgentExample39 => 'जेवताना म्हणालात, लिस्बनची सहल २०१८ मध्ये नव्हे, २०१९ मध्ये होती. तपासू?';
+
+  @override
+  String get onboardingAgentExample40 => 'फिरताना जेनला रेसिपी पाठवणार असं सांगितलंत. आता पाठवू?';
+
+  @override
+  String get onboardingAgentExample41 => 'मुलीने चंद्राबद्दल तीनदा विचारलं. तिला समजेल असं उत्तर तयार करू?';
+
+  @override
+  String get onboardingAgentExample42 => 'कंत्राटदाराला तुम्ही “व्हॅनवाला” म्हणालात. त्याचा नंबर शोधू?';
+
+  @override
+  String get onboardingAgentExample43 => 'कॉरिडॉरमध्ये म्हणालात, “गुरुवारी बजेट पुन्हा पाहूया.” कॅलेंडरमध्ये टाकू?';
+
+  @override
+  String get onboardingAgentExample44 => 'शनिवारी ५ किमी धावणार होतात. अजून बेत आहे? ६:३० ला आठवण देऊ?';
+
+  @override
+  String get onboardingAgentExample45 => 'बर्लिनची सहल रद्द झाली, असं आनाला सांगितलंत. हॉटेलचं बुकिंग रद्द करू?';
+
+  @override
+  String get onboardingAgentExample46 => 'थाई रेस्टॉरंट १० वाजता बंद होतं. आता ९:४० झालेत. आधी फोन करू?';
+
+  @override
+  String get onboardingAgentExample47 => 'बेसिल कोमेजतंय, असं म्हणालात. पाणी घालायची आठवण देऊ?';
+
+  @override
+  String get homeListeningHintMessage => 'नेहमीप्रमाणे बोला. तुम्ही संपवल्यानंतर काही मिनिटांनी सारांश दिसेल.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi सोबत तुमचा पहिला दिवस';
+
+  @override
+  String get homeSampleConversationLabel => 'नमुना';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'डेंटल क्लिनिकला तुमची गुरुवारची दात स्वच्छतेची वेळ बदलायची आहे. त्यांनी शुक्रवारी 10 वाजता वेळ दिली आहे आणि बुधवारपर्यंत फोन केल्यास ती राखून ठेवतील.';
+
+  @override
+  String get homeSampleConversationTask => 'शुक्रवारी 10 वाजता निश्चित करण्यासाठी बुधवारपर्यंत डेंटल क्लिनिकला फोन करा';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.';
+
+  @override
+  String get homeSampleConversationLine2 => 'शुक्रवार चालू शकेल. मी बघून परत फोन करतो.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'तयार होत आहे $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'सेव्ह केलेल्या: $savedString/$totalString फायली. वाचता न आलेल्या: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'पुरेशी मोकळी जागा नाही. हा ऑडिओ सेव्ह करण्यासाठी सुमारे $gigabytesString GB मोकळी जागा लागेल.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग तुमच्या खात्याशी जुळत नाहीत',
+      one: '1 रेकॉर्डिंग तुमच्या खात्याशी जुळत नाही',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'त्या या फोनवर वापरलेल्या दुसऱ्या खात्याच्या असू शकतात.',
+      one: 'ती या फोनवर वापरलेल्या दुसऱ्या खात्याची असू शकते.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'सर्व डाउनलोड करा';
+
+  @override
+  String get captureCheckSttKey => 'API की तपासा';
+
+  @override
+  String get captureSttAudioRefused => 'काही ऑडिओचे प्रतिलेखन झाले नाही';
+
+  @override
+  String get capturePhoneWarm => 'फोन गरम, विराम';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'आणखी $days दिवस मोफत मिळवा. तुमची चाचणी आता $date पर्यंत चालेल.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'आणखी $days दिवस मोफत मिळवा';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'झाले. तुमची मोफत चाचणी आता $date पर्यंत चालेल.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'पहिल्या वर्षासाठी $price/महिना';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'पुढील वर्षासाठी $price/महिना';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'वर्षातून एकदा बिल: $amount ($date रोजी), त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'तुमची योजना वार्षिक होईल. वर्षातून एकदा बिल: $amount ($date रोजी), त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/महिना दराने सुरू ठेवा';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'झाले. $amount रक्कम $date रोजी आकारली जाईल.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount चे बिल $date रोजी';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'म्हणजे वर्षभर $price/महिना, त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'तुमची योजना वार्षिक होईल. म्हणजे वर्षभर $price/महिना, त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'माझी योजना कायम ठेवा';
+
+  @override
+  String get deviceCalendarTitle => 'डिव्हाइस कॅलेंडर';
+
+  @override
+  String get deviceCalendarConnectBody => 'मीटिंग नोट्स आणि चॅटसाठी या डिव्हाइसवरील कॅलेंडर सिंक करा.';
+
+  @override
+  String get deviceCalendarAccessOff => 'कॅलेंडर अ‍ॅक्सेस बंद आहे. सेटिंग्जमध्ये तो चालू करा.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'या डिव्हाइसवर कॅलेंडर नाहीत.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'या डिव्हाइसवर';
+
+  @override
+  String get deviceCalendarSynced => 'कॅलेंडर सिंक झाला';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'मोफत ट्रायल नाही';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, आज शुल्क आकारले जाईल';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro सोबत तुम्हाला हे मिळते.';
+
+  @override
+  String get syncWaitingAutoRetry => 'तुमचा ऑडिओ या फोनवर साठवला आहे. Omi तो आपोआप अपलोड करण्याचा प्रयत्न करत राहील.';
+
+  @override
+  String get syncBackupChecking => 'Omi तपासत आहे की सर्व्हरने लाइव्हमध्ये रेकॉर्ड केलेला सर्व ऑडिओ मिळाला आहे का.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'यामुळे या रेकॉर्डिंगमधील सर्व $count ऑडिओ फाइल्स हटवल्या जातील.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration या फोनवरील रेकॉर्डिंगचे ट्रान्स्क्रिप्शन अद्याप पुष्टीकृत नाही';
+  }
+
+  @override
+  String get syncReviewRecordings => 'रेकॉर्डिंग पहा';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'या फोनवरील $duration रेकॉर्डिंग ट्रान्स्क्रिप्शनसाठी Omiकडे पाठवायचे का? यामध्ये क्लाउड मिनिटे वापरल्या जातील.';
+  }
+
+  @override
+  String get syncSendToCloud => 'क्लाउडवर पाठवा';
+
+  @override
+  String get syncKeepOnPhone => 'फोनवर ठेवा';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get checkingRecording => 'रेकॉर्डिंगची तपासणी सुरू आहे…';
+
+  @override
+  String get noFailedRecordings => 'अयशस्वी रेकॉर्डिंग नाहीत';
+
+  @override
+  String get reprocessShort => 'पुन: प्रक्रिया करा';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count स्रोत',
+      one: '1 स्रोत',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'प्रकल्प';
+
+  @override
+  String get taskProjectUnknown => 'प्रकल्प अनुपलब्ध';
+
+  @override
+  String get taskProjectNew => 'नवीन प्रकल्प';
+
+  @override
+  String get taskProjectRename => 'प्रकल्पाचे नाव बदला';
+
+  @override
+  String get taskProjectArchive => 'प्रकल्प संग्रहित करा';
+
+  @override
+  String get taskProjectRestore => 'प्रकल्प पुनर्स्थापित करा';
+
+  @override
+  String get taskProjectAnchor => 'हा प्रकल्प सुरू करण्यासाठी वाटप न झालेले कार्य निवडा.';
+
+  @override
+  String get taskProjectName => 'प्रकल्पाचे नाव';
+
+  @override
+  String get taskProjectMove => 'प्रकल्पात हलवा';
+
+  @override
+  String get taskProjectError => 'प्रकल्प अपडेट करणे अयशस्वी. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get taskProjectLoadError => 'प्रकल्प लोड करणे अयशस्वी.';
+
+  @override
+  String get taskProjectPartial => 'काही कार्ये हलवणे अयशस्वी. प्रकल्प आणि कार्ये एकाच ध्येयाचे आहेत याची खात्री करा.';
+
+  @override
+  String get taskProjectArchived => 'संग्रहित';
+
+  @override
+  String get taskProjectMismatch => 'त्याच ध्येयाचा खुला प्रकल्प निवडा.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name मध्ये जोडले';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो.';
+
+  @override
+  String get projectCreateAction => 'प्रोजेक्ट तयार करा';
+
+  @override
+  String get projectFirstTask => 'पहिले कार्य';
+
+  @override
+  String get projectChooseTask => 'विद्यमान कार्य निवडा';
+
+  @override
+  String get projectNoProjects => 'अजून कोणतेही प्रोजेक्ट नाहीत';
+
+  @override
+  String get projectEmptyHint => 'संबंधित कार्ये एकत्र ठेवण्यासाठी ती प्रोजेक्टमध्ये गटबद्ध करा.';
+
+  @override
+  String get projectAlreadyExists => 'या नावाचा प्रोजेक्ट आधीच आहे.';
+
+  @override
+  String get projectArchivedHint => 'कार्ये जोडण्यापूर्वी हा प्रोजेक्ट पुनर्संचयित करा.';
+
+  @override
+  String get projectSavedTaskRetry => 'कार्य जतन केले आहे. प्रोजेक्ट तयार करणे पूर्ण करण्यासाठी पुन्हा प्रयत्न करा.';
+
+  @override
+  String get projectUseTask => 'हे कार्य वापरा';
+
+  @override
+  String get projectChooseTitle => 'कार्य निवडा';
+
+  @override
+  String get projectCreatedFeedback => 'प्रोजेक्ट तयार झाला';
+
+  @override
+  String get taskProjectPickerTitle => 'प्रोजेक्ट';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'अपलोडसाठी प्रतीक्षेत';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'फक्त डिव्हाइसवर';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream तुमचे खाते पार्श्वभूमीवर व्यवस्थित करते. तुमच्या संभाषणांमधील टायपो आणि चुकीची ऐकलेली नावे दुरुस्त करते, डुप्लिकेट विलीन करते आणि तुम्ही ज्याविषयी बोलता त्याला स्मृती आणि सुचवलेल्या कार्यांमध्ये रूपांतरित करते.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'प्रत्येक रन म्हणजे एक फेरी: मागील वेळेनंतर तुमच्या खात्यात काय बदलले याची एक तपासणी. Dream ने केलेला कोणताही बदल तुम्ही अलीकडील बदलांमध्ये पूर्ववत करू शकता.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'तुमची कार्ये तुमच्या Google Tasks खात्याशी सिंक होतात. Google Tasks फक्त अंतिम तारीख ठेवते, वेळ नाही, त्यामुळे तुम्ही सेट केलेल्या वेळेत Omi चे स्वतःचे रिमाइंडर तुम्हाला तरीही अलर्ट करतात.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'डिव्हाइसवरील रेकॉर्डिंग्ज';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'क्लाउडवर ट्रान्स्क्राइब करण्यासाठी रेकॉर्डिंग्ज निवडा. तुम्ही पुष्टी करेपर्यंत काहीही पाठवले जात नाही.';
+
+  @override
+  String get phoneRecordingsSearch => 'दिवस किंवा वेळेनुसार शोधा';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi कडून';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग्ज निवडले आहेत',
+      one: '1 रेकॉर्डिंग निवडले आहे',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'क्लाउडवर $duration पाठवा';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग्ज क्लाउडवर पाठवायचे का?',
+      one: '1 रेकॉर्डिंग क्लाउडवर पाठवायचे का?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'सेव्ह केलेल्या संभाषणांचे बॅकअप';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'तुमची संभाषणे आधीच सेव्ह केली आहेत. या फोनवरील कॉपी हटवल्याने जागा मोकळी होते, पण डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर पुन्हा मिळवता येणार नाहीत.';
+
+  @override
+  String get storageDeleteBackups => 'या फोनवरील बॅकअप हटवा';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration चे संभाषण बॅकअप हटवू?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'तुमची सेव्ह केलेली संभाषणे तशीच राहतील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर या कॉपींमधून पुन्हा मिळवता येणार नाहीत. हे हटवताना सिंक थांबते.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'सेव्ह केलेल्या संभाषण बॅकअपचे $duration देखील हटवले जातील. डिव्हाइसवरील ट्रान्स्क्रिप्शनने चुकवलेले छोटे अंतर नंतर पुन्हा मिळवता येणार नाहीत.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'कनेक्शन इतिहास उपलब्ध नाही';
+
+  @override
+  String get restoreNoPlanHint =>
+      'कोणतीही सक्रिय योजना आढळली नाही. तुमच्या खरेदीत Pro समाविष्ट आहे का? लिंक किंवा कोडसाठी तुमचा ऑर्डर ईमेल तपासा.';
+
+  @override
+  String get restoreEnterCode => 'कोड प्रविष्ट करा';
+
+  @override
+  String get shopifyClaimUsed => 'ही ऑफर आधीच वापरली गेली आहे.';
+
+  @override
+  String get shopifyClaimHasPlan => 'तुमच्याकडे आधीच सक्रिय योजना आहे.';
+
+  @override
+  String get shopifyClaimRevoked => 'ही ऑफर आता उपलब्ध नाही.';
+
+  @override
+  String get shopifyClaimInvalid => 'हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date पर्यंत सक्रिय आहे.';
+  }
 }

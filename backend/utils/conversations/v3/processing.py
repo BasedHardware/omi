@@ -44,7 +44,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
     started = monotonic()
     token = leases.acquire(uid, 'summary-' + conversation.id)
     if not token:
-        raise RuntimeError('v3_summary_busy')
+        raise ProcessingNotCompleted('summary_busy', elapsed_seconds=monotonic() - started)
     row = conversation.model_dump()
     revision, content_hash = row.get('sync_content_revision'), writers.processing_hash(row)
     backfilled = bool(row.get('backfilled'))
@@ -108,9 +108,22 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                         raise error from settle_error
                     raise
                 raise
-            armed = writers.settle_processing(
-                uid, conversation.id, token, revision, conversation.finished_at, notes=True, content_hash=content_hash
-            )
+            try:
+                armed = writers.settle_processing(
+                    uid,
+                    conversation.id,
+                    token,
+                    revision,
+                    conversation.finished_at,
+                    notes=True,
+                    content_hash=content_hash,
+                )
+            except Conflict as error:
+                if str(error) != 'processing_source_changed':
+                    raise
+                raise ProcessingNotCompleted(
+                    'processing_source_changed', elapsed_seconds=monotonic() - started, notes_stage=notes_stage()
+                ) from error
             result.tile_state = 'done'
             if not result.home_hidden and result.structured.title:
                 result.title_locked = True
@@ -122,7 +135,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
             # Retry/reprocess settles outside the builder's drain: wake the owner so the drain delivers
             # the conversation-created fanout. A lost wake waits for the owner's next reconcile.
             try:
-                enqueue(uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+                enqueue(uid, source='processing_retry', at=datetime.now(timezone.utc) + timedelta(minutes=1))
             except Exception as error:
                 logger.warning('event=v3_created_wake outcome=deferred exception_type=%s', type(error).__name__)
                 record_fallback(

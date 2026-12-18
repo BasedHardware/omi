@@ -125,22 +125,11 @@
     "vcpu": 1.0,
     "gib": 0.5
   },
-  "fsReadReq": 8.40218e-07,
-  "fsWriteReq": 1.891969e-06,
-  "fsReadMethods": [
-    "BatchGetDocuments",
-    "GetDocument",
-    "ListCollectionIds",
-    "ListDocuments",
-    "RunAggregationQuery",
-    "RunQuery"
-  ],
-  "fsWriteMethods": [
-    "Commit",
-    "CreateDocument",
-    "DeleteDocument",
-    "UpdateDocument"
-  ],
+  "_firestoreOpsSource": "USD per monitored document operation. Iowa: 2026-12-07 UTC net billing ($340.40 reads, $71.62 writes) divided by Cloud Monitoring read_ops_count (1,668,014,951) and write_ops_count (119,132,796). nam5: 2026-11-03/04 net per-op basis from margin-cal.json. Rates estimate net cost at the calibration volume.",
+  "firestoreOps": {
+    "nam5": { "read": 4.7981e-7, "write": 1.435656e-6 },
+    "us-central1": { "read": 2.04074909e-7, "write": 6.01177865e-7 }
+  },
   "gcsA": 9e-06,
   "gcsB": 3.6e-07,
   "gcsAMethods": [
@@ -161,6 +150,14 @@
   "carryDay": {
     "weekday": 639.88,
     "weekend": 467.28
+  },
+  "_firestoreStorageSource": "SCA-6184. Remove storage/PITR/backup from the Oct 29/31 carry and replace it from the first full UTC day after cutover with the Dec 7 Iowa estimate ($76.72 storage/PITR and $7.50 backup). Keep $45.20/day of transitional nam5 storage through Dec 12 UTC.",
+  "firestoreIowaFrom": "2026-12-06",
+  "firestoreStorageDay": {
+    "legacyInCarry": { "weekday": 37.84, "weekend": 38.85 },
+    "iowa": 84.22,
+    "temporaryNam5": 45.2,
+    "temporaryNam5Until": "2026-12-13"
   },
   "vertexReservedDay": 290.32,
   "vertexPaygoDay": 21.16,

@@ -177,20 +177,37 @@ for timing_report in "$timing_dir"/*.tsv; do
   while IFS=$'\t' read -r cpu1 nodeid; do
     echo "Confirming backend unit timing overrun: $nodeid (${cpu1}s CPU)"
     result="$timing_dir/recheck"
-    rm -f "$result"
-    if BACKEND_UNIT_TIMING_RECHECK_DIR="" BACKEND_UNIT_TIMING_RESULT="$result" \
-       BACKEND_UNIT_TEST_FILE_LIST="" BACKEND_PYTEST_PARALLEL_SESSION=0 BACKEND_PYTEST_WORKERS=1 \
-       bash test.sh "$nodeid"; then
-      if [ -s "$result" ] && IFS=$'\t' read -r cpu2 rechecked_node < "$result" && [ "$rechecked_node" = "$nodeid" ]; then
-        echo "::warning title=Backend unit timing overrun cleared::$nodeid measured ${cpu1}s CPU initially and ${cpu2}s in isolation"
-        printf 'FLAKE-LEDGER timing-guard %s %s %s\n' "$nodeid" "$cpu1" "$cpu2"
+    # An isolated pytest process can still share its CPU cache and memory bandwidth
+    # with other work. Require two isolated overruns at the same budget to fail.
+    for attempt in 1 2; do
+      rm -f "$result"
+      recheck_status=0
+      BACKEND_UNIT_TIMING_RECHECK_DIR="" BACKEND_UNIT_TIMING_RESULT="$result" \
+        BACKEND_UNIT_TEST_FILE_LIST="" BACKEND_PYTEST_PARALLEL_SESSION=0 BACKEND_PYTEST_WORKERS=1 \
+        bash test.sh "$nodeid" || recheck_status=$?
+      # The report exists only for a passing test, even if the CPU guard failed.
+      if ! { [ -s "$result" ] && IFS=$'\t' read -r recheck_cpu rechecked_node < "$result" && [ "$rechecked_node" = "$nodeid" ]; }; then
+        echo "::error title=Backend unit timing recheck missing::$nodeid did not produce a measurement from a passing test"
+        status=1
+        break
+      fi
+      if [ "$recheck_status" -eq 0 ]; then
+        echo "::warning title=Backend unit timing overrun cleared::$nodeid measured ${cpu1}s CPU initially and ${recheck_cpu}s in isolation"
+        printf 'FLAKE-LEDGER timing-guard %s %s %s\n' "$nodeid" "$cpu1" "$recheck_cpu"
+        break
+      fi
+      if [ "$recheck_status" -ne 1 ]; then
+        status=1
+        break
+      fi
+      if [ "$attempt" -eq 1 ]; then
+        first_isolated_cpu="$recheck_cpu"
+        echo "First isolated measurement for $nodeid was ${first_isolated_cpu}s CPU. Measuring once more."
       else
-        echo "::error title=Backend unit timing recheck missing::$nodeid did not produce a passing measurement"
+        echo "::error::Backend fast unit duration guard failures: $nodeid exceeded the ${BACKEND_FAST_UNIT_FAIL_SECONDS}s CPU limit twice in isolation (${first_isolated_cpu}s and ${recheck_cpu}s)"
         status=1
       fi
-    else
-      status=1
-    fi
+    done
   done < "$timing_report"
 done
 exit "$status"

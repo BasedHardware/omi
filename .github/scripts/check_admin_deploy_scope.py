@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Classify whether a commit can affect the admin Cloud Run deployment.
 
-The admin workflow path filter is broader than the admin *runtime*: generated
-OpenAPI clients under web/admin/ and shared public-build helper noise can start
-a run that then waits on ``environment: prod``. This classifier is the
+The development push path filter is broader than the admin *runtime*:
+generated OpenAPI clients under web/admin/ and shared public-build helper
+noise can start an unnecessary deployment. This classifier is the
 conservative allowlist used by the unprivileged scope job: skip green only when
 every changed path is known not to affect admin runtime, image/build inputs,
 this workflow, or the shared public-build deploy/prepare/promotion surface.
@@ -33,6 +33,7 @@ ADMIN_RUNTIME_PREFIXES = ("web/admin/",)
 ADMIN_WORKFLOW_PATHS = (
     ".github/workflows/gcp_admin.yml",
     ".github/scripts/check_admin_deploy_scope.py",
+    ".github/scripts/check_admin_deploy_authorization.py",
 )
 
 PUBLIC_BUILD_DEPLOY_PREFIXES = (

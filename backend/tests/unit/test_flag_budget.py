@@ -55,6 +55,7 @@ BUDGET_PATH = BACKEND_DIR / 'config' / 'flag_budget.json'
 FEATURE_FLAGS_PATH = BACKEND_DIR.parent / 'config' / 'feature-flags.yaml'
 SEED_BUDGET = 165  # 2026-10-25 seed; lower it when the surface shrinks, never raise it.
 HELPER_KILL_SWITCHES = {
+    'CLOUD_ADMISSION_GATE_ENABLED',
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED',
     'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS',
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
@@ -66,6 +67,7 @@ HELPER_KILL_SWITCHES = {
     'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
     'PUSHER_RECORD_SEAL_WAKE_ENABLED',
     'RECORD_FRESH_MERGE_ENABLED',
+    'RECORD_INTAKE_EXTENDED_FRESH_ENABLED',
     'RECORD_NOTES_EAGER_ENABLED',
     'RECORD_FOLLOWUP_WAKE_ENABLED',
     'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
@@ -80,7 +82,9 @@ HELPER_KILL_SWITCHES = {
     'PROJECTION_PRIVACY_REFUSAL_RESUME',
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
+    'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
+    'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
@@ -226,18 +230,24 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
         'BATCH_ALLOWANCE_PROVIDER_PARK_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
+        'BATCH_IDLE_BACKLOG_OPEN_EXEMPT',
+        'BATCH_IDLE_BACKLOG_LLM_MODE',
         'BATCH_HELD_DEAD_LETTER_ENABLED',
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
+        'BATCH_SCAN_PARKING',
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
-        'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED',
         'BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED',
+        'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED',
         'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED',
         'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED',
         'BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED',
         'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED',
         'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED',
+        'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED',
         'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED',
         'BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED',
         'BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED',
@@ -262,14 +272,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     for name in helper_names:
         assert isinstance(flags[name]['owner'], str) and flags[name]['owner'].strip()
         assert flags[name]['owner'].strip().casefold() != 'dazheng'
-    pump_name = 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED'
-    assert names[pump_name]['owner'] == 'omi-pipeline / lead2'
-    assert names[pump_name]['review_by'] == '2026-12-05'
-    assert flags[pump_name]['kind'] == 'env'
-    assert flags[pump_name]['lifecycle'] == 'config_switch'
-    assert flags[pump_name]['decision'] == 'keep'
-    assert 'review_by' not in flags[pump_name]
-    assert flags[pump_name]['fail'] == 'closed'
     sweep_name = 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'
     assert names[sweep_name]['owner'] == 'omi-pipeline / lead2'
     assert names[sweep_name]['review_by'] == '2026-12-05'
@@ -341,8 +343,17 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-26'
+        elif name == 'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-28'
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-01-15'
+        elif name == 'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Churn'
             assert entry['review_by'] == '2027-01-15'
         elif name in {
             'SUMMARY_PROJECTION_DEBT_ENABLED',
@@ -360,6 +371,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
             assert entry['review_by'] == '2026-12-15'
+        elif name == 'RECORD_INTAKE_EXTENDED_FRESH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-09'
         elif name.startswith('RECORD_'):
             assert entry['owner'] == 'q12-post-seal'
             assert entry['review_by'] == '2026-12-14'
@@ -387,6 +401,11 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert flag['lifecycle'] == 'config_switch'
+            assert flag['ramp']['done_by'] == entry['review_by']
+            assert flag['fail'] == 'closed'
+            assert flag['summary'].startswith('Default off')
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'

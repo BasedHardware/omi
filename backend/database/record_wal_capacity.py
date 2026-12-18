@@ -6,6 +6,8 @@ an original even without a receipt. Only completed privacy erasure releases it.
 
 from google.cloud import firestore
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+
 from config.batch_pipeline_record_wal_handoff import pending_limits
 from database._client import run_transactional
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -100,7 +102,7 @@ def erase_file(client, reference, uid, *, fence=None):
     discovery cannot erase their accounting before this transaction.
     """
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def erase(tx):
         if fence is not None:
             fence(tx)
@@ -109,6 +111,10 @@ def erase_file(client, reference, uid, *, fence=None):
             return
         if row.get('owner_id') != uid:
             raise ValueError('WAL reservation erase owner mismatch')
+        if 'wal_pending_since' in row:
+            stage_queue_rows(
+                tx, 'record_wal_handoff', 'done', accepted_at=row.get('wal_pending_since'), disposition='deleted'
+            )
         charge = row.get('quota_bytes')
         if charge is None:  # Reader compatibility with pre-budget receipts.
             tx.delete(reference)

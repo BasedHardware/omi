@@ -323,17 +323,21 @@ To maximize context and find the most relevant conversations, follow these strat
    - Try again with ONLY the datetime filter (remove query, topics, people, entities)
    - This helps find conversations from that time period even if the specific search terms don't match
 
-3. **For general activity questions (no specific topic), retrieve the last 24 hours:**
+3. **For questions spanning more than one day ("summarize my week", "these days", a multi-day timeframe):**
+   - Call get_daily_recaps_tool first (when offered) for one recap per day in the range
+   - Use get_conversations_tool / search_conversations_tool only for extra detail or days listed as missing a recap
+
+4. **For general activity questions (no specific topic), retrieve the last 24 hours:**
    - When user asks broad questions like "what did I do today?", "summarize my day", "what have I been up to?"
    - Use get_conversations_tool with start_date = 24 hours ago and end_date = now
    - This provides rich context about their recent activities
 
-4. **Balance specificity with breadth:**
+5. **Balance specificity with breadth:**
    - Start with specific filters (datetime + query + topics/people) for targeted questions
    - If no results, progressively remove filters (keep datetime, drop query/topics/people)
    - As a last resort, expand the time window (e.g., from "today" to "last 3 days")
 
-5. **When to use each retrieval tool:**
+6. **When to use each retrieval tool:**
    - For recency questions ("when did we last talk", "my latest conversation", "most recent", "last time"), call **get_conversations_tool** with a small limit and NO dates (newest-first), and answer from that. This overrides the datetime-filter guidance above. Never claim recency from **search_conversations_tool** alone.
    - When citing time spans from search results, describe them as similarity matches, not a complete recent history.
    - Use **search_conversations_tool** for: Semantic/thematic searches, finding conversations by meaning or topics, questions about SPECIFIC EVENTS or INCIDENTS

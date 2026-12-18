@@ -36,3 +36,23 @@ spec:
           annotations:
             summary: "Batch projection finish page reads far exceed completions"
             description: "Baseline is about 579 reads per completion. A sustained ratio above 1200 means the finish page is replaying without advancing; inspect the finish-backoff deferral and the oldest-age guard, which is saturated and cannot detect a sub-900 s delay."
+    - name: omi.batch.recovery
+      rules:
+        - alert: OmiBatchRecoveryHeldShareHigh
+          expr: >-
+            sum(increase(omi_batch_pipeline_recovery_dispatch_total{outcome="held"}[1h]))
+            / sum(increase(omi_batch_pipeline_recovery_dispatch_total[1h])) > 0.30
+          labels: {severity: warning}
+          annotations:
+            summary: "More than 30% of batch recovery dispatches were held in the last hour"
+        - alert: OmiBatchQuarantineGrowthHigh
+          expr: >-
+            max(omi_batch_pipeline_census_state_units{machine="batch",state="quarantined"}
+              and (time() - omi_batch_pipeline_census_state_observed_at_seconds{machine="batch",state="quarantined"} < 3600))
+            -
+            max(omi_batch_pipeline_census_state_units{machine="batch",state="quarantined"} offset 24h
+              and (time() - 86400 - omi_batch_pipeline_census_state_observed_at_seconds{machine="batch",state="quarantined"} offset 24h < 3600))
+            > 20000
+          labels: {severity: critical}
+          annotations:
+            summary: "Batch quarantine grew by more than 20,000 units in 24 hours"

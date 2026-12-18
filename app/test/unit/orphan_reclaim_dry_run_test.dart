@@ -227,7 +227,8 @@ void main() {
   test('post-stat file changes and uncheckable source scope block the simulated candidate', () async {
     await write(name(past, 'racing'), 'a');
     final extra = <String>[];
-    for (var i = 0; i < 4; i++) {
+    // Documents plus five extra roots exceed the five-directory commit fence.
+    for (var i = 0; i < 5; i++) {
       extra.add((await Directory('${docs.path}/extra$i').create()).path);
     }
     final c = await captureRecordingCensus(
@@ -269,8 +270,8 @@ void main() {
     }
   });
 
-  test('oldest 200 are considered and a non-file sidecar excludes its candidate', () async {
-    for (var i = 0; i < 201; i++) {
+  test('oldest 2000 are considered and a non-file sidecar excludes its candidate', () async {
+    for (var i = 0; i < 2001; i++) {
       final file = await write(name(past + i), 'x');
       await file.setLastModified(old.add(Duration(seconds: i)));
     }
@@ -279,6 +280,6 @@ void main() {
     final reasons = report['file_predicate'] as Map;
     expect(reasons['pass_cap']['files'], 1);
     expect(reasons['sidecar_type']['files'], 1);
-    expect(reasons['candidate']['files'], 199);
+    expect(reasons['candidate']['files'], 1999);
   });
 }

@@ -1,0 +1,155 @@
+{
+  "settings": {
+    "collapsed": false,
+    "title": "Phone resources"
+  },
+  "tiles": [
+    {
+      "body": "Battery readings cover the whole phone. Rates use 5–20 minute intervals with both ends unplugged. Charging and recording can change between readings. The mode comparison requires the same source and mode at both ends. Batch describes recording mode. These readings cannot isolate time spent uploading.",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 2
+      }
+    },
+    {
+      "name": "Phone battery drop",
+      "description": "Whole-phone battery drop per observed hour. Includes flat readings and 5–20 minute same-build intervals with both ends unplugged, consistent timestamps and no observed charging or net gain. Charging between readings can go undetected.",
+      "layout": {
+        "x": 0,
+        "y": 2,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-drop",
+      "visual": "phone-battery-drop",
+      "show_description": false,
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "Phone battery drop · by recording mode",
+      "description": "Whole-phone battery drop per observed hour for short unplugged intervals. The source and mode must match at both readings. Activity can change between readings. Batch means batch capture and can precede upload.",
+      "layout": {
+        "x": 6,
+        "y": 2,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-recording-mode",
+      "visual": "phone-battery-recording-mode",
+      "show_description": false,
+      "parameters": {
+        "measures": "round(3600 * sumIf(drop_pp,os='iOS') / nullIf(sumIf(seconds,os='iOS'),0),2) AS iOS,\n       round(3600 * sumIf(drop_pp,os='Android') / nullIf(sumIf(seconds,os='Android'),0),2) AS Android"
+      },
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "Phone battery coverage · hours by recording mode",
+      "description": "Hours behind the recording-mode comparison. Both readings must fall within the selected window and agree on source and mode. Missing bars indicate no eligible intervals.",
+      "layout": {
+        "x": 0,
+        "y": 8,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-recording-mode",
+      "visual": "phone-battery-coverage",
+      "show_description": false,
+      "parameters": {
+        "measures": "if(countIf(os='iOS')>0,round(sumIf(seconds,os='iOS') / 3600,2),NULL) AS iOS,\n       if(countIf(os='Android')>0,round(sumIf(seconds,os='Android') / 3600,2),NULL) AS Android"
+      },
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "High thermal stress · by recording mode",
+      "description": "Share of readings with a known thermal state that reached serious or critical on iOS, or severe or higher on Android. Source and mode come from the same reading. Includes plugged-in phones.",
+      "layout": {
+        "x": 6,
+        "y": 8,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-thermal-stress",
+      "visual": "phone-thermal-stress",
+      "show_description": false,
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "Phone battery drop by app state · mean",
+      "description": "Total whole-phone battery drop divided by observed hours. Foreground means Omi was open ≥90% of the interval, background ≤10%, and mixed is in between. Both endpoints were unplugged. The results table includes interval counts.",
+      "layout": {
+        "x": 0,
+        "y": 14,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-app-state",
+      "visual": "phone-battery-app-state",
+      "show_description": true,
+      "parameters": {
+        "rate": "3600 * sum(drop_pp) / sum(seconds)"
+      },
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "Phone battery drop by app state · median",
+      "description": "Median of whole-phone drop rates across individual 5–20 minute intervals. Foreground means Omi was open ≥90% of the interval, background ≤10%, and mixed is in between. Both endpoints were unplugged. The results table includes interval counts.",
+      "layout": {
+        "x": 6,
+        "y": 14,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-app-state",
+      "visual": "phone-battery-app-state",
+      "show_description": false,
+      "parameters": {
+        "rate": "quantileExact(0.50)(3600 * drop_pp / seconds)"
+      },
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "Phone battery drop by app state · P90",
+      "description": "P90 of whole-phone drop rates across individual 5–20 minute intervals. Foreground means Omi was open ≥90% of the interval, background ≤10%, and mixed is in between. Both endpoints were unplugged. The results table includes interval counts.",
+      "layout": {
+        "x": 0,
+        "y": 20,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-app-state",
+      "visual": "phone-battery-app-state",
+      "show_description": false,
+      "parameters": {
+        "rate": "quantileExact(0.90)(3600 * drop_pp / seconds)"
+      },
+      "timeline": true,
+      "filters": {}
+    },
+    {
+      "name": "Phone battery drop by app state · P99",
+      "description": "P99 of whole-phone drop rates across individual 5–20 minute intervals. Foreground means Omi was open ≥90% of the interval, background ≤10%, and mixed is in between. Both endpoints were unplugged. The results table includes interval counts. Small samples make P99 sensitive to a single reading.",
+      "layout": {
+        "x": 6,
+        "y": 20,
+        "w": 6,
+        "h": 6
+      },
+      "sql": "phone-battery-app-state",
+      "visual": "phone-battery-app-state",
+      "show_description": true,
+      "parameters": {
+        "rate": "quantileExact(0.99)(3600 * drop_pp / seconds)"
+      },
+      "timeline": true,
+      "filters": {}
+    }
+  ]
+}

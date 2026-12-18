@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 from testing.pipeline_lab.baseline import compare
 from testing.pipeline_lab.contracts import ITEM_KINDS, content_key, normalize_text  # noqa: F401 - re-exported
 from testing.pipeline_lab.contracts import MARKS as CONTRACT_MARKS
+from testing.pipeline_lab.quality_schema import numeric_quality
 from testing.pipeline_lab.store import SEGMENT_PATTERN, StoreRefused, safe_segment
 
 ID_PATTERN = SEGMENT_PATTERN
@@ -318,6 +319,7 @@ class Reader:
         self.verdicts_root = Path(verdicts_root).expanduser()
         self._cache = _FileCache()
         self._computed: dict[str, tuple[Any, dict[str, Any]]] = {}
+        self.experiment_cache: dict[tuple, tuple[Any, dict[str, Any]]] = {}  # ``experiments.experiment_view``
 
     # -- raw reads
 
@@ -338,6 +340,10 @@ class Reader:
         if not isinstance(data, dict):
             raise NotFound('run not found')
         return data
+
+    def quality(self, run_id: str) -> dict[str, int | float]:
+        data = self._json('runs', safe_id(run_id, 'run id'), 'quality.json')
+        return numeric_quality(data) if isinstance(data, dict) else {}
 
     def corpus_day(self, day_id: str) -> dict[str, Any]:
         data = self._json('corpus', safe_id(day_id, 'day id'), 'day.json')

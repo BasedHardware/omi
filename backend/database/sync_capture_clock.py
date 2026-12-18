@@ -7,21 +7,19 @@ from firebase_admin import auth
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from config.refactor_modes import default_off
+from config.refactor_modes import default_on
 from database._client import get_firestore_client
 
 ANCHOR_PREFIX = 'capture-clock-'
 # '.' (0x2E) is the code point right after '-' (0x2D), so [ANCHOR_PREFIX, this)
 # is exactly the document IDs that start with ANCHOR_PREFIX.
 _ANCHOR_PREFIX_END = 'capture-clock.'
-# SCA-6365 opt-in switch, off until the Pipeline lead signs off on
-# capture-clock custody. 'true' runs the probe; off keeps the per-scope
-# BatchGet for every upload.
+# SCA-6365 kill switch. false restores the per-scope BatchGet for every upload.
 PREFIX_PROBE_KILL_SWITCH_ENV = 'CAPTURE_CLOCK_PREFIX_PROBE_ENABLED'
 
 
 def prefix_probe_enabled() -> bool:
-    return default_off(PREFIX_PROBE_KILL_SWITCH_ENV)
+    return default_on(PREFIX_PROBE_KILL_SWITCH_ENV)
 
 
 class CaptureClockRangeError(ValueError):

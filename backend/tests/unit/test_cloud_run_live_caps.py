@@ -130,7 +130,10 @@ def action(request):
     assert resolver['env']['CLOUD_RUN_SERVICE'] == '${{ inputs.service }}-' + suffix
     assert resolver['env']['CLOUD_RUN_PROJECT'] == '${{ inputs.project_id }}'
     assert resolver['env']['CLOUD_RUN_REGION'] == '${{ inputs.region }}'
-    assert f'--max-instances=${{{{ steps.{step_id}.outputs.max_scale }}}}' in deploy['with']['flags']
+    cap_source = f'steps.{step_id}.outputs.max_scale'
+    if suffix == 'sync':
+        cap_source = 'steps.selected-sync-workers.outputs.revision_max || ' + cap_source
+    assert f'--max-instances=${{{{ {cap_source} }}}}' in deploy['with']['flags']
     if suffix in ('integration', 'sync'):
         assert resolver['env']['REGISTERED_MAX_SCALE'] == '${{ inputs.selected_registered_max_instances }}'
         # A skipped resolver would hand the corresponding deploy an empty cap.

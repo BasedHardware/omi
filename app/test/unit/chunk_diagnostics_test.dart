@@ -2,11 +2,54 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:omi/services/wals/wal.dart';
 
+class _SignedIn extends Fake implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot get currentUser => const AuthUserSnapshot(uid: 'owner');
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('default starts now, survives restart and preserves explicit opt-outs and revocations', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    AuthService.installLocalHarnessTokenGateway(_SignedIn());
+    final reports = ChunkDiagnostics();
+    expect(reports.sharingEnabled('owner'), isTrue);
+    expect(reports.enabledSince('owner'), 0); // Reading Settings never enrolls or sends.
+    final before = DateTime.now().millisecondsSinceEpoch;
+    final start = await reports.ensureEnrollment('owner');
+    expect(start, greaterThanOrEqualTo(before));
+    expect(await ChunkDiagnostics().ensureEnrollment('owner'), start);
+
+    expect(await reports.setEnabled('owner', false), isTrue);
+    expect(await ChunkDiagnostics().ensureEnrollment('owner'), 0);
+    expect(reports.sharingEnabled('another'), isTrue);
+
+    await SharedPreferencesUtil().saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch);
+    expect(reports.sharingEnabled('another'), isFalse);
+    expect(await reports.ensureEnrollment('another'), 0);
+  });
+
+  test('an opt-out while automatic enrollment is saving wins', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    AuthService.installLocalHarnessTokenGateway(_SignedIn());
+    final reports = ChunkDiagnostics();
+    final pending = reports.ensureEnrollment('owner');
+    expect(await reports.setEnabled('owner', false), isTrue);
+    expect(await pending, 0);
+    expect(await ChunkDiagnostics().ensureEnrollment('owner'), 0);
+  });
+
   final hmac = Hmac(sha256, [3, 2, 1]);
   const start = 1893456000;
   Wal example() => Wal(

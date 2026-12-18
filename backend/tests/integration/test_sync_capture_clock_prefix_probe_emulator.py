@@ -59,7 +59,6 @@ def _reads(before) -> dict[str, float]:
 
 def _both_paths(monkeypatch, uid, scopes):
     """Return ``(probe result, probe reads, BatchGet-only result, BatchGet-only reads)``."""
-    monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'true')
     before = snapshot_reads()
     probed = anchors.retained_offsets(uid, scopes)
     probed_reads = _reads(before)
@@ -129,7 +128,6 @@ def test_anchor_for_another_scope_takes_the_batchget_and_returns_only_requested_
 def test_malformed_anchor_still_raises_on_both_paths(client, monkeypatch, row):
     uid, collection = _owner(client)
     collection.document(f'capture-clock-{SCOPES[0]}').set(row)
-    monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'true')
     with pytest.raises(ValueError, match='invalid retained capture-clock anchor'):
         anchors.retained_offsets(uid, SCOPES)
     monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'false')
@@ -162,7 +160,6 @@ def test_anchor_created_just_after_an_empty_probe(client, monkeypatch):
             assert collection.document(f'capture-clock-{SCOPES[0]}').get().exists
         return result
 
-    monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'true')
     monkeypatch.setattr(Query, 'get', probe_then_commit)
     assert anchors.retained_offsets(uid, SCOPES) == {}
     monkeypatch.setattr(Query, 'get', original_get)
@@ -179,7 +176,6 @@ def test_probe_errors_propagate_instead_of_reading_as_empty(client, monkeypatch)
     def unavailable(self, *args, **kwargs):
         raise InvalidArgument('synthetic probe failure')
 
-    monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'true')
     monkeypatch.setattr(Query, 'get', unavailable)
     with pytest.raises(InvalidArgument):
         anchors.retained_offsets(uid, SCOPES)

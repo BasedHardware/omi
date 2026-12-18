@@ -62,7 +62,7 @@ func TestEntitlementMigrationFromPopulated003(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = s.pool.QueryRow(ctx, snapshot).Scan(&after); err != nil || after != before {
-		t.Fatalf("upgrade through 006 changed existing queue data: %v", err)
+		t.Fatalf("upgrade through 007 changed existing queue data: %v", err)
 	}
 	// Exercise the new 004 and 005 CHECKs against rows from 003.
 	for _, change := range []string{

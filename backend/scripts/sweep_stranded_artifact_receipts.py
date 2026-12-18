@@ -17,6 +17,7 @@ from google.api_core.exceptions import Aborted, Forbidden
 from google.cloud import firestore, storage
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from database.operator_firestore import operator_firestore_database
 from database.batch_pipeline_purge import NAMESPACES
 from database.stranded_artifact_receipts import CUTOFF, RPC, erase, proof, signature
 
@@ -101,7 +102,7 @@ def main():
                 temp.write_text(json.dumps(cursor))
                 temp.replace(path)
 
-            db = firestore.Client(project='based-hardware')
+            db = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
             gcs = storage.Client(project='based-hardware') if args.apply else None
             report['status'] = sweep(db, gcs, args, cursor, checkpoint, report)
     except Aborted:

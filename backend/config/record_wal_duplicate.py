@@ -37,13 +37,12 @@ def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
         percent = int(os.getenv('RECORD_WAL_DUPLICATE_PERCENT', '0'))
     except ValueError:
         return 'off', None
-    if start:
-        if (
-            percent
-            or start < 0
-            or start % SHADOW_SLOT_SECONDS
-            or not start <= now < start + SHADOW_WINDOW_SECONDS - ATTEMPT_SECONDS
-        ):
+    if start < 0 or start % SHADOW_SLOT_SECONDS:
+        return 'off', None
+    # A scheduled shadow excludes settlement until its full window expires.
+    # An expired epoch no longer overrides an explicitly enabled cohort.
+    if start and now < start + SHADOW_WINDOW_SECONDS:
+        if percent or not start <= now < start + SHADOW_WINDOW_SECONDS - ATTEMPT_SECONDS:
             return 'off', None
         return 'shadow', int(now) // SHADOW_SLOT_SECONDS
     if not fenced or percent not in {1, 10, 50, 100}:

@@ -1,0 +1,902 @@
+{
+  "python_commit": "11c4799dc10fba011863d4801adaed494de50909",
+  "generator": "devkey_auth_vectors.py",
+  "cases": [
+    {
+      "name": "cold-miss",
+      "secret": "021f0c6add54b9305a18833fdb00d707",
+      "authorization": "",
+      "uid": "uid-vec-00",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-00",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-00"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-00",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-00"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-00\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-00\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "scopes-missing",
+      "secret": "d5e2026fe958620e6b7accf59738c078",
+      "authorization": "",
+      "uid": "uid-vec-01",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-01",
+          "name": "vector fixture"
+        },
+        "key_id": "key-vec-01"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-01",
+          "scopes": null,
+          "key_id": "key-vec-01"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-01\", \"scopes\": null, \"key_id\": \"key-vec-01\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at",
+          "scopes"
+        ]
+      }
+    },
+    {
+      "name": "scopes-null",
+      "secret": "8958757708f0c75e05bff2219d6b1099",
+      "authorization": "",
+      "uid": "uid-vec-02",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-02",
+          "name": "vector fixture",
+          "scopes": null
+        },
+        "key_id": "key-vec-02"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-02",
+          "scopes": null,
+          "key_id": "key-vec-02"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-02\", \"scopes\": null, \"key_id\": \"key-vec-02\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "scopes-non-list",
+      "secret": "c0df844f55efd69147a5bcf960bfe3b9",
+      "authorization": "",
+      "uid": "uid-vec-03",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-03",
+          "name": "vector fixture",
+          "scopes": "profile:read"
+        },
+        "key_id": "key-vec-03"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-03",
+          "scopes": [],
+          "key_id": "key-vec-03"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-03\", \"scopes\": [], \"key_id\": \"key-vec-03\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "scopes-unknown-duplicate",
+      "secret": "dd073a2897f4e49b3de0f619b4c9eb5b",
+      "authorization": "",
+      "uid": "uid-vec-04",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-04",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read",
+            "unknown",
+            "memories:read",
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-04"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-04",
+          "scopes": [
+            "memories:read",
+            "goals:read"
+          ],
+          "key_id": "key-vec-04"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-04\", \"scopes\": [\"memories:read\", \"goals:read\"], \"key_id\": \"key-vec-04\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "python-entry-hit",
+      "secret": "1b37dcafdb37960239fd42a0867ec3a0",
+      "authorization": "",
+      "uid": "uid-vec-05",
+      "given": {
+        "redis": {
+          "entry": "{\"user_id\": \"uid-vec-05\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-05\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-05",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-05"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-05",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-05"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-05\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-05\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": []
+      }
+    },
+    {
+      "name": "go-entry-hit",
+      "secret": "3198f450cf24927a6af67633234f782b",
+      "authorization": "",
+      "uid": "uid-vec-06",
+      "given": {
+        "redis": {
+          "entry": "{\"user_id\":\"uid-vec-06\",\"scopes\":[\"goals:read\"],\"key_id\":\"key-vec-06\",\"app_id\":\"developer_api\",\"auth_context_version\":1}"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-06",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-06"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-06",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-06"
+        },
+        "entry_after": "{\"user_id\":\"uid-vec-06\",\"scopes\":[\"goals:read\"],\"key_id\":\"key-vec-06\",\"app_id\":\"developer_api\",\"auth_context_version\":1}",
+        "fields_written": []
+      }
+    },
+    {
+      "name": "unknown-key",
+      "secret": "33e3a78695d0604854a5794dad3239cb",
+      "authorization": "",
+      "uid": "uid-vec-07",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": null,
+        "key_id": "key-vec-07"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "revoked-entry-present",
+      "secret": "3caea0a3f27005e2ad029ee970036112",
+      "authorization": "",
+      "uid": "uid-vec-08",
+      "given": {
+        "redis": {
+          "marker": "1",
+          "entry": "{\"user_id\": \"uid-vec-08\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-08\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-08",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-08"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-08\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-08\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": []
+      }
+    },
+    {
+      "name": "revoked-no-entry",
+      "secret": "7530299422da6a86bbe3a4c92c7cbd5a",
+      "authorization": "",
+      "uid": "uid-vec-09",
+      "given": {
+        "redis": {
+          "marker": "1"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-09",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-09"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "marker-empty-unreadable",
+      "secret": "7b22acf9fbdf380f0d27afb98fc17d71",
+      "authorization": "",
+      "uid": "uid-vec-10",
+      "given": {
+        "redis": {
+          "marker": ""
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-10",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-10"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-10",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-10"
+        },
+        "entry_after": null,
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "deleting-owner-miss",
+      "secret": "9819fb6b802f4a7e76553df483669071",
+      "authorization": "",
+      "uid": "uid-vec-11",
+      "given": {
+        "redis": {},
+        "deletion": "pending",
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-11",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-11"
+      },
+      "then": {
+        "status": 403,
+        "content_type": "application/json",
+        "body": {
+          "detail": {
+            "code": "account_deletion_in_progress",
+            "status": "pending",
+            "retryable": false
+          }
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-11\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-11\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "deleting-owner-hit",
+      "secret": "39ea050e3b1123ce3850c896635e8d7b",
+      "authorization": "",
+      "uid": "uid-vec-12",
+      "given": {
+        "redis": {
+          "entry": "{\"user_id\": \"uid-vec-12\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-12\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}"
+        },
+        "deletion": "pending_deletion",
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-12",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-12"
+      },
+      "then": {
+        "status": 403,
+        "content_type": "application/json",
+        "body": {
+          "detail": {
+            "code": "account_pending_deletion",
+            "status": "pending_deletion",
+            "retryable": false
+          }
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-12\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-12\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": []
+      }
+    },
+    {
+      "name": "redis-down",
+      "secret": "38437c946610f7d4b2efd1bd3888dfa3",
+      "authorization": "",
+      "uid": "uid-vec-13",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "redis_down",
+        "key_doc": {
+          "user_id": "uid-vec-13",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-13"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-13",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-13"
+        },
+        "entry_after": null,
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "redis-down-unknown-key",
+      "secret": "5813f681d2f732b6985e26d83e85bd4c",
+      "authorization": "",
+      "uid": "uid-vec-14",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "redis_down",
+        "key_doc": null,
+        "key_id": "key-vec-14"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "redis-fill-error",
+      "secret": "c144bcc50b392fe287ab6fe81afb33a1",
+      "authorization": "",
+      "uid": "uid-vec-15",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "redis_fill",
+        "key_doc": {
+          "user_id": "uid-vec-15",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-15"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-15",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-15"
+        },
+        "entry_after": null,
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "firestore-lookup-error",
+      "secret": "1912099ba14f6bfec96e0beeb7204f61",
+      "authorization": "",
+      "uid": "uid-vec-16",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "firestore_lookup",
+        "key_doc": {
+          "user_id": "uid-vec-16",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-16"
+      },
+      "then": {
+        "status": 500,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "Internal Server Error",
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "firestore-stamp-error",
+      "secret": "69d195784c6da7c5ca3a93993398e9c9",
+      "authorization": "",
+      "uid": "uid-vec-17",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "firestore_stamp",
+        "key_doc": {
+          "user_id": "uid-vec-17",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-17"
+      },
+      "then": {
+        "status": 500,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "Internal Server Error",
+        "entry_after": "{\"user_id\": \"uid-vec-17\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-17\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": []
+      }
+    },
+    {
+      "name": "entry-not-json",
+      "secret": "b983d380e54a5f0fd4c1ed7218f8bcb8",
+      "authorization": "",
+      "uid": "uid-vec-18",
+      "given": {
+        "redis": {
+          "entry": "not json"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-18",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-18"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-18",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-18"
+        },
+        "entry_after": "not json",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "entry-json-list",
+      "secret": "17fe8ae8721046c186d4cb4b7ba0ee7a",
+      "authorization": "",
+      "uid": "uid-vec-19",
+      "given": {
+        "redis": {
+          "entry": "[1, 2]"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-19",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-19"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-19",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-19"
+        },
+        "entry_after": "[1, 2]",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "entry-json-null",
+      "secret": "e7c02587a06e2977707a95b1af072e29",
+      "authorization": "",
+      "uid": "uid-vec-20",
+      "given": {
+        "redis": {
+          "entry": "null"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-20",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-20"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-20",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-20"
+        },
+        "entry_after": "null",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "entry-empty-object",
+      "secret": "7a2d9f6c92c0b439ff0734902af53b13",
+      "authorization": "",
+      "uid": "uid-vec-21",
+      "given": {
+        "redis": {
+          "entry": "{}"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-21",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-21"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-21",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-21"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-21\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-21\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "entry-wrong-version",
+      "secret": "0adb9137192b435975ac78cca809a914",
+      "authorization": "",
+      "uid": "uid-vec-22",
+      "given": {
+        "redis": {
+          "entry": "{\"user_id\": \"uid-vec-22\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-22\", \"app_id\": \"developer_api\", \"auth_context_version\": 2}"
+        },
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec-22",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-22"
+      },
+      "then": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "uid": "uid-vec-22",
+          "scopes": [
+            "goals:read"
+          ],
+          "key_id": "key-vec-22"
+        },
+        "entry_after": "{\"user_id\": \"uid-vec-22\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-22\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "uid-not-a-document-id",
+      "secret": "2a391eae8d6d2d2fd2d59efe849d3c2b",
+      "authorization": "",
+      "uid": "uid-vec/slash",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": "uid-vec/slash",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-23"
+      },
+      "then": {
+        "status": 503,
+        "content_type": "application/json",
+        "body": {
+          "detail": {
+            "code": "account_deletion_state_unavailable",
+            "retryable": true
+          }
+        },
+        "entry_after": "{\"user_id\": \"uid-vec/slash\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-vec-23\", \"app_id\": \"developer_api\", \"auth_context_version\": 1}",
+        "fields_written": [
+          "app_id",
+          "id",
+          "last_used_at"
+        ]
+      }
+    },
+    {
+      "name": "uid-padded",
+      "secret": "5c5d6e11227caea840335a68ce68e148",
+      "authorization": "",
+      "uid": " uid-vec-padded",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": {
+          "user_id": " uid-vec-padded",
+          "name": "vector fixture",
+          "scopes": [
+            "goals:read"
+          ]
+        },
+        "key_id": "key-vec-24"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "malformed-key",
+      "secret": "e5aede80b59154088ac681bac2efb5c8",
+      "authorization": "Bearer omi_dev_0123...cdef",
+      "uid": "uid-vec-25",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": null,
+        "key_id": "key-vec-25"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Malformed Developer API key. Expected omi_dev_ followed by 32 hexadecimal characters; copy the full secret, not the displayed key prefix."
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "mcp-key",
+      "secret": "1211315512847cd88f8cb0fa18ab90eb",
+      "authorization": "Bearer omi_mcp_00000000000000000000000000000000",
+      "uid": "uid-vec-26",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": null,
+        "key_id": "key-vec-26"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "MCP API keys (omi_mcp_...) only authenticate the MCP endpoints under /v1/mcp/ (for example GET /v1/mcp/memories, GET /v1/mcp/conversations) and the MCP server at /v1/mcp/sse. This endpoint requires a Developer API key (Settings -> Developer -> Create Key)."
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    },
+    {
+      "name": "missing-bearer",
+      "secret": "6a7efdaa6dda8a479b1a1951546f2fab",
+      "authorization": "Token abc",
+      "uid": "uid-vec-27",
+      "given": {
+        "redis": {},
+        "deletion": null,
+        "fault": "",
+        "key_doc": null,
+        "key_id": "key-vec-27"
+      },
+      "then": {
+        "status": 401,
+        "content_type": "application/json",
+        "body": {
+          "detail": "Missing or invalid Authorization header. Must be 'Bearer API_KEY'"
+        },
+        "entry_after": null,
+        "fields_written": []
+      }
+    }
+  ]
+}

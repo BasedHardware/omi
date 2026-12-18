@@ -25,6 +25,13 @@ struct CaptureAdmissionPolicy: Equatable {
     // process.
     private static let processLock = NSLock()
     private static var processLatch: CaptureAdmissionPolicy?
+    // Decode memo for callers without their own decoder (writer, connect
+    // gate). It caches parsing only, never authorization: every load still
+    // reads the current defaults value, and only an exact string match skips
+    // the JSON decode. Guarded by processLock, never held across a decode.
+    private static var sharedRaw: String?
+    private static var sharedPolicy: CaptureAdmissionPolicy?
+    private static var sharedDecodes = 0
 
     /// Resolve the canonical policy, with a conservative compatibility path
     /// for clients that have not started writing it yet. Once the canonical
@@ -94,7 +101,17 @@ struct CaptureAdmissionPolicy: Equatable {
     static func resetProcessLatchForTesting() {
         processLock.lock()
         processLatch = nil
+        sharedRaw = nil
+        sharedPolicy = nil
+        sharedDecodes = 0
         processLock.unlock()
+    }
+
+    /// Test-only count of canonical decodes done by the shared memo.
+    static func sharedDecodeCountForTesting() -> Int {
+        processLock.lock()
+        defer { processLock.unlock() }
+        return sharedDecodes
     }
 
     private static func durablePolicy(from defaults: UserDefaults, decoder: CaptureAdmissionPolicyDecoder? = nil) -> CaptureAdmissionPolicy {
@@ -107,7 +124,32 @@ struct CaptureAdmissionPolicy: Equatable {
         }
 
         guard let raw = value as? String else { return CaptureAdmissionPolicy(muted: true, revision: 0) }
-        return decoder?.decode(raw) ?? decodeCanonical(raw)
+        if let decoder { return decoder.decode(raw) }
+        return sharedDecode(raw)
+    }
+
+    /// Exact-string memo of `decodeCanonical`; a changed, malformed or
+    /// oversized value always decodes again (and fails closed).
+    private static func sharedDecode(_ raw: String) -> CaptureAdmissionPolicy {
+        processLock.lock()
+        if sharedRaw == raw, let cached = sharedPolicy {
+            processLock.unlock()
+            return cached
+        }
+        processLock.unlock()
+        let decoded = decodeCanonical(raw)
+        processLock.lock()
+        defer { processLock.unlock() }
+        sharedDecodes += 1
+        // Do not retain an arbitrarily large malformed preference on the hot path.
+        if raw.utf8.count <= 4_096 {
+            sharedRaw = raw
+            sharedPolicy = decoded
+        } else {
+            sharedRaw = nil
+            sharedPolicy = nil
+        }
+        return decoded
     }
 
     static func decodeCanonical(_ raw: String) -> CaptureAdmissionPolicy {
@@ -219,7 +261,10 @@ class BaseBatchAudioWriter {
         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) {
         self.tag = tag
-        self.queue = queue ?? DispatchQueue(label: queueLabel)
+        // BLE batch and flash-drain writes are background file IO. Utility QoS
+        // keeps them off performance cores. Callers that pass a queue (phone-mic
+        // capture) keep that queue's class. Frames are enqueued, not dropped.
+        self.queue = queue ?? DispatchQueue(label: queueLabel, qos: .utility)
         self.recoveryPrefix = recoveryPrefix
         self.writeData = writeData
     }
@@ -350,7 +395,7 @@ class BaseBatchAudioWriter {
                     do {
                         try FileManager.default.moveItem(at: part, to: finalURL)
                         NSLog("[\(tag)] finalized \(finalURL.lastPathComponent) (\(currentFrames) frames, \(currentBytes) bytes, reason=\(reason))")
-                        notifyFinalized(finalURL.lastPathComponent)
+                        onFinalizedLocked(finalURL, reason: reason)
                     } catch {
                         NSLog("[\(tag)] finalize failed: \(error)")
                     }
@@ -424,7 +469,8 @@ class BaseBatchAudioWriter {
 
     /// Notify Dart that a file finalized, so the recordings list rescans without
     /// waiting for a BLE disconnect.
-    private func notifyFinalized(_ fileName: String) {
+    func onFinalizedLocked(_ file: URL, reason: String) {
+        let fileName = file.lastPathComponent
         DispatchQueue.main.async {
             OmiBleManager.shared.flutterApi?.onBatchRecordingFinalized(fileName: fileName) { _ in }
         }

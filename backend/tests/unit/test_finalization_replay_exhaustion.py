@@ -76,6 +76,7 @@ def test_stale_replay_terminalizes_only_exhausted_budget(store, status, attempts
         'status': 'dead_letter',
         'updated_at': NOW,
         'terminal_at': NOW,
+        'expires_at': NOW + timedelta(days=90),
         'terminal_outcome': 'failure',
         'lease_expires_at': NOW,
         'reconcile_after_at': jobs.firestore.DELETE_FIELD,

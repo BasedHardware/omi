@@ -215,18 +215,20 @@ class LocalPreviewAdmission {
   void refuseUnavailableEngine({
     required void Function(LivePreviewReason reason) sendControl,
     required void Function(HeldPendantFrame frame) send,
-    required void Function() dropLocalPreview,
+    required void Function() revokeJournal,
   }) {
     if (!admitted || preview?.phase != LivePreviewPhase.unavailable) return;
     refuseEngineForCapture(sendControl: () => sendControl(preview!.selected!.reason), send: send);
-    dropLocalPreview();
+    revokeJournal();
   }
 
   /// Account cleanup must preserve suppressed, not-yet-durable frames for the old owner.
-  bool preserveForAccountChange(List<HeldPendantFrame> frames, MobileStandardBatch? lane, String? recordingSessionId) =>
+  bool preserveForAccountChange(List<HeldPendantFrame> frames, MobileStandardBatch? lane, String? recordingSessionId,
+          {bool microphone = false}) =>
       lane?.preserveForOwner(
         [for (final frame in frames) (frame.payload, frame.capturedAt ?? now())],
-        codec: pendantCodec,
+        codec: microphone ? BleAudioCodec.opus : pendantCodec,
+        microphone: microphone,
         recordingSessionId: recordingSessionId,
       ) ??
       false;
@@ -274,7 +276,7 @@ class LocalPreviewAdmission {
   /// Wires [live] to both taps. Returns the matching teardown.
   void Function() install(LivePreviewController live, AudioTapListeners device) {
     preview = live;
-    void onPendant(List<int> packet) => live.onPendantPacket(packet, pendantCodec);
+    void onPendant(List<int> packet) => live.onCaptureFrame(packet, pendantCodec);
     device.add(onPendant);
     return () {
       device.remove(onPendant);

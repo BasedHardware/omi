@@ -101,6 +101,7 @@ def _stub_modules_for(app_main: Path):
     fastapi.FastAPI = _FastAPI
     fastapi.Request = object
     fastapi.Query = lambda default=None, **kw: default
+    fastapi.Depends = lambda *a, **k: None
     fastapi.Form = lambda default=None, **kw: default
     fastapi.HTTPException = type('HTTPException', (Exception,), {'status_code': 500, 'detail': ''})
     responses = types.ModuleType('fastapi.responses')
@@ -151,7 +152,7 @@ HOSTILE = '<script>alert(1)</script> & "quoted"'
 def test_dropbox_callback_escapes_error_params():
     module = load_app('omi-dropbox-app')
     html = asyncio.run(module.auth_callback(
-        code=None, state=None, error='boom', error_description=HOSTILE))
+        request=types.SimpleNamespace(cookies={}), code=None, state=None, error='boom', error_description=HOSTILE))
     assert isinstance(html, str) and 'Authorization Failed' in html
     assert '<script>' not in html, 'dropbox: script reflected raw'
     assert '&lt;script&gt;' in html, 'dropbox: error_description not html-escaped'
@@ -161,7 +162,7 @@ def test_dropbox_callback_escapes_error_params():
 def test_notion_callback_escapes_error_param():
     module = load_app('omi-notion-app')
     html = asyncio.run(module.notion_callback(
-        code=None, state=None, error=HOSTILE))
+        request=types.SimpleNamespace(cookies={}), code=None, state=None, error=HOSTILE))
     assert isinstance(html, str) and 'Authorization Failed' in html
     assert '<script>' not in html, 'notion: script reflected raw'
     assert '&lt;script&gt;' in html, 'notion: error not html-escaped'

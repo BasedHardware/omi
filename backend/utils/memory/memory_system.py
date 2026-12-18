@@ -15,8 +15,11 @@ from typing import Any
 
 from google.api_core.exceptions import AlreadyExists, Conflict
 
-from database.account_deletion_projection_fence import (
-    read_account_deletion_projection_fence,
+from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
+from database.account_deletion_projection_fence import read_account_deletion_projection_fence
+from database.canonical_apply_errors import (
+    CanonicalApplyAccountDeletionBlocked,
+    CanonicalApplyStateUnavailable,
 )
 from database.memory_collections import MemoryCollections
 from models.memory_apply import MemoryControlState
@@ -41,10 +44,6 @@ CANONICAL_APPLY_READ_TIMEOUT_SECONDS = float(os.getenv("CANONICAL_APPLY_READ_TIM
 CANONICAL_MEMORY_MAINTENANCE_REGISTRY_COLLECTION = "canonical_memory_maintenance_registry"
 CANONICAL_MEMORY_MAINTENANCE_CURSOR_PATH = "canonical_memory_maintenance_control/cursor"
 CANONICAL_MEMORY_MAINTENANCE_REGISTRY_SCHEMA_VERSION = 1
-
-
-class CanonicalApplyStateUnavailable(RuntimeError):
-    """The canonical apply-control state cannot be safely read or provisioned."""
 
 
 def ensure_canonical_apply_control_state(uid: str, *, db_client: Any) -> MemoryControlState:
@@ -117,8 +116,10 @@ def ensure_canonical_apply_control_state(uid: str, *, db_client: Any) -> MemoryC
     def _recheck_deletion_fence() -> None:
         """A deletion may have started while the retry loop was waiting."""
         deletion_fence = _read_fence()
+        if deletion_fence.status == ACCOUNT_DELETION_INVALID_STATUS:
+            raise CanonicalApplyStateUnavailable("canonical apply account deletion marker is malformed")
         if deletion_fence.blocks_projection_writes:
-            raise CanonicalApplyStateUnavailable("canonical apply control refused during account deletion")
+            raise CanonicalApplyAccountDeletionBlocked("canonical apply control refused during account deletion")
 
     # Account deletion (or a completed wipe marker) must not re-enroll maintenance
     # or recreate apply control under a fresh account_generation=1. The fence is

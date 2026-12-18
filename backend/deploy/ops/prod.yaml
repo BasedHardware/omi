@@ -112,6 +112,7 @@ cloud_run:
     # enforces the bounds.
     max_instances: {owner: redis_guard, floor: 8, ceiling: 40}
   backend-integration:
+    memory: 3Gi
     env:
       # SCA-4928: pin the admitted Integration 200/20/class16 cadence.
       BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: '200'
@@ -167,9 +168,9 @@ cloud_tasks:
     # Stage queues for the builder (utils/conversations/v3/handoff.py, rollout switch stage_queues).
     # Created 2026-12-01T17:57Z by Release (SCA-6050, David GO 17:52Z); `enabled: true` keeps the config-train
     # in step. If they are missing every hand-off to them fails and the stage runs in the task that tried.
-    # One conversation's summary and its derived effects per task; sized like the builder queue it relieves.
+    # One first summary and its effects per task. Allow for peak arrivals and slower provider responses.
     enabled: true
-    max_concurrent_dispatches: 64
+    max_concurrent_dispatches: 96
     max_dispatches_per_second: 20
     max_attempts: 10
     min_backoff: 30s
@@ -178,10 +179,10 @@ cloud_tasks:
   conversations-v3-memory:
     # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
     # rewrite of an automatic conversation's summary (late speech joined a conversation that already
-    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # shows one). Fewer slots than the summary queue; a 409 retry (the owner already extracts another
     # conversation, or the conversation is held) is retried by the queue.
     enabled: true
-    max_concurrent_dispatches: 24
+    max_concurrent_dispatches: 64
     max_dispatches_per_second: 10
     max_attempts: 10
     min_backoff: 30s
@@ -189,19 +190,20 @@ cloud_tasks:
     log_sampling_ratio: 0.1
   conversations-v3-user:
     # Builder wakes that carry a user's End: grouping and that conversation's summary in one task, kept
-    # off the queue automatic work waits in. The short first backoff matters: a 503 here means another
-    # pass holds the owner for a moment, and the user is waiting.
+    # off the queue automatic work waits in. The short first backoff matters: a 409 retry (locked/deferred)
+    # means another pass holds the owner for a moment while the user is waiting; 25 attempts with 2s->60s
+    # backoff gives a ~20 min retry budget so contended Ends survive an active background pass.
     enabled: true
     max_concurrent_dispatches: 32
     max_dispatches_per_second: 20
-    max_attempts: 10
+    max_attempts: 25
     min_backoff: 2s
     max_backoff: 60s
     log_sampling_ratio: 1.0
   conversations-v3-backfill:
     # Operator-planned per-owner v3 backfill/repair steps (utils/conversations/v3/backfill.py). One
     # dispatch at a time keeps historical outline/notes work off the live conversations-v3 queue
-    # and bounds it to one owner partition; a 503 (owner busy) retries after a minute.
+    # and bounds it to one owner partition; a 409 retry_response (locked) retries on queue backoff.
     max_concurrent_dispatches: 1
     max_dispatches_per_second: 1
     max_attempts: 5

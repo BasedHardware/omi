@@ -19,6 +19,7 @@ from utils.memory.default_read_rollout import (
     read_default_read_rollout,
     read_global_read_gate,
 )
+from utils.other.list_budget import ListReadBudget
 
 ObservabilityPayload = Dict[str, Any]
 GrantPayload = Dict[str, Any]
@@ -465,6 +466,7 @@ def authorize_memory_product_memory_route(
     read_global_gate: ReadGlobalGate = read_global_read_gate,
     read_default_rollout: ReadRollout = read_default_read_rollout,
     read_archive_rollout: ReadRollout = read_archive_read_rollout,
+    budget: Optional[ListReadBudget] = None,
 ) -> ProductAuthorizationDecision:
     """Authorize a memory product memory route before any `memory_items` access.
 
@@ -474,7 +476,8 @@ def authorize_memory_product_memory_route(
     Archive capability. It never creates a default policy with Archive enabled.
     """
 
-    global_gate = read_global_gate(db_client=db_client)
+    budget_kwargs = {'budget': budget} if budget is not None else {}
+    global_gate = read_global_gate(db_client=db_client, **budget_kwargs)
     global_observability = _global_read_gate_observability(global_gate, context)
     if global_gate.read_decision != MemoryReadDecision.USE_MEMORY:
         return _deny(
@@ -496,8 +499,10 @@ def authorize_memory_product_memory_route(
             global_gate=global_gate,
         )
 
-    rollout_reader = read_archive_rollout if context.requires_archive_capability else read_default_rollout
-    rollout = rollout_reader(uid=context.uid, db_client=db_client, consumer=context.consumer)
+    if context.requires_archive_capability:
+        rollout = read_archive_rollout(uid=context.uid, db_client=db_client, consumer=context.consumer)
+    else:
+        rollout = read_default_rollout(uid=context.uid, db_client=db_client, consumer=context.consumer, **budget_kwargs)
     rollout_observability = _rollout_observability(rollout, context)
 
     # Shared normalization encodes the universal default plus explicit consumer

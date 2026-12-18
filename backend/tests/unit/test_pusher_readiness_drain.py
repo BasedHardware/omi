@@ -29,6 +29,7 @@ import json
 import pytest
 
 from utils.readiness import ReadinessGate
+from utils.ws_drain import PUSHER_DRAIN
 
 _LOOPBACK = frozenset({'127.0.0.1', '::1'})
 
@@ -106,6 +107,7 @@ class _MinimalHandlers:
         if host not in _LOOPBACK:
             return 403, None
         ReadinessGate.begin_drain()
+        PUSHER_DRAIN.begin()
         return 200, {"status": "draining"}
 
     def route_table(self):
@@ -126,8 +128,10 @@ def handlers():
 @pytest.fixture(autouse=True)
 def _reset_gate():
     ReadinessGate.reset_for_test()
+    PUSHER_DRAIN.reset_for_test()
     yield
     ReadinessGate.reset_for_test()
+    PUSHER_DRAIN.reset_for_test()
 
 
 def _gauge_value(name: str) -> float | None:
@@ -156,8 +160,9 @@ async def test_health_and_ready_while_serving(handlers):
 async def test_drain_from_loopback_closes_readiness(handlers):
     status, body = await handlers.drain('127.0.0.1')
     assert status == 200
-    assert body == {"status": "draining"}
-    # Readiness is now closed.
+    assert body["status"] == "draining"
+    # Readiness is now closed and the socket trickle has started.
+    assert PUSHER_DRAIN.draining is True
     assert ReadinessGate.is_serving() is False
     assert await handlers.ready() == (503, {"status": "draining"})
     # Gauges flipped: not serving new traffic, drain in progress.

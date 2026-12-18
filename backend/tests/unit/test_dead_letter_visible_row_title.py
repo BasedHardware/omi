@@ -83,6 +83,7 @@ class _Transaction:
         self.strict = self.database.transaction()
         self.updates: list[tuple[_Ref, dict]] = []
         self.sets = []
+        self.merges = []
 
     def document(self, ref):
         path = tuple(ref.path.split('/'))
@@ -100,9 +101,9 @@ class _Transaction:
         self.strict.update(self.document(ref), data)
         self.updates.append((ref, data))
 
-    def set(self, ref, data):
-        self.strict.set(ref, data)
-        self.sets.append((ref, data))
+    def set(self, ref, data, merge=False):
+        self.strict.set(ref, data, merge=merge)
+        (self.merges if merge else self.sets).append((ref, data))
 
 
 def _job() -> _Ref:
@@ -171,6 +172,9 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
     )
     assert item['conversation_id'] == conversation.id
     assert item['retryable'] == bool(patch.get('summary_retryable'))
+    # A retryable dead letter arms its one automatic summary retry in the same transaction (SCA-6950).
+    armed = [ref.path for ref, _data in transaction.merges if ref.path[2] == 'summary_auto_retry']
+    assert armed == ([('users', _UID, 'summary_auto_retry', conversation.id)] if item['retryable'] else [])
     patch['_zone_calls'] = zone_calls
     return patch
 
@@ -434,19 +438,7 @@ def _near_limit_segments(slack: int) -> list[dict]:
     return _segments('Near the ceiling. ' + 'x' * filler)
 
 
-def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth():
-    conversation = _conversation({'transcript_segments': _near_limit_segments(slack=8)})
-
-    patch = _dead_letter(conversation)
-    patch.pop('_zone_calls')
-
-    # Title is optional, but the decision must survive the headroom guard.
-    assert patch['status'] == 'completed'
-    assert patch['relevance_decision']['reason'] == 'dead_letter_default'
-    assert 'structured' not in patch
-
-
-def test_dead_letter_at_the_document_limit_counts_and_logs_the_dropped_title(capsys):
+def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth(capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=8)})
     metric = 'omi_conversation_terminal_title_dropped_total'
     before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
@@ -457,6 +449,7 @@ def test_dead_letter_at_the_document_limit_counts_and_logs_the_dropped_title(cap
     # The drop is never silent: the row terminalizes untitled, and the counter
     # plus the revision-attributed event both fire exactly once.
     assert patch['status'] == 'completed'
+    assert patch['relevance_decision']['reason'] == 'dead_letter_default'
     assert 'structured' not in patch
     assert REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) == before + 1
     assert {

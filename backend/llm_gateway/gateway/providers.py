@@ -1247,6 +1247,12 @@ def _raise_for_status(
             safe_message=_provider_error_message(status_code, body),
             upstream_http_status=status_code,
         )
+    if status_code == 402:
+        raise ProviderFailure(
+            FailureClass.BYOK_QUOTA if byok else FailureClass.PROVIDER_402_OMI_PAID,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
+        )
     if status_code == 429:
         raise ProviderFailure(
             FailureClass.BYOK_RATE_LIMIT if byok else FailureClass.PROVIDER_429_OMI_PAID,

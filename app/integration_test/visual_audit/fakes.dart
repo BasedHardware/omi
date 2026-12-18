@@ -31,6 +31,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -161,6 +162,11 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get isConnected => connected;
   @override
+  bool get supportsInteractiveTutorial =>
+      connectedDevice?.type == DeviceType.omi &&
+      DeviceUtils.isOmiCv1(modelNumber: device?.modelNumber, deviceName: device?.name);
+
+  @override
   BtDevice? get connectedDevice => connected ? device : null;
   @override
   BtDevice? get pairedDevice => device;
@@ -194,6 +200,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   SyncHealthEvaluation? get syncHealth => null;
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
   @override
   String get currentFirmwareVersion => 'Unknown';
   @override
@@ -263,7 +271,11 @@ class InertLocalRecordingsProvider extends ChangeNotifier implements LocalRecord
   @override
   List<LocalRecording> get recordings => const [];
   @override
+  bool get hasOwnerUnknownAudio => false;
+  @override
   Future<void> refresh() async {}
+  @override
+  Future<void> refreshExportAvailability() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -349,7 +361,8 @@ Future<void> primeNetworkImages(WidgetTester tester, Iterable<String> urls) asyn
 
 /// The voice step's capture (first run and the voice profile page) "hearing" what a scenario
 /// says, with no audio or network.
-class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
+class AuditVoiceCapture
+    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, ResumesPausedCapture {
   AuditVoiceCapture({required this.device, this.startResult = ActivationStart.listening});
 
   final bool device;
@@ -380,10 +393,12 @@ class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsR
   @override
   Future<void> cancel() async {}
 
-  /// Set by End Conversation and Teach: the next start listens.
+  /// Set by End Conversation and Teach or Resume Recording: the next start listens.
   bool _ended = false;
   @override
   bool get canEndRecordingInProgress => startResult == ActivationStart.busy && !_ended;
   @override
   Future<bool> endRecordingInProgress() async => _ended = true;
+  @override
+  Future<bool> resumePausedCapture() async => _ended = true;
 }

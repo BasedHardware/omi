@@ -246,7 +246,7 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
     jobs = client.collection(f"{collection.removesuffix('_provider_stt_outbox')}_jobs")
     now = LIFECYCLE_SECONDS + 1_000_000.0
     overdue = now - 10 * REWAKE_AFTER_SECONDS
-    labels = ('lost', 'missing', 'closed', 'future', 'fresh_wake', 'staged_expired', 'bad_clock', 'pending')
+    labels = ('lost', 'missing', 'closed', 'future', 'fresh_wake', 'staged_expired', 'retained', 'bad_clock', 'pending')
     segments = {label: _segment(label) for label in labels}
     for label, segment in segments.items():
         redrive_at = now + 300 if label == 'future' else overdue
@@ -258,6 +258,8 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
             'vendor_hold': {'reason': 'rate_limited', 'redrive_at': redrive_at},
         }
         if label == 'staged_expired':
+            job['audio_uri'] = f'gs://{STAGING_BUCKET}/session-staging/{owner}/{segment}.enc'
+        if label in {'staged_expired', 'retained'}:
             job['audio_staged_at'] = now - LIFECYCLE_SECONDS - 1  # staged before the cutoff, enqueued since
         if label == 'bad_clock':
             job['audio_staged_at'] = 'not-a-clock'
@@ -270,13 +272,18 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
     outbox._mutate(segments['fresh_wake'], lambda old: ({**old, 'woken_at': now - 1}, None))
     wakes.clear()
 
-    # Two-row pages reach every held job. Only overdue holds whose staged audio is provably inside the
-    # lifecycle and whose wake is not fresh are re-armed; an open row keeps its due time, and a missing or
+    # Two-row pages reach every held job. Only overdue holds whose staged audio is retained or
+    # inside its lifecycle and whose wake is not fresh are re-armed; an open row keeps its due time, and a missing or
     # closed row is recreated due now. Holds past retention or with an invalid staging clock are counted.
     passes = [outbox.sweep_held(now=now, limit=2) for _ in range(4)]
-    assert sum(rewoken for rewoken, _, _ in passes) == 3
+    assert sum(rewoken for rewoken, _, _ in passes) == 4
     assert sum(errors for _, errors, _ in passes) == 0
     assert sum(expired for _, _, expired in passes) == 2
     due = {segment: at for segment, _, at in wakes}
-    assert due == {segments['lost']: overdue, segments['missing']: now, segments['closed']: now}
+    assert due == {
+        segments['lost']: overdue,
+        segments['missing']: now,
+        segments['closed']: now,
+        segments['retained']: overdue,
+    }
     assert all(outbox.sweep_held(now=now, limit=2)[:2] == (0, 0) for _ in range(4))

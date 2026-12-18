@@ -1,8 +1,8 @@
 """Exception-sanitization guards for the phone calls router.
 
 Upstream Twilio failures and internal errors must never be reflected to clients:
-the HTTP response carries a generic message and the raw exception (with any
-credentials it may embed) stays in server logs via exc_info.
+the HTTP response carries a generic message. Verification logs also omit
+the phone number, exception text and traceback.
 """
 
 from types import SimpleNamespace
@@ -71,7 +71,10 @@ def test_verify_phone_number_twilio_error_does_not_leak_raw_details(client, logg
     assert secret not in detail
     assert 'twilio' not in detail.lower()
     logger.error.assert_called_once()
-    assert logger.error.call_args[1].get('exc_info') is True
+    assert logger.error.call_args.args[1:] == (500, 50001)
+    assert not logger.error.call_args.kwargs.get('exc_info')
+    assert secret not in str(logger.error.call_args)
+    assert '+15551234567' not in str(logger.error.call_args)
 
 
 def test_verify_phone_number_unexpected_error_does_not_leak_raw_details(client, logger, monkeypatch):
@@ -90,7 +93,10 @@ def test_verify_phone_number_unexpected_error_does_not_leak_raw_details(client, 
     assert detail == 'Failed to start phone number verification'
     assert password not in detail
     logger.error.assert_called_once()
-    assert logger.error.call_args[1].get('exc_info') is True
+    assert logger.error.call_args.args[1:] == ('RuntimeError',)
+    assert not logger.error.call_args.kwargs.get('exc_info')
+    assert password not in str(logger.error.call_args)
+    assert '+15551234567' not in str(logger.error.call_args)
 
 
 def test_get_phone_token_error_does_not_leak_raw_details(client, logger, monkeypatch):

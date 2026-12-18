@@ -1,0 +1,33 @@
+WITH intervals AS (
+ SELECT timestamp, properties.$os AS os,toFloat64OrNull(toString(properties.battery_interval_seconds)) AS seconds, toUnixTimestamp64Milli(properties.battery_sample_at_ms) AS end_ms, toUnixTimestamp64Milli(properties.previous_battery_sample_at_ms) AS start_ms, toFloat64OrNull(toString(properties.battery_level)) AS end_level, toFloat64OrNull(toString(properties.previous_battery_level)) AS start_level,
+ toFloat64OrNull(toString(properties.foreground_seconds_in_interval)) AS fg,
+ start_level-end_level AS drop_pp, properties.battery_interval_validity = 'same_build' AND toString(properties.battery_charging)='false' AND toString(properties.previous_battery_charging)='false' AND (properties.charging_observed_in_interval IS NULL OR toString(properties.charging_observed_in_interval)='false') AND start_level BETWEEN 0 AND 100 AND end_level BETWEEN 0 AND start_level AND seconds BETWEEN 300 AND 1200 AND end_ms > start_ms AND abs((end_ms-start_ms) / 1000.0 - seconds) <= 1 AS usable
+ FROM events WHERE event='Phone Battery Sample' AND properties.schema_version = 2 AND properties.$os IN ('Android','iOS') AND properties.$device_type = 'Mobile' AND {filters} AND (NOT (toDateTime(0) >= {filters.dateRange.from}) OR timestamp >= multiIf(dashboard_timeline = 'Daily · 30 days', today() - 29, dashboard_timeline = 'Weekly · 12 weeks', toDate(toStartOfWeek(today(), 1)) - 77, dashboard_timeline = 'Monthly · 6 months', addMonths(toStartOfMonth(today()), -5), today() - 30))
+), classified AS (
+ SELECT *, multiIf(fg IS NULL,'Unknown',fg<0 OR fg>seconds+1,'Invalid',fg<=seconds*0.1,'Mostly background',fg>=seconds*0.9,'Mostly open','Mixed') AS activity
+ FROM intervals WHERE usable
+), daily AS (
+ SELECT multiIf(@@timeline_grain@@ = 'month', toDate(toStartOfMonth(timestamp)), @@timeline_grain@@ = 'week', toDate(toStartOfWeek(timestamp, 1)), toDate(timestamp)) AS period, os, activity, count() AS n, round(@@rate@@, 2) AS rate
+ FROM classified WHERE activity IN ('Mostly open','Mostly background','Mixed')
+ GROUP BY period, os, activity
+)
+SELECT period,
+       if(countIf(os = 'iOS' AND activity = 'Mostly open') > 0,
+           maxIf(rate, os = 'iOS' AND activity = 'Mostly open'), NULL) AS ios_foreground,
+       if(countIf(os = 'iOS' AND activity = 'Mostly background') > 0,
+           maxIf(rate, os = 'iOS' AND activity = 'Mostly background'), NULL) AS ios_background,
+       if(countIf(os = 'Android' AND activity = 'Mostly open') > 0,
+           maxIf(rate, os = 'Android' AND activity = 'Mostly open'), NULL) AS android_foreground,
+       if(countIf(os = 'Android' AND activity = 'Mostly background') > 0,
+           maxIf(rate, os = 'Android' AND activity = 'Mostly background'), NULL) AS android_background,
+       if(countIf(os = 'iOS' AND activity = 'Mixed') > 0,
+           maxIf(rate, os = 'iOS' AND activity = 'Mixed'), NULL) AS ios_mixed,
+       if(countIf(os = 'Android' AND activity = 'Mixed') > 0,
+           maxIf(rate, os = 'Android' AND activity = 'Mixed'), NULL) AS android_mixed,
+       sumIf(n, os = 'iOS' AND activity = 'Mostly open') AS ios_foreground_intervals,
+       sumIf(n, os = 'iOS' AND activity = 'Mostly background') AS ios_background_intervals,
+       sumIf(n, os = 'Android' AND activity = 'Mostly open') AS android_foreground_intervals,
+       sumIf(n, os = 'Android' AND activity = 'Mostly background') AS android_background_intervals,
+       sumIf(n, os = 'iOS' AND activity = 'Mixed') AS ios_mixed_intervals,
+       sumIf(n, os = 'Android' AND activity = 'Mixed') AS android_mixed_intervals
+FROM daily GROUP BY period ORDER BY period LIMIT 10000

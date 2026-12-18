@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import logging
+import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
@@ -17,11 +19,12 @@ from utils.other.audio_frame_table import FRAME_SCHEMA
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import AudioCustodyEvent
-from utils.executors import db_executor, run_blocking, storage_executor
+from utils import omi_flags
+from utils.executors import db_executor, get_rollout_executor, run_blocking, storage_executor
 from utils.other.raw_audio import CapturePack
 from utils.other.storage import archive_capture_bytes
 from utils.other.audio_outbox import commit_capture
-from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
+from utils.other.audio_outbox_metrics import BACKGROUND_STT_LAST_RISK, BACKPRESSURE, record_failure, record_would_drop
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
 
@@ -36,6 +39,8 @@ def _receipt_frame(row):
 class LiveAudioArchive:
     def __init__(self, host):
         self.host = host
+        self.background_stt_exposed = False
+        self.shared_receipts: bool | None = None
         self.packs: dict[int, CapturePack] = {}
         self.failed = False
         self.inflight: set[asyncio.Task] = set()
@@ -63,6 +68,28 @@ class LiveAudioArchive:
         # Retired recording -> successor. A frame still addressed to a retired recording
         # (bound before the switch, appended after) joins the successor, never the sealed row.
         self.retargets: dict[str, str] = {}
+
+    async def _negotiate_shared_receipts(self) -> bool:
+        query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})
+        if (
+            not self.durable
+            or query.get('audio_custody') != '1'
+            or query.get('capture_receipts') != '1'
+            or getattr(self.host, 'is_multi_channel', False) is not False
+        ):
+            return False
+        uid = self.host.request.uid
+        if framed_pack(uid):
+            return True
+        try:
+            return await asyncio.wait_for(
+                run_blocking(get_rollout_executor(), omi_flags.admits_shared_capture_receipts, uid), timeout=1.25
+            )
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                'event=shared_capture_receipts outcome=admission_unavailable exception_type=%s', type(error).__name__
+            )
+            return False
 
     def _privacy_lease(self, uid: str) -> SocketLease:
         # One allow-only lease per socket and owner (SCA-3508 L1); never shared across sockets.
@@ -116,6 +143,8 @@ class LiveAudioArchive:
             or (not self.durable and not self._admitted(request.uid, 'LIVE'))
         ):
             return
+        if self.shared_receipts is None:
+            self.shared_receipts = await self._negotiate_shared_receipts()
         if self.durable and (self.failed or any(key not in self.running for key in self.uncommitted)):
             await self._retry_pending()
         pack = self.packs.get(channel)
@@ -165,13 +194,28 @@ class LiveAudioArchive:
             self._server_audio_marked.add(conversation_id)
         # Queue bounded commits ahead of pusher's batched upload without
         # stalling capture/STT clocks.
-        if self.durable and pack.start is not None and pack.end is not None and pack.end - pack.start >= 60 - 0.0001:
+        tracker = getattr(getattr(self.host, 'state', None), 'realtime_demand', None) if self.shared_receipts else None
+        foreground = tracker is not None and tracker.reported and not tracker.in_background
+        seconds = 15 if foreground and channel == 0 and source_frame else 60
+        if (
+            self.durable
+            and pack.start is not None
+            and pack.end is not None
+            and pack.end - pack.start >= seconds - 0.0001
+        ):
             await self.flush(channel)
+
+    def note_background_stt_risk(self) -> None:
+        # A pack can fail after foreground resume or during disconnect. Keep
+        # exposure for the receiver lifetime, never across client reconnects.
+        if self.background_stt_exposed:
+            BACKGROUND_STT_LAST_RISK.set(time.time())
 
     def _disable(self, reason: str):
         if self.durable:
             self.failed = True
             record_would_drop('raw_pack')
+            self.note_background_stt_risk()
             record_failure('raw_commit')
             return
         if not self.failed:
@@ -196,6 +240,7 @@ class LiveAudioArchive:
                 return
             BACKPRESSURE.labels(stage='raw_capacity').inc()
             record_would_drop('raw_capacity')
+            self.note_background_stt_risk()
             done, _ = await asyncio.wait(tuple(self.inflight), return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()  # Refusal propagates before removing the active pack.
@@ -322,12 +367,16 @@ class LiveAudioArchive:
         )
         if (
             self.durable
-            and framed_pack(request.uid)
+            and (self.shared_receipts or framed_pack(request.uid))
             and all(frame['samples'] > 0 for frame in self.frames.get(id(pack), []))
         ):
             metadata.update(
                 frame_schema=FRAME_SCHEMA, gap_count=sum(frame['gap_before'] for frame in self.frames.get(id(pack), []))
             )
+        if self.shared_receipts and channel == 0 and metadata.get('frame_schema') == FRAME_SCHEMA:
+            from utils.capture.shared_receipts import pack_index
+
+            metadata.update(pack_index(self.frames.get(id(pack), [])))
         headers = getattr(request.websocket, 'headers', {})
         metadata.update(
             firmware=headers.get('x-omi-firmware-version'),
@@ -380,7 +429,7 @@ class LiveAudioArchive:
                     if frame['samples'] > 0
                 ]
                 if spans:
-                    if not await run_blocking(
+                    outcome = await run_blocking(
                         db_executor,
                         note_server_batch_audio,
                         request.uid,
@@ -388,7 +437,16 @@ class LiveAudioArchive:
                         min(start for start, _ in spans),
                         max(end for _, end in spans),
                         **self._producer_kwargs(pack.conversation_id),
-                    ):
+                    )
+                    if outcome == 'finalized':
+                        # commit_capture verified both immutable generations and published
+                        # playback discovery. A late pack must still belong to this recording.
+                        if receipt.conversation_id != pack.conversation_id or receipt.samples != sum(
+                            frame['samples'] for frame in frames
+                        ):
+                            raise RuntimeError('late audio receipt does not match recording')
+                        logging.getLogger(__name__).info('event=listen_batch_audio outcome=late_commit_retained')
+                    elif outcome is not True:
                         raise RuntimeError('desktop batch capture owner unavailable')
             # A failed/disconnected delivery leaves the producer unacknowledged;
             # receipt loss is safe because the immutable media remains indexed.
@@ -443,6 +501,7 @@ class LiveAudioArchive:
                         task.result()
                     if pending:
                         record_would_drop('raw_timeout')
+                        self.note_background_stt_risk()
                         raise TimeoutError('audio custody not committed; producer remains unacknowledged')
                 elif pending:
                     self._disable('timeout')
@@ -478,4 +537,5 @@ class LiveAudioArchive:
             for task in done:
                 task.result()
         if any(pack.conversation_id == conversation_id for pack, _ in self.uncommitted.values()):
+            self.note_background_stt_risk()
             raise TimeoutError('retired recording custody remains pending')

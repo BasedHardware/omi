@@ -11,17 +11,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/ui/ui.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
-  _StubDeviceProvider({this.device, this.connected = true, this.findResult = true, this.findCompleter});
+  _StubDeviceProvider(
+      {this.device, this.connected = true, this.findResult = true, this.findCompleter, this.offersRollback = false});
 
   final BtDevice? device;
   final bool connected;
   final bool findResult;
   final Completer<bool>? findCompleter;
+  final bool offersRollback;
   int findCalls = 0;
 
   @override
@@ -35,6 +39,9 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get isSyncStalled => false; // The watchdog's stall (#15501) is not under test here.
+
+  @override
+  bool get supportsInteractiveTutorial => connected && device != null;
 
   @override
   BtDevice? get connectedDevice => device;
@@ -61,6 +68,8 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => offersRollback;
 
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
@@ -105,6 +114,75 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({'doubleTapAction': 1});
     await SharedPreferencesUtil.init();
+  });
+
+  for (final brightness in [true, false]) {
+    testWidgets('device level sheet updates confirmed values and closes when readback is unknown (LED: $brightness)',
+        (tester) async {
+      final initial = brightness ? 30.0 : 3.0;
+      final show = brightness ? showLedBrightnessSheet : showMicGainSheet;
+      double? readBack;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                      onPressed: () =>
+                          show(context, initial: initial, onChanged: (_) {}, onChangeEnd: (_) async => readBack),
+                      child: const Text('Open'),
+                    ))),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      Slider slider() => tester.widget<Slider>(find.byType(Slider));
+      for (final actual in [initial, initial + 1]) {
+        readBack = actual;
+        slider().onChanged!(initial + 2);
+        await tester.pump();
+        expect(slider().value, initial + 2);
+        slider().onChangeEnd!(initial + 2);
+        await tester.pumpAndSettle();
+        expect(slider().value, actual);
+      }
+      readBack = null;
+      slider().onChangeEnd!(initial + 2);
+      await tester.pumpAndSettle();
+      expect(find.byType(Slider), findsNothing);
+    });
+  }
+
+  testWidgets('mic gain preset buttons disable while a device write is pending', (tester) async {
+    final pending = Completer<double?>();
+    var commits = 0;
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+          body: Builder(
+              builder: (context) => TextButton(
+                    onPressed: () => showMicGainSheet(
+                      context,
+                      initial: 4.0,
+                      onChanged: (_) {},
+                      onChangeEnd: (_) {
+                        commits++;
+                        return pending.future;
+                      },
+                    ),
+                    child: const Text('Open'),
+                  ))),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quiet'));
+    await tester.pump();
+    expect(commits, 1);
+    final highButton = tester.widget<OmiButton>(find.widgetWithText(OmiButton, 'High'));
+    expect(highButton.onPressed, isNull);
+    pending.complete(2.0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OmiButton>(find.widgetWithText(OmiButton, 'High')).onPressed, isNotNull);
   });
 
   testWidgets('Offline Sync in Device Settings guides disconnected users to connect', (tester) async {
@@ -239,4 +317,20 @@ void main() {
 
     findCompleter.complete(true);
   });
+
+  // DeviceProvider.offersStableFirmwareRollback decides the rollback (device_provider_stable_rollback_test.dart);
+  // Device Settings shows the row exactly when it says so.
+  for (final offered in [true, false]) {
+    testWidgets('Device Settings ${offered ? 'shows' : 'hides'} the stable firmware rollback row', (tester) async {
+      final provider = _StubDeviceProvider(
+        device: BtDevice(id: 'omi-1', name: 'Omi CV1', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21'),
+        offersRollback: offered,
+      );
+      addTearDown(provider.dispose);
+      await tester.pumpWidget(_app(provider));
+      await tester.pumpAndSettle();
+      final row = find.text('Roll Back to Stable Firmware', skipOffstage: false);
+      expect(row, offered ? findsOneWidget : findsNothing);
+    });
+  }
 }
