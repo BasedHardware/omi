@@ -33,7 +33,7 @@ POLICY = BatchUnitPolicy(batch_enabled=True)
 RECORD_OWNERS = ('batch_live_v1', 'batch_sync_v1', 'legacy_final_pass_v1')
 
 
-def _pinned_intake(monkeypatch, target, admitted, reads):
+def _pinned_intake(monkeypatch, target, admitted, reads, *, conversation_id='conversation', intake_context=None):
     store = MemoryStore()
     monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
     monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
@@ -57,7 +57,7 @@ def _pinned_intake(monkeypatch, target, admitted, reads):
     def authorize(store, seed, *, snapshots):
         # The privacy walk loads the target row; the guard reads nothing more.
         snapshots['user'] = {'private_cloud_sync_enabled': True}
-        snapshots['conversations'] = {seed.conversation_id: target}
+        snapshots['conversations'] = {seed.conversation_id: target} if seed.conversation_id else {}
         return SimpleNamespace(generation=0)
 
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
@@ -84,9 +84,10 @@ def _pinned_intake(monkeypatch, target, admitted, reads):
             recording_age_seconds=None,
             source='omi',
             should_lock=False,
-            conversation_id='conversation',
+            conversation_id=conversation_id,
             client_device_id='device',
             client_platform='ios',
+            intake_context=intake_context,
             routing_pin=EnginePin('go', 1),
             record_router=record_router,
             decode=lambda _: pytest.fail('record upload reached decoding'),
@@ -115,6 +116,47 @@ def test_go_pinned_ordinary_upload_still_admits_to_go_with_no_extra_reads(monkey
     assert admitted == [False]
     # The guard uses the target row privacy authorization already loaded.
     assert reads == [('content', f'{OWNER}/content')]
+
+
+@pytest.mark.parametrize(
+    'target',
+    [
+        {},
+        {'deleted': True, 'sync_merged_into': 'survivor'},
+    ],
+    ids=['missing-target', 'merged-donor-target'],
+)
+def test_go_pinned_cap_hold_with_missing_or_merged_target_is_deferred_before_go(monkeypatch, target):
+    admitted, reads = [], []
+    response = _pinned_intake(monkeypatch, target, admitted, reads, intake_context={'origin': 'cap_hold'})
+    assert response is not None
+    assert response.status_code == 503
+    assert attribute(response) == ('503', 'sync_batch_unavailable', 'go_missing_target', '-')
+    assert admitted == []
+    assert reads == [('content', f'{OWNER}/content')]
+
+
+@pytest.mark.parametrize(
+    'conversation_id,target',
+    [
+        (None, {}),
+        ('conversation', {'language': 'en'}),
+    ],
+    ids=['targetless-sync-hold', 'live-existing-target'],
+)
+def test_go_pinned_cap_hold_without_missing_target_still_admits_to_go(monkeypatch, conversation_id, target):
+    admitted, reads = [], []
+    response = _pinned_intake(
+        monkeypatch,
+        target,
+        admitted,
+        reads,
+        conversation_id=conversation_id,
+        intake_context={'origin': 'cap_hold'},
+    )
+    assert response is not None
+    assert response.status_code == 202
+    assert admitted == [False]
 
 
 def _pinned_router(monkeypatch, policy, snapshot):

@@ -62,6 +62,8 @@ from database.batch_pipeline_shadow_hook import shadow_from_env, shadow_parity_c
 from diarizer.asr_spend import AsrSpend
 from diarizer.batch_pipeline import is_fatal_cuda_error
 from diarizer.batch_pipeline_phrase_boost import COLLECTORS as PHRASE_BOOST_COLLECTORS
+from diarizer.batch_pipeline_flight import COLLECTORS as SINGLE_SPEAKER_ANCHOR_COLLECTORS
+from diarizer.batch_pipeline_models import COLLECTORS as TDT_GRAPH_COLLECTORS
 from diarizer.batch_pipeline_startup import ChainMemoryProbe, load_worker, synchronize_gpu
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.capacity import PoolCapacity
@@ -230,6 +232,9 @@ def health_server(
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
     for collector in PHRASE_BOOST_COLLECTORS:  # Parakeet per-owner phrase boosting LRU and recaptures.
+        registry.register(collector)
+    # Kernel fast path (SCA-5987): TDT graph captures and the two-anchor single-speaker bypass.
+    for collector in (*TDT_GRAPH_COLLECTORS, *SINGLE_SPEAKER_ANCHOR_COLLECTORS):
         registry.register(collector)
     for collector in SCAN_LOOP_COLLECTORS:  # Lease/retry recovery under the PUMP_RECOVERY lease (SCA-7909).
         registry.register(collector)

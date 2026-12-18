@@ -30,6 +30,7 @@ from uuid import uuid4
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from config import historical_tier
 from database import conversations_v3_processing as writers
 from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
 from database.conversation_revisions import firestore_revision_datetime
@@ -60,7 +61,7 @@ def flex_scope(closed_at):
 
 
 def _extract(uid, cid, row):
-    if is_pre_pairing_quarantined(row):
+    if is_pre_pairing_quarantined(row) or historical_tier.is_historical(row):
         return
     writers.require_memory_source_active(uid, cid)
     conversation = Conversation(**row)

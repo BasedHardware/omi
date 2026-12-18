@@ -32,14 +32,14 @@ def topic_deterministic_short_enabled() -> bool:
 
 
 def outline_cache_prefix_enabled() -> bool:
-    """Revert to the legacy wire prompt and cache policy with OMI_OUTLINE_CACHE_PREFIX=off."""
-    return os.getenv('OMI_OUTLINE_CACHE_PREFIX', '').strip().lower() in _TRUE_WORDS
+    """Default on. Revert to the legacy wire prompt and cache policy with OMI_OUTLINE_CACHE_PREFIX=off."""
+    return os.getenv('OMI_OUTLINE_CACHE_PREFIX', 'on').strip().lower() not in _FALSE_WORDS
 
 
 def background_outline_flex_enabled() -> bool:
-    """Enable scoped background V3 outline and summary Flex."""
+    """Default on: scoped background V3 outline and summary Flex. LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off rolls back."""
     return background_flex_retry_enabled() and (
-        os.getenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', '').strip().lower() in _TRUE_WORDS
+        os.getenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on').strip().lower() not in _FALSE_WORDS
     )
 
 
@@ -49,8 +49,9 @@ def background_flex_retry_enabled() -> bool:
 
 
 def v3_summary_first_open_gating_enabled() -> bool:
-    """Opt in to V3 summary generation controls for explicit detail opens."""
-    return os.getenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', '').strip().lower() in _TRUE_WORDS
+    """Retired (SCA-3677): the first-open gating opt-in never left default off, and OMI_V3_UNOPENED_DELAY
+    (SCA-3655) supersedes it. Always off; delete with its remaining call sites once SCA-3655 lands."""
+    return False
 
 
 def pinecone_enabled() -> bool:
