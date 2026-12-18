@@ -970,10 +970,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get showShortConversationsDesc => 'Vis samtaler kortere end tærsklen';
 
   @override
-  String get showDiscardedConversations => 'Vis kasserede samtaler';
+  String get showDiscardedConversations => 'Vis filtrerede samtaler';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkluder samtaler markeret som kasseret';
+  String get showDiscardedConversationsDesc =>
+      'Inkluder filtrerede samtaler og samtaler med baggrundsstøj på hjemmeskærmen';
 
   @override
   String get shortConversationThreshold => 'Kort samtale-tærskel';
@@ -14084,16 +14085,6 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Du har nået denne måneds grænse. Dine optagelser er gemt og bliver transskriberet, efter din grænse nulstilles $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nye optagelser transskriberes på denne telefon. Ventende optagelser transskriberes, efter din grænse nulstilles $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Optagelse, $time';
   }
@@ -14115,18 +14106,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transskriberes, efter din grænse nulstilles $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration venter';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transskriberes, efter din grænse nulstilles $date';
   }
 
   @override
@@ -15703,19 +15684,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Genstart Omi for at opdatere værdien';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Behandles $date, når dine minutter fornyes';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Eller behandl dem med det samme med en opgradering af din plan';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Behandles $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tryk og hold på en linje for at navngive den, der taler.';
 
   @override
@@ -16499,21 +16467,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Intet venter på at blive behandlet';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Behandles gratis, når dine minutter fornyes den $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Behandles gratis, når dine minutter fornyes den $date. Behandl den nu med denne måneds minutter, eller opgrader.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Behandles gratis efter $date, eller opgrader for at behandle den nu';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Download kun under opladning';
@@ -17572,5 +17525,35 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Sletter også $duration sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Forbindelseshistorik er ikke tilgængelig';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Ingen aktiv plan fundet. Indeholder dit køb Pro? Tjek din ordremail for et link eller en kode.';
+
+  @override
+  String get restoreEnterCode => 'Indtast kode';
+
+  @override
+  String get shopifyClaimUsed => 'Dette tilbud er allerede indløst.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Du har allerede en aktiv plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Dette tilbud er ikke længere tilgængeligt.';
+
+  @override
+  String get shopifyClaimInvalid => 'Dette link er ugyldigt. Tjek din ordremail for det oprindelige link.';
+
+  @override
+  String get shopifyClaimFailed => 'Kunne ikke indløse Omi Pro. Prøv venligst igen.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro er aktivt indtil $date.';
   }
 }

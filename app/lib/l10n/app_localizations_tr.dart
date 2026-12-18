@@ -972,10 +972,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get showShortConversationsDesc => 'Eşik değerinden kısa konuşmaları göster';
 
   @override
-  String get showDiscardedConversations => 'Atılan Konuşmaları Göster';
+  String get showDiscardedConversations => 'Filtrelenen Konuşmaları Göster';
 
   @override
-  String get showDiscardedConversationsDesc => 'Atılanmış olarak işaretlenmiş konuşmaları dahil et';
+  String get showDiscardedConversationsDesc =>
+      'Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran\'a dahil et';
 
   @override
   String get shortConversationThreshold => 'Kısa Konuşma Eşiği';
@@ -14110,16 +14111,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Bu ayın sınırına ulaştınız. Kayıtlarınız saklandı ve limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Yeni kayıtlar bu telefonda yazıya dökülecek. Bekleyen kayıtlar, limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Kayıt, $time';
   }
@@ -14141,18 +14132,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration bekliyor';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
   }
 
   @override
@@ -15726,19 +15707,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Yenilemek için Omi\'yi yeniden başlatın';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Dakikalarınız yenilendiğinde $date tarihinde işlenecek';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ya da plan yükseltmesiyle bunları hemen işleme alın';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date tarihinde işlenecek';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
 
   @override
@@ -16520,21 +16488,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir. Şimdi işlemek için bu ayın dakikalarını kullanın veya planınızı yükseltin.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date sonrasında ücretsiz işlenir veya şimdi işlemek için planınızı yükseltin';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Yalnızca şarj olurken indir';
@@ -17591,5 +17544,35 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Ayrıca kaydedilmiş konuşma yedeklerinin $duration kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktif plan bulunamadı. Satın alımınız Pro içeriyor mu? Bağlantı veya kod için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get restoreEnterCode => 'Kod girin';
+
+  @override
+  String get shopifyClaimUsed => 'Bu teklif zaten kullanıldı.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Zaten aktif bir planınız var.';
+
+  @override
+  String get shopifyClaimRevoked => 'Bu teklif artık mevcut değil.';
+
+  @override
+  String get shopifyClaimInvalid => 'Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date tarihine kadar aktif.';
   }
 }

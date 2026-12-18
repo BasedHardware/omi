@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 STRIPE_UTILS_SOURCE = Path(__file__).resolve().parents[2] / "utils" / "stripe.py"
 _MISSING = object()
@@ -339,7 +341,7 @@ def test_session_and_subscription_receive_identical_provenance_without_overridin
 
 # Function scope keeps router stub installation inside the restoration fixture.
 @pytest.fixture
-def payment_router():
+def payment_router(subscription_locks):
     return _setup_payment_module(include_client=False)
 
 

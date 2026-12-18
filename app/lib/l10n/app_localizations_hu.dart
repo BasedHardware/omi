@@ -975,10 +975,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get showShortConversationsDesc => 'Küszöbértéknél rövidebb beszélgetések megjelenítése';
 
   @override
-  String get showDiscardedConversations => 'Elvetett beszélgetések megjelenítése';
+  String get showDiscardedConversations => 'Szűrt beszélgetések megjelenítése';
 
   @override
-  String get showDiscardedConversationsDesc => 'Elvetettként megjelölt beszélgetések hozzáadása';
+  String get showDiscardedConversationsDesc =>
+      'Szűrt és háttérzajt tartalmazó beszélgetések megjelenítése a kezdőképernyőn';
 
   @override
   String get shortConversationThreshold => 'Rövid beszélgetés küszöbérték';
@@ -14149,16 +14150,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Elérte a havi keretet. A felvételek mentve vannak, és a keret $date napi visszaállása után kerülnek átírásra.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Az új felvételek ezen a telefonon kerülnek átírásra. A várakozó felvételek a keret $date napi visszaállása után kerülnek átírásra.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Felvétel, $time';
   }
@@ -14180,18 +14171,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Átírás a keret $date napi visszaállása után';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration várakozik';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Átírás a keret $date napi visszaállása után';
   }
 
   @override
@@ -15766,19 +15747,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Feldolgozás: $date, amikor megújulnak a perceid';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Vagy dolgozd fel őket azonnal csomagfrissítéssel';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Feldolgozás: $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tartsd lenyomva a sort, hogy elnevezd a beszélőt.';
 
   @override
@@ -16566,21 +16534,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel. Feldolgozhatod most e havi percekkel, vagy magasabb csomagra válthatsz.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Letöltés csak töltés közben';
@@ -17638,5 +17591,35 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Emellett a mentett beszélgetések biztonsági mentéseit is törli ($duration). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'A kapcsolatelőzmények nem érhetők el';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nem található aktív csomag. A vásárlásod tartalmazta a Pro-t? A rendelésed e-mailjében keresd meg a linket vagy a kódot.';
+
+  @override
+  String get restoreEnterCode => 'Kód megadása';
+
+  @override
+  String get shopifyClaimUsed => 'Ezt az ajánlatot már igénybe vették.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Már van aktív csomagod.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ez az ajánlat már nem érhető el.';
+
+  @override
+  String get shopifyClaimInvalid => 'Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.';
+
+  @override
+  String get shopifyClaimFailed => 'Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Az Omi Pro aktív eddig: $date.';
   }
 }

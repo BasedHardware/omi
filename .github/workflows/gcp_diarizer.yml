@@ -850,10 +850,12 @@ jobs:
               # The helper qualifies the external HPA metric while the fallback
               # still serves, preserves the live pod template through the detach
               # and 900-second Gateway drain, then applies this run's digest.
+              # SCA-8387: the zero overlay holds the release at 0 replicas; drop it to restore.
               python3 .github/scripts/deploy_diarizer_batch.py \
                 --release "$TARGET_RELEASE" --namespace "$DEPLOY_NAMESPACE" \
                 --chart "./$TARGET_CHART" --base-values "./$TARGET_VALUES" \
                 --steady-values "./$TARGET_VALUES_OVERLAY" \
+                --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_zero_values.yaml \
                 --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
                 --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml \
                 --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \

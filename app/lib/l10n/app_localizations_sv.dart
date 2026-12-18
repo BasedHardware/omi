@@ -972,10 +972,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get showShortConversationsDesc => 'Visa konversationer som är kortare än tröskelvärdet';
 
   @override
-  String get showDiscardedConversations => 'Visa kasserade konversationer';
+  String get showDiscardedConversations => 'Visa filtrerade konversationer';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkludera konversationer markerade som kasserade';
+  String get showDiscardedConversationsDesc =>
+      'Inkludera filtrerade konversationer och konversationer med bakgrundsbrus på Hem';
 
   @override
   String get shortConversationThreshold => 'Kort konversationströskel';
@@ -14106,16 +14107,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Du har nått den här månadens gräns. Dina inspelningar är sparade och transkriberas efter att din gräns återställs $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nya inspelningar transkriberas på den här telefonen. Väntande inspelningar transkriberas efter att din gräns återställs $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Inspelning, $time';
   }
@@ -14137,18 +14128,8 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkriberas efter att din gräns återställs $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration väntar';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkriberas efter att din gräns återställs $date';
   }
 
   @override
@@ -15723,19 +15704,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get batteryRestartToRefresh => 'Starta om Omi för att uppdatera';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Bearbetas $date när dina minuter förnyas';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Eller bearbeta dem direkt med en planuppgradering';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Bearbetas $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Tryck och håll på en rad för att namnge den som talar.';
 
   @override
@@ -16518,21 +16486,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Inget väntar på att bearbetas';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Bearbetas gratis när dina minuter förnyas den $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Bearbetas gratis när dina minuter förnyas den $date. Bearbeta inspelningen nu med månadens minuter eller uppgradera.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Bearbetas gratis efter $date, eller uppgradera för att bearbeta nu';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Ladda ner endast när telefonen laddas';
@@ -17591,5 +17544,36 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Raderar även säkerhetskopior av sparade konversationer ($duration). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Anslutningshistorik är inte tillgänglig';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Ingen aktiv plan hittades. Ingår Pro i ditt köp? Du hittar en länk eller en kod i e-posten med din order.';
+
+  @override
+  String get restoreEnterCode => 'Ange kod';
+
+  @override
+  String get shopifyClaimUsed => 'Detta erbjudande har redan utnyttjats.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Du har redan en aktiv plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Detta erbjudande är inte längre tillgängligt.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Denna länk är ogiltig. Du hittar den ursprungliga länken i e-posten med din order.';
+
+  @override
+  String get shopifyClaimFailed => 'Det gick inte att aktivera Omi Pro. Försök igen.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro är aktivt till $date.';
   }
 }

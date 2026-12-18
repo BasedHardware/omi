@@ -164,9 +164,10 @@ extension _WalJobCompletion on LocalWalSyncImpl {
             if (terminalPolicy == SyncJobTerminalPolicy.wait) {
               // Only an authoritative pending reply renews the card's span.
               // Transient/missing replies retain custody without claiming active work.
-              // Parked behind the monthly allowance: keep when it will process for the UI.
-              final heldUntil =
-                  s.reasonCode == 'allowance_held' && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
+              // Parked behind the monthly allowance. The current server sends no `retry_after`
+              // with it, so the reason alone marks the hold; any later answer without it clears it.
+              final allowanceHeld = s.reasonCode == 'allowance_held';
+              final heldUntil = allowanceHeld && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
               // Held for good on the server: the phone keeps its copy and this handle, and the
               // recording stops reading as waiting. Any other pending answer clears the mark.
               final serverHeld = s.serverHeld;
@@ -183,6 +184,10 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 if ((w.allowanceHeldUntil - heldUntil).abs() > 3600 ||
                     (heldUntil == 0) != (w.allowanceHeldUntil == 0)) {
                   w.allowanceHeldUntil = heldUntil;
+                  changed = true;
+                }
+                if (w.allowanceHeld != allowanceHeld) {
+                  w.allowanceHeld = allowanceHeld;
                   changed = true;
                 }
               }

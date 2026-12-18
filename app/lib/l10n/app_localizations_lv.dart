@@ -971,10 +971,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get showShortConversationsDesc => 'Attēlot sarunas, kas ir īsākas par slieksni';
 
   @override
-  String get showDiscardedConversations => 'Rādīt atmestas sarunas';
+  String get showDiscardedConversations => 'Rādīt filtrētas sarunas';
 
   @override
-  String get showDiscardedConversationsDesc => 'Iekļaut sarunas, kas atzīmētas kā atmestas';
+  String get showDiscardedConversationsDesc => 'Iekļaut filtrētas un fona trokšņa sarunas sākuma ekrānā';
 
   @override
   String get shortConversationThreshold => 'Īsās sarunas slieksnis';
@@ -14127,16 +14127,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Esat sasniedzis šī mēneša limitu. Jūsu ieraksti ir saglabāti un tiks transkribēti pēc limita atiestatīšanas $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Jaunie ieraksti tiks transkribēti šajā tālrunī. Gaidošie ieraksti tiks transkribēti pēc limita atiestatīšanas $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Ieraksts, $time';
   }
@@ -14158,18 +14148,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribē pēc limita atiestatīšanas $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration gaida';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribē pēc limita atiestatīšanas $date';
   }
 
   @override
@@ -15745,19 +15725,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get batteryRestartToRefresh => 'Restartējiet Omi, lai atsvaidzinātu';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Tiks apstrādāti $date, kad atjaunosies jūsu minūtes';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Vai jauniniet plānu, lai tos apstrādātu uzreiz';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Apstrādās $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Nospiediet un turiet rindu, lai nosauktu runātāju.';
 
   @override
@@ -16542,21 +16509,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nav ierakstu, kas gaidītu apstrādi';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date. Apstrādājiet tagad, izmantojot šī mēneša minūtes, vai jauniniet plānu.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Bezmaksas apstrāde pēc $date, vai jauniniet plānu, lai apstrādātu tagad';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Lejupielādēt tikai uzlādes laikā';
@@ -17610,5 +17562,35 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Tiek izdzēsti arī $duration saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Savienojumu vēsture nav pieejama';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktīvs plāns nav atrasts. Vai jūsu pirkums ietver Pro? Pārbaudiet pasūtījuma e-pastu, lai atrastu saiti vai kodu.';
+
+  @override
+  String get restoreEnterCode => 'Ievadīt kodu';
+
+  @override
+  String get shopifyClaimUsed => 'Šis piedāvājums jau ir izmantots.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Jums jau ir aktīvs plāns.';
+
+  @override
+  String get shopifyClaimRevoked => 'Šis piedāvājums vairs nav pieejams.';
+
+  @override
+  String get shopifyClaimInvalid => 'Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.';
+
+  @override
+  String get shopifyClaimFailed => 'Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ir aktīvs līdz $date.';
   }
 }

@@ -13,7 +13,7 @@ from utils.conversations import phase_shadow
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import home_visibility_index, pipeline_ledger
+from database import home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -3328,10 +3328,10 @@ def get_home_hybrid_conversations(
     return [*recent_rows, *tail_rows]
 
 
-def prepare_mcp_card_for_read(data, uid):
+def prepare_mcp_card_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     if not data:
         return None
-    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid)
+    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid, read_budget=read_budget)
     if prepared is not None:
         # The card mask omits span bounds, so hydration can synthesize an
         # arrival or replace a stored clock with the legacy fallback.
@@ -3339,7 +3339,7 @@ def prepare_mcp_card_for_read(data, uid):
     return prepared
 
 
-def _prepare_mcp_conversation_for_read(data, uid):
+def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     deadline = data.pop('_mcp_multipart_read_deadline', None)
     fence = data.pop('_mcp_multipart_fence', None)
     raw = data.get('transcript_segments')
@@ -3358,7 +3358,7 @@ def _prepare_mcp_conversation_for_read(data, uid):
         ):
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
-    prepared = prepare_mcp_card_for_read(data, uid)
+    prepared = prepare_mcp_card_for_read(data, uid, read_budget=read_budget)
     if prepared is None:
         return None
     prepared.pop('transcript_correction_overlay', None)
@@ -3462,7 +3462,7 @@ def _mcp_multipart_revision(
     )
 
 
-@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read)
+@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read, read_budget_arg='budget')
 def get_mcp_conversations_by_id(
     uid: str,
     conversation_ids: List[str],
@@ -3757,14 +3757,14 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
         return doc_snapshot
+    fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
     try:
         if expected_audio_files is None and not changes_visibility and not changes_transcript:
-            doc_ref.update(prepared_data)
+            home_feed_writer.update_conversation_unfenced(doc_ref, prepared_data, current, fence)
         else:
             # Fence the source flags and audio inventory against concurrent updates.
-            doc_ref.update(
-                prepared_data, option=get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)
-            )
+            with home_feed_writer.fenced_known_dirty(home_feed_writer.dirty_receipt_path(doc_ref, current)):
+                doc_ref.update(prepared_data, option=fence())
     except FailedPrecondition as exc:
         if expected_audio_files is not None:
             raise AudioFilesChanged('audio projection changed during update') from exc

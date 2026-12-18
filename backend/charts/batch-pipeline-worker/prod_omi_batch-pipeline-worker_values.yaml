@@ -18,6 +18,7 @@ admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 # takes precedence over dispatch receipts. Rollback: the same writer to unset.
 dispatchGrantMaxAgeSeconds: "60"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
+audioCanonicalRegionalRawLiveEnabled: true
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"
@@ -137,6 +138,8 @@ worker:
     - ROLLOUT_POD_TEMPLATE_HASH
     # SCA-5987 PR C: the grant window is off until David's recorded decision; only worker-env-primary moves it.
     - BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS
+    # SCA-9157: phrase boosting stays unset (off) until worker-env-primary arms it after the cohort gate serves.
+    - BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED
   # Without live state, require a private binding before the pod can start.
   uidAllowlist:
     value: null

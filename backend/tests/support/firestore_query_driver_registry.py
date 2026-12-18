@@ -297,7 +297,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
     # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
     'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
+    # Closed batch recovery checks the existing recording lease and stamps the close marker.
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '0ba2af31bbb8b9b7ff6985e10dfda9c807d50c87ceb04b14c1bb1015379d54de',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
@@ -482,6 +483,13 @@ _add(
         },
     )
 )
+# Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.go_paid_release.due',
+        neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
@@ -598,6 +606,31 @@ _add(
     )
 )
 _add(DriverEntry('database.play_subscriptions.purchase_keys_for_uid', base={'uid': UID}))
+# SCA-9589 Shopify prepaid grants: single-field equality lookups only (no composite index).
+_add(
+    DriverEntry(
+        'database.shopify_prepaid_grants.grants_for_order', base={'order_id': '5550001'}, neutrals={'limit': _LIMIT}
+    )
+)
+_add(
+    DriverEntry(
+        'database.shopify_prepaid_grants.grants_for_email_hash',
+        base={'email_hash': 'a' * 64},
+        neutrals={'limit': (5, 'auto-claim bound; fixed small positive, not filter-affecting')},
+    )
+)
+_add(DriverEntry('database.shopify_prepaid_grants.grant_for_token_hash', base={'token_hash': 'b' * 64}))
+_add(
+    CoveredByEntry(
+        'database.shopify_prepaid_grants._query',
+        (
+            'database.shopify_prepaid_grants.grants_for_order',
+            'database.shopify_prepaid_grants.grants_for_email_hash',
+            'database.shopify_prepaid_grants.grant_for_token_hash',
+        ),
+        'Private single-field equality query behind the three public lookups.',
+    )
+)
 # The pager's separate operations database uses a built-in next_at index.
 _add(DriverEntry('paging.store.due_deliveries', base={'now': T0}))
 # Sealed owner groups use an existing single-field uid index on obligations.
@@ -940,6 +973,7 @@ _add(
     )
 )
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
+_add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.action_items.get_scores',
@@ -3036,6 +3070,14 @@ _add(
         },
     )
 )
+_add(
+    DriverEntry(
+        'database.wear_reactivation.get_accounts_page',
+        base={'limit': 1000},
+        domains={'after_uid': [None, UID]},
+    )
+)
+_add(DriverEntry('database.wear_reactivation.get_pendant_history', base={'uid': UID, 'rows': 5}))
 _add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
 _add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
 _add(
@@ -4702,6 +4744,14 @@ _add(
             'now': (1_700_000_000.0, 'sample moment; resolves relative age cutoffs only'),
             'timeout': (60.0, 'per-RPC budget; does not change the query shape'),
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.batch_census_export._partitioned_count',
+        covered_by=('database.batch_census_export.sample_entry',),
+        reason='The exporter driver exercises the four snapshot count ranges through this helper; '
+        'each aggregation shape is observed inside the helper.',
     )
 )
 _add(

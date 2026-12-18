@@ -26,6 +26,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -1118,17 +1119,6 @@ class SharedPreferencesUtil {
     await saveBool(_userScopedKey('homeSampleConversationRetired', ownerUid), true);
   }
 
-  // Show short conversations - default is false (hidden)
-  bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
-
-  set showShortConversations(bool value) => saveBool('showShortConversations', value);
-
-  // Short conversation threshold in seconds - default is 60 (1 minute)
-  // Options: 60 (1 min), 120 (2 min), 180 (3 min), 240 (4 min), 300 (5 min)
-  int get shortConversationThreshold => getInt('v2/shortConversationThreshold', defaultValue: 0);
-
-  set shortConversationThreshold(int value) => saveInt('v2/shortConversationThreshold', value);
-
   // Transcription settings (cached for fast preload)
   bool get cachedSingleLanguageMode => getBool('cachedSingleLanguageMode');
 
@@ -1885,6 +1875,8 @@ class SharedPreferencesUtil {
     return await _preferences?.remove(key) ?? false;
   }
 
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -1894,10 +1886,16 @@ class SharedPreferencesUtil {
     _confirmedConversationDeletes.clear();
     _authTokenCache = '';
     await _deleteSecureAuthToken();
+    await WalCoverageFileStore.purgeAllActiveOrDisk();
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    if (keep.isEmpty) return prefs.clear();
+    // "Use a Different Account" resets even device settings. The pending owner
+    // belongs to the recording index and must survive until its stamp commits.
+    if (keep.isEmpty) {
+      if (!prefs.containsKey(ownerStampPendingKey)) return prefs.clear();
+      keep = const {ownerStampPendingKey};
+    }
     for (final key in prefs.getKeys().difference(keep)) {
       await prefs.remove(key);
     }

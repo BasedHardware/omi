@@ -1599,29 +1599,24 @@ void main() {
     });
   });
 
-  for (final (name, widen) in <(String, void Function(ConversationProvider))>[
-    ('Show short', (c) => c.showShortConversations = true),
-    ('Show discarded', (c) => c.showDiscardedConversations = true),
-  ]) {
-    testWidgets('v3: $name widens the list and keeps the live row and saved recordings; a filter hides them',
-        (tester) async {
-      await withClock(Clock.fixed(_now), () async {
-        final saved = _saved('s-widen', _now.subtract(const Duration(minutes: 30)), 60, LocalRecordingState.processing,
-            uploadedAt: _now.subtract(const Duration(minutes: 5)));
-        final home =
-            await _pumpHome(tester, v3: true, recordings: [saved], prepare: (home) => widen(home.conversations));
-        expect(home.conversations.showsDefaultHome, isFalse, reason: 'the list is widened');
-        expect(_rowIds(tester).first, 'live-1', reason: 'widening is not a filter: the live row still leads');
-        expect(find.byType(RecordingListItem), findsOneWidget);
-        home.conversations.toggleStarredFilter();
-        await tester.pump();
-        await tester.pump();
-        expect(find.byKey(const ValueKey('live-1')), findsNothing, reason: 'a filter shows only conversations');
-        expect(find.byType(RecordingListItem), findsNothing);
-        await _dispose(tester, home);
-      });
+  testWidgets('v3: Show filtered widens the list and keeps the live row and saved recordings; a filter hides them',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final saved = _saved('s-widen', _now.subtract(const Duration(minutes: 30)), 60, LocalRecordingState.processing,
+          uploadedAt: _now.subtract(const Duration(minutes: 5)));
+      final home = await _pumpHome(tester,
+          v3: true, recordings: [saved], prepare: (home) => home.conversations.showDiscardedConversations = true);
+      expect(home.conversations.showsDefaultHome, isFalse, reason: 'the list is widened');
+      expect(_rowIds(tester).first, 'live-1', reason: 'widening is not a filter: the live row still leads');
+      expect(find.byType(RecordingListItem), findsOneWidget);
+      home.conversations.toggleStarredFilter();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('live-1')), findsNothing, reason: 'a filter shows only conversations');
+      expect(find.byType(RecordingListItem), findsNothing);
+      await _dispose(tester, home);
     });
-  }
+  });
 
   testWidgets('v3: a live window that started before midnight still leads Today', (tester) async {
     await withClock(Clock.fixed(_now), () async {
@@ -3373,7 +3368,6 @@ void main() {
         final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
         final v3 = home.conversationsV3;
         home.conversations
-          ..showShortConversations = true
           ..showDiscardedConversations = true
           ..toggleStarredFilter();
         final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'live-1');
@@ -3387,7 +3381,6 @@ void main() {
           entry: FinishEntry.home,
         );
         await tester.pump();
-        expect(home.conversations.showShortConversations, isTrue);
         expect(home.conversations.showDiscardedConversations, isTrue);
         expect(home.conversations.showsDefaultHome, isFalse);
         expect(find.text('Launch checklist'), findsNothing);
@@ -3408,9 +3401,7 @@ void main() {
         expect(find.byKey(const Key('home_finishing')), findsOneWidget);
         await shoot(tester, '001-mobile-ios-finish-404-processing');
 
-        home.conversations
-          ..showShortConversations = false
-          ..showDiscardedConversations = false;
+        home.conversations.showDiscardedConversations = false;
         home.conversations.upsertConversation(
           _conversation('live-1', home.liveStart, 'Launch checklist',
               v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.writing)),

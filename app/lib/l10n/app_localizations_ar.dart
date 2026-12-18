@@ -965,10 +965,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get showShortConversationsDesc => 'عرض المحادثات الأقصر من الحد الأدنى';
 
   @override
-  String get showDiscardedConversations => 'إظهار المحادثات المهملة';
+  String get showDiscardedConversations => 'إظهار المحادثات المُفلترة';
 
   @override
-  String get showDiscardedConversationsDesc => 'تضمين المحادثات المميزة كمهملة';
+  String get showDiscardedConversationsDesc => 'تضمين المحادثات المُفلترة ومحادثات ضوضاء الخلفية في الصفحة الرئيسية';
 
   @override
   String get shortConversationThreshold => 'حد المحادثة القصيرة';
@@ -14017,16 +14017,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'لقد بلغت حد هذا الشهر. تسجيلاتك محفوظة وسيتم تفريغها بعد إعادة تعيين حدك في $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'التسجيلات الجديدة ستُفرغ على هذا الهاتف. التسجيلات المنتظرة ستُفرغ بعد إعادة تعيين حدك في $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'تسجيل، $time';
   }
@@ -14048,18 +14038,8 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'تُفرغ بعد إعادة تعيين حدك في $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration في الانتظار';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'تُفرغ بعد إعادة تعيين حدك في $date';
   }
 
   @override
@@ -15625,19 +15605,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get batteryRestartToRefresh => 'أعد تشغيل Omi لتحديث القراءة';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'ستتم المعالجة في $date عندما تتجدد دقائقك';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'أو عالجها فورًا بترقية خطتك';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'تتم المعالجة في $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'اضغط مطولاً على أي سطر لتسمية المتحدث.';
 
   @override
@@ -16412,21 +16379,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'لا شيء بانتظار المعالجة';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date. عالجه الآن باستخدام دقائق هذا الشهر أو رقِّ خطتك.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'ستتم معالجته مجانًا بعد $date، أو رقِّ خطتك لمعالجته الآن';
-  }
 
   @override
   String get onDeviceChargingOnly => 'التنزيل أثناء الشحن فقط';
@@ -17470,5 +17422,35 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'يؤدي هذا أيضًا إلى حذف $duration من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'سجل الاتصال غير متاح';
+
+  @override
+  String get restoreNoPlanHint =>
+      'لم يتم العثور على خطة نشطة. هل تتضمن عملية شرائك Pro؟ تحقق من البريد الإلكتروني لطلبك للحصول على رابط أو رمز.';
+
+  @override
+  String get restoreEnterCode => 'أدخل الرمز';
+
+  @override
+  String get shopifyClaimUsed => 'تم الاستفادة من هذا العرض بالفعل.';
+
+  @override
+  String get shopifyClaimHasPlan => 'لديك بالفعل خطة نشطة.';
+
+  @override
+  String get shopifyClaimRevoked => 'لم يعد هذا العرض متاحًا.';
+
+  @override
+  String get shopifyClaimInvalid => 'هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.';
+
+  @override
+  String get shopifyClaimFailed => 'تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro نشط حتى $date.';
   }
 }

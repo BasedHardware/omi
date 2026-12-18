@@ -968,10 +968,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get showShortConversationsDesc => 'Näytä kynnysarvoa lyhyemmät keskustelut';
 
   @override
-  String get showDiscardedConversations => 'Näytä hylätyt keskustelut';
+  String get showDiscardedConversations => 'Näytä suodatetut keskustelut';
 
   @override
-  String get showDiscardedConversationsDesc => 'Sisällytä hylätyksi merkityt keskustelut';
+  String get showDiscardedConversationsDesc =>
+      'Sisällytä etusivulle suodatetut keskustelut ja taustamelua sisältävät keskustelut';
 
   @override
   String get shortConversationThreshold => 'Lyhyen keskustelun kynnysarvo';
@@ -14097,16 +14098,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Olet saavuttanut tämän kuun rajan. Tallenteesi on tallennettu ja ne litteroidaan, kun rajasi nollautuu $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Uudet tallenteet litteroidaan tällä puhelimella. Odottavat tallenteet litteroidaan, kun rajasi nollautuu $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Tallenne, $time';
   }
@@ -14128,18 +14119,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Litteroidaan, kun rajasi nollautuu $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration odottaa';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Litteroidaan, kun rajasi nollautuu $date';
   }
 
   @override
@@ -15715,19 +15696,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get batteryRestartToRefresh => 'Käynnistä Omi uudelleen päivittämiseksi';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Käsitellään $date, kun minuittisi uudistuvat';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Tai käsittele ne heti tilauksen päivityksellä';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Käsitellään $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Paina riviä pitkään nimetäksesi puhujan.';
 
   @override
@@ -16513,21 +16481,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Mitään ei odota käsittelyä';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date. Käsittele nyt tämän kuun minuuteilla tai päivitä tilauksesi.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Käsitellään maksutta $date jälkeen tai päivitä tilauksesi käsitelläksesi nyt';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Lataa vain puhelimen ollessa latauksessa';
@@ -17589,5 +17542,35 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Poistaa myös $duration tallennettujen keskustelujen varmuuskopioita. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Yhteyshistoria ei ole käytettävissä';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktiivista pakettia ei löytynyt. Sisältikö ostuksesi Pro:n? Etsi linkki tai koodi tilauksen sähköpostista.';
+
+  @override
+  String get restoreEnterCode => 'Syötä koodi';
+
+  @override
+  String get shopifyClaimUsed => 'Tämä tarjous on jo lunastettu.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Sinulla on jo aktiivinen paketti.';
+
+  @override
+  String get shopifyClaimRevoked => 'Tämä tarjous ei ole enää saatavilla.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tämä linkki ei kelpaa. Etsi alkuperäinen linkki tilauksen sähköpostista.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro:n lunastus epäonnistui. Yritä uudelleen.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro on voimassa $date asti.';
   }
 }

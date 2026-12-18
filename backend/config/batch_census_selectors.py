@@ -110,7 +110,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        'e5970d683f0aae1b7abeaa8fcf5dc2892876b2b7f90a11b05ad23211a064beb4',
+        'a8c61f416f34203d3b2dc2f57269d72a16d527bfae22ab699b7daa267fc12642',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
@@ -200,6 +200,16 @@ EXCEPTIONS: dict[str, SelectorException] = {
         date(2027, 2, 1),
         'Delete with the parked empty_asr pass once the parked empty_asr stock is recovered or past day 59',
         '441dc71c2c6eb5022dcf2c8973eec18c8b9cca24aab40fdee22b73c7cf44309c',
+    ),
+    'database.batch_pipeline_quarantine_recovery.parked_language_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked language holds have no due clock. The page is read only while the parked language '
+        'switch and an owner scope are set, and unparking moves a row out of the parked state',
+        64,
+        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept in the control store across leaders',
+        date(2027, 2, 1),
+        'Delete with the parked language pass once the parked language stock is recovered or past day 59',
+        '5b58f0f1e747fc621bd1058e32f06385415238537351df431cbf141db3707917',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',

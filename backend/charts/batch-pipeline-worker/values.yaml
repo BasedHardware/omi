@@ -12,6 +12,10 @@ admissionApiUrl: ""
 # synchronous recheck is skipped. Only "15" and "60" enable it; anything else rechecks every submit.
 # Top level so worker_env_primary.py moves it under CAS.
 dispatchGrantMaxAgeSeconds: ""
+# SCA-9157: per-owner Parakeet GPU phrase boosting. Only "true" arms the biasing decoder and asks
+# /authorize-compute for vocabularies; the flag store rule batch_parakeet_phrase_boost then picks the
+# boosted owners, and everyone else decodes as before. Top level so worker_env_primary.py moves it under CAS.
+parakeetPhraseBoostingEnabled: ""
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
@@ -203,6 +207,11 @@ worker:
   # L4 paired run 2026-11-02: ASR stage -26%, identical words. false restores
   # asserted eager decoding.
   asrCudaGraphsEnabled: true
+  # Kernel fast path (SCA-5987, dev-L4 Bench A 2026-12-17): TDT CUDA graph
+  # reserved at 8 rows x 900 steps (no recaptures), TF32 for the WeSpeaker
+  # trunk only, and the two-anchor single-speaker clustering bypass. 244/244
+  # identical words and speaker counts. false restores all three.
+  kernelFastpathEnabled: true
   emptyAsrRecoveryEnabled: false
   # Activation follows the CPU role's separately approved secret-access change.
   independentLanguageRecoveryEnabled: false

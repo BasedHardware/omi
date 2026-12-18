@@ -975,10 +975,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get showShortConversationsDesc => 'Ipakita ang mga pag-uusap na mas maikli kaysa threshold';
 
   @override
-  String get showDiscardedConversations => 'Ipakita ang Discarded Conversations';
+  String get showDiscardedConversations => 'Ipakita ang mga Na-filter na Pag-uusap';
 
   @override
-  String get showDiscardedConversationsDesc => 'Isama ang mga pag-uusap na markadong discarded';
+  String get showDiscardedConversationsDesc => 'Isama ang mga na-filter at background noise na pag-uusap sa Home';
 
   @override
   String get shortConversationThreshold => 'Short Conversation Threshold';
@@ -14207,16 +14207,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Naabot mo na ang limitasyon ngayong buwan. Naka-save ang mga recording mo at ita-transcribe pagkatapos i-reset ang limitasyon sa $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Ang mga bagong recording ay ita-transcribe sa teleponong ito. Ang naghihintay na recording ay ita-transcribe pagkatapos i-reset ang limitasyon sa $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Recording, $time';
   }
@@ -14238,18 +14228,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Ita-transcribe pagkatapos i-reset ang limitasyon sa $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration naghihintay';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Ita-transcribe pagkatapos i-reset ang limitasyon sa $date';
   }
 
   @override
@@ -15837,19 +15817,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get batteryRestartToRefresh => 'I-restart ang Omi upang i-refresh';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Ipo-proseso sa $date kapag mag-renew na ang iyong mga minuto';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'O mag-plan upgrade para maiproseso agad ang mga ito';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Maiiproseso sa $date';
-  }
-
-  @override
   String get transcriptHoldLineHint =>
       'Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.';
 
@@ -16643,21 +16610,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Walang naghihintay iproseso';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date. Gamitin ang minutes ngayong buwan para iproseso ito ngayon, o mag-upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Ipoproseso nang libre pagkatapos ng $date, o mag-upgrade para iproseso ito ngayon';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Mag-download lang habang nagcha-charge';
@@ -17724,5 +17676,35 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Tatanggalin din nito ang $duration na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Hindi available ang kasaysayan ng koneksyon';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Walang nakitang aktibong plano. Kasama ba ang Pro sa iyong purchase? Tingnan ang iyong order email para sa link o code.';
+
+  @override
+  String get restoreEnterCode => 'Ilagay ang code';
+
+  @override
+  String get shopifyClaimUsed => 'Na-claim na ang offer na ito.';
+
+  @override
+  String get shopifyClaimHasPlan => 'May aktibong plano ka na.';
+
+  @override
+  String get shopifyClaimRevoked => 'Hindi na available ang offer na ito.';
+
+  @override
+  String get shopifyClaimInvalid => 'Invalid ang link na ito. Tingnan ang iyong order email para sa original na link.';
+
+  @override
+  String get shopifyClaimFailed => 'Hindi ma-claim ang Omi Pro. Subukan ulit.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Aktibo ang Omi Pro hanggang $date.';
   }
 }

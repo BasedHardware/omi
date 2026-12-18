@@ -1160,8 +1160,8 @@
     "visibilitySubtitle": "Control which conversations appear in your list",
     "showShortConversations": "Show Short Conversations",
     "showShortConversationsDesc": "Display conversations shorter than the threshold",
-    "showDiscardedConversations": "Show Discarded Conversations",
-    "showDiscardedConversationsDesc": "Include conversations marked as discarded",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Short Conversation Threshold",
     "shortConversationThresholdSubtitle": "Conversations shorter than this will be hidden unless enabled above",
     "durationThreshold": "Duration Threshold",
@@ -17198,24 +17198,6 @@
             }
         }
     },
-    "heldAudioSavedBody": "You've reached this month's limit. Your recordings are saved and will be transcribed after your limit resets on {date}.",
-    "@heldAudioSavedBody": {
-        "description": "Body of the home card when recordings are saved and waiting for cloud transcription. date is a formatted date.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldAudioPhoneChosenBody": "New recordings will transcribe on this phone. Waiting recordings will be transcribed after your limit resets on {date}.",
-    "@heldAudioPhoneChosenBody": {
-        "description": "Body after the user chooses on-phone transcription. date is when recordings already waiting will be transcribed.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
     "heldAudioRecordingTitle": "Recording, {time}",
     "@heldAudioRecordingTitle": {
         "description": "Title of one held recording in the conversations list. time is a formatted clock time.",
@@ -17251,29 +17233,11 @@
             }
         }
     },
-    "heldAudioTranscribesOn": "Transcribes after your limit resets on {date}",
-    "@heldAudioTranscribesOn": {
-        "description": "Second line of the live transcript placeholder. date is a formatted date.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
     "heldAudioWaiting": "{duration} waiting",
     "@heldAudioWaiting": {
         "description": "Settings usage row title. duration is a compact length of audio waiting to be transcribed.",
         "placeholders": {
             "duration": {
-                "type": "String"
-            }
-        }
-    },
-    "heldAudioWaitingOn": "Transcribed after your limit resets on {date}",
-    "@heldAudioWaitingOn": {
-        "description": "Settings usage row subtitle. date is when waiting audio is transcribed automatically.",
-        "placeholders": {
-            "date": {
                 "type": "String"
             }
         }
@@ -19308,30 +19272,6 @@
     "@batteryRestartToRefresh": {
         "description": "Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated."
     },
-    "onTheWayAllowanceHeldTitle": "Will process on {date} when your minutes renew",
-    "@onTheWayAllowanceHeldTitle": {
-        "description": "On the Way row title: uploaded recordings are waiting for the monthly transcription minutes to renew on the given short date (for example 'Dec 1'). Says when, never what the user cannot do.",
-        "placeholders": {
-            "date": {
-                "type": "String",
-                "example": "Dec 1"
-            }
-        }
-    },
-    "onTheWayAllowanceHeldUpgrade": "Or process them right away with a plan upgrade",
-    "@onTheWayAllowanceHeldUpgrade": {
-        "description": "Subtitle under the waiting-for-minutes row on On the Way; tapping the row opens the plans page."
-    },
-    "onTheWayDayProcessesOn": "Processes {date}",
-    "@onTheWayDayProcessesOn": {
-        "description": "Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.",
-        "placeholders": {
-            "date": {
-                "type": "String",
-                "example": "Dec 1"
-            }
-        }
-    },
     "transcriptHoldLineHint": "Press and hold a line to name who's speaking.",
     "@transcriptHoldLineHint": {
         "description": "Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android."
@@ -20445,33 +20385,6 @@
     "heldProcessNothingWaiting": "Nothing is waiting to process",
     "@heldProcessNothingWaiting": {
         "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
-    },
-    "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
-    "@cloudHeldAudioStatus": {
-        "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldConversationBody": "Processes free after your minutes renew on {date}. Process it now with this month's minutes, or upgrade.",
-    "@heldConversationBody": {
-        "description": "Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "onTheWayCloudHeldSubtitle": "Processes free after {date}, or upgrade to process it now",
-    "@onTheWayCloudHeldSubtitle": {
-        "description": "Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
     },
     "onDeviceChargingOnly": "Download only while charging",
     "@onDeviceChargingOnly": {
@@ -21884,6 +21797,53 @@
         "description": "Second paragraph of the 'Delete everything' confirmation when phone backups of saved conversations are included. {duration} is their total length, like '36h'.",
         "placeholders": {
             "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "@showDiscardedConversations": {
+        "description": "Conversation Display switch that includes filtered recordings on Home"
+    },
+    "@showDiscardedConversationsDesc": {
+        "description": "Explains which conversations the Home visibility switch adds"
+    },
+    "diagnosticsHistoryUnavailable": "Connection history unavailable",
+    "@diagnosticsHistoryUnavailable": {
+        "description": "Device Diagnostics when connection history cannot be read or collection is disabled"
+    },
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "@restoreNoPlanHint": {
+        "description": "Restore Purchases empty result on the paywall."
+    },
+    "restoreEnterCode": "Enter code",
+    "@restoreEnterCode": {
+        "description": "Restore Purchases empty result on the paywall."
+    },
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "@shopifyClaimUsed": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "@shopifyClaimHasPlan": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "@shopifyClaimRevoked": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "@shopifyClaimInvalid": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "@shopifyClaimFailed": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimSuccess": "Omi Pro is active until {date}.",
+    "@shopifyClaimSuccess": {
+        "description": "Confirmation after claiming Pro from an order email.",
+        "placeholders": {
+            "date": {
                 "type": "String"
             }
         }

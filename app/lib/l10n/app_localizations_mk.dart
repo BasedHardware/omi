@@ -971,10 +971,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get showShortConversationsDesc => 'Прикажи разговори пократки од прагот';
 
   @override
-  String get showDiscardedConversations => 'Покажи отфрлени разговори';
+  String get showDiscardedConversations => 'Прикажи филтрирани разговори';
 
   @override
-  String get showDiscardedConversationsDesc => 'Вклучи разговори означени како отфрлени';
+  String get showDiscardedConversationsDesc =>
+      'Вклучи ги филтрираните разговори и разговорите со позадинска бука на почетниот екран';
 
   @override
   String get shortConversationThreshold => 'Праг на кратък разговор';
@@ -14157,16 +14158,6 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Ја достигнавте границата за овој месец. Вашите снимки се зачувани и ќе бидат транскрибирани откако границата ќе се ресетира на $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Новите снимки ќе се транскрибираат на овој телефон. Снимките што чекаат ќе се транскрибираат откако границата ќе се ресетира на $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Снимка, $time';
   }
@@ -14188,18 +14179,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Се транскрибира откако границата ќе се ресетира на $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration на чекање';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Се транскрибира откако границата ќе се ресетира на $date';
   }
 
   @override
@@ -15776,19 +15757,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get batteryRestartToRefresh => 'Рестартирајте го Omi за освежување';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Ќе се обработат на $date, кога ќе се обноват вашите минути';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Или обработете ги веднаш со надградба на планот';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Обработка на $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Притиснете и задржете ред за да именувате кој зборува.';
 
   @override
@@ -16578,21 +16546,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Нема ништо што чека обработка';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Бесплатно се обработува откако минутите ќе се обноват на $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Бесплатно се обработува откако минутите ќе се обноват на $date. Обработи го сега со минутите за овој месец или надгради го планот.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Бесплатно се обработува по $date, или надгради го планот за да го обработиш сега';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Преземај само додека се полни';
@@ -17648,5 +17601,35 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Ќе се избришат и $duration резервни копии на зачувани разговори. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Историјата на врските не е достапна';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Не е пронајден активен план. Дали вашето купување вклучува Pro? Проверете ја е-поштата од нарачката за линк или код.';
+
+  @override
+  String get restoreEnterCode => 'Внесете код';
+
+  @override
+  String get shopifyClaimUsed => 'Оваа понуда е веќе искористена.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Веќе имате активен план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Оваа понуда повеќе не е достапна.';
+
+  @override
+  String get shopifyClaimInvalid => 'Овој линк е неважечки. Проверете ја е-поштата од нарачката за оригиналниот линк.';
+
+  @override
+  String get shopifyClaimFailed => 'Не успеавме да го активираме Omi Pro. Обидете се повторно.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro е активен до $date.';
   }
 }

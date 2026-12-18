@@ -186,6 +186,10 @@ MAX_LEDGER_REVERT_CHAIN_LENGTH = 64
 _LEDGER_QUERY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9']{1,63}")
 
 
+# REST dispatches through the same registry as MCP tools. Keep its deadline
+# out of tool arguments and out of canonical read admission/retries.
+mcp_keyword_budget: ContextVar[Optional[ListReadBudget]] = ContextVar("mcp_keyword_budget", default=None)
+
 _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explicit_deletion", default=False)
 
 
@@ -2903,6 +2907,7 @@ class MemoryService:
         include_archive: bool = False,
         now: Optional[datetime] = None,
         budget: Optional[ListReadBudget] = None,
+        max_scan_rows: Optional[int] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
@@ -2919,6 +2924,8 @@ class MemoryService:
             as_of=as_of,
             authoritative=authoritative,
         )
+        if budget is not None and max_scan_rows is not None:
+            budget.enable_scan_cap(max_scan_rows)
         if reuse_compatibility_reads:
             # Allocated inside the resilience attempt: a whole-operation retry
             # gets fresh evidence and every call drops it on return.
@@ -2998,6 +3005,9 @@ class MemoryService:
             logger.warning("canonical list keyset unavailable; merging historical rows only")
             canonical_unavailable = exc
             canonical = []
+        if authoritative and budget is not None and budget.scan_cap_reached:
+            MEMORY_UNIVERSAL_READ_ORIGIN_TOTAL.labels(origin="canonical").inc(len(canonical))
+            return canonical[bounded_offset : bounded_offset + bounded_limit]
         canonical_ids = {memory.id for memory in canonical}
         # Adaptive historical scan: a suppressed newest-first prefix must not
         # hide later visible historical rows that belong in this merged page.
@@ -3018,15 +3028,33 @@ class MemoryService:
         kept_stub_ids: Set[str] = set()
         try:
             while True:
-                historical = self.history.read(
-                    uid,
-                    limit=historical_limit,
-                    offset=0,
-                    device_scope_request=device_scope_request,
-                    hydrate=False,
-                    budget=budget,
-                    **({"index_state": read_state.index} if read_state is not None else {}),
-                )
+                if authoritative and budget is not None and budget.scan_cap_enabled:
+                    remaining_scan_rows = budget.remaining_scan_rows or 0
+                    # The historical index has two ordered windows. Reserve
+                    # three reads per candidate for status (item + override)
+                    # and later hydration, then let the index spend the rest.
+                    # This keeps both windows complete for pages that fit
+                    # under the aggregate cap without a fixed stage fraction.
+                    candidate_capacity = min(bounded_limit, remaining_scan_rows // 5)
+                    index_allowance = min(remaining_scan_rows, candidate_capacity * 2)
+                    budget.reserve_scan_rows(remaining_scan_rows - index_allowance)
+                try:
+                    historical = self.history.read(
+                        uid,
+                        limit=historical_limit,
+                        offset=0,
+                        device_scope_request=device_scope_request,
+                        hydrate=False,
+                        budget=budget,
+                        **({"index_state": read_state.index} if read_state is not None else {}),
+                    )
+                finally:
+                    if budget is not None and budget.scan_cap_enabled:
+                        budget.reserve_scan_rows(0)
+                if authoritative and budget is not None and budget.scan_cap_reached:
+                    merged = list(canonical)
+                    truncated = True
+                    break
                 if authoritative and budget is not None:
                     budget.check()
                 merged = list(canonical)
@@ -3039,12 +3067,32 @@ class MemoryService:
                     for record in historical
                     if record.memory.id and record.memory.id not in status_ids_read
                 ]
-                if unread_ids:
-                    statuses.update(self.canonical_statuses(uid, unread_ids, budget=budget))
-                    status_ids_read.update(unread_ids)
+                status_read_ids = unread_ids
+                if authoritative and budget is not None and budget.scan_cap_enabled:
+                    # The supported get_all path checks each id in at most two
+                    # collections (canonical item, then override when missing).
+                    # Spend the actual post-index allowance on those checks;
+                    # hydration uses whatever remains after status verification.
+                    status_allowance = budget.available_scan_rows or 0
+                    status_read_ids = unread_ids[: status_allowance // 2]
+                    if len(status_read_ids) < len(unread_ids):
+                        budget.mark_scan_truncated()
+                try:
+                    if status_read_ids:
+                        statuses.update(self.canonical_statuses(uid, status_read_ids, budget=budget))
+                        status_ids_read.update(status_read_ids)
+                finally:
+                    if budget is not None and budget.scan_cap_enabled:
+                        budget.reserve_scan_rows(0)
+                if authoritative and budget is not None and budget.scan_cap_reached:
+                    merged = list(canonical)
+                    truncated = True
+                    break
                 for record in historical:
                     if record.memory.id in canonical_ids:
                         identity_suppressed += 1
+                        continue
+                    if record.memory.id not in status_ids_read:
                         continue
                     if statuses.get(record.memory.id) in {
                         MemoryItemStatus.active,
@@ -3084,12 +3132,15 @@ class MemoryService:
                     historical_limit,
                     step=max(bounded_limit, window),
                 )
-        except ListReadBudgetExhausted:
-            if authoritative:
+        except ListReadBudgetExhausted as exc:
+            if authoritative and exc.reason != 'scan_cap':
                 raise
-            # The shared request budget ended this read mid-merge. ``merged``
-            # holds the last fully assembled round; keep the merged view from
-            # the last completed round so the page stays an honest prefix.
+            # Keep only rows whose authority was fully established. In an
+            # authoritative search, an exhausted scan cap may interrupt a
+            # status lookup, so legacy rows without a completed status check
+            # cannot join the page.
+            if authoritative:
+                merged = list(canonical)
             truncated = True
 
         if canonical_unavailable is not None and historical_kept == 0 and not canonical:
@@ -3669,6 +3720,7 @@ class MemoryService:
         results.sort(key=lambda match: (-float(match.score), -timestamp(match), match.memory.id))
         results = results[:capped]
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
+        budget = budget or mcp_keyword_budget.get()
         if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')
@@ -3930,6 +3982,7 @@ class MemoryService:
         view: str = 'released',
         as_of: Optional[datetime] = None,
         budget: Optional[ListReadBudget] = None,
+        max_scan_rows: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Return one default-memory product view across both physical origins.
 
@@ -3968,6 +4021,8 @@ class MemoryService:
         if budget is not None:
             budget.check()
             read_kwargs["budget"] = budget
+        if max_scan_rows is not None:
+            read_kwargs["max_scan_rows"] = max_scan_rows
         # Search keeps the authoritative collection read. List reads are the
         # path that must not stream ``memory_items``.
         rows = self.read(uid, authoritative=True, **read_kwargs)

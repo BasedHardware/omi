@@ -13,6 +13,14 @@ name: Backend Emulator Proofs
 #
 # This check is required (ruleset 28966904), so it must report on every pull
 # request: an absent check blocks admission as surely as a failing one.
+#
+# SCA-9202: the proofs ran ~21.5 min serially on one runner (merge-group run
+# 50213151646: 1288s of proofs), the longest required check in the queue. A
+# scope job decides once; three shard jobs run the proofs dealt to them by
+# run-emulator-proofs.sh (EMULATOR_PROOF_SHARD, ~430s each); and the
+# lightweight gate job carries the required check name and fails closed
+# unless the scope job succeeded and every shard passed (or the change is
+# out of scope and the shards were skipped).
 
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
@@ -52,12 +60,15 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  emulator-proofs:
+  scope:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    name: Backend emulator proofs
+    name: Backend emulator proofs scope
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Checkout and its recovery (10 + 10), preflight (3) and the diff (5).
+    timeout-minutes: 30
+    outputs:
+      applies: ${{ steps.scope.outputs.applies }}
 
     steps:
       - name: Checkout code
@@ -131,9 +142,9 @@ jobs:
           echo "::error::checkout still fails after three attempts; see the git error above"
           exit 1
 
-      # Stage 1 of the PR funnel, before the 45-minute proofs. This job is the
-      # required check itself, so the step never skips on proof scope: a fast
-      # tier failure fails "Backend emulator proofs" closed. The helper widens
+      # Stage 1 of the PR funnel, before the proof shards. The gate job fails
+      # the required check unless this job succeeded, so the step never skips
+      # on proof scope: a fast tier failure fails "Backend emulator proofs" closed. The helper widens
       # the sparse tree to the diff plus the fast checks' inputs only.
       # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
       - name: Stage 1 preflight (fast tier)
@@ -187,16 +198,72 @@ jobs:
             --paths-preset emulator-proofs \
             --merge-group-filter pull_request
 
-      # Keep this job successful for out-of-scope groups so its check reports
-      # even when all setup and proof steps are skipped.
+  # Shards run only where the proofs apply: a missing scope output (nightly
+  # workflow_call has no diff) means they apply, so they skip on a literal false
+  # only. The gate below turns a skipped shard set back into the required check.
+  emulator-proofs:
+    needs: scope
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          needs.scope.outputs.applies != 'false' }}
+    name: Backend emulator proofs shard ${{ matrix.shard }}/3
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # Every shard reports, so one red proof does not hide another.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below.
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # The proofs need only the tree; the scope job already read history.
+          fetch-depth: 1
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github backend contracts scripts
+        run: |
+          for attempt in 1 2 3; do
+            echo "::notice::checkout attempt ${attempt}/3"
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set "${sparse_paths[@]}" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+
       - name: Set up Python
-        if: steps.scope.outputs.applies != 'false'
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        if: steps.scope.outputs.applies != 'false'
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -209,14 +276,12 @@ jobs:
       # The Firestore emulator is a Java process. The runner's default JDK is
       # not guaranteed, so pin one rather than inherit whatever the image ships.
       - name: Set up Java
-        if: steps.scope.outputs.applies != 'false'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install backend dependencies
-        if: steps.scope.outputs.applies != 'false'
         working-directory: backend
         run: |
           uv venv .venv
@@ -224,19 +289,16 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Identify runner audio package cache
-        if: steps.scope.outputs.applies != 'false'
         id: lifecycle-image
         run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native audio replay packages
-        if: steps.scope.outputs.applies != 'false'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/native-audio-apt/*.deb
           key: native-audio-apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.lifecycle-image.outputs.imageos }}-ffmpeg-libopus0
 
       - name: Provision from existing package indexes
-        if: steps.scope.outputs.applies != 'false'
         id: lifecycle-warm
         timeout-minutes: 3
         run: |
@@ -265,8 +327,8 @@ jobs:
           fi
 
       - name: Refresh lifecycle package indexes
-        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
-        timeout-minutes: 2
+        if: steps.lifecycle-warm.outputs.installed != 'true'
+        timeout-minutes: 8
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
         # as in Backend Unit Tests, without changing the runner's sources.
@@ -276,6 +338,15 @@ jobs:
         # ("File has unexpected size ... Mirror sync in progress?", exit 100), so
         # re-run the refresh rather than make one sync window terminal. See the
         # Backend Hermetic E2E redis install (run 49860701902) for the same class.
+        #
+        # One refresh is ~29 MB of signed indexes, so a single attempt can outlast
+        # the step: run 50074703162 attempt 2 (job 154384459971) fetched them in
+        # 2 min 6 s at 231 kB/s and the old 2-minute ceiling killed the step while
+        # it was still producing bytes, which made the retry loop below
+        # unreachable. Bound every attempt under the step ceiling and keep the
+        # refresh deadline inside it, so a slow runner resumes the index partials
+        # over several attempts instead of the step clock judging a healthy fetch
+        # (FC-wall-clock-kill-of-progressing-install).
         run: |
           . /etc/os-release
           cat > "$RUNNER_TEMP/lifecycle-ubuntu.sources" <<EOF
@@ -297,48 +368,82 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           cat "$RUNNER_TEMP/lifecycle-ubuntu.sources"
-          refresh_deadline=$(( SECONDS + 70 ))
-          until sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          refresh_deadline=$(( SECONDS + 360 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
           do
-            if (( SECONDS >= refresh_deadline )); then
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
               echo "::error::apt index refresh still failing after $(( SECONDS ))s"
               exit 1
             fi
-            echo "::warning::apt index refresh hit a mirror mid-sync; retrying"
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
             sleep 5
           done
 
       - name: Download lifecycle packages
-        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 4
         run: |
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only -y redis-server ffmpeg libopus0
 
       - name: Install lifecycle local services
-        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive \
             apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download -y redis-server ffmpeg libopus0
 
       - name: Verify lifecycle dependencies
-        if: steps.scope.outputs.applies != 'false'
         run: |
           redis-server --version
           ffmpeg -version >/dev/null
           python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
 
       - name: Install firebase-tools
-        if: steps.scope.outputs.applies != 'false'
         run: npm install -g firebase-tools@15
 
       # emulators:exec starts the emulator, exports FIRESTORE_EMULATOR_HOST from
       # firebase.json (127.0.0.1:8085), runs the command, and shuts down -- so a
       # failing proof cannot leave a stray emulator holding the port.
       - name: Run emulator proofs
-        if: steps.scope.outputs.applies != 'false'
+        env:
+          EMULATOR_PROOF_SHARD: ${{ matrix.shard }}/3
         run: |
           firebase emulators:exec \
             --only firestore \
             --project demo-omi-isolated-tests \
             'bash backend/scripts/run-emulator-proofs.sh'
+
+  # The required check (ruleset 28966904): its name must stay exactly
+  # "Backend emulator proofs". It reports on every non-draft pull request,
+  # merge group and nightly call, and fails closed on anything but a
+  # succeeded scope plus all-green shards, or out-of-scope skipped shards.
+  emulator-proofs-gate:
+    needs: [scope, emulator-proofs]
+    if: >-
+      ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    name: Backend emulator proofs
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require the scope decision and every proof shard
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          APPLIES: ${{ needs.scope.outputs.applies }}
+          PROOFS_RESULT: ${{ needs.emulator-proofs.result }}
+        run: |
+          echo "scope=$SCOPE_RESULT applies=${APPLIES:-unset} shards=$PROOFS_RESULT"
+          if [ "$SCOPE_RESULT" != success ]; then
+            echo "::error::emulator proof scope job did not succeed: $SCOPE_RESULT"
+            exit 1
+          fi
+          if [ "$APPLIES" = false ] && [ "$PROOFS_RESULT" = skipped ]; then
+            echo "Emulator proofs do not apply to this change."
+            exit 0
+          fi
+          if [ "$PROOFS_RESULT" != success ]; then
+            echo "::error::emulator proof shards did not all pass: $PROOFS_RESULT"
+            exit 1
+          fi

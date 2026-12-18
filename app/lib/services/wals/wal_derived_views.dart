@@ -457,6 +457,8 @@ class WalDerivedViews {
     final changed = old == null ||
         old.recording != next.recording ||
         old.seconds != next.seconds ||
+        // A held upload reads Waiting to process, not Transcribing, on the cards and headings.
+        old.allowanceHeld != next.allowanceHeld ||
         startChanged ||
         old.id != next.id ||
         old.membership[0] != next.membership[0] ||
@@ -670,6 +672,7 @@ class _ViewEntry {
         seconds = w.seconds,
         recording = walRecordingKey(w),
         expires = w.pendingWorkExpiresAt,
+        allowanceHeld = w.allowanceHeldByServer,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         held = walIsUserHeldCandidate(w) ? (w.filePath, w.ownerUid, w.seconds) : null,
         missingSeconds = w.status == WalStatus.miss && !walIsConversationCopy(w) ? w.seconds : 0,
@@ -703,6 +706,7 @@ class _ViewEntry {
   final int seconds;
   final Object recording;
   final int? expires;
+  final bool allowanceHeld;
   final String? hiddenId;
   final (String?, String?, int)? held;
   final int missingSeconds;

@@ -8,6 +8,7 @@ No real audio is used; every frame is a synthetic tone.
 
 import ctypes
 import ctypes.util
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib
 import json
@@ -850,3 +851,76 @@ def test_repeated_strict_scan_fits_more_verified_manifests_in_same_budget(
     assert raw_audio_read.list_packs(remote, UID, CID, strict=True, fresh=True) == first
     assert cache.currsize <= budget
     assert [m.download_as_bytes.call_count for m in manifests] == [1 if compact else 2] * 4
+
+
+@pytest.mark.parametrize('partial', [False, True])
+@pytest.mark.parametrize('age_days', [2, 31])
+def test_admission_rechecks_inventory_without_relisting_fragments(
+    remote, monkeypatch, native_opus, manifest_cache, partial, age_days
+):
+    monkeypatch.setattr(live, '_coldline_proofs', ReadMemo())
+    receipt, _, _, _ = build_pack(remote, gapped_frames())
+    media, manifest = remote.blob(receipt.path), remote.blob(receipt.manifest_path)
+    media.storage_class = 'COLDLINE'
+    media.time_created = datetime.now(timezone.utc) - timedelta(days=age_days)
+    media.metageneration = manifest.metageneration = 1
+    media.download_as_bytes = Mock(wraps=media.download_as_bytes)
+    manifest.download_as_bytes = Mock(wraps=manifest.download_as_bytes)
+    remote.list_blobs = Mock(wraps=remote.list_blobs)
+
+    def inventory():
+        return raw_audio_read.list_packs(remote, UID, CID, fresh=True, strict=True, source_metadata=True)
+
+    def walk(chunks):
+        return list(
+            live.retained_record_units(
+                UID, CID, chunks, client(remote), b'x' * 32, partial=partial, record_source_proof=not partial
+            )
+        )
+
+    first = walk(inventory())
+    assert [(ref['offset_frame'], ref['frames']) for ref in first[0][2]] == [(0, 640), (640, 160)]
+    assert walk(inventory()) == first
+    assert remote.list_blobs.call_count == 4  # media and manifests once per fresh inventory
+    assert manifest.download_as_bytes.call_count == 1
+    assert media.download_as_bytes.call_count == (1 if age_days > 30 else 2)
+    chunks = inventory()
+    manifest.metageneration += 1
+    with pytest.raises(PreconditionFailed, match='changed after admission'):
+        walk(chunks)
+    before = media.download_as_bytes.call_count
+    assert walk(inventory()) == first
+    assert media.download_as_bytes.call_count == before + 1
+    monkeypatch.setenv('PRIVATE_SYNC_ADMISSION_REUSE_ENABLED', 'false')
+    remote.list_blobs.reset_mock()
+    assert walk(inventory()) == first
+    assert remote.list_blobs.call_count == 4
+    assert all('fields' in call.kwargs for call in remote.list_blobs.call_args_list)
+    assert media.download_as_bytes.call_count == before + 2
+
+
+def test_pinned_manifest_reuses_encoded_body_but_requires_live_generation(
+    remote, monkeypatch, native_opus, manifest_cache
+):
+    receipt, _, _, _ = build_pack(remote, gapped_frames(), protection='enhanced')
+    manifest = remote.blob(receipt.manifest_path)
+    manifest.metageneration = 1
+    manifest.download_as_bytes = Mock(wraps=manifest.download_as_bytes)
+
+    def read():
+        return audio_frame_table.receipt_frames(remote, UID, receipt.to_dict(), unframed=True)
+
+    first = read()
+    assert read() == first
+    assert manifest.download_as_bytes.call_count == 1
+    assert next(iter(manifest_cache[0].values())) == manifest.data
+    manifest.metageneration += 1
+    assert read() == first
+    assert manifest.download_as_bytes.call_count == 2
+    monkeypatch.setenv('PRIVATE_SYNC_ADMISSION_REUSE_ENABLED', 'false')
+    assert read() == first
+    assert manifest.download_as_bytes.call_count == 3
+    manifest.delete(if_generation_match=manifest.generation)
+    monkeypatch.setenv('PRIVATE_SYNC_ADMISSION_REUSE_ENABLED', 'true')
+    with pytest.raises(NotFound):
+        read()

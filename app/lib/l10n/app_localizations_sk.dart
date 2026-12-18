@@ -973,10 +973,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get showShortConversationsDesc => 'Zobraziť konverzácie kratšie ako hranica';
 
   @override
-  String get showDiscardedConversations => 'Zobraziť zahodené konverzácie';
+  String get showDiscardedConversations => 'Zobraziť odfiltrované konverzácie';
 
   @override
-  String get showDiscardedConversationsDesc => 'Zahrnúť konverzácie označené ako zahodené';
+  String get showDiscardedConversationsDesc =>
+      'Zahrnúť na domovskej obrazovke odfiltrované konverzácie a konverzácie so šumom na pozadí';
 
   @override
   String get shortConversationThreshold => 'Hranica krátkej konverzácie';
@@ -14091,16 +14092,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dosiahli ste limit na tento mesiac. Vaše nahrávky sú uložené a budú prepísané po obnovení limitu $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nové nahrávky sa prepíšu v tomto telefóne. Čakajúce nahrávky budú prepísané po obnovení limitu $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Nahrávka, $time';
   }
@@ -14122,18 +14113,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Prepis po obnovení limitu $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration čaká';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Prepísané po obnovení limitu $date';
   }
 
   @override
@@ -15707,19 +15688,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get batteryRestartToRefresh => 'Pre obnovenie údajov reštartujte Omi';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Spracuje sa $date, keď sa obnovia vaše minúty';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Alebo ich spracujte hneď s upgradom plánu';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Spracuje sa $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Podržaním riadka pomenujete, kto hovorí.';
 
   @override
@@ -16507,21 +16475,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nič nečaká na spracovanie';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Bezplatne sa spracuje po obnovení minút $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Bezplatne sa spracuje po obnovení minút $date. Spracujte nahrávku teraz pomocou minút na tento mesiac alebo prejdite na vyšší plán.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Bezplatné spracovanie po $date alebo prejdite na vyšší plán a spracujte to teraz';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Sťahovať iba počas nabíjania';
@@ -17571,5 +17524,35 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Tým sa tiež odstránia uložené zálohy konverzácií ($duration). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'História pripojení nie je k dispozícii';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nenašiel sa žiadny aktívny plán. Zahŕňa váš nákup Pro? Odkaz alebo kód nájdete v e-maile s objednávkou.';
+
+  @override
+  String get restoreEnterCode => 'Zadajte kód';
+
+  @override
+  String get shopifyClaimUsed => 'Táto ponuka už bola využitá.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Už máte aktívny plán.';
+
+  @override
+  String get shopifyClaimRevoked => 'Táto ponuka už nie je dostupná.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tento odkaz je neplatný. Pôvodný odkaz nájdete v e-maile s objednávkou.';
+
+  @override
+  String get shopifyClaimFailed => 'Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro je aktívny do $date.';
   }
 }

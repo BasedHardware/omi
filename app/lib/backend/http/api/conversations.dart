@@ -1178,6 +1178,7 @@ final _walCoverageWaits = Platform.environment.containsKey('FLUTTER_TEST')
         DateTime.now,
         (key) => SharedPreferencesUtil().getString(key),
         (key, value) => SharedPreferencesUtil().saveString(key, value),
+        purgeOwner: (key) async => await SharedPreferencesUtil().remove(key),
       )
     : _fileBackedWalCoverageWaits();
 
@@ -1188,18 +1189,25 @@ WalCoverageWaits _fileBackedWalCoverageWaits() {
     legacyWrite: (key, value) => SharedPreferencesUtil().saveString(key, value),
     legacyRemove: (key) => SharedPreferencesUtil().remove(key),
   );
-  return WalCoverageWaits(
+  final waits = WalCoverageWaits(
     DateTime.now,
     store.read,
     store.write,
     encode: WalCoverageFileStore.encodeOffIsolate,
     ready: store.ready,
     append: store.append,
+    purgeOwner: store.purgeOwner,
+    purgeAll: store.purgeAll,
   );
+  WalCoverageFileStore.registerClearAllHandler(waits.purgeAll);
+  return waits;
 }
 
 /// Completes once the signed-in owner's coverage waits are loaded from disk.
 Future<void> syncWalCoverageReady() => _walCoverageWaits.ready(SharedPreferencesUtil().uid);
+
+/// Purges [owner]'s file-backed and in-memory coverage waits on account deletion.
+Future<void> purgeWalCoverageWaitsForOwner(String owner) => _walCoverageWaits.purgeOwner(owner);
 
 /// One drain turn's coverage view for the signed-in owner; see [WalCoverageTurn].
 WalCoverageTurn syncWalCoverageTurn() => _walCoverageWaits.turn(SharedPreferencesUtil().uid);

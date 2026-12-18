@@ -290,6 +290,28 @@ def test_commit_boundary_drops_the_receipt_only_for_the_hinted_attempt():
         assert plain.writes[len(plain.writes) - 2].update.fields['home_dirty'].boolean_value is True
 
 
+def test_a_write_fenced_on_the_read_that_proved_the_receipt_dirty_skips_it():
+    database = 'projects/p/databases/(default)'
+    fenced = update(user_title=Value(string_value='New title'))
+    fenced.current_document = Precondition(update_time=datetime(2026, 12, 17, tzinfo=timezone.utc))
+    unfenced = update(user_title=Value(string_value='New title'))
+    with writer.fenced_known_dirty('users/u/conversations/c'):
+        hinted, _ = augment_commit({'database': database, 'writes': [fenced]})
+        exists_only, _ = augment_commit({'database': database, 'writes': [unfenced]})
+        other = update(cid='d', user_title=Value(string_value='Other'))
+        other.current_document = Precondition(update_time=datetime(2026, 12, 17, tzinfo=timezone.utc))
+        other_commit, _ = augment_commit({'database': database, 'writes': [other]})
+    assert _receipts(hinted.writes) == []
+    assert any(w.update.name == f'{OWNER}/episode_links/{writer.CONTROL}' for w in hinted.writes)
+    assert [w.update.name for w in _receipts(exists_only.writes)] == [f'{OWNER}/episode_links/c']
+    assert [w.update.name for w in _receipts(other_commit.writes)] == [f'{OWNER}/episode_links/d']
+    # Outside the scope the same fenced write keeps its receipt.
+    plain, _ = augment_commit({'database': database, 'writes': [fenced]})
+    assert [w.update.name for w in _receipts(plain.writes)] == [f'{OWNER}/episode_links/c']
+    with writer.fenced_known_dirty(None):
+        assert writer.known_dirty_receipts({'writes': [fenced]}) == frozenset()
+
+
 @pytest.fixture
 def sdk_commits():
     """Real SDK transactions over mocked RPCs; every Commit passes the production commit boundary."""

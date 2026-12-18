@@ -527,7 +527,7 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A stub that only returns {'deleted_count': 0} (imports.py:421). Nothing is written.",
     ),
-    'backend/routers/payment.py::upgrade_subscription_endpoint': _writer(
+    'backend/routers/payment.py::_change_plan': _writer(
         NOT_LIVE,
         "The 'status' dicts are Stripe data and responses. Its only conversation write is unlock_all_conversations, which sets is_locked=False (database/conversations.py:5697). It never sets a closed flag or status.",
     ),
@@ -562,6 +562,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
+    ),
+    'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
+        NOT_LIVE,
+        'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
     'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
         BUMP,

@@ -971,10 +971,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get showShortConversationsDesc => 'نمایش گفتگوهای کوتاه‌تر از آستانه';
 
   @override
-  String get showDiscardedConversations => 'نمایش گفتگوهای کنار‌گذاشته‌شده';
+  String get showDiscardedConversations => 'نمایش گفتگوهای فیلترشده';
 
   @override
-  String get showDiscardedConversationsDesc => 'شامل‌کردن گفتگوهایی که علامت‌گذاری برای حذف شده‌اند';
+  String get showDiscardedConversationsDesc => 'نمایش گفتگوهای فیلترشده و نویز پس‌زمینه در صفحه اصلی';
 
   @override
   String get shortConversationThreshold => 'آستانه گفتگوی کوتاه';
@@ -14093,16 +14093,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'به سقف این ماه رسیده اید. ضبط های شما ذخیره شده و پس از بازنشانی سقف در $date پیاده می شوند.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'ضبط های جدید روی این گوشی پیاده می شوند. ضبط های در انتظار پس از بازنشانی سقف در $date پیاده می شوند.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'ضبط، $time';
   }
@@ -14124,18 +14114,8 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'پس از بازنشانی سقف در $date پیاده می شود';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration در انتظار';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'پس از بازنشانی سقف در $date پیاده می شود';
   }
 
   @override
@@ -15711,19 +15691,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get batteryRestartToRefresh => 'برای بازخوانی، Omi را دوباره راه‌اندازی کنید';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'وقتی دقیقه‌های شما تمدید می‌شوند، در $date پردازش می‌شود';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'یا با ارتقای طرح، فوراً آن‌ها را پردازش کنید';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'در $date پردازش می‌شود';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.';
 
   @override
@@ -16504,21 +16471,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'چیزی برای پردازش در انتظار نیست';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود. همین حالا با دقایق این ماه پردازش کنید یا ارتقا دهید.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'پس از $date رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید';
-  }
 
   @override
   String get onDeviceChargingOnly => 'فقط هنگام شارژ دانلود شود';
@@ -17570,5 +17522,35 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'این عمل همچنین $duration نسخه پشتیبان گفتگوهای ذخیره‌شده را حذف می‌کند. وقفه‌های کوتاهی که رونویسی روی دستگاه از دست داده بود بعداً قابل بازیابی نیستند.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'سابقه اتصال در دسترس نیست';
+
+  @override
+  String get restoreNoPlanHint =>
+      'هیچ طرح فعالی یافت نشد. آیا خرید شما شامل Pro بود؟ برای دریافت لینک یا کد، ایمیل سفارش خود را بررسی کنید.';
+
+  @override
+  String get restoreEnterCode => 'وارد کردن کد';
+
+  @override
+  String get shopifyClaimUsed => 'این پیشنهاد قبلاً دریافت شده است.';
+
+  @override
+  String get shopifyClaimHasPlan => 'شما قبلاً یک طرح فعال دارید.';
+
+  @override
+  String get shopifyClaimRevoked => 'این پیشنهاد دیگر در دسترس نیست.';
+
+  @override
+  String get shopifyClaimInvalid => 'این لینک نامعتبر است. برای یافتن لینک اصلی، ایمیل سفارش خود را بررسی کنید.';
+
+  @override
+  String get shopifyClaimFailed => 'دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro تا $date فعال است.';
   }
 }

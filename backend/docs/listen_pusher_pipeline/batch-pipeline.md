@@ -187,6 +187,8 @@ runtime activation is implied by this contract.
 
 ### Dormant batch pull protocol
 
+`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
+
 [Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
 pull queue with 64 owner-hash scheduler shards and per-owner ordered result log.
 Its [stage profiler](../batch-pipeline-worker.md#stage-profiling-metrics-only) exposes
@@ -360,7 +362,7 @@ omit private UID keys so live env survives a merge; Helm keeps every legacy
 allowlist until a separate removal PR after live seed and verification.
 OIDC sync tasks and delayed inline sync work await the first/expired cohort read
 before selecting lineage routing. Dream pass and model-turn admission, pusher
-shadow finalization, mobile batch renewals and
+shadow finalization and
 live-demand handovers also warm membership before deciding; warm checks make
 zero reads. Live audio archive snapshots each phase decision for an admitted connection
 to avoid packet gaps at cache expiry; cohort changes apply to that archive
@@ -605,7 +607,9 @@ transaction work; it does not limit positions searched within an owner. The
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
 head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
-names a parked owner. Unit ceilings compare at frame resolution: admitted record
+names a parked owner. Exception (SCA-9622): a head refused only because a cloud-sync-on owner deleted its conversation
+is retired as `privacy_blocked` after the pull commits (`omi_batch_pipeline_head_purged_total{reason="conversation_deleted"}`);
+its unit still passes its own privacy and pool checks before any lease (PL-322). Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
 Strict ordered merge remains authoritative; compute remains concurrent per owner.
@@ -650,7 +654,7 @@ intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
 The maintenance leader can also hand recently admitted, still-held units to the same recovery path
-oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery attempt, a recovery-enabled policy and staged input that still exists (#27930), which it dispatches, since language recovery is still its path (#28410). `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED` (default off) with `_OWNERS` (uids or `*`) or `_UNITS` returns such parked units to `quarantined`/`held` with a fresh held deadline, one eighth of a dispatch pass at a time; see [language recovery](../runbooks/batch-language-recovery.md#parked-never-attempted-units). `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
 
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
@@ -1031,17 +1035,17 @@ See the [change note](./changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share
 
-`BATCH_PIPELINE_PROTECTED_SHARE_ENABLED` defaults off. Only explicit
-true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
-dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
-queries), and the original per-call Serving factory.
+After 32 FRESH leases, one unreserved [turn](changes/2026-12-16-recent-service.md)
+goes to RECENT alone in idle-only mode or to the protected RECENT/DEEP rotation
+when active. Otherwise FRESH stays first. `BATCH_PIPELINE_PROTECTED_SHARE_ENABLED`
+defaults off. Only true/1/on/yes enables protected retry discovery and, outside
+idle-only mode, protected selection.
+
 `BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
-uses 25). After existing FRESH service, that fraction of non-FRESH lease
-opportunities can select a capture whose immutable `capture_at + duration_seconds`
+uses 25). That fraction of non-FRESH slots can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
 Residual slots alternate RECENT/DEEP preference at allocation and serve in
-bounded batches, sharing existing owner duration
-DRR credit. Eligibility is rechecked at lease; holds never grant protected
+bounded batches, sharing owner duration DRR credit. Eligibility is rechecked at lease. Holds never grant protected
 compute permission. Retry discovery uses a bounded indexed capture-clock page
 and retains an oldest-due page. Stored priority, merge freshness, admission and
 capture clocks do not change.
@@ -1058,6 +1062,15 @@ both residual classes, held/privacy exclusion and discovery/claim budgets must
 stay clean; see the change note for the complete ramp and rollback. Lease
 urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
+
+### Batch vendor VAD slicing
+
+`BATCH_VENDOR_VAD_SLICING_ENABLED` defaults on. Set it to `0` to send full PCM on new attempts.
+Only ordinary `unsupported_language` Soniox and Modulate units longer than five seconds use
+the union of strict speech spans padded by 4,000 samples per side at 16 kHz. The existing
+speech floor still runs first. The encrypted result keeps original clocks and acoustic evidence.
+`provider_intent.attempt_vad.sent` records sliced seconds for settlement, including redelivery.
+An absent field means the original duration for a vendor call. Local skips remain unbilled.
 
 ### Batch vendor overflow priorities
 

@@ -970,10 +970,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get showShortConversationsDesc => 'Kuva künnisest lühemaid vestlusi';
 
   @override
-  String get showDiscardedConversations => 'Kuva hüljatud vestlused';
+  String get showDiscardedConversations => 'Näita filtreeritud vestlusi';
 
   @override
-  String get showDiscardedConversationsDesc => 'Kaasa hüljatuna märgitud vestlused';
+  String get showDiscardedConversationsDesc =>
+      'Kaasa avalehele filtreeritud vestlused ja taustamüra sisaldavad vestlused';
 
   @override
   String get shortConversationThreshold => 'Lühikese vestluse künnis';
@@ -14089,16 +14090,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Oled jõudnud selle kuu limiidini. Sinu salvestused on alles ja transkribeeritakse pärast limiidi lähtestamist $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Uued salvestused transkribeeritakse selles telefonis. Ootel salvestused transkribeeritakse pärast limiidi lähtestamist $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Salvestus, $time';
   }
@@ -14120,18 +14111,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribeeritakse pärast limiidi lähtestamist $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration ootel';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribeeritakse pärast limiidi lähtestamist $date';
   }
 
   @override
@@ -15705,19 +15686,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get batteryRestartToRefresh => 'Taaskäivitage Omi värskendamiseks';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Töödeldakse $date, kui teie minutid uuenevad';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Või töödelge need kohe plaani täiendusega';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Töödeldakse $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Vajuta ja hoia rida, et anda kõnelejale nimi.';
 
   @override
@@ -16502,21 +16470,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date. Töötle kohe selle kuu minutite eest või uuenda paketti.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Töödeldakse tasuta pärast $date või uuenda paketti, et töödelda kohe';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Laadi alla ainult laadimise ajal';
@@ -17572,5 +17525,35 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Kustutab ka $duration salvestatud vestluste varukoopiaid. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem enam taastada.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Ühenduse ajalugu pole saadaval';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktiivset plaani ei leitud. Kas teie ostu hulka kuulus Pro? Vaadake oma tellimuse e-kirjast linki või koodi.';
+
+  @override
+  String get restoreEnterCode => 'Sisesta kood';
+
+  @override
+  String get shopifyClaimUsed => 'See pakkumine on juba kasutatud.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Teil on juba aktiivne plaan.';
+
+  @override
+  String get shopifyClaimRevoked => 'See pakkumine ei ole enam saadaval.';
+
+  @override
+  String get shopifyClaimInvalid => 'See link ei ole kehtiv. Vaadake oma tellimuse e-kirjast algset linki.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro kehtib kuni $date.';
   }
 }

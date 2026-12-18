@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+from llm_gateway.gateway import conversation_cap
 from llm_gateway.gateway.proactivity_budget import current_attempt, execute_budgeted_provider
 from llm_gateway.gateway.accounting import (
     AttemptTrace,
@@ -589,6 +590,7 @@ BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
 BACKGROUND_FLEX_MIN_ATTEMPT_MS = 12_000
 BACKGROUND_FLEX_MAX_ATTEMPTS = 2
 BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
+# Outline Flex is default on (graduated 2026-12-17); off/false/0/no rolls it back.
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
@@ -608,7 +610,7 @@ def _switched_on(name: str) -> bool:
 
 def _background_flex_applies(resolved, route, credentials, max_attempts):
     if route.lane_id == 'omi:auto:conversation-v3-outline':
-        if not _switched_on(OUTLINE_FLEX_SWITCH):
+        if not _enabled(OUTLINE_FLEX_SWITCH):
             return False
     elif route.lane_id == V3_SUMMARY_LANE:
         if not _switched_on(SUMMARY_FLEX_SWITCH):
@@ -876,6 +878,8 @@ async def _attempt_provider(
                 if flex_deadline is not None
                 else flex_first_timeout_ms(route.lane_id, timeout_ms)
             )
+        if attempt_trace is not None:
+            await conversation_cap.admit(attempt_trace.conversation_budget)
         if attempt_trace is not None and attempt_trace.keyed:
             KEYED_PROVIDER_ATTEMPTS_TOTAL.inc()
         try:

@@ -974,10 +974,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get showShortConversationsDesc => 'Afișează conversații mai scurte decât pragul';
 
   @override
-  String get showDiscardedConversations => 'Afișează conversații eliminate';
+  String get showDiscardedConversations => 'Afișează conversațiile filtrate';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include conversații marcate ca eliminate';
+  String get showDiscardedConversationsDesc =>
+      'Include conversațiile filtrate și cele cu zgomot de fundal pe ecranul principal';
 
   @override
   String get shortConversationThreshold => 'Prag conversații scurte';
@@ -14155,16 +14156,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Ai atins limita acestei luni. Înregistrările tale sunt salvate și vor fi transcrise după resetarea limitei pe $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Înregistrările noi vor fi transcrise pe acest telefon. Înregistrările în așteptare vor fi transcrise după resetarea limitei pe $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Înregistrare, $time';
   }
@@ -14186,18 +14177,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Se transcrie după resetarea limitei pe $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration în așteptare';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transcris după resetarea limitei pe $date';
   }
 
   @override
@@ -15775,19 +15756,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get batteryRestartToRefresh => 'Repornește Omi pentru a actualiza valoarea';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Vor fi procesate pe $date când se reînnoiesc minutele tale';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Sau procesează-le imediat cu un upgrade de plan';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Se procesează $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Ține apăsat pe un rând pentru a numi cine vorbește.';
 
   @override
@@ -16579,21 +16547,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nu există nimic în așteptare pentru procesare';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Se procesează gratuit după reînnoirea minutelor pe $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Se procesează gratuit după reînnoirea minutelor pe $date. Procesează acum folosind minutele din această lună sau fă upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Procesare gratuită după $date sau fă upgrade pentru a procesa acum';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Descarcă doar în timpul încărcării';
@@ -17652,5 +17605,35 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Șterge și copiile de rezervă salvate ale conversațiilor ($duration). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Istoricul conexiunii nu este disponibil';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nu s-a găsit niciun plan activ. Achiziția ta include Pro? Verifică e-mailul comenzii pentru un link sau un cod.';
+
+  @override
+  String get restoreEnterCode => 'Introdu codul';
+
+  @override
+  String get shopifyClaimUsed => 'Această ofertă a fost deja folosită.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Ai deja un plan activ.';
+
+  @override
+  String get shopifyClaimRevoked => 'Această ofertă nu mai este disponibilă.';
+
+  @override
+  String get shopifyClaimInvalid => 'Acest link este invalid. Verifică e-mailul comenzii pentru linkul original.';
+
+  @override
+  String get shopifyClaimFailed => 'Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro este activ până pe $date.';
   }
 }

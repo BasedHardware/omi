@@ -120,8 +120,11 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         cls.doc = load_workflow()
         cls.jobs = cls.doc["jobs"]
 
-    def test_required_mobile_aggregate_runs_on_merge_group_and_uses_full_group_diff(self) -> None:
-        self.assertEqual(self.doc["on"]["merge_group"], {"types": ["checks_requested"]})
+    def test_mobile_aggregate_runs_on_main_push_and_uses_full_push_diff(self) -> None:
+        # SCA-9202: no ruleset requires a mobile check, so the queue no longer
+        # runs this workflow; main pushes mint exact-SHA release evidence.
+        self.assertNotIn("merge_group", self.doc["on"])
+        self.assertEqual(self.doc["on"]["push"], {"branches": "main"})
         action = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
         self.assertIn("github.event.merge_group.base_sha", action)
         self.assertIn("PUSH_BEFORE_SHA: ${{ github.event.before }}", action)

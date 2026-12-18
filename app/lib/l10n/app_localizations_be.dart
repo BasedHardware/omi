@@ -971,10 +971,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get showShortConversationsDesc => 'Паказаць размовы, карацейшыя за парог';
 
   @override
-  String get showDiscardedConversations => 'Паказаць адхіленыя размовы';
+  String get showDiscardedConversations => 'Паказаць адфільтраваныя размовы';
 
   @override
-  String get showDiscardedConversationsDesc => 'Ўключыць размовы, адзначаныя як адхіленыя';
+  String get showDiscardedConversationsDesc =>
+      'Уключыць адфільтраваныя размовы і размовы з фонавым шумам на галоўным экране';
 
   @override
   String get shortConversationThreshold => 'Парог коротка размоў';
@@ -14131,16 +14132,6 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Вы дасягнулі ліміту гэтага месяца. Вашы запісы захаваны і будуць расшыфраваны пасля скіду ліміту $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Новыя запісы будуць расшыфраваны на гэтым тэлефоне. Запісы ў чаканні будуць расшыфраваны пасля скіду ліміту $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Запіс, $time';
   }
@@ -14162,18 +14153,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Расшыфроўка пасля скіду ліміту $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration у чаканні';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Расшыфроўваецца пасля скіду ліміту $date';
   }
 
   @override
@@ -15747,19 +15728,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get batteryRestartToRefresh => 'Перазагрузіце Omi, каб абнавіць паказанне';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Будуць апрацаваны $date, калі абновяцца вашыя хвіліны';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Або апрацуйце іх адразу з абнаўленнем плана';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Будуць апрацаваны $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Націсніце і ўтрымлівайце радок, каб назваць таго, хто гаворыць.';
 
   @override
@@ -16547,21 +16515,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Няма запісаў, якія чакаюць апрацоўкі';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date. Апрацуйце зараз за хвіліны гэтага месяца або абнавіце план.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля $date, або абнавіце план, каб апрацаваць зараз';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Спампоўваць толькі падчас зарадкі';
@@ -17613,5 +17566,35 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Таксама выдаляе $duration рэзервовых копій захаваных размоў. Кароткія пропускі, якія прапусціла расшыфроўка на прыладзе, ужо нельга будзе аднавіць.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Гісторыя падключэння недаступная';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Актыўнага плана не знойдзена. Ці ўключае ваша пакупка Pro? Знайдзіце спасылку або код у лісце аб замове.';
+
+  @override
+  String get restoreEnterCode => 'Увесці код';
+
+  @override
+  String get shopifyClaimUsed => 'Гэта прапанова ўжо выкарыстана.';
+
+  @override
+  String get shopifyClaimHasPlan => 'У вас ужо ёсць актыўны план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Гэтая прапанова больш недаступная.';
+
+  @override
+  String get shopifyClaimInvalid => 'Гэта спасылка недзейная. Знайдзіце арыгінальную спасылку ў лісце аб замове.';
+
+  @override
+  String get shopifyClaimFailed => 'Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro дзейнічае да $date.';
   }
 }

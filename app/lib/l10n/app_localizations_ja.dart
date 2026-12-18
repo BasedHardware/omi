@@ -961,10 +961,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get showShortConversationsDesc => 'しきい値より短い会話を表示します';
 
   @override
-  String get showDiscardedConversations => '破棄した会話を表示';
+  String get showDiscardedConversations => 'フィルタリングされた会話を表示';
 
   @override
-  String get showDiscardedConversationsDesc => '破棄済みの会話を含めます';
+  String get showDiscardedConversationsDesc => 'フィルタリングされた会話と背景ノイズが含まれる会話をホームに表示します';
 
   @override
   String get shortConversationThreshold => '短い会話のしきい値';
@@ -13889,16 +13889,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return '今月の上限に達しました。録音は保存され、上限が$dateにリセットされた後に文字起こしされます。';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return '新しい録音はこの端末で文字起こしされます。待機中の録音は、上限が$dateにリセットされた後に文字起こしされます。';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return '録音、$time';
   }
@@ -13920,18 +13910,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return '上限が$dateにリセットされた後に文字起こし';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration待機中';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return '上限が$dateにリセットされた後に文字起こし';
   }
 
   @override
@@ -15476,19 +15456,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Omiを再起動して更新';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return '分数が更新される$dateに処理されます';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'またはプランのアップグレードですぐに処理できます';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$dateに処理予定';
-  }
-
-  @override
   String get transcriptHoldLineHint => '行を長押しすると、話している人に名前を付けられます。';
 
   @override
@@ -16254,21 +16221,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => '処理待ちの録音はありません';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$dateに今月の利用分が更新された後、無料で処理されます';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$dateに今月の利用分が更新された後、無料で処理されます。今月分を使って今すぐ処理するか、アップグレードしてください。';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date以降は無料で処理されます。今すぐ処理するにはアップグレードしてください';
-  }
 
   @override
   String get onDeviceChargingOnly => '充電中のみダウンロード';
@@ -17304,5 +17256,34 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return '保存済み会話のバックアップ（$duration）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => '接続履歴は利用できません';
+
+  @override
+  String get restoreNoPlanHint => 'アクティブなプランが見つかりませんでした。ご購入にProは含まれていますか？注文メールでリンクまたはコードをご確認ください。';
+
+  @override
+  String get restoreEnterCode => 'コードを入力';
+
+  @override
+  String get shopifyClaimUsed => 'このオファーはすでに利用済みです。';
+
+  @override
+  String get shopifyClaimHasPlan => 'すでにアクティブなプランがあります。';
+
+  @override
+  String get shopifyClaimRevoked => 'このオファーは利用できなくなりました。';
+
+  @override
+  String get shopifyClaimInvalid => 'このリンクは無効です。注文メールで元のリンクをご確認ください。';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Proの受け取りに失敗しました。もう一度お試しください。';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Proは$dateまで有効です。';
   }
 }

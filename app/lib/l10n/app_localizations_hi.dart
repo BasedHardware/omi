@@ -968,10 +968,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get showShortConversationsDesc => 'थ्रेसहोल्ड से छोटी बातचीत दिखाएं';
 
   @override
-  String get showDiscardedConversations => 'रद्द की गई बातचीत दिखाएं';
+  String get showDiscardedConversations => 'फ़िल्टर की गई बातचीत दिखाएँ';
 
   @override
-  String get showDiscardedConversationsDesc => 'रद्द के रूप में चिह्नित बातचीत शामिल करें';
+  String get showDiscardedConversationsDesc => 'होम पर फ़िल्टर की गई और बैकग्राउंड शोर वाली बातचीत शामिल करें';
 
   @override
   String get shortConversationThreshold => 'लघु वार्तालाप थ्रेसहोल्ड';
@@ -14078,16 +14078,6 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'आप इस महीने की सीमा तक पहुँच गए हैं। आपकी रिकॉर्डिंग सहेजी गई हैं और आपकी सीमा $date को रीसेट होने के बाद लिखी जाएँगी।';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'नई रिकॉर्डिंग इस फ़ोन पर लिखी जाएँगी। प्रतीक्षारत रिकॉर्डिंग आपकी सीमा $date को रीसेट होने के बाद लिखी जाएँगी।';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'रिकॉर्डिंग, $time';
   }
@@ -14109,18 +14099,8 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'सीमा $date को रीसेट होने के बाद लिखा जाएगा';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration प्रतीक्षा में';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'सीमा $date को रीसेट होने के बाद लिखा जाएगा';
   }
 
   @override
@@ -15694,19 +15674,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get batteryRestartToRefresh => 'रीफ़्रेश करने के लिए Omi पुनः प्रारंभ करें';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'आपके मिनट रिन्यू होने पर $date को प्रोसेस होगा';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'या प्लान अपग्रेड के साथ उन्हें तुरंत प्रोसेस करें';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date को प्रोसेस होगा';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'कौन बोल रहा है, उसका नाम देने के लिए किसी पंक्ति को दबाकर रखें।';
 
   @override
@@ -16490,21 +16457,6 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'प्रोसेस करने के लिए कुछ भी इंतज़ार में नहीं है';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return '$date को आपके मिनट रीसेट होने के बाद मुफ़्त में प्रोसेस होगा';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return '$date को आपके मिनट रीसेट होने के बाद मुफ़्त में प्रोसेस होगा। इसे अभी इस महीने के मिनटों से प्रोसेस करें या अपग्रेड करें।';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date के बाद मुफ़्त में प्रोसेस होगा, या अभी प्रोसेस करने के लिए अपग्रेड करें';
-  }
 
   @override
   String get onDeviceChargingOnly => 'सिर्फ़ चार्ज करते समय डाउनलोड करें';
@@ -17558,5 +17510,35 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'सहेजी गई बातचीत के बैकअप का $duration भी हट जाएगा। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में वापस नहीं मिल सकेंगे।';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'कनेक्शन इतिहास उपलब्ध नहीं है';
+
+  @override
+  String get restoreNoPlanHint =>
+      'कोई सक्रिय प्लान नहीं मिला। क्या आपकी खरीद में Pro शामिल था? लिंक या कोड के लिए अपना ऑर्डर ईमेल देखें।';
+
+  @override
+  String get restoreEnterCode => 'कोड दर्ज करें';
+
+  @override
+  String get shopifyClaimUsed => 'यह ऑफ़र पहले ही क्लेम किया जा चुका है।';
+
+  @override
+  String get shopifyClaimHasPlan => 'आपके पास पहले से एक सक्रिय प्लान है।';
+
+  @override
+  String get shopifyClaimRevoked => 'यह ऑफ़र अब उपलब्ध नहीं है।';
+
+  @override
+  String get shopifyClaimInvalid => 'यह लिंक अमान्य है। मूल लिंक के लिए अपना ऑर्डर ईमेल देखें।';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro को क्लेम नहीं किया जा सका। कृपया पुनः प्रयास करें।';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date तक सक्रिय है।';
   }
 }

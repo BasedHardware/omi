@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 147,
+  "budget": 145,
   "names": {
     "K_SERVICE": {
       "owner": "Goal: Pipeline",
@@ -444,6 +444,11 @@
     "BATCH_PIPELINE_PUBLISH_CONCURRENCY": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-31",
+      "reason": "Restart-only switch that stops the local Python scheduler so GPU workers run only Go flights; Release activates it after Python intake and ready reach 0, then the switch retires with the Python scheduler."
+    },
     "BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED": {
       "owner": "provider-stt-drain",
       "review_by": "2026-12-14",
@@ -570,6 +575,11 @@
       "review_by": "2026-12-03",
       "reason": "SCA-1800: retain the rollback switch for upload coalescing on backend-integration and backend-sync. Margin to review Release's effective-setting and safe-drain evidence and identify a permanent budget slot by 2026-12-03."
     },
+    "BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED": {
+      "owner": "Goal: Margin / SCA-5987",
+      "review_by": "2027-01-31",
+      "reason": "Ship-on kill switch for the dev-L4 Bench A kernel fast path (TDT graph reservation, WeSpeaker-only TF32, two-anchor single-speaker bypass); retire after the prod omi_batch_pipeline audio-h/L4-h readback"
+    },
     "BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED": {
       "owner": "planscost / gpu efficiency sprint",
       "review_by": "2026-12-02"
@@ -677,6 +687,11 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
+    },
+    "BATCH_VENDOR_VAD_SLICING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-14",
+      "reason": "SCA-3656 rollback to full vendor PCM until timestamp, quality and billed audio readback"
     },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",
@@ -881,12 +896,6 @@
       "reason": "six-hour capture-recency window for live-ready queue metrics"
     },
     "MIN_EMBEDDING_AUDIO_DURATION": {
-      "seeded": "2026-10-25"
-    },
-    "MOBILE_STANDARD_BATCH_ENABLED": {
-      "seeded": "2026-10-25"
-    },
-    "MOBILE_STANDARD_BATCH_PERCENT": {
       "seeded": "2026-10-25"
     },
     "MODULATE_API_KEY": {
@@ -1492,10 +1501,33 @@
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
       "reason": "#28410 parked empty_asr drain: bounded hourly unpark rate cap (default 200, clamped 1..2000, 0 disables); delete with the pass once the parked empty_asr stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "MOBILE_STANDARD_BATCH_ENABLED": {
+      "on": "2026-12-03",
+      "replaced_by": null
+    },
+    "MOBILE_STANDARD_BATCH_PERCENT": {
+      "on": "2026-12-03",
+      "replaced_by": null
+    },
     "BATCH_PIPELINE_PUMP_SWEEP_PAGES": {
       "on": "2026-12-09",
       "replaced_by": null

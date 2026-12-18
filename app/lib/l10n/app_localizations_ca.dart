@@ -975,10 +975,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get showShortConversationsDesc => 'Mostrar converses més curtes que el llindar';
 
   @override
-  String get showDiscardedConversations => 'Mostrar converses descartades';
+  String get showDiscardedConversations => 'Mostrar les converses filtrades';
 
   @override
-  String get showDiscardedConversationsDesc => 'Incloure converses marcades com a descartades';
+  String get showDiscardedConversationsDesc =>
+      'Incloure les converses filtrades i amb soroll de fons a la pantalla d\'inici';
 
   @override
   String get shortConversationThreshold => 'Llindar de conversa curta';
@@ -14165,16 +14166,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Has arribat al límit d\'aquest mes. Les teves gravacions estan desades i es transcriuran després que el límit es restableixi el $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Les gravacions noves es transcriuran en aquest telèfon. Les gravacions en espera es transcriuran després que el límit es restableixi el $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Gravació, $time';
   }
@@ -14196,18 +14187,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Es transcriu després que el límit es restableixi el $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration en espera';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Es transcriu després que el límit es restableixi el $date';
   }
 
   @override
@@ -15789,19 +15770,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Reinicieu Omi per actualitzar el valor';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Es processaran el $date quan es renovin els vostres minuts';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'O processa\'ls de seguida amb una actualització del pla';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Es processaran el $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Mantén premuda una línia per posar nom a qui parla.';
 
   @override
@@ -16589,21 +16557,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Es processarà gratis després que es renovin els teus minuts el $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Es processarà gratis després que es renovin els teus minuts el $date. Processa-ho ara amb els minuts d\'aquest mes o actualitza el pla.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Es processarà gratis després del $date, o actualitza el pla per processar-ho ara';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Baixa només mentre es carrega';
@@ -17671,5 +17624,36 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'També suprimeix $duration de còpies de seguretat de converses desades. Els breus buits que la transcripció al dispositiu va ometre no es podran recuperar més endavant.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'L\'historial de connexions no està disponible';
+
+  @override
+  String get restoreNoPlanHint =>
+      'No s\'ha trobat cap pla actiu. La vostra compra inclou Pro? Consulteu el correu de la comanda per obtenir un enllaç o un codi.';
+
+  @override
+  String get restoreEnterCode => 'Introduir el codi';
+
+  @override
+  String get shopifyClaimUsed => 'Aquesta oferta ja s\'ha bescanviat.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Ja teniu un pla actiu.';
+
+  @override
+  String get shopifyClaimRevoked => 'Aquesta oferta ja no està disponible.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Aquest enllaç no és vàlid. Consulteu el correu de la comanda per obtenir l\'enllaç original.';
+
+  @override
+  String get shopifyClaimFailed => 'No s\'ha pogut obtenir Omi Pro. Torneu-ho a provar.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro està actiu fins al $date.';
   }
 }

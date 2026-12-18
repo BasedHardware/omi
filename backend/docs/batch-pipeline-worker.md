@@ -353,7 +353,14 @@ predict pull order, concurrent claims, or subsequent admission decisions.
 One sampling worker renews a 480-second lease every 300 seconds. Each pass has a 90-second
 deadline and one read-only Firestore snapshot. A limited count scans at most
 16,385 matching index entries (up to 17 billed reads). Above 16,384 due rows
-the scan stops there. Otherwise the pass reads at most 16,384 projected job
+the scan stops there and the same snapshot runs a bounded census instead
+(SCA-5987). It walks the active scheduler rings head-first, skips a FIFO whose head
+fails the privacy or duration gate or whose shard priority is backed off, and stops at
+1,024 reachable units. The HPA saturates at 12 x 41 = 492, so the cap does not change
+scaling. Its reads share the 8,192 point-read cap. It gates heads only and omits
+protected splices behind a parked head. Each class publishes only its reachable
+count, with no growth term, and `omi_batch_pipeline_claimable_bounded` reads 1.
+Otherwise the pass reads at most 16,384 projected job
 documents and 8,192 projected queue, shard and privacy documents, including
 missing keys. That is at most 24,593 reads per pass plus lease coordination.
 Between walks the holder reuses each complete capacity refresh. For each class
@@ -371,7 +378,7 @@ source with `omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180
 seconds and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480
 seconds. The former dates the capacity estimate and the latter dates its gate
 evidence. Same-token renewal keeps the previous complete census until replacement.
-When an exceeded read budget (>16,384 due rows), failed walk, or lost lease causes
+When a failed walk (including an exhausted bounded census) or lost lease causes
 the claimable clocks to expire, the adapter falls back (`or`) to fresh three-priority
 `omi_batch_pipeline_admissible_ready_units` (`omi_batch_pipeline_capacity_refreshed_at_seconds < 120`;
 a 45 s refresh plus reads and scrape lands at 60–80 s),

@@ -977,10 +977,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get showShortConversationsDesc => 'Unterhaltungen anzeigen, die kürzer als der Schwellenwert sind';
 
   @override
-  String get showDiscardedConversations => 'Verworfene Unterhaltungen anzeigen';
+  String get showDiscardedConversations => 'Gefilterte Unterhaltungen anzeigen';
 
   @override
-  String get showDiscardedConversationsDesc => 'Als verworfen markierte Unterhaltungen einschließen';
+  String get showDiscardedConversationsDesc =>
+      'Gefilterte Unterhaltungen und Unterhaltungen mit Hintergrundgeräuschen auf dem Startbildschirm einbeziehen';
 
   @override
   String get shortConversationThreshold => 'Schwellenwert für kurze Unterhaltungen';
@@ -14203,16 +14204,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Sie haben das Limit für diesen Monat erreicht. Ihre Aufnahmen sind gespeichert und werden transkribiert, nachdem Ihr Limit am $date zurückgesetzt wird.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Neue Aufnahmen werden auf diesem Telefon transkribiert. Wartende Aufnahmen werden transkribiert, nachdem Ihr Limit am $date zurückgesetzt wird.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Aufnahme, $time';
   }
@@ -14234,18 +14225,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkription, nachdem Ihr Limit am $date zurückgesetzt wird';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration warten';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Wird transkribiert, nachdem Ihr Limit am $date zurückgesetzt wird';
   }
 
   @override
@@ -15830,19 +15811,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get batteryRestartToRefresh => 'Starten Sie Omi neu, um den Wert zu aktualisieren';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Wird am $date verarbeitet, wenn sich Ihre Minuten erneuern';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Oder verarbeiten Sie sie sofort mit einem Plan-Upgrade';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Wird am $date verarbeitet';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Halte eine Zeile gedrückt, um zu benennen, wer spricht.';
 
   @override
@@ -16637,21 +16605,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nichts wartet auf die Verarbeitung';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden. Verarbeite sie jetzt mit den Minuten dieses Monats oder upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Wird nach dem $date kostenlos verarbeitet oder upgrade, um sie jetzt zu verarbeiten';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Nur während des Ladens herunterladen';
@@ -17719,5 +17672,36 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String storageDeleteAllBackupsNote(String duration) {
     return 'Löscht auch $duration an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Verbindungsverlauf nicht verfügbar';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Kein aktiver Plan gefunden. Enthält Ihr Kauf Pro? Prüfen Sie Ihre Bestell-E-Mail auf einen Link oder Code.';
+
+  @override
+  String get restoreEnterCode => 'Code eingeben';
+
+  @override
+  String get shopifyClaimUsed => 'Dieses Angebot wurde bereits eingelöst.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Sie haben bereits einen aktiven Plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Dieses Angebot ist nicht mehr verfügbar.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Dieser Link ist ungültig. Prüfen Sie Ihre Bestell-E-Mail auf den ursprünglichen Link.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ist bis $date aktiv.';
   }
 }

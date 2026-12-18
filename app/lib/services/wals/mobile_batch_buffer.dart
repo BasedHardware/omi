@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 
 /// A recoverable append journal in the EXISTING WAL wire format. All captured
@@ -58,6 +59,10 @@ class MobileBatchBuffer {
   // One process-wide revision also covers observers recreated for the same
   // directory. It invalidates disk snapshots, never supplies custody proof.
   static int _journalRevision = 0;
+
+  /// Documents enumerations for retained usage, on any isolate (SCA-9455 locked-minute budget).
+  @visibleForTesting
+  static int usageScansForTesting = 0;
   static int get journalRevision => _journalRevision;
 
   final Directory directory;
@@ -205,6 +210,7 @@ class MobileBatchBuffer {
       await directory.create(recursive: true);
       final path = directory.path;
       final version = _usageVersion;
+      usageScansForTesting++;
       final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
           size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
       // The lane writes nothing before this completes; an earlier direct write is on disk and counted.
@@ -277,6 +283,7 @@ class MobileBatchBuffer {
     if (generation != _rescanGeneration) return;
     final version = _usageVersion;
     final path = directory.path;
+    usageScansForTesting++;
     final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
         size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
     if (generation == _rescanGeneration) {
@@ -360,6 +367,7 @@ class MobileBatchBuffer {
   /// [preserveAccountChangeFrames] is for the bounded account-change queue.
   /// During a rescan, journal those frames without consulting stale counts or
   /// enumerating Documents on the account cleanup path.
+  @hotPath
   bool append(
     List<int> payload, {
     required String uid,
