@@ -528,7 +528,6 @@ _QUERY_CALL = re.compile(
 _GO_FIELD_LITERAL = re.compile(r'\bField:\s*"([A-Za-z_][\w.]*)"')
 
 
-# Walks every Python and Go source file (~1.35 s CPU in CI), over the fast-unit 1 s guard.
 @pytest.mark.slow
 def test_no_source_queries_an_exempted_conversation_payload_field():
     # Drivers cover serving code; this also catches scripts, migrations and Go that no driver runs.
