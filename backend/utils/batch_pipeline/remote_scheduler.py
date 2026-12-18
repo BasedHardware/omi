@@ -474,11 +474,7 @@ class MixedSchedulerPump(Pump):
 
     @property
     def scheduler(self):
-        return self._remote if self._in_go_flight.get() else self._local
-
-    @scheduler.setter
-    def scheduler(self, value):
-        self._local = value
+        return self._remote if self._in_go_flight.get() else super().scheduler
 
     @property
     def authorize_compute(self):
@@ -512,7 +508,8 @@ class MixedSchedulerPump(Pump):
         # Each sibling still shares the same flight budget and GPU gate.
         prefer_go = self._next_go
         self._next_go = not prefer_go
-        for selected in (prefer_go, not prefer_go):
+        engines = (prefer_go, not prefer_go) if self._local is not None else (True,)
+        for selected in engines:
             if stop_event is not None and stop_event.is_set():
                 return 0
             marker = self._in_go_flight.set(selected)
