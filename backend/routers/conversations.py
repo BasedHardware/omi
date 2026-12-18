@@ -237,7 +237,7 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
-from utils.conversations.v3 import first_open as v3_first_open
+from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
 from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
@@ -1918,6 +1918,13 @@ def get_conversation_by_id(
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
+        if conversation.get('v3_unopened'):
+            if background_tasks is not None:
+                background_tasks.add_task(v3_unopened.promote, uid, conversation)
+            else:
+                v3_unopened.promote(uid, conversation)
+            # The V3 detail widget starts its foreground stream on writing, even for completed cards.
+            conversation = {**conversation, 'tile_state': 'writing'}
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         enrichment_owed_log.note(explicit_open)
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
@@ -3832,11 +3839,14 @@ async def conversation_summary_stream(
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    gated = conversation.get('v3_unopened') is True
+    if gated and request is not None and getattr(request, 'query_params', {}).get('status_poll') == '1':
+        detail_intent = '0'
     if detail_intent == '1':
         v3_first_open.note(uid, conversation)
     first_open_gating = v3_summary_first_open_gating_enabled()
-    promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
-    allow_generation = not first_open_gating or detail_intent != '0'
+    promote_llm = detail_intent == '1' and (gated or first_open_gating or background_outline_flex_enabled())
+    allow_generation = detail_intent == '1' if gated else not first_open_gating or detail_intent != '0'
     if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
         retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
         reconcile_pending = True
@@ -3863,6 +3873,12 @@ async def conversation_summary_stream(
             # on the fallback could clear the failure marker before the builder publishes.
             allow_generation = False
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    if gated and promote_llm:
+        # Claim the foreground writer first. The queued task reuses its notes and handles memories.
+        if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
+            if token:
+                await run_blocking(db_executor, v3_summary.leases.release, uid, 'summary-' + conversation['id'], token)
+            raise HTTPException(409, 'summary_promotion_failed')
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),
         media_type='text/event-stream',

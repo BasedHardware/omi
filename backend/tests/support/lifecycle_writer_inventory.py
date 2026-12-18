@@ -387,6 +387,11 @@ FIELD_SITES = {
             ('status', 'v3_open_locked', 'v3_process_pending', 'v3_unlocked'),
         ),
     ],
+    # SCA-3655 (flag OMI_V3_UNOPENED_DELAY): a complete transcript is published as completed while its
+    # automatic summary waits, with no deadline, for an explicit GUI open. Never processing_deferred.
+    'utils/conversations/v3/unopened.py': [
+        ('mark', 'status', "'completed'", ('status', 'tile_state', 'v3_process_pending', 'v3_unopened')),
+    ],
     # A validated empty manual Finish settles its own Home row without derived effects.
     'utils/conversations/v3/silent_finish.py': [
         (
