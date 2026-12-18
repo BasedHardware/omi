@@ -44,6 +44,9 @@ class VoicePlaybackDebugHooks {
   final Future<void> Function(String text)? speak;
   final Future<void> Function()? stopSpeak;
   final Future<VoicePlaybackOutputSnapshot> Function()? probeOutput;
+  final Future<void> Function()? initialize;
+  final Future<void> Function()? configureSession;
+  final Future<void> Function(bool active)? setSessionActive;
   final DateTime Function()? now;
   final Future<void> Function(Duration duration)? delay;
   final Duration? streamStallTimeout;
@@ -57,6 +60,9 @@ class VoicePlaybackDebugHooks {
     this.speak,
     this.stopSpeak,
     this.probeOutput,
+    this.initialize,
+    this.configureSession,
+    this.setSessionActive,
     this.now,
     this.delay,
     this.streamStallTimeout,
@@ -72,6 +78,19 @@ const int _firstChunkMaxChars = 200;
 const int _chunkMinChars = 320;
 const int _chunkIdealChars = 520;
 const int _chunkMaxChars = 800;
+
+// Media usage so Android routes replies to Bluetooth A2DP headphones like any
+// other media; the assistant usage can stay on the phone speaker or SCO.
+const AudioSessionConfiguration _playbackSessionConfiguration = AudioSessionConfiguration(
+  avAudioSessionCategory: AVAudioSessionCategory.playback,
+  avAudioSessionMode: AVAudioSessionMode.voicePrompt,
+  androidAudioAttributes: AndroidAudioAttributes(
+    contentType: AndroidAudioContentType.speech,
+    usage: AndroidAudioUsage.media,
+  ),
+  androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
+  androidWillPauseWhenDucked: false,
+);
 
 class OmiVoicePlaybackService {
   OmiVoicePlaybackService._();
@@ -89,7 +108,7 @@ class OmiVoicePlaybackService {
   @visibleForTesting
   VoicePlaybackDebugHooks? debugHooks;
 
-  bool _initialized = false;
+  Future<void>? _initFuture;
   int _beginAttemptSeq = 0;
   String? _activeMessageId;
 
@@ -129,28 +148,25 @@ class OmiVoicePlaybackService {
   bool get isSpeaking =>
       _previewActive || (_sessionActive && (_isPlayingQueue || _audioQueue.isNotEmpty || _synthesizing));
 
-  Future<void> _ensureInitialized() async {
-    if (_initialized) return;
-    if (debugHooks != null) {
-      _initialized = true;
+  /// Every caller awaits the same initialization, so none proceeds while the
+  /// audio session or PCM player is still being set up.
+  Future<void> _ensureInitialized() {
+    return _initFuture ??= _initialize().catchError((Object e) {
+      _initFuture = null;
+      throw e;
+    });
+  }
+
+  Future<void> _initialize() async {
+    final hooks = debugHooks;
+    if (hooks != null) {
+      await hooks.initialize?.call();
       return;
     }
-    _initialized = true;
 
     try {
       final session = await AudioSession.instance;
-      await session.configure(
-        const AudioSessionConfiguration(
-          avAudioSessionCategory: AVAudioSessionCategory.playback,
-          avAudioSessionMode: AVAudioSessionMode.voicePrompt,
-          androidAudioAttributes: AndroidAudioAttributes(
-            contentType: AndroidAudioContentType.speech,
-            usage: AndroidAudioUsage.assistant,
-          ),
-          androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
-          androidWillPauseWhenDucked: false,
-        ),
-      );
+      await session.configure(_playbackSessionConfiguration);
       session.interruptionEventStream.listen(_onInterruption);
       // Stop immediately when headphones are unplugged mid-playback so the
       // reply doesn't suddenly blast out of the phone speaker in public.
@@ -266,12 +282,28 @@ class OmiVoicePlaybackService {
     await _cancelPreview();
     if (!stillCurrent()) return;
 
+    // Probe the route of an active playback session. Microphone capture leaves
+    // the shared session in a record category, and an inactive or record
+    // session can report only the built-in speaker while Bluetooth A2DP
+    // headphones are connected, which made headphones-only mode stay silent.
+    final activatedForProbe = !_sessionActive;
+    await _configurePlaybackSession();
+    await _activateSession();
+    if (!stillCurrent()) {
+      if (activatedForProbe && attempt == _beginAttemptSeq) await _deactivateSession();
+      return;
+    }
+
     final output = await _probeOutput();
-    if (!stillCurrent()) return;
     // Mode 1 (headphones only): skip if no private-listening output is
     // connected so Omi never blasts a private answer out of the phone
     // speaker in public. Mode 2 (always) bypasses this gate.
-    if (mode == 1 && !output.headphonesConnected) {
+    final skipForNoHeadphones = mode == 1 && !output.headphonesConnected;
+    if (!stillCurrent() || skipForNoHeadphones) {
+      if (activatedForProbe && attempt == _beginAttemptSeq) await _deactivateSession();
+    }
+    if (!stillCurrent()) return;
+    if (skipForNoHeadphones) {
       debugPrint('OmiVoicePlayback: no headphones — skipping playback (mode=headphones)');
       _emitSkip(
         mode: VoiceReplyPlaybackMode.headphonesOnly,
@@ -666,10 +698,28 @@ class OmiVoicePlaybackService {
     });
   }
 
+  Future<void> _configurePlaybackSession() async {
+    final hooks = debugHooks;
+    if (hooks != null) {
+      await hooks.configureSession?.call();
+      return;
+    }
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(_playbackSessionConfiguration);
+    } catch (e) {
+      Logger.debug('OmiVoicePlaybackService: audio_session reconfigure failed: $e');
+    }
+  }
+
   Future<void> _activateSession() async {
     if (_sessionActive) return;
     _sessionActive = true;
-    if (debugHooks != null) return;
+    final hooks = debugHooks;
+    if (hooks != null) {
+      await hooks.setSessionActive?.call(true);
+      return;
+    }
     try {
       final session = await AudioSession.instance;
       await session.setActive(true);
@@ -682,7 +732,11 @@ class OmiVoicePlaybackService {
   Future<void> _deactivateSession() async {
     if (!_sessionActive) return;
     _sessionActive = false;
-    if (debugHooks != null) return;
+    final hooks = debugHooks;
+    if (hooks != null) {
+      await hooks.setSessionActive?.call(false);
+      return;
+    }
     try {
       final session = await AudioSession.instance;
       await session.setActive(false);
@@ -1027,7 +1081,7 @@ class OmiVoicePlaybackService {
       if (chunk is _CloudPlaybackChunk) unawaited(chunk.source.cancel());
     }
     debugHooks = null;
-    _initialized = false;
+    _initFuture = null;
     _beginAttemptSeq = 0;
     _activeMessageId = null;
     _spoken = 0;
