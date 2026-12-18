@@ -1,9 +1,7 @@
 {{- /* SCA-5987: the live embedding backend for callers. Pods match only while their
 supervisor serves /v2/embedding and /ready passes (models loaded in every child). */}}
-{{- if and .Values.enabled (.Values.liveEmbedding | default dict).enabled }}
-{{- if (.Values.rollout | default dict).primaryOnlyPreview }}
-{{- fail "liveEmbedding needs the primary Deployment; turn rollout.primaryOnlyPreview off" }}
-{{- end }}
+{{- /* The primary-only preview is template-only and never applied, so it leaves these live objects alone. */}}
+{{- if and .Values.enabled (.Values.liveEmbedding | default dict).enabled (not (.Values.rollout | default dict).primaryOnlyPreview) }}
 {{- $name := printf "%s-live-embedding" .Release.Name | trunc 63 | trimSuffix "-" }}
 apiVersion: v1
 kind: Service
