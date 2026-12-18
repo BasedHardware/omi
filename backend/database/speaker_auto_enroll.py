@@ -260,8 +260,12 @@ def update_privacy(
                 PRIVACY_VERSION: version + 1,
                 **({OWNER_INDEX: [], policy.AUTHORITY_FIELD: {}} if withdrawn else {}),
             }
-            needs_scrub = withdrawn and bool(owner.get(recurring_voices.INDEX))
             pending = owner.get(recurring_voice_privacy.SCRUB_FIELD)
+            # An empty index can still leave transcript links behind when the last profile was revoked,
+            # so it queues a scrub unless one is already pending; an account that never had one skips.
+            needs_scrub = withdrawn and (
+                bool(owner.get(recurring_voices.INDEX)) or (recurring_voices.INDEX in owner and not pending)
+            )
             if needs_scrub:
                 pending = recurring_voice_privacy.new_scrub(version + 1, trace_id)
                 patch[recurring_voice_privacy.SCRUB_FIELD] = pending

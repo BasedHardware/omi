@@ -95,19 +95,24 @@ def test_privacy_scrub_defers_after_commit_and_readers_hide_revoked_links(store,
         assert all(value not in line for value in (UID, 'revoked-id', 'synthetic words'))
 
 
-@pytest.mark.parametrize('legacy_index', [False, True])
-def test_privacy_scrub_skips_empty_index(store, legacy_index, monkeypatch, caplog):
+def test_privacy_scrub_skips_account_that_never_had_an_index(store, monkeypatch, caplog):
     caplog.set_level('INFO', logger=scrub.__name__)
     del store.rows[OWNER][recurring_voices.INDEX]
-    if legacy_index:
-        store.rows[OWNER][recurring_voices.INDEX] = {}
-    never_scrub = Mock(side_effect=AssertionError('empty index started a sweep'))
+    never_scrub = Mock(side_effect=AssertionError('missing index started a sweep'))
     monkeypatch.setattr(scrub, 'scrub_transcripts', never_scrub)
     toggle(store)
     never_scrub.assert_not_called()
     assert scrub.SCRUB_FIELD not in store.rows[OWNER]
-    assert (recurring_voices.INDEX in store.rows[OWNER]) == legacy_index
+    assert recurring_voices.INDEX not in store.rows[OWNER]
     assert 'phase=scrub_done' in caplog.text and 'reason=skipped' in caplog.text
+
+
+def test_privacy_scrub_still_runs_after_last_profile_was_revoked(store):
+    # Revoking the last profile leaves an empty index while transcripts keep recurring_voice_id links.
+    store.rows[OWNER][recurring_voices.INDEX] = {}
+    toggle(store)
+    scrub.resume_pending_scrubs(firestore_client=store)
+    assert all('recurring_voice_id' not in segment for segment in read_segments(store, 'a'))
 
 
 def test_privacy_scrub_resumes_after_budget_and_replayed_toggle(store, clock, monkeypatch, caplog):
