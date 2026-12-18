@@ -4,21 +4,42 @@
     {
       "file": "001-mobile-ios-sync-details-before-after.png",
       "platform": "mobile-ios",
-      "description": "Sync details with one failed recording, before (left) and after (right), light.",
+      "description": "One failed recording on main (left) and this branch (right), light.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "002-mobile-ios-sync-details-dark-before-after.png",
       "platform": "mobile-ios",
-      "description": "Sync details with one failed recording, before (left) and after (right), dark.",
+      "description": "One failed recording on main (left) and this branch (right), dark.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "003-mobile-ios-sync-details-ax5-before-after.png",
       "platform": "mobile-ios",
-      "description": "Sync details with one failed recording, before (left) and after (right), largest accessibility size.",
+      "description": "One failed recording on main (left) and this branch (right), largest accessibility size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-mixed-before-after.png",
+      "platform": "mobile-ios",
+      "description": "A waiting file joins two failures into one recording. The sheet count changes from two to one.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-terminal-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Only terminal audio remains. The sheet no longer counts it as retryable.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-pending-before-after.png",
+      "platform": "mobile-ios",
+      "description": "The Pending list shows one 3m row. The header now agrees with that row.",
       "captured_by": "agent",
       "source": "screencapture"
     }
