@@ -84,6 +84,11 @@ GO_ENV_READ = re.compile(
     r'|(?:env|lookup|get|getEnv|must)[A-Z]\w*)'
     r'\s*\(\s*"([A-Z][A-Z0-9_]*)"\s*[,)]'
 )
+# Go env key constants passed indirectly to lookup(key) (e.g. homemode.EnvIndexEnabled = "OMI_...").
+GO_ENV_CONST = re.compile(
+    r'(?:^|\b(?:const|var)\s+)\s*(?:[Ee]nv\w*|\w*Env\w*|\w*Flag\w*)\s*(?:string\s*)?=\s*"([A-Z][A-Z0-9_]*)"',
+    re.MULTILINE,
+)
 DART_ENV_READ = re.compile(r"\b(?:bool|String|int)\.fromEnvironment\s*\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
 DART_FLAG_READ = re.compile(
     r"\b(?:isFeatureEnabled|getFeatureFlagVariant|getFeatureFlagPayload|getFeatureFlag)\s*\(\s*['\"]([^'\"\n]+)['\"]"
@@ -129,6 +134,19 @@ PROMQL = re.compile(
     r"|\b[a-zA-Z_:][a-zA-Z0-9_:]*_[a-zA-Z0-9_:]+\s*\{"
 )
 FLAG_EVALUATIONS = "omi_flag_evaluations_total"
+# Strict single-selector grammar for ramp.samples: only this flag's `omi_flag_evaluations_total` series
+# (optional single range fn + optional single aggregation + optional `> N` threshold). No binary arithmetic,
+# no `or`, and no second metric can appear.
+SAMPLE_QUERY = re.compile(
+    r"^\s*"
+    r"(?:(?P<agg>sum|max|min|avg)\s*\(\s*)?"
+    r"(?:(?P<fn>increase|rate|irate|delta|count_over_time)\s*\(\s*)?"
+    r"omi_flag_evaluations_total\s*\{(?P<labels>[^}]+)\}"
+    r"(?P<window>\s*\[\s*\d+[smhd]\s*\])?"
+    r"(?P<closes>(?:\s*\))*)"
+    r"(?:\s*>=?\s*[0-9]+(?:\.[0-9]+)?)?"
+    r"\s*$"
+)
 INTENT_HELP = (
     "human intent: intent: cohort_feature|experiment|human_dark with approval_ref (event:ev-..., anx:..., "
     "a GitHub PR or issue URL, or R-YYYYMMDD-NN) and review_by or expires_at"
@@ -303,18 +321,22 @@ def _names(entry: dict[str, Any], key: str) -> tuple[str, ...]:
 
 
 def _valid_samples(value: object, names: tuple[str, ...]) -> bool:
-    """PromQL that binds `flag="<key>"` and `outcome="on"` directly on `omi_flag_evaluations_total{...}`
-    (no `or` fallback to another series, and every `omi_flag_evaluations_total` selector must target this
-    flag's activated `on` outcome)."""
-    if not isinstance(value, str) or not PROMQL.search(value) or re.search(r"\bor\b", value, re.I):
+    """Strict single-selector PromQL binding `flag="<key>"` and `outcome="on"` directly on
+    `omi_flag_evaluations_total{...}`. Rejects arithmetic (`* 0`, `+`), `or`, and any second metric."""
+    if not isinstance(value, str):
         return False
-    selectors = re.findall(r"\b" + FLAG_EVALUATIONS + r"\s*\{([^}]*)\}", value)
-    if not selectors:
+    match = SAMPLE_QUERY.fullmatch(value)
+    if not match:
         return False
-    return all(
-        re.search(r'\boutcome\s*=\s*"on"', sel)
-        and any(re.search(r'\bflag\s*=\s*"' + re.escape(name) + r'"', sel) for name in names)
-        for sel in selectors
+    opens = int(bool(match.group("agg"))) + int(bool(match.group("fn")))
+    if match.group("closes").count(")") != opens:
+        return False
+    if bool(match.group("fn")) != bool(match.group("window")):
+        return False
+    labels = match.group("labels")
+    return bool(
+        re.search(r'\boutcome\s*=\s*"on"', labels)
+        and any(re.search(r'\bflag\s*=\s*"' + re.escape(name) + r'"', labels) for name in names)
     )
 
 
@@ -882,7 +904,7 @@ def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool 
             else (
                 (DART_DEFINITION, DART_MASTER, DART_FLAG_READ, DART_ENV_READ)
                 if path.endswith(".dart")
-                else (GO_ENV_READ,)
+                else (GO_ENV_READ, GO_ENV_CONST)
                 if path.endswith(".go")
                 else (BUILD_DEFINE, TS_POSTHOG_FLAG, NODE_RUNTIME_ENV)
             )
@@ -900,7 +922,7 @@ def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool 
                 # Only cataloged runtime environment reads are flag paths here.
                 if pattern in (NODE_RUNTIME_ENV, SWIFT_RUNTIME_ENV) and key not in known:
                     continue
-                if pattern in (GO_ENV_READ, DART_ENV_READ) and key not in known and not CLIENT_FLAG_SUFFIX.search(key):
+                if pattern in (GO_ENV_READ, GO_ENV_CONST, DART_ENV_READ) and key not in known and not CLIENT_FLAG_SUFFIX.search(key):
                     continue
                 if not key.startswith("--"):
                     matches.append((key, text.count("\n", 0, match.start()) + 1))
