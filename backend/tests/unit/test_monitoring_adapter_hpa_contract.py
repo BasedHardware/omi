@@ -2,6 +2,7 @@
 
 import copy
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -793,10 +794,15 @@ def test_gpu_stage_rule_keeps_deep_exclusion_lock_backstop_and_fails_to_max():
     sized, fallback = query.split('\nor\ncount by (namespace) (')
     leaf = 'stage=~"vad|asr|diarize"'
     # Leaf time is split per process by the non-deep share of flight time.
-    assert (
-        f'sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{{<<.LabelMatchers>>,{leaf}}}[10m]))' in sized
-    )
-    assert 'stage=~"worker_flight|worker_flight_deep"}[10m])), 1e-9)' in sized
+    leaf_series = f'omi_batch_pipeline_stage_seconds_sum{{<<.LabelMatchers>>,{leaf}}}'
+    assert f'sum without (stage) ((rate({leaf_series}[10m]) and (time() - timestamp({leaf_series}) < 60)))' in sized
+    assert 'stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)' in sized
+    # A reachable scrape without the counters keeps up == 1 while the 10m window
+    # still holds old samples: every rate needs a current sample of its own series.
+    rates = re.findall(r'rate\((omi_batch_pipeline_stage_seconds_sum\{[^}]*\})\[10m\]\)', query)
+    assert len(rates) == 8
+    for series in rates:
+        assert f'(rate({series}[10m]) and (time() - timestamp({series}) < 60))' in query
     # The lock backstop: a pod whose lock is held at the measured queueing
     # occupancy (HOT_CHAIN_PER_WORKER 0.85, retune replay) reads the HPA target.
     target = float(

@@ -21,13 +21,19 @@ SCOPE = 'namespace="prod"'
 JOBS = ('batch-pipeline-worker-metrics', 'prod/prod-omi-incluster-guards-batch')
 
 
-def _process(pod, process, stages, scrape='1x20', jobs=JOBS):
-    """Counters for one worker process, scraped by both jobs; rates are seconds per second."""
+def _process(pod, process, stages, scrape='1x20', jobs=JOBS, empty_after=None):
+    """Counters for one worker process, scraped by both jobs; rates are seconds per second.
+
+    empty_after=N: the target stays up but its scrapes carry no stage counters
+    after minute N (Prometheus writes staleness markers).
+    """
     rows = []
     for job in jobs:
         labels = f'{SCOPE},pod="{pod}",job="{job}",worker_process="{process}"'
         for stage, per_second in stages.items():
             values = '0x20' if per_second is None else f'0+{per_second * 60:g}x20'
+            if empty_after is not None:
+                values = values.replace('x20', f'x{empty_after}') + ' stale'
             rows.append(
                 {'series': f'omi_batch_pipeline_stage_seconds_sum{{{labels},stage="{stage}"}}', 'values': values}
             )
@@ -90,6 +96,13 @@ def tests():
         _case(
             'failed scrape is excluded',
             _process('a', 0, daytime) + _process('b', 0, busier, scrape='0x20'),
+            0.45,
+        ),
+        # A reachable scrape that stops exposing the counters: up stays 1, but the
+        # 10m rate window still holds the old samples, so it must not count.
+        _case(
+            'reachable empty scrape is excluded',
+            _process('a', 0, daytime) + _process('b', 0, busier, empty_after=10),
             0.45,
         ),
         _case('last successful scrape is 60s old', _process('a', 0, daytime, scrape='1x14'), None),

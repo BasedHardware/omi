@@ -214,13 +214,13 @@ BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
   sum by (namespace) (
     max by (namespace, pod) (
       (
-        sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]))
-        * sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]))
-        / clamp_min(sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m])), 1e-9)
-        >= 0.66 * sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]))
+        sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60)))
+        * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+        / clamp_min(sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)
+        >= 0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
       )
       or
-      0.66 * sum without (stage) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]))
+      0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
     )
     and on (namespace, pod)
     (
@@ -231,14 +231,14 @@ BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
   and on (namespace)
   (
     sum by (namespace) (
-      rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m])
+      (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60))
       and on (namespace, pod) (
         (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
         and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
       )
     )
     >= 0.05 * sum by (namespace) (
-      rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m])
+      (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))
       and on (namespace, pod) (
         (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
         and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
@@ -248,7 +248,7 @@ BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
 )
 or
 count by (namespace) (
-  max by (namespace, pod) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]))
+  max by (namespace, pod) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
   and on (namespace, pod)
   (
     (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
