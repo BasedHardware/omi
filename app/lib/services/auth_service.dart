@@ -142,7 +142,7 @@ class AuthService {
         _localDevProfileBuild = kLocalDevProfileBuild,
         _localDevCustomTokenOverride = null,
         _localDevTokenSignInOverride = null,
-        _signInWithGoogle = (() => _productionGoogleSignIn.signIn()),
+        _signInWithGoogle = (() => GoogleSignIn(scopes: ['profile', 'email']).signIn()),
         _signOutOfGoogle = _productionGoogleSignOut,
         _clock = DateTime.now;
 
@@ -242,6 +242,9 @@ class AuthService {
   /// Native Google Sign-In: account selection and clearing its cached default account.
   final Future<GoogleSignInAccount?> Function() _signInWithGoogle;
   final Future<void> Function() _signOutOfGoogle;
+
+  /// Sign-out only. Sign-in uses a fresh instance: a timed-out sign-out stays
+  /// queued on its instance and must never hold the next sign-in behind it.
   static final GoogleSignIn _productionGoogleSignIn = GoogleSignIn(scopes: ['profile', 'email']);
 
   static Future<void> _productionGoogleSignOut() async {
