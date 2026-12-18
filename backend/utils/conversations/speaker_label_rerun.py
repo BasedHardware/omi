@@ -297,7 +297,7 @@ def _eligible_for_memory_arm(current: Mapping[str, Any], after_segments: list[di
         return False
     if current.get('terminal_no_derived_effects') or current.get('home_hidden_reason') in BELOW_MINIMUM_REASONS:
         return False
-    if current.get('v3_process_pending') or current.get('v3_unlocked') or current.get(policy.END_RECORD):
+    if any(current.get(key) for key in ('v3_process_pending', 'v3_unopened', 'v3_unlocked', policy.END_RECORD)):
         return False
     if current.get('kind') in PASSIVE_KINDS or current.get('content_kind') in PASSIVE_CONTENT_KINDS:
         return False

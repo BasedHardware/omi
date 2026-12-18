@@ -403,6 +403,32 @@ def test_operator_cli_wires_every_group_and_audits_the_run(client, capsys, monke
     assert audit["principal"] == "support-operator@example.iam.gserviceaccount.com"
 
 
+@pytest.mark.parametrize(
+    ("project", "database", "refused"),
+    [
+        ("based-hardware", None, True),  # operator ADC with no data-plane variables
+        ("based-hardware", "(default)", True),
+        ("based-hardware", "omi-uc1", False),
+        ("based-hardware-dev", None, False),
+    ],
+)
+def test_operator_cli_refuses_the_fenced_production_database_before_the_audit_write(
+    client, monkeypatch, project, database, refused
+):
+    client.project, client._database = project, database
+    monkeypatch.setattr(ops, "_adc_principal", lambda: "operator")
+    argv = ["--ticket", "ic-1", "--actor", "aryan", "--reason", "triage", "--agent", "vm", "hold", "status", UID]
+    if not refused:
+        assert ops.main(argv) == 0
+        assert len(_actions(client)) == 1
+        return
+    with pytest.raises(SystemExit) as stopped:
+        ops.main(argv)
+    assert "OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware" in str(stopped.value)
+    assert "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1" in str(stopped.value)
+    assert not _actions(client)
+
+
 def test_hold_transaction_with_audit_and_event_reads_before_it_writes():
     # backend/AGENTS.md: transaction tests use StrictFirestore, which rejects any read after a write.
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore

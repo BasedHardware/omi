@@ -701,7 +701,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     BleAudioCodec? codec,
     bool playResponseAudio = false,
   }) async {
-    if (chatAtCap != null) return const VoiceQuestionResult.failed(VoiceQuestionFailure.quota);
+    if (chatAtCap != null) {
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.chatQuota);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.quota);
+    }
     // Re-entry guard so a duplicated end-of-session signal from the device
     // button can't kick off two parallel voice replies.
     if (_voiceSendInFlight || sendingMessage || showTypingIndicator) {

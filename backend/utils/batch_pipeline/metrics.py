@@ -825,6 +825,12 @@ class QueueMetrics:
             ['priority', 'reason', 'worker_release', 'namespace'],
             registry=registry,
         )
+        self.head_purged = Counter(
+            'omi_batch_pipeline_head_purged_total',
+            'Ready FIFO heads retired to privacy_blocked because their conversation was deleted (SCA-9622)',
+            ['priority', 'reason', 'worker_release', 'namespace'],
+            registry=registry,
+        )
 
     def record_service(self, service: str, *, age: float | None = None) -> None:
         if service not in ('fresh', 'protected', 'recent', 'deep', 'backlog'):
@@ -844,6 +850,8 @@ class QueueMetrics:
             self.predecessor_ready_age.labels(LABELS[priority], *self.scope).observe(age)
         elif event.startswith('parked_') and event[len('parked_') :] in PARK_REASONS:
             self.head_parked.labels(LABELS[priority], event[len('parked_') :], *self.scope).inc()
+        elif event == 'purged_conversation_deleted':
+            self.head_purged.labels(LABELS[priority], 'conversation_deleted', *self.scope).inc()
         elif event == 'head_not_found':
             self.head_not_found.labels(LABELS[priority], *self.scope).inc()
         elif event == 'budget_exhausted':

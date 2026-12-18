@@ -10146,6 +10146,7 @@ export interface OmiApiPaths {
         "204": void;
         "401": void;
         "422": HTTPValidationError;
+        "503": void;
       };
     };
   };

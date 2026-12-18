@@ -52,6 +52,18 @@ class ListendAdmissionTest(unittest.TestCase):
         self.assertNotEqual(self.admit(rollback | {"listend_install_run": ""}).returncode, 0)
         self.assertNotEqual(self.admit(rollback | {"listend_image": RELAY}).returncode, 0)
 
+    def test_live_edge_requires_lock_revision_and_pinned_relay_only(self):
+        for mode in ("listend-edge-one", "listend-edge-zero"):
+            request = dict(mode=mode, helm_revision="16", listend_receiver_image="", break_glass_lock="false")
+            self.assertEqual(self.admit(request).returncode, 0)
+            for bad in (dict(break_glass_lock="true"), dict(environment="development"), dict(helm_revision=""),
+                        dict(helm_revision="-1"), dict(helm_revision="3\n"), dict(listend_source_sha=""),
+                        dict(listend_image=RECEIVER), dict(listend_receiver_image=RECEIVER),
+                        dict(listend_install_run="3"), dict(mode="listend-edge-two"), dict(edgePercent="1"),
+                        dict(image_tag="latest"), dict(expected_sha="b" * 40)):
+                with self.subTest(bad=bad):
+                    self.assertNotEqual(self.admit(request | bad).returncode, 0)
+
     def test_denies_before_credentials(self):
         for inputs in (
             {"branch": "test"}, {"environment": "development"}, {"expected_sha": ""},
@@ -73,14 +85,21 @@ class ListendAdmissionTest(unittest.TestCase):
 
     def test_prod_job_requires_credentialless_admission(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/gcp_backend_listen_helm.yml").read_text())
+        self.assertIn("deploy-gke-backend-prod", workflow["concurrency"]["group"])
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
         jobs = workflow["jobs"]
+        live, dark = jobs["apply-listend-dark"]["steps"][-2:]
+        self.assertEqual(live["if"], "startsWith(inputs.mode, 'listend-edge-')")
+        self.assertIn("verify-listend-image.sh", live["run"])
+        self.assertIn("listend_edge.py", live["run"])
+        self.assertEqual(dark["if"], "startsWith(inputs.mode, 'listend-dark-')")
         preflight = jobs["admit-listend-dark"]
         self.assertEqual(preflight["permissions"], {"contents": "read"})
         self.assertNotIn("environment", preflight)
         self.assertIn("admit-listend-dark.sh", preflight["steps"][-1]["run"])
         self.assertEqual(jobs["apply-listend-dark"]["needs"], "admit-listend-dark")
         self.assertEqual(jobs["apply-listend-dark"]["environment"], "prod")
-        self.assertIn("!startsWith(inputs.mode, 'listend-dark-')", jobs["helm-upgrade"]["if"])
+        self.assertIn("!startsWith(inputs.mode, 'listend-')", jobs["helm-upgrade"]["if"])
         self.assertIn("inputs.mode == 'deploy'", jobs["deploy-neg-coverage-exporter"]["if"])
 
 

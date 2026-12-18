@@ -247,9 +247,9 @@ jobs:
       # One plan per run so every shard consumes the same changed-path list.
       # Main pushes select from the diff since the last green main run plus
       # a rotating 1/8 slice of the suite instead of --all every push. Backend
-      # merge groups run all shards, except a group that edits no Python,
-      # shell, lock or CI file, which selects from the group diff
-      # (merge_group_fast_lane.py). The queue lookup resolves guardrails,
+      # merge groups select from the group diff like a pull request (Python
+      # via the import graph), except a group that edits a shell, lock or CI
+      # file, which runs all shards (merge_group_fast_lane.py). The queue lookup resolves guardrails,
       # including ci:full on any PR in the exact group.
       - id: unit-plan
         if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'

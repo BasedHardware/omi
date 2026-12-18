@@ -1,5 +1,5 @@
 name: Upgrade Backend Listen Helm Chart
-run-name: ${{ inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || startsWith(inputs.mode, 'listend-dark-') && format('{0} (prod control={1})', inputs.mode, inputs.expected_sha) || 'Upgrade Backend Listen Helm Chart' }}
+run-name: ${{ inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || startsWith(inputs.mode, 'listend-') && format('{0} (prod control={1})', inputs.mode, inputs.expected_sha) || 'Upgrade Backend Listen Helm Chart' }}
 
 on:
   # Auto-apply when chart values or templates change on main, so new secret
@@ -34,7 +34,7 @@ on:
         default: ''
         type: string
       mode:
-        description: 'Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or dark listend apply/rollback'
+        description: 'Deploy, weighted Listen canary, rollback, private-env-migrate, read-only production canary permission check, or listend dark/install and live edge operations'
         required: true
         default: 'deploy'
         type: choice
@@ -46,12 +46,14 @@ on:
           - weighted
           - listend-dark-apply
           - listend-dark-rollback
+          - listend-edge-one
+          - listend-edge-zero
       listend_source_sha:
-        description: 'Dark apply only: admitted main SHA for both pinned images'
+        description: 'Listend relay source SHA (dark apply also binds receiver)'
         required: false
         type: string
       listend_image:
-        description: 'Dark apply only: gcr.io/based-hardware/listend@sha256 digest reference'
+        description: 'Dark apply or live edge: gcr.io/based-hardware/listend@sha256 digest reference'
         required: false
         type: string
       listend_receiver_image:
@@ -72,7 +74,7 @@ on:
         default: ''
         type: string
       helm_revision:
-        description: 'Helm revision to roll back to (blank = previous). See the Helm history step output.'
+        description: 'Live listend requires the current revision. Otherwise revision to roll back to (blank = previous). See the Helm history step output.'
         required: false
         default: ''
       gateway_feature_mode:
@@ -202,7 +204,7 @@ jobs:
           exit "$code"
 
   helm-upgrade:
-    if: ${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}
+    if: ${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-') }}
     outputs:
       checked_out_sha: ${{ steps.admit-deploy-source.outputs.checked_out_sha }}
       neg_coverage_exporter_image_digest: ${{ steps.resolve-listen-image.outputs.neg_coverage_exporter_image_digest }}
@@ -1073,7 +1075,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   admit-listend-dark:
-    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -1088,7 +1090,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Admit only the exact dark Helm request
+      - name: Admit only the exact listend request
         env:
           SOURCE_SHA: ${{ inputs.listend_source_sha }}
         run: |
@@ -1101,7 +1103,7 @@ jobs:
 
   apply-listend-dark:
     needs: admit-listend-dark
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero') }}
     environment: prod
     permissions:
       contents: read
@@ -1130,7 +1132,22 @@ jobs:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: us-central1
           project_id: based-hardware
+      - name: Change only the live listend edge percentage
+        if: startsWith(inputs.mode, 'listend-edge-')
+        env:
+          MODE: ${{ inputs.mode }}
+          IMAGE: ${{ inputs.listend_image }}
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+          REVISION: ${{ inputs.helm_revision }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          gcloud auth configure-docker gcr.io --quiet
+          bash .github/scripts/verify-listend-image.sh "$IMAGE" "$SOURCE_SHA"
+          python3 -m pip install -q PyYAML==6.0.3
+          python3 .github/scripts/listend_edge.py "$MODE" "$IMAGE" "$REVISION"
       - name: Apply or roll back only the dark listend release
+        if: startsWith(inputs.mode, 'listend-dark-')
         env:
           MODE: ${{ inputs.mode }}
           IMAGE: ${{ inputs.listend_image }}
