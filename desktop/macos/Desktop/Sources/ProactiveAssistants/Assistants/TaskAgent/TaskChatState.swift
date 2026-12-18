@@ -748,6 +748,8 @@ class TaskChatState: ObservableObject {
     }
 
     isSending = true
+    // A Stop belongs to one turn; one left over from a failed admission must not cancel this one.
+    isStopping = false
     errorMessage = nil
     failedAdapterID = nil
 

@@ -231,6 +231,35 @@ final class TaskChatQueryTelemetryTests: XCTestCase {
     XCTAssertEqual(answered.first?.1["outcome"] as? String, "cancelled")
   }
 
+  func testStopDuringFailedAdmissionDoesNotCancelTheNextSend() async throws {
+    let workstreamID = "workstream-taskchat-stop-failed-admission-\(UUID().uuidString)"
+    var admissions = 0
+    var queried = false
+    weak var weakState: TaskChatState?
+    let state = makeState(
+      workstreamID: workstreamID,
+      recordJournalExchangeOperation: { _, _, _, writes in
+        admissions += 1
+        if admissions == 1 {
+          weakState?.stopAgent()
+          throw BridgeError.agentError("admission failed")
+        }
+        return try self.exchangeReceipt(writes: writes, workstreamID: workstreamID)
+      },
+      queryOperation: { _, _, _, _ in
+        queried = true
+        throw BridgeError.stopped
+      }
+    )
+    weakState = state
+
+    await state.sendMessage("First, stopped during a failed admission")
+    XCTAssertFalse(queried)
+    await state.sendMessage("Second, must reach the runtime")
+
+    XCTAssertTrue(queried, "a stale Stop from a failed admission must not cancel the next turn")
+  }
+
   func testTurnReservationRecordsAStopThatArrivesBeforeTheBridgeQuery() {
     var reservation = TaskChatTurnReservation()
     XCTAssertFalse(reservation.requestInterrupt("ws-a"), "no turn reserved yet")
