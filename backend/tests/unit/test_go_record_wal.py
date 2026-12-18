@@ -1,0 +1,321 @@
+"""Synthetic Record WAL custody across Go admission, a lost response and rollback."""
+
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
+
+from fastapi.responses import JSONResponse
+
+import pytest
+
+from config.go_batch import record_wal_route_enabled
+from config.policy import BatchUnitPolicy
+from config.record_audio import record_identity
+from database import batch_engine_pin as pins, batch_pipeline_coalescing as groups
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_store import FirestoreStore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from tests.unit.test_batch_upload_coalescing import member, store as group_store
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, intake, live_upload
+from utils.batch_pipeline.audio import audio_unit
+
+UID, CID = 'synthetic', 'target'
+PIN = pins.EnginePin('go', 3)
+POLICY = BatchUnitPolicy(batch_enabled=True)
+UNIT = audio_unit(1700000000, bytes(32000))
+TARGET = dict(
+    record_lane_owner='batch_sync_v1',
+    client_device_id='device',
+    private_cloud_sync_enabled=True,
+    source='omi',
+    started_at=datetime.fromtimestamp(UNIT.capture_at, timezone.utc),
+    language='en',
+)
+OWNER = dict(batch_engine='go', batch_engine_epoch=3, go_batch_external=True)
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    seen = []
+    original = StrictFirestoreDocument.get
+
+    def get(ref, *args, **kwargs):
+        seen.append(ref.path)
+        return original(ref, *args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    return seen
+
+
+@pytest.fixture
+def enabled(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'on')
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+
+
+@pytest.mark.parametrize('value', [None, 'off', 'true', 'invalid', 'on'])
+def test_closed_switch(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE', raising=False)
+    else:
+        monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', value)
+    assert record_wal_route_enabled() is (value == 'on')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['ordinary', 'sync', 'enroll', 'timeout', 'repair', 'repin', 'byok', 'checkpoint'])
+async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind, reads):
+    from utils.capture import batch_coverage
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    target = {} if kind == 'ordinary' else TARGET
+    owner_key = ('batch_pipeline_dev_owners', privacy_owner_key(UID))
+    client = StrictFirestore(
+        {
+            owner_key: OWNER,
+            ('users', UID): {'private_cloud_sync_enabled': True},
+            ('users', UID, 'conversations', CID): target,
+        }
+    )
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
+    monkeypatch.setattr(store, 'run_read_only', store.run)
+    content = 'a' * 64
+    calls = []
+
+    def authorize(store, seed, *, snapshots):
+        snapshots.update(
+            user={'private_cloud_sync_enabled': True, 'byok': {'active': kind == 'byok'}}, conversations={CID: target}
+        )
+        return SimpleNamespace(generation=0)
+
+    def submit(method, path, uid, body, **kwargs):
+        assert method == 'POST' and uid == UID
+        wire = json.loads(body)
+        calls.append(wire)
+        if kind == 'timeout':
+            raise go_session.GoAdmissionUnavailable('timeout')
+        return dict(version=1, disposition='accepted', upload_id='bp_go_' + wire['chunk_keys'][0])
+
+    def enroll(store, uid, *, content_id):
+        assert content_id == content and uid == UID and kind == 'enroll'
+        return PIN
+
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(go_session_intake, 'begin_go_handoff', enroll)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *a, **kw: (None, False, None))
+    monkeypatch.setattr(batch_coverage, 'decode_for_intake', lambda *a, **kw: iter([UNIT]))
+    monkeypatch.setattr(go_session, '_call', submit)
+    if kind == 'repair':
+        client.rows['users', UID, 'sync_content_ledger_dev', content] = dict(
+            engine='go', job_id='bp_go_' + 'b' * 64, status='go_session_receipt'
+        )
+    if kind == 'repin':
+        client.rows[owner_key] = dict(OWNER, batch_engine_epoch=4)
+    response = await intake.accept_upload(
+        uid=UID,
+        job_id='original',
+        content_id=content,
+        paths=['one'],
+        lane='fresh',
+        recording_age_seconds=1,
+        source='omi',
+        should_lock=False,
+        conversation_id=CID,
+        client_device_id='device',
+        client_platform='ios',
+        policy=POLICY,
+        routing_pin=pins.EnginePin() if kind == 'enroll' else PIN,
+        repair_job_id='bp_original' if kind == 'repair' else None,
+        intake_context={'end_id': 'checkpoint'} if kind == 'checkpoint' else {},
+    )
+    assert response is not None
+    if kind in ('repair', 'byok', 'checkpoint', 'repin'):
+        assert response.status_code == (409 if kind == 'repair' else 503)
+        assert not calls
+        return
+    assert len(reads) == (1 if kind == 'ordinary' else 8)
+    assert len(calls) == 1
+    wire = calls[0]
+    assert 'kind' not in wire and wire['content_id'] == content
+    meta = wire['chunks'][0]['meta']
+    assert (meta['conversation_id'], meta['privacy_generation'], meta['engine_epoch']) == (CID, 0, 3)
+    assert response.status_code == (503 if kind == 'timeout' else 202)
+    assert not any(tx.has_written for tx in client.transactions)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'fault', ['none', 'changed', 'revision', 'deleted', 'repin', 'partial', 'missing', 'prior', 'failed', 'off']
+)
+async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled, fault, reads):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    content, segment = record_identity(UID, CID)
+    upload = go_session.Upload(UID)
+    try:
+        upload.add(UNIT.wav, UNIT.capture_at, 'gpu', {})
+        handle = upload.handle()
+    finally:
+        upload.close()
+    marker = dict(engine_epoch=3, upload_revision=2, claim_token='token')
+    target = ('users', UID, 'conversations', CID)
+    owner = ('batch_pipeline_dev_owners', privacy_owner_key(UID))
+    ledger = ('users', UID, 'sync_content_ledger_dev')
+    alias = (*ledger, 'wal')
+    client = StrictFirestore(
+        {
+            ('users', UID): {'private_cloud_sync_enabled': True},
+            target: dict(
+                TARGET,
+                record_lane_owner='batch_live_v1',
+                record_audio_closed=True,
+                record_upload_revision=2,
+                status='completed',
+                record_audio_partial=fault == 'partial',
+            ),
+            owner: OWNER,
+            (*ledger, content): dict(
+                marker, engine='go', job_id=handle, status='go_session_receipt', kind='native_record'
+            ),
+            ('batch_pipeline_dev_jobs', segment): dict(
+                owner_id=UID,
+                conversation_id=CID,
+                privacy_generation=0,
+                record_content_id=content,
+                state='committed',
+                go_native_record=dict(marker, handle=handle, completed_at=1, failed_segments=0),
+            ),
+        }
+    )
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
+    monkeypatch.setattr(store, 'run_read_only', store.run)
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    if fault == 'off':
+        monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE')
+    if fault == 'prior':
+        client.rows[alias] = {'job_id': 'other', 'status': 'owner_cancelled'}
+    monkeypatch.setattr(
+        go_record_wal,
+        'decode_units',
+        lambda paths: iter([audio_unit(UNIT.capture_at, bytes(2)) if fault == 'changed' else UNIT]),
+    )
+
+    def status(uid, job):
+        assert uid == UID and job == handle
+        if fault == 'revision':
+            client.rows[target]['record_upload_revision'] += 1
+        if fault == 'deleted':
+            client.rows[target]['deleted'] = True
+        if fault == 'repin':
+            client.rows[owner]['batch_engine_epoch'] += 1
+        if fault == 'missing':
+            return None
+        return dict(
+            job_id=job,
+            status='completed',
+            total_files=1,
+            total_segments=1,
+            lane='fresh',
+            poll_after_ms=0,
+            failed_segments=int(fault == 'failed'),
+        )
+
+    monkeypatch.setattr(go_session, 'status', status)
+    args: dict[str, Any] = dict(
+        uid=UID,
+        conversation_id=CID,
+        paths=['one'],
+        content_id='wal',
+        source='omi',
+        client_device_id='device',
+        loaded_conversation=client.rows[target],
+        replay_pin=PIN,
+        policy=POLICY,
+    )
+    result = await live_upload.registered_record_response(**args)
+    assert isinstance(result, JSONResponse)
+    if fault == 'none':
+        assert result.status_code == 202, result.body
+        assert len(reads) == 18
+        assert client.rows[alias]['job_id'] == handle
+        monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE')
+        again = await live_upload.registered_record_response(**args)
+        assert len(reads) == 32
+        assert isinstance(again, JSONResponse) and again.body == result.body
+        assert (await go_session_intake.prior_go_response(UID, client.rows[alias])).body == result.body
+        assert sum(len(tx.sets) for tx in client.transactions) == 1
+    else:
+        if fault == 'off':
+            assert len(reads) == 7
+        assert result.status_code == 503
+        assert not any(tx.sets for tx in client.transactions)
+
+
+def test_group_cannot_claim_after_pin(enabled):
+    store = group_store()
+    store.rows['owners', 'owner-hash'] = OWNER
+    assert groups.enqueue(store, member('one'), 'key', 10) == 'wait'
+    assert ('content', 'owner/one') not in store.rows
+
+
+def test_pin_cannot_strand_held_group(monkeypatch, enabled):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(pins, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(pins, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    client = StrictFirestore({('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}})
+    with pytest.raises(pins.GoCohortRefused, match='coalescing'):
+        pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID, content_id='wal')
+    assert not client.transactions[0].has_written
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'language': 'multi'},
+        {'record_lane_owner': 'batch_live_v1'},
+        {'client_device_id': 'foreign'},
+        {'deleted': True},
+        {'uses_custom_stt': True},
+        {'private_cloud_sync_enabled': False},
+        {'record_wal_handoff_present': True},
+        {'external_data': {'server_batch_only': True}},
+    ],
+)
+def test_unsupported_sync_target_does_not_enroll(enabled, change):
+    owner, route = go_session_intake.record_route(
+        UID, POLICY, {**TARGET, **change}, {}, 'omi', 'device', {}, True, {}, False, 'fresh', intake.LegacySyncMode.DARK
+    )
+    assert owner and route is None
+
+
+def test_disappearing_target_cannot_turn_into_ordinary_upload(enabled):
+    owner, route = go_session_intake.record_route(
+        UID,
+        POLICY,
+        {},
+        {},
+        'omi',
+        'device',
+        {'sync_record_snapshot': True},
+        True,
+        {},
+        False,
+        'fresh',
+        intake.LegacySyncMode.DARK,
+    )
+    assert owner and route is None
+
+
+def test_wal_cannot_be_detached_from_its_record():
+    assert go_record_wal.overlaps_target(TARGET, UNIT, UNIT.capture_at)
+    assert not go_record_wal.overlaps_target(TARGET, UNIT, UNIT.capture_at - 10)
+    assert not go_record_wal.overlaps_target(TARGET, SimpleNamespace(recovery_id='untrusted'), UNIT.capture_at)

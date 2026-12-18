@@ -336,3 +336,16 @@ def test_external_snapshot_replays_without_archive_or_go(client, monkeypatch):
     assert replay.await_args.kwargs['replay_pin'] == EnginePin('go', 1)
     assert 'capture_claims' in replay.await_args.kwargs
     assert callable(replay.await_args.kwargs['before_coverage'])
+
+
+@pytest.mark.parametrize('repair', [False, True])
+def test_external_sync_record_reaches_fenced_intake(client, monkeypatch, repair):
+    _enable_external(monkeypatch)
+    monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'on')
+    calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': 'batch_sync_v1'})
+    monkeypatch.setattr(router, 'repair_upload_owner_matches', lambda uid, content, job: job == 'bp_original')
+    response = _post(client, conversation_id='conversation', **({'repair_job_id': 'bp_original'} if repair else {}))
+    assert response.status_code == 202
+    assert len(calls) == 1 and calls[0]['routing_pin'] == EnginePin('go', 1)
+    assert calls[0]['intake_context']['sync_record_snapshot']
+    assert calls[0]['repair_job_id'] == ('bp_original' if repair else None)

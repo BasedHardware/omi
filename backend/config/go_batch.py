@@ -109,3 +109,7 @@ def compute_endpoint() -> tuple[str, str] | None:
         logger.warning('Go batch compute disabled: URL and OIDC audience are required')
         return None
     return url, audience
+
+
+def record_wal_route_enabled() -> bool:
+    return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') == 'on'

@@ -14,6 +14,7 @@ from config.go_batch import (
     external_batch_rollback_active,
     external_session_cohort_contains,
     production_session_cohort,
+    record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
     step0_session_cohort_contains,
@@ -80,6 +81,30 @@ def external_record_enabled(uid: str, policy: BatchUnitPolicy) -> bool:
         and not step0_session_cohort_contains(uid)
         and external_session_cohort_contains(uid)
     )
+
+
+def record_wal_enabled(uid, policy):
+    return record_wal_route_enabled() and external_record_enabled(uid, policy)
+
+
+def record_route(uid, policy, target, user, source, device, context, eligible, previous, byok, lane, mode):
+    from utils.batch_pipeline.go_record_wal import sync_target
+
+    owner = target.get('record_lane_owner')
+    if (context or {}).get('sync_record_snapshot') and not owner:
+        return 'batch_sync_v1', None  # The target vanished. Never switch to untargeted admission.
+    if (
+        owner == 'batch_sync_v1'
+        and eligible
+        and not previous
+        and not byok
+        and lane == 'fresh'
+        and mode is LegacySyncMode.DARK
+        and record_wal_enabled(uid, policy)
+        and sync_target(target, user, source, device, context or {})
+    ):
+        return None, target
+    return owner, None
 
 
 def count_record_refusal(owner):
@@ -278,6 +303,7 @@ async def admit_session_upload(
     record_owned,
     user,
     content_id=None,
+    wal_target=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -319,6 +345,11 @@ async def admit_session_upload(
                 capture = getattr(unit, 'stored_capture_at', None)
                 if capture is None:
                     capture = unit.capture_at
+                if wal_target is not None:
+                    from utils.batch_pipeline.go_record_wal import overlaps_target
+
+                    if not overlaps_target(wal_target, unit, capture):
+                        return sync_unavailable_response('go_record_target')
                 evidence_fields = {}
                 if provider:
                     from config.batch_pipeline_vendor_failover import min_speech_seconds
@@ -353,6 +384,25 @@ async def admit_session_upload(
         finally:
             if hasattr(iterator, 'close'):
                 await run_blocking(sync_executor, iterator.close)
+        if wal_target is not None:
+            from utils.batch_pipeline.go_record_wal import still_owned
+
+            if (
+                not upload
+                or not record_wal_enabled(uid, policy)
+                or not await run_blocking(
+                    db_executor,
+                    still_owned,
+                    store,
+                    uid,
+                    seed.conversation_id,
+                    content_id,
+                    pin,
+                    context.generation,
+                    wal_target,
+                )
+            ):
+                return sync_unavailable_response('go_record_target')
         if not upload:
             return covered_response()
         if not session_cohort_contains(uid):
@@ -374,6 +424,8 @@ async def admit_session_upload(
         batch_rollout.go_intake_ok.inc()
     finally:
         await run_blocking(sync_executor, upload.close)
+    if wal_target is not None:
+        receipt_replayed()
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
     return start_response(
