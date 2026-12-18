@@ -21,7 +21,7 @@ async def test_displaced_paid_result(passes, monkeypatch, mode, expected):
     recording['morning']['_v3_revision'] = AT
     first = await run(recording)
     paid = stored[0]['entries']
-    await run(afternoon())
+    displaced = await run(afternoon())
     assert stored[0]['replay_only'] and 'c_key' not in stored[0] and 'lines_key' not in stored[0]
     if mode == 'off':
         monkeypatch.setenv('OMI_V3_OUTLINE_REPLAY', 'off')
@@ -31,6 +31,12 @@ async def test_displaced_paid_result(passes, monkeypatch, mode, expected):
         monkeypatch.setattr(service.context, 'outline_sources', lambda *a: ({'profile_text': 'changed'}, [], []))
     elif mode == 'prompt':
         monkeypatch.setenv('OMI_OUTLINE_CACHE_PREFIX', 'off')
+    if mode in ('same', 'off'):
+        reserve = stored[0]
+        empty = await run({})
+        assert empty is not displaced
+        assert len(calls) == 2
+        assert [row for row in stored if row.get('replay_only')] == ([reserve] if mode == 'same' else [])
     before = metrics.OUTLINE_REPLAY_INPUT._value.get()
     again = await run(recording)
     assert len(calls) == expected

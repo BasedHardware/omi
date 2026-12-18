@@ -830,7 +830,7 @@ async def _outlines_by_lines(
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
     prior_rows = cached
     replay = None
-    if not derive and recordings and outline_replay_enabled():
+    if not derive and recordings is not None and outline_replay_enabled():
         rows = {row['paid_digest']: row for row in cached if row.get('replay_only')}
         replay = (
             rows,
