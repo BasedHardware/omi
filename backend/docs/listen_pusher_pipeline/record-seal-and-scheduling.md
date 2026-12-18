@@ -177,6 +177,9 @@ unit, finish and tail checks remain required; tail tolerance stays 0.1 seconds.
 `RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` restores byte-equality refusal. A short
 singleton last-object precheck defers to the full walk for multi-object rows,
 because a contained final object need not reach the union end.
+[Fixed slices](changes/2026-12-18-record-read-cost.md) can prove a short
+tail before download. Possible successes still require
+[verified reads](changes/2026-12-15-listed-gcs-reads.md).
 Chunk starts are quantized once to the first capture's 16 kHz sample grid;
 overlap trimming and manifest placement use that same boundary, including
 half-frame ties.
