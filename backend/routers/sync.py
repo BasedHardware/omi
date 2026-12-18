@@ -2596,6 +2596,25 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
                     strict_sources=demand,
                     **({'conversation': conversation} if conversation.get('recording_pieces') is not None else {}),
                 )
+            captured_duration = round(sum(s['len'] for s in spans), 3)
+            wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
+            await run_blocking(
+                db_executor,
+                conversations_db.update_conversation,
+                uid,
+                conversation_id,
+                {
+                    'conversation_audio_artifact_fingerprint': artifact_fingerprint,
+                    'conversation_audio': {
+                        'audio_files_fingerprint': artifact_fingerprint,
+                        'duration': wall_duration,
+                        'captured_duration': captured_duration,
+                        'spans': spans,
+                        'content_type': 'audio/mpeg',
+                        'built_at': datetime.now(timezone.utc),
+                    },
+                },
+            )
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload, fingerprint=fingerprint)
         except V3PieceNotReady:
@@ -2704,25 +2723,6 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             )
             return JSONResponse(status_code=500, content={'status': 'retry'})
 
-        captured_duration = round(sum(s['len'] for s in spans), 3)
-        wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
-        await run_blocking(
-            db_executor,
-            conversations_db.update_conversation,
-            uid,
-            conversation_id,
-            {
-                'conversation_audio_artifact_fingerprint': artifact_fingerprint,
-                'conversation_audio': {
-                    'audio_files_fingerprint': artifact_fingerprint,
-                    'duration': wall_duration,
-                    'captured_duration': captured_duration,
-                    'spans': spans,
-                    'content_type': 'audio/mpeg',
-                    'built_at': datetime.now(timezone.utc),
-                },
-            },
-        )
         if demand:
             record_playback_ready(payload, 'conversation')
         logger.info(
