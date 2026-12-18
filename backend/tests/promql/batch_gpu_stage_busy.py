@@ -1,7 +1,7 @@
 """Run the batch HPA GPU stage busy adapter rule through real PromQL (SCA-5987).
 
 The rule must size on GPU leaf time of non-deep flights, keep the worker_flight
-lock backstop, exclude stale pods exactly like the worker_flight rule, and fail
+lock backstop, exclude pods without a successful recent scrape, and fail
 to maxReplicas (1.0 s/s per fresh pod) when the GPU timers vanish or stall.
 """
 
@@ -21,7 +21,7 @@ SCOPE = 'namespace="prod"'
 JOBS = ('batch-pipeline-worker-metrics', 'prod/prod-omi-incluster-guards-batch')
 
 
-def _process(pod, process, stages, heartbeat='0+60x20', jobs=JOBS):
+def _process(pod, process, stages, scrape='1x20', jobs=JOBS):
     """Counters for one worker process, scraped by both jobs; rates are seconds per second."""
     rows = []
     for job in jobs:
@@ -31,7 +31,9 @@ def _process(pod, process, stages, heartbeat='0+60x20', jobs=JOBS):
             rows.append(
                 {'series': f'omi_batch_pipeline_stage_seconds_sum{{{labels},stage="{stage}"}}', 'values': values}
             )
-        rows.append({'series': f'omi_batch_pipeline_sampler_observed_at_seconds{{{labels}}}', 'values': heartbeat})
+    # Prometheus emits one up per target, independent of worker_process and QueueMetrics.
+    if process == 0 and scrape is not None:
+        rows.append({'series': f'up{{{SCOPE},pod="{pod}",job="{JOBS[0]}"}}', 'values': scrape})
     return rows
 
 
@@ -84,14 +86,29 @@ def tests():
             _process('a', 0, _gpu(0.01, 0.01, 0.005, 0.6)) + _process('b', 0, _gpu(0.004, 0.003, 0.003, 0.2)),
             2,
         ),
-        # A pod whose sampler heartbeat is stale is excluded, as in the worker_flight rule.
+        # Old counters remain in the rate window after scrape failure.
         _case(
-            'stale pod is excluded',
-            _process('a', 0, daytime) + _process('b', 0, busier, heartbeat='0x20'),
+            'failed scrape is excluded',
+            _process('a', 0, daytime) + _process('b', 0, busier, scrape='0x20'),
             0.45,
         ),
+        _case('last successful scrape is 60s old', _process('a', 0, daytime, scrape='1x14'), None),
+        _case(
+            'stale GPU counters cannot mask a live pod missing timers',
+            _process('a', 0, {'worker_flight': 0.6}) + _process('b', 0, busier, scrape='0x20'),
+            1,
+        ),
+        _case(
+            'unrelated scrape and stale queue metrics cannot qualify a pod',
+            _process('a', 0, daytime, scrape=None)
+            + [
+                {'series': f'up{{{SCOPE},pod="a",job="other"}}', 'values': '1x20'},
+                {'series': f'omi_batch_pipeline_metrics_refreshed_at_seconds{{{SCOPE},pod="a"}}', 'values': '0+60x20'},
+            ],
+            None,
+        ),
         # No fresh pod at all: unavailable, never zero (the HPA holds; claimable still scales up).
-        _case('no fresh pod is unavailable', _process('a', 0, daytime, heartbeat='0x20'), None),
+        _case('no fresh pod is unavailable', _process('a', 0, daytime, scrape='0x20'), None),
     ]
 
 

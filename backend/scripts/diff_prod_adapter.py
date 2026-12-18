@@ -214,15 +214,26 @@ BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
     )
     and on (namespace, pod)
     (
-      (time() - omi_batch_pipeline_sampler_observed_at_seconds{<<.LabelMatchers>>} < 60)
-      or
-      (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+      (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+      and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
     )
   )
   and on (namespace)
   (
-    sum by (namespace) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]))
-    >= 0.05 * sum by (namespace) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]))
+    sum by (namespace) (
+      rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m])
+      and on (namespace, pod) (
+        (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+        and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+      )
+    )
+    >= 0.05 * sum by (namespace) (
+      rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m])
+      and on (namespace, pod) (
+        (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+        and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+      )
+    )
   )
 )
 or
@@ -230,9 +241,8 @@ count by (namespace) (
   max by (namespace, pod) (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]))
   and on (namespace, pod)
   (
-    (time() - omi_batch_pipeline_sampler_observed_at_seconds{<<.LabelMatchers>>} < 60)
-    or
-    (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+    (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+    and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
   )
 )""",
 }

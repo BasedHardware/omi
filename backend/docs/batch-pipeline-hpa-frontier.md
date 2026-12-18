@@ -166,13 +166,37 @@ Per worker process, the adapter rule computes:
   and 0.61-0.83 on 12-17. GPU time alone would have sized those days at 6-9.6
   daytime pods against 12; the backstop holds 10.4-11.9.
 
-The fleet sum keeps the worker_flight rule's per-pod dedupe and sampler-heartbeat
-freshness. **Fail to max:** if the fleet's GPU timers vanish or read under 5%
+The fleet sum counts each pod once. The normal calculation, fleet GPU share
+and fallback require a successful `batch-pipeline-worker-metrics` scrape
+(`up == 1`) less than 60 seconds old, matched by namespace and pod. This
+15-second scrape continues when the Python scheduler and its QueueMetrics
+are disabled (#29008). Old rates from departed pods cannot mask a timer failure.
+If the fleet's GPU timers vanish or read under 5%
 of flight time (7-day 5-minute minimum 0.17), the rule serves 1.0 per fresh pod,
 which recommends 1.8× current replicas and reaches `maxReplicas` in about three
 minutes. If no pod is fresh, the metric is unavailable, as before: the HPA
 holds and the claimable metric can still scale up.
 `backend/tests/promql/batch_gpu_stage_busy.py` proves each case with promtool.
+
+### Release order for #29046
+
+1. Confirm #29022 on ready primary worker images and verify the bounded
+   claimable census before queuing the HPA change.
+2. Release must upgrade `prod-omi-prometheus-adapter` separately. The worker
+   deployer does not update this ConfigMap. Check the rendered rules against
+   the live adapter with `scripts/diff_prod_adapter.py` before applying.
+3. With the old HPA still active, verify the rule in the live ConfigMap and
+   query the external API. Require one fresh, nonnegative value consistent
+   with the direct Prometheus query. Stop on an error, empty or stale result.
+
+   ```sh
+   kubectl get --raw /apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_batch_pipeline_gpu_stage_busy_seconds
+   ```
+
+4. Only then apply the worker Helm HPA change with `preserve_live_worker`
+   disabled. Verify the diff is HPA-only and the HPA reads the stage metric
+   at 0.56. To roll back, set `autoscaling.useGpuStageBusy=false` and confirm
+   the chain metric is active before removing any adapter rule.
 
 **Replay** (ro-prod, 24 h ending 2026-12-17T21:15Z; chain signal alone through
 the controller: 10 % tolerance, +2 pods/min, 1800 s stabilization, 1 pod/600 s):

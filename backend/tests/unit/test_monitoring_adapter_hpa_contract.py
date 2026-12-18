@@ -732,12 +732,10 @@ def test_gpu_stage_rule_keeps_deep_exclusion_lock_backstop_and_fails_to_max():
     )
     assert GPU_STAGE_LOCK_BACKSTOP == round(target / 0.85, 2)
     assert sized.count(f'{GPU_STAGE_LOCK_BACKSTOP} * sum without (stage)') == 2
-    # Same per-pod dedupe and heartbeat freshness as the worker_flight rule.
-    for clause in (
-        'max by (namespace, pod) (',
-        'sampler_observed_at_seconds{<<.LabelMatchers>>} < 60',
-        'metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60',
-    ):
+    # QueueMetrics disappears on Go-only workers. Use the pod scrape on both paths.
+    assert 'sampler_observed_at_seconds' not in query and 'metrics_refreshed_at_seconds' not in query
+    up = 'up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}'
+    for clause in ('max by (namespace, pod) (', f'{up} == 1', f'time() - timestamp({up}) < 60'):
         assert clause in sized and clause in fallback
     assert f'>= {GPU_STAGE_FAIL_TO_MAX_SHARE} * sum by (namespace)' in sized
     # Fail to max: one saturated chain (1.0 s/s) per fresh pod, never zero.
