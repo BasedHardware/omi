@@ -659,24 +659,25 @@ class PostgresStore:
 
         return self.run(revoke)
 
-    def retire_deleted_head(self, segment_id: str, now: float) -> bool:
-        """Same preconditions, fence recheck and terminal write as Firestore's deleted-head retirement."""
-        from database.batch_pipeline_recovery import conversation_deleted_for_synced_owner, deleted_head_update
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        """Same preconditions, fence recheck and terminal write as Firestore's dead-head retirement."""
+        from database.batch_pipeline_recovery import deleted_head_update, retirable_head_reason
         from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
 
-        def retire(tx: PostgresTransaction) -> bool:
+        def retire(tx: PostgresTransaction) -> str | None:
             job = tx.get('jobs', segment_id)
             if job.get('state') != 'ready' or job.get('token'):
-                return False
+                return None
             if tx.get('queues', f"{job['priority']}_{job['owner_key']}").get('head') != segment_id:
-                return False
+                return None
             # The privacy authority is still Firestore (check_privacy_for).
-            if not conversation_deleted_for_synced_owner(self.customer_client, self.customer_client.transaction(), job):
-                return False
+            reason = retirable_head_reason(self.customer_client, self.customer_client.transaction(), job)
+            if reason is None:
+                return None
             unlink_ready_in_transaction(tx, job)
             # A shallow field update, not a put: flush must not re-run the (failing) fence.
-            tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **deleted_head_update(now)})
-            return True
+            tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **deleted_head_update(now, reason)})
+            return reason.value
 
         return self.run(retire)
 

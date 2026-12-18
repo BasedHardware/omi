@@ -289,6 +289,20 @@ def late_follow_up_presence_skip_enabled() -> bool:
     return default_off(LATE_FOLLOW_UP_PRESENCE_SKIP_ENV)
 
 
+# SCA-6050 (Margin 50). A hidden owner's relaxed follow-up is due at the start of the next minute, when that minute's
+# first write (or the builder's own continuation, due at least a minute after its pass) creates the minute's ordinary
+# task (``<prefix>-<minute>``). Both passes ran, about a second apart, and the second mostly re-read what the first
+# had just grouped. On, the follow-up takes that
+# minute's ordinary name, so the next write joins it (refused name, its own follow-up as before) instead of
+# buying a second pass. Same due second, queue, route and payload as the ``-late-`` follow-up it replaces. Kill
+# switch: on unless off; read per call. Off restores the ``<task>-late-<second>`` name.
+LATE_FOLLOW_UP_MINUTE_NAME_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_MINUTE_NAME'
+
+
+def late_follow_up_minute_name_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_MINUTE_NAME_ENV)
+
+
 # Margin 50 W2D. The instant_live_text follow-up is due at the end of a 15 s slot (triggers.FOLLOW_UP_SLOT_SECONDS),
 # so sustained speech buys up to four extra builder passes a minute. When every live listen session of the owner
 # reports its transcript hidden (the presence read above answers ``hidden``) nobody can see that text sooner, and

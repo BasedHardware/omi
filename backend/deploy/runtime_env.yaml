@@ -5445,7 +5445,7 @@ environments:
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
-            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'true', category: rollout}
+            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
             CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
