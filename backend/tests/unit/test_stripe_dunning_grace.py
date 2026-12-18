@@ -57,8 +57,14 @@ def _writes(lane):
 
 
 @pytest.fixture
-def grace_on(monkeypatch):
+def grace_on(monkeypatch, lane):
+    """Flag on; Stripe's live subscription is lane.stripe_obj, or the event's own snapshot when unset."""
     monkeypatch.setenv(FLAG, 'true')
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda *args: stripe.Subscription.construct_from(lane.stripe_obj or lane.event['data']['object'], 'fixture'),
+    )
 
 
 def test_payable_past_due_keeps_the_paid_plan(lane, grace_on):
@@ -263,3 +269,52 @@ def test_void_on_a_basic_row_stays_basic(lane, grace_on):
     run(lane)
     assert lane.current == before
     assert lane.calls == []
+
+
+def test_stale_past_due_after_a_cancel_does_not_restore_access(lane, grace_on):
+    """F1: a late or re-delivered past_due event after customer.subscription.deleted wrote Basic grants no grace."""
+    lane.current = _stored_paid()
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    lane.event['data']['object']['latest_invoice'] = _open_renewal()
+    canceled = lane.event['data']['object']
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+    lane.stripe_obj = canceled
+    lane.event = _past_due()
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize(
+    'live_overrides',
+    [
+        {'status': 'unpaid'},
+        {'status': 'active'},
+        {'cancel_at_period_end': True},
+        {'latest_invoice': _open_renewal(id='in-next')},
+        {'current_period_end': NOW + 5000},
+        {'id': 'sub-other'},
+    ],
+)
+def test_grace_needs_stripe_live_state_to_still_be_this_past_due_renewal(lane, grace_on, live_overrides):
+    lane.event = _past_due()
+    lane.stripe_obj = dict(_past_due()['data']['object'], **live_overrides)
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+def test_live_read_failure_grants_no_grace(lane, grace_on, monkeypatch):
+    fallbacks = []
+
+    def unavailable(*args):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', unavailable)
+    monkeypatch.setattr(
+        payment.stripe_dunning_grace, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs['from_mode'])
+    )
+    _no_invoice_read(monkeypatch)
+    lane.event = _past_due()
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+    assert fallbacks == ['stripe_dunning_grace_live_read']

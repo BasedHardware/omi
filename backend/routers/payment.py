@@ -2324,9 +2324,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if _cancel_grace_window_open(graced, now)
                 else None
             )
-            # Stripe past_due dunning grace (STRIPE_DUNNING_GRACE_ENABLED): no Stripe read when off.
+            # Stripe past_due dunning grace (STRIPE_DUNNING_GRACE_ENABLED): no Stripe read when off. Grace needs
+            # Stripe's live subscription to still be this past_due renewal, so a late event never undoes a cancel.
             dunning_grace = stripe_dunning_grace.local_candidate(subscription_obj, now) and await run_blocking(
-                stripe_executor, stripe_dunning_grace.renewal_invoice_payable, subscription_obj
+                stripe_executor, stripe_dunning_grace.live_renewal_payable, subscription_obj, now
             )
             new_subscription = _build_subscription_from_stripe_object(
                 subscription_obj,
