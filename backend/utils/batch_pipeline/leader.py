@@ -41,8 +41,8 @@ TABLE = 'leases'
 PUMP_RECOVERY = 'pump_recovery'
 SERVING_MAINTENANCE = 'serving_maintenance'
 SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
-# BATCH_PIPELINE_SWEEP_LEADER_ONLY: the projection sweep and follow-up discovery read. Apart from
-# maintenance, whose slow pass would otherwise set the sweep's cadence.
+# BATCH_PIPELINE_SWEEP_LEADER_ONLY: the projection sweep. Apart from maintenance, whose slow pass would
+# otherwise set the sweep's cadence.
 SERVING_SWEEP = 'serving_sweep'
 QUEUE_METRICS = 'queue_metrics'
 WORKER_QUEUE_METRICS = 'worker_queue_metrics'

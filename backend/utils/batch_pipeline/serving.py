@@ -257,12 +257,11 @@ class Serving:
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
-            elif priority or self.projector.has_async_followups or owes or recent:
-                # Keywords are passed only when set, so a pass with both rules off calls as before.
-                options = {'recent': True} if recent else {}
-                if periodic and not self._sweep_lead_held():
-                    options['lead'] = False  # Owed and targeted rows still start; no discovery read.
-                await self.projector.start_followups(priority or (), **options)
+            elif priority or self.projector.has_async_followups or owes or recent or not self._sweep_lead_held():
+                # Follow-up discovery stays on every instance: its cursor and slots are the fleet's capacity for
+                # rows no wake or walk names. A pass that did not sweep cannot tell whether async rows wait.
+                # The keyword is passed only when set, so a pass with the rule off calls as before.
+                await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
             await followup_push.flush(self.projector)
         # A recovery wake may leave a durable owner continuation, but it must
         # not consume the process-wide queue of owners discovered by a sweep.
@@ -294,7 +293,7 @@ class Serving:
         return leads
 
     def _sweep_lead_held(self) -> bool:
-        """The last ``_sweep_leads`` answer, read locally: a held or failed-open lease, or the rule off."""
+        """Whether this process swept: a held or failed-open ``serving_sweep`` lease, or the rule off."""
         if self.sweep_leader is None or not sweep_leader_only_enabled():
             return True
         return self.sweep_leader.allows_advisory_work()

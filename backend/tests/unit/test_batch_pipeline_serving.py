@@ -1331,12 +1331,8 @@ def _sweep_instance(store, lease_store=None):
 
 def _leader_skips():
     from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES
-    from utils.batch_pipeline.projection_followup import OUTCOMES
 
-    return (
-        PROJECTION_STOCK_PASSES.labels('leader_skip')._value.get(),
-        OUTCOMES.labels('leader_skip')._value.get(),
-    )
+    return PROJECTION_STOCK_PASSES.labels('leader_skip')._value.get()
 
 
 @pytest.fixture
@@ -1351,13 +1347,15 @@ def sweep_runtime(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('flag', [None, 'true'])
-async def test_sweep_leader_only_sweeps_and_discovers_on_the_lease_holder(monkeypatch, sweep_runtime, flag):
+async def test_sweep_leader_only_sweeps_on_the_lease_holder_and_discovers_everywhere(monkeypatch, sweep_runtime, flag):
     if flag is None:  # Ship-on: unset is on.
         monkeypatch.delenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', raising=False)
     else:
         monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', flag)
     store = MemoryStore()
     leader, follower = _sweep_instance(store), _sweep_instance(store)
+    # A follower never sweeps, so it never learns that async rows wait; it still makes its discovery pass.
+    follower.projector.has_async_followups = False
     before = _leader_skips()
 
     await leader.reconcile_async(periodic=True, run_held_expiry=False)
@@ -1367,17 +1365,16 @@ async def test_sweep_leader_only_sweeps_and_discovers_on_the_lease_holder(monkey
     leader.projector.sweep.assert_called_once()
     leader.projector.start_followups.assert_awaited_once_with(())
     follower.projector.sweep.assert_not_called()
-    # Rows the follower already knows (walk-owed, targeted) still start there; it makes no discovery read.
-    follower.projector.start_followups.assert_awaited_once_with((), lead=False)
-    after = _leader_skips()
-    assert after[0] - before[0] == 1
+    # Follow-up discovery and attempts stay on every instance: they are the fleet's capacity for rows no
+    # wake or walk names.
+    follower.projector.start_followups.assert_awaited_once_with(())
+    assert _leader_skips() - before == 1
     # The follower runs no recurring sweep, so its live-target holds keep their wake (CONTRACT.md).
     assert sweep_runtime.recurring_sweep_active() is False
 
     # An explicit request sweeps and discovers wherever it lands.
     await follower.reconcile_async(recover_quarantine=True, run_held_expiry=False)
     follower.projector.sweep.assert_called_once()
-    assert follower.projector.start_followups.await_args_list[-1].kwargs == {}
 
 
 @pytest.mark.asyncio
@@ -1406,24 +1403,6 @@ async def test_sweep_leader_only_killed_keeps_every_instance_sweeping(monkeypatc
         instance.projector.start_followups.assert_awaited_once_with(())
     assert _leader_skips() == before
     assert ('leases', 'serving_sweep') not in store.rows  # The lease is not even asked.
-
-
-@pytest.mark.asyncio
-async def test_follower_follow_up_pass_starts_owed_rows_without_a_discovery_read():
-    from utils.batch_pipeline.projection_followup import ProjectionFollowups
-
-    runner = ProjectionFollowups(Mock())
-    runner.candidates = Mock(side_effect=AssertionError('a follower made a discovery read'))
-    runner.launch = Mock()
-    before = _leader_skips()[1]
-
-    await runner.schedule(tail=['owed-1', 'owed-2'], lead=False)
-
-    runner.candidates.assert_not_called()
-    assert list(runner.pending) == ['owed-1', 'owed-2']
-    assert runner.pending_sources == {'owed-1': 'owed', 'owed-2': 'owed'}
-    runner.launch.assert_called()
-    assert _leader_skips()[1] - before == 1
 
 
 @pytest.mark.asyncio

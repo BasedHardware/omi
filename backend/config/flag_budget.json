@@ -483,7 +483,7 @@
     "BATCH_PIPELINE_SWEEP_LEADER_ONLY": {
       "owner": "Golang Rewrite lead",
       "review_by": "2027-01-15",
-      "reason": "SCA-7495: ship-on ops kill switch; the serving projection sweep and follow-up discovery run on one lease holder instead of every instance"
+      "reason": "SCA-7495: ship-on ops kill switch; the serving projection sweep runs on one lease holder instead of every instance"
     },
     "BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED": {
       "owner": "Goal: Pipeline",
