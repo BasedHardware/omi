@@ -67,6 +67,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if or (not .Values.privateCloudBucket) (not .Values.encryptionSecret) -}}
 {{- fail "live custody needs privateCloudBucket and encryptionSecret" -}}
 {{- end -}}
+{{- if not (kindIs "bool" .Values.regionalRawLive) -}}
+{{- fail "regionalRawLive: expected a boolean" -}}
+{{- end -}}
 {{- if ne .Values.recordProducerProofCoverage "pusher,pushd" -}}
 {{- fail "live custody needs recordProducerProofCoverage=pusher,pushd, set only after record seal repair lists pushd pods" -}}
 {{- end -}}

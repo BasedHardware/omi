@@ -119,10 +119,15 @@ grep -qF '{name: RECORD_PRODUCER_PROOF_COVERAGE, value: "pusher,pushd"}' <<<"$cu
 grep -qF '{name: OMI_ENV_STAGE, value: "prod"}' <<<"$custody"
 grep -qF '{name: BUCKET_PRIVATE_CLOUD_SYNC, value: "omi-private-cloud-sync"}' <<<"$custody"
 grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: ENCRYPTION_SECRET}' <<<"$custody"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "false"}' <<<"$custody"
+for key in RECORD_TOKEN_LEASE_MODE RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT RECORD_TOKEN_LEASE_SECONDS RECORD_TOKEN_LEASE_DEPLOYED_AT; do
+  grep -qF "configMapKeyRef: {name: \"prod-omi-backend-config\", key: $key}" <<<"$custody"
+done
+fails "regionalRawLive: expected a boolean" "${serve[@]}" --set-string regionalRawLive=true
 grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$custody"
 grep -qF '{name: PUSHD_FCM, value: "shadow"}' <<<"$custody"
 grep -qF '{name: PUSHD_SPEAKER_LEARNING, value: "shadow"}' <<<"$custody"
-if grep -qE 'RECORD_PRODUCER_PROOF_COVERAGE|ENCRYPTION_SECRET|BUCKET_PRIVATE_CLOUD_SYNC|OMI_ENV_STAGE|PUSHD_FCM|PUSHD_SPEAKER_LEARNING' <<<"$shadow$live"; then
+if grep -qE 'RECORD_PRODUCER_PROOF_COVERAGE|RECORD_TOKEN_LEASE|AUDIO_CANONICAL|ENCRYPTION_SECRET|BUCKET_PRIVATE_CLOUD_SYNC|OMI_ENV_STAGE|PUSHD_FCM|PUSHD_SPEAKER_LEARNING' <<<"$shadow$live"; then
   echo "custody and serve adapter settings render only for live custody and serve mode" >&2
   exit 1
 fi
@@ -203,7 +208,10 @@ grep -qF '{name: PUSHD_MAX_SESSIONS, value: "140"}' <<<"$cutover"
 grep -A1 -Fx '            limits:' <<<"$cutover" | grep -Fxq '              memory: 4Gi'
 grep -Fxq 'kind: Service' <<<"$cutover"
 grep -Fxq 'kind: HorizontalPodAutoscaler' <<<"$cutover"
-grep -Fxq '  minReplicas: 8' <<<"$cutover"
+grep -Fxq '  minReplicas: 10' <<<"$cutover"
+grep -Fxq '  maxReplicas: 12' <<<"$cutover"
+# Python's regional raw-live is on, so the serve pod refuses live custody until row 22A.
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-hhibjajaja-uc.a.run.app"}' <<<"$cutover"
 for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
   grep -qF "{name: $adapter, value: \"live\"}" <<<"$cutover"

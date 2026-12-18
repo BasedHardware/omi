@@ -75,6 +75,14 @@ spec:
             - name: ENCRYPTION_SECRET
               valueFrom:
                 secretKeyRef: {name: {{ .Values.encryptionSecret | quote }}, key: ENCRYPTION_SECRET}
+            # Python's regional raw-live route, which pushd does not port: while true, live custody refuses to start.
+            - {name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: {{ .Values.regionalRawLive | toString | quote }}}
+            # The C2 token lease, from the ConfigMap the Python pusher reads.
+            {{- range $key := list "RECORD_TOKEN_LEASE_MODE" "RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT" "RECORD_TOKEN_LEASE_SECONDS" "RECORD_TOKEN_LEASE_DEPLOYED_AT" }}
+            - name: {{ $key }}
+              valueFrom:
+                configMapKeyRef: {name: {{ printf "%s-omi-backend-config" $.Values.environment | quote }}, key: {{ $key }}}
+            {{- end }}
             {{- end }}
             - {name: PUSHD_MAX_SESSIONS, value: {{ int .Values.maxSessions | quote }}}
             - {name: PUSHD_MAX_FRAME_BYTES, value: {{ int .Values.maxFrameBytes | quote }}}
