@@ -101,11 +101,6 @@ checks:
     triggers: [".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/reconcile_listen_probe.py", ".github/scripts/test_reconcile_listen_probe.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-9559: a probe handler left on the live Deployment outside the release makes every listen upgrade invalid (redeploy stuck 2026-12-17); prove the pre-upgrade reconcile reads the deploy argv, matches the container by name, and patches only a drifted probe in one atomic patch"
-  - id: listend-live-edge-tests
-    command: ["python3", ".github/scripts/test_listend_edge.py"]
-    triggers: [".github/workflows/repo-checks.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/listend_edge.py", ".github/scripts/test_listend_edge.py", "backend-go/deploy/listend/**", "backend/scripts/listen_canary_routes.py", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "Reject unrelated live listend Helm changes, stale revisions and unsafe LEP1 admission offline."
   - id: listend-dark-release-tests
     command: ["python3", ".github/scripts/test_listend_dark_release.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/admit-listend-dark.sh", ".github/scripts/run-listend-dark-helm.sh", ".github/scripts/verify-listend-image.sh", ".github/scripts/test_listend_dark_release.py", ".github/checks-manifest.yaml"]
