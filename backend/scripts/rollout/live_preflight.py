@@ -209,6 +209,10 @@ def runtime_roster(
                 for name, spec in services.items()
                 if any(site == p or site.startswith(p + '/') for p in spec['source_paths'])
             }
+            # Only exact, reviewed tooling paths may skip fallback. A new import
+            # of one still wins because the closure check requires a positive match.
+            if not matches and site in inventory.get('non_runtime_files', []):
+                continue
             # An unknown input (including a deletion no longer in the closure)
             # cannot establish that any sibling is unaffected.
             if not matches and site.startswith('backend/'):
