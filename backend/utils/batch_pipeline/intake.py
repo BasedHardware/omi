@@ -1087,8 +1087,9 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        if previous and python_intake_refused():
-            # Go never adopts content a prior owner holds; the client keeps its audio and retries.
+        if (previous or decode is not None or admission_store is not None) and python_intake_refused():
+            # Go never adopts content a prior owner holds; held and journal audio stays server-side
+            # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
             return _python_intake_refusal()
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
