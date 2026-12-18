@@ -340,7 +340,9 @@ class EmulatorWorkflow(unittest.TestCase):
 
     def test_the_scope_step_gates_the_proofs_and_keeps_the_check_reporting(self):
         self.assertIn("\n      - id: scope\n", EMULATOR)
-        self.assertIn("if: steps.scope.outputs.applies != 'false'", EMULATOR)
+        # The scope job decides once; proof shards start only where it applies.
+        self.assertIn("applies: ${{ steps.scope.outputs.applies }}", EMULATOR)
+        self.assertIn("needs.scope.outputs.applies != 'false'", EMULATOR)
         self.assertIn("steps.pr-diff.outputs.changed_files_file", EMULATOR)
         self.assertIn("--paths-preset emulator-proofs", EMULATOR)
         self.assertNotIn("steps.merge-group-scope", EMULATOR)      # one decision for both events
