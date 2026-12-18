@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -862,18 +861,7 @@ def scan() -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
     return found, units
 
 
-def sparse_checkout() -> bool:
-    """A sparse tree (Stage 1 of the PR funnel) lacks most source files; the dense Hygiene run checks it."""
-    result = subprocess.run(
-        ['git', 'config', '--bool', 'core.sparseCheckout'], cwd=REPO_ROOT, capture_output=True, text=True
-    )
-    return result.stdout.strip() == 'true'
-
-
 def main() -> int:
-    if sparse_checkout():
-        print('Listen epoch writer inventory: skipped in a sparse checkout; the dense Hygiene run enforces it.')
-        return 0
     found, units = scan()
     errors = violations(found, units, INVENTORY)
     if errors:
