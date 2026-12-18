@@ -536,6 +536,14 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 
 - **P2.** On the sink, 642,614 detail reads carry no `status_poll=1` (476,820 logged rows). At replay time Go refused those at `decodeDetail`. See D1 below for the new shape. None of the guarded `/count` and `/hidden-noise-counts` literals carried `status_poll` on the sink. No status poll carried `source`.
 
+- **P1 and P2 stay at 0% during indexed list reads (SCA-7207, #28953).** Before enabling
+  `OMI_INDEXED_LIST_READS_ENABLED`, return both polls to Python and verify both weights with
+  `wave_plan.py current`. P1 matches requests carrying `X-Omi-Home-List-Transcript: 1`,
+  which apid would refuse with HTTP 503 if it also enabled indexed reads. P2 shares the
+  conversation read precondition. While any serving backend revision sets the variable
+  (even to `false`), `holdAtZeroIfSet` refuses forward plans and flags drift above zero.
+  The inverse to zero remains available. To resume, remove the variable from every serving
+  revision or first land a reviewed parity change, then repeat normal stage checks.
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
   - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
@@ -882,7 +890,8 @@ write_map() {
    `helm get manifest apid -n prod-omi-backend > MANIFEST.yaml`, then `plan --apid-manifest MANIFEST.yaml`.
    The plan refuses unless that install carries the wave's chart env for every compared name. The
    plan refuses on any of these, against apid's side (the wave's chart env):
-   - set on `backend` while Go assumes it unset: `OMI_INDEXED_LIST_READS_ENABLED`,
+   - `OMI_INDEXED_LIST_READS_ENABLED` present on any serving revision (P1/P2 held at 0% above),
+   - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
      `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`;

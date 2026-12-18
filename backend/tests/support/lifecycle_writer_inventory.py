@@ -4558,6 +4558,54 @@ FIELD_SITES = {
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))
     ],
+    # Shopify prepaid grant (SCA-9589): grant-document and subscription_promo status, webhook replies and the
+    # claim response. None writes a conversation lifecycle.
+    'database/shopify_prepaid_grants.py': [
+        (
+            'claim_grant._claim',
+            'status',
+            "'active'",
+            ('expires_at', 'granted_at', 'plan', 'shopify_grant_id', 'shopify_order_id', 'source', 'status'),
+        ),
+        (
+            'claim_grant._claim',
+            'status',
+            'grant_config.STATUS_CLAIMED',
+            ('claim_method', 'claimed_at', 'claimed_by_uid', 'ends_at', 'status'),
+        ),
+        (
+            'revoke_grant._revoke',
+            'status',
+            'grant_config.STATUS_REVOKED',
+            ('revoked_at', 'revoked_by_refund', 'status'),
+        ),
+    ],
+    'utils/shopify_prepaid_grants.py': [
+        ('_result', 'status', "'claimed'", ('ends_at', 'months', 'plan', 'status')),
+        ('process_orders_paid', 'status', "'disabled'", ('status',)),
+        ('process_orders_paid', 'status', "'ignored'", ('status',)),
+        ('process_orders_paid', 'status', "'recorded'", ('grants', 'status')),
+        (
+            'process_orders_paid',
+            'status',
+            'grant_config.STATUS_UNCLAIMED',
+            (
+                'claim_token_hash',
+                'created_at',
+                'days',
+                'email_hash',
+                'mode',
+                'order_id',
+                'order_name',
+                'plan',
+                'shadow',
+                'sku',
+                'status',
+            ),
+        ),
+        ('process_orders_refunded', 'status', "'disabled'", ('status',)),
+        ('process_orders_refunded', 'status', "'revoked' if revoked else 'ignored'", ('grants', 'status')),
+    ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
         (
