@@ -218,6 +218,11 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
+	return insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+}
+
+func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
