@@ -1995,7 +1995,9 @@ class AdmissionGate(unittest.TestCase):
 
     def test_executable_rollout_with_canonical_owner_passes(self) -> None:
         self.assertEqual("", self.add(admitted("NEW_ROUTE_ENABLED", owner="Platform", ramp=activation_ramp())))
-        percent = activation_ramp(initial_percent=5)
+        percent = activation_ramp(
+            initial_percent=5, samples='sum(increase(omi_flag_evaluations_total{flag="NEW_PERCENT_ENABLED"}[1h])) > 0'
+        )
         del percent["activation"]
         self.assertEqual("", self.add(admitted("NEW_PERCENT_ENABLED", ramp=percent)))
         # Once merged, a lapsed date on an untouched row never turns other branches red.
@@ -2026,6 +2028,47 @@ class AdmissionGate(unittest.TestCase):
         errors = self.errors()
         self.assertIn("fail_closed growth is forbidden (OMI_AUTO_FOLDER_ENABLED)", errors)
         self.assertNotIn("LEGACY_ENABLED", errors)
+
+    def test_seeding_baseline_cannot_grandfather_a_read_the_same_diff_adds(self) -> None:
+        (self.root / ADMISSION_BASELINE_PATH).unlink()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        path = "backend-go/cmd/apid/syncupload.go"
+        self.write(path, 'package main\nimport "os"\nvar _ = os.Getenv("GO_SEEDED_DARK_ENABLED")\n')
+        self.baseline["unregistered_reads"].append("GO_SEEDED_DARK_ENABLED")
+        self.save()
+        for errors in (self.errors(), self.fast_errors(ADMISSION_BASELINE_PATH, path)):
+            self.assertIn("unregistered_reads growth is forbidden (GO_SEEDED_DARK_ENABLED)", errors)
+            # The read the merge-base tree already carried is still grandfathered by the seed.
+            self.assertNotIn("GO_LEGACY_ENABLED", errors)
+
+    def test_unregistered_go_flag_read_through_a_local_helper_fails(self) -> None:
+        gateway = "backend-go/cmd/gatewayd/config.go"
+        self.write(gateway, 'package main\nfunc load(get func(string) string) bool {\n'
+                            '\treturn get("LLM_GATEWAY_DARK_ENABLED") == "true"\n}\n')
+        apid = "backend-go/cmd/apid/syncupload.go"
+        self.write(apid, 'package main\nfunc on(env func(string) string) bool { return env("SYNC_DARK_MODE") == "serve" }\n'
+                         'var _ = lookupEnv("FIRESTORE_PROJECT")\nvar _ = envPercent("SYNC_DARK_PERCENT", 0)\n')
+        errors = self.errors()
+        self.assertIn(f"{gateway}:3: unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", errors)
+        self.assertIn(f"{apid}:2: unregistered feature flag: SYNC_DARK_MODE", errors)
+        self.assertIn(f"{apid}:4: unregistered feature flag: SYNC_DARK_PERCENT", errors)
+        self.assertNotIn("FIRESTORE_PROJECT", errors)
+        fast = self.fast_errors(gateway, apid)
+        self.assertIn("unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", fast)
+        self.assertIn("unregistered feature flag: SYNC_DARK_MODE", fast)
+
+    def test_generic_ramp_samples_fail_and_flag_or_domain_queries_pass(self) -> None:
+        for samples in ("sum(up)", 'sum(rate(http_requests_total{job="backend"}[5m]))',
+                        'sum(increase(omi_flag_evaluations_total{flag="OTHER_ENABLED",outcome="on"}[1h]))'):
+            self.rows = self.rows[:1]
+            errors = self.add(admitted("NEW_ROUTE_ENABLED", ramp=activation_ramp(samples=samples)))
+            self.assertIn("ramp.samples must be a PromQL query that reads the activated path", errors, samples)
+            self.assertIn("ramp.samples must be a PromQL query", self.fast_errors("config/feature-flags.yaml"))
+        for samples in ('sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h]))',
+                        "sum(rate(omi_new_route_served_total[15m])) > 0"):
+            self.rows = self.rows[:1]
+            self.assertEqual("", self.add(admitted("NEW_ROUTE_ENABLED", ramp=activation_ramp(samples=samples))))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
+try:  # only deploy-declaration parsing needs PyYAML; the pre-push admission tier runs on bare stdlib python3
+    import yaml
+except ModuleNotFoundError:  # pragma: no cover - exercised by the stdlib-only fixture
+    yaml = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
@@ -73,7 +76,14 @@ NODE_RUNTIME_ENV = re.compile(r"\bprocess\.env\.((?!NEXT_PUBLIC_)[A-Z][A-Z0-9_]*
 # Go and app-wide Dart reads (dark-code ruling, David 2026-12-18): runtime env and build defines whose
 # name follows the flag naming convention, plus the client `_off` kill-switch suffix.
 CLIENT_FLAG_SUFFIX = re.compile(FLAG_SUFFIX.pattern[:-2] + r"|_OFF|_DISABLED)$")
-GO_ENV_READ = re.compile(r'\bos\.(?:Getenv|LookupEnv)\s*\(\s*"([A-Z][A-Z0-9_]*)"\s*\)')
+# Go services wrap the os.Getenv read in local helpers (gatewayd `get`, apid `env`, workerd `lookup`,
+# syncintake `value`/`percent`); a flag-named literal passed to any of them is a read, whatever follows.
+GO_ENV_READ = re.compile(
+    r'\b(?:os\.(?:Getenv|LookupEnv)'
+    r'|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv)'
+    r'|(?:env|lookup|get|getEnv|must)[A-Z]\w*)'
+    r'\s*\(\s*"([A-Z][A-Z0-9_]*)"\s*[,)]'
+)
 DART_ENV_READ = re.compile(r"\b(?:bool|String|int)\.fromEnvironment\s*\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
 DART_FLAG_READ = re.compile(
     r"\b(?:isFeatureEnabled|getFeatureFlagVariant|getFeatureFlagPayload|getFeatureFlag)\s*\(\s*['\"]([^'\"\n]+)['\"]"
@@ -118,13 +128,16 @@ PROMQL = re.compile(
     r"\b(?:sum|rate|irate|increase|count|avg|min|max|histogram_quantile|delta|topk|bottomk|count_over_time)\s*\("
     r"|\b[a-zA-Z_:][a-zA-Z0-9_:]*_[a-zA-Z0-9_:]+\s*\{"
 )
+FLAG_EVALUATIONS = "omi_flag_evaluations_total"
+DOMAIN_METRIC = re.compile(r"\bomi_(?!flag_evaluations_total\b)[a-z0-9_:]+")
 INTENT_HELP = (
     "human intent: intent: cohort_feature|experiment|human_dark with approval_ref (event:ev-..., anx:..., "
     "a GitHub PR or issue URL, or R-YYYYMMDD-NN) and review_by or expires_at"
 )
 DEFAULT_OFF_HELP = (
     "default on as ops_kill (fail: open); or lifecycle: rollout with ramp.activation (auto_open_on_deploy, "
-    f"or initial_percent >= 1), ramp.samples (a PromQL query) and ramp.done_by; or {INTENT_HELP}"
+    "or initial_percent >= 1), ramp.samples (PromQL on omi_flag_evaluations_total{flag='<key>'} "
+    f"or an omi_* domain metric) and ramp.done_by; or {INTENT_HELP}"
 )
 ACTION_ENV_ARG = re.compile(r"--(?:update|set)-env-vars(?:=|\s+)(?:\"([^\"]*)\"|'([^']*)'|([^\s\\]+))", re.S)
 ACTION_ASSIGNMENT = re.compile(r"^\s*([A-Z][A-Z0-9_]+)=([^,\s]+)")
@@ -285,8 +298,22 @@ def _valid_initial_percent(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 1 <= value <= 100
 
 
-def _valid_samples(value: object) -> bool:
-    return isinstance(value, str) and bool(PROMQL.search(value))
+def _names(entry: dict[str, Any], key: str) -> tuple[str, ...]:
+    aliases = entry.get("aliases")
+    return (entry.get("key") or key, *(aliases if isinstance(aliases, list) else ()))
+
+
+def _valid_samples(value: object, names: tuple[str, ...]) -> bool:
+    """PromQL that reads this flag's own path: its omi_flag_evaluations_total series (flag label naming
+    the key or an alias), or an omi_* domain metric. Generic liveness (up, process_*, go_*, container_*,
+    http_requests_total) proves nothing about the flag, so it is refused."""
+    if not isinstance(value, str) or not PROMQL.search(value):
+        return False
+    if FLAG_EVALUATIONS in value:
+        return any(
+            re.search(r'\bflag\s*=~?\s*"[^"]*\b' + re.escape(name) + r'\b', value) for name in names
+        )
+    return bool(DOMAIN_METRIC.search(value))
 
 
 def _iso_date(value: object) -> date | None:
@@ -332,7 +359,7 @@ def _activation_errors(entry: dict[str, Any], key: str, as_of: date, touched: bo
     missing = []
     if ramp.get("activation") not in ACTIVATIONS and not _valid_initial_percent(ramp.get("initial_percent")):
         missing.append("ramp.activation: auto_open_on_deploy or ramp.initial_percent >= 1")
-    if not _valid_samples(ramp.get("samples")):
+    if not _valid_samples(ramp.get("samples"), _names(entry, key)):
         missing.append("ramp.samples (PromQL)")
     done_by = _iso_date(ramp.get("done_by"))
     if done_by is None:
@@ -429,14 +456,16 @@ def admission_baseline_errors(
     *,
     present: set[str] | None,
     known: set[str],
+    base_reads: set[str] | None = None,
 ) -> list[str]:
-    """Shrink-only: never grows past the merge-base copy (or, when seeding, past the merge-base registry),
+    """Shrink-only: never grows past the merge-base copy (or, when seeding, past the merge-base registry
+    and the unregistered reads ``base_reads`` found in the merge-base tree, never this diff's own list),
     and drops each row once it no longer grandfathers anything."""
     errors: list[str] = []
     if previous is not None:
         allowed = previous
     elif base_registry is not None:
-        allowed = admission_snapshot(base_registry, set(baseline["unregistered_reads"]))
+        allowed = admission_snapshot(base_registry, base_reads or set())
     else:
         allowed = None
     if allowed is not None:
@@ -485,8 +514,11 @@ def _validate_ramp(entry: dict[str, Any], label: str, errors: list[str]) -> None
         errors.append(f"{label}: ramp.activation must be one of {', '.join(sorted(ACTIVATIONS))}")
     if "initial_percent" in ramp and not _valid_initial_percent(ramp["initial_percent"]):
         errors.append(f"{label}: ramp.initial_percent must be a number from 1 to 100")
-    if "samples" in ramp and not _valid_samples(ramp["samples"]):
-        errors.append(f"{label}: ramp.samples must be a PromQL query that reads the activated path")
+    if "samples" in ramp and not _valid_samples(ramp["samples"], _names(entry, label)):
+        errors.append(
+            f"{label}: ramp.samples must be a PromQL query that reads the activated path: "
+            f'{FLAG_EVALUATIONS}{{flag="<key>"}} or an omi_* domain metric, never a generic one like sum(up)'
+        )
     try:
         done_by = date.fromisoformat(ramp["done_by"])
     except (KeyError, TypeError, ValueError):
@@ -902,6 +934,11 @@ def _manifest_workload(parents: tuple[str, ...]) -> tuple[str, str] | None:
     return None
 
 
+def _require_yaml() -> None:
+    if yaml is None:
+        raise ModuleNotFoundError("PyYAML is required to read deploy declarations (pip install pyyaml)")
+
+
 def _yaml_mappings(node, parents=(), ancestors=()):
     """Walk aliases at each use site, preserving the env path through mapping merges."""
     if not isinstance(node, (yaml.MappingNode, yaml.SequenceNode)):
@@ -928,6 +965,7 @@ def _validated_chart_bindings(root: Path) -> dict[tuple[str, str], list[str]]:
     over the shared section. Equality remains enforced by _validate_gke; this
     checker identifies sources and never substitutes for that admission check.
     """
+    _require_yaml()
     sections: dict[str, dict[str, Any]] = {}
     for name, section in (
         ("_base.yaml", "environment_shared"),
@@ -961,6 +999,7 @@ def _validated_chart_bindings(root: Path) -> dict[tuple[str, str], list[str]]:
 
 
 def extract_deploy_declarations(root: Path) -> list[Declaration]:
+    _require_yaml()
     files = [
         root / "backend/deploy/runtime_env" / name for name in ("_base.yaml", "dev.overlay.yaml", "prod.overlay.yaml")
     ]

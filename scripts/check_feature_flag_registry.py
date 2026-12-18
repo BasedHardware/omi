@@ -18,6 +18,7 @@ from typing import Any
 from feature_flag_parser_defaults import parser_defaults
 from feature_flag_registry import (
     ADMISSION_BASELINE_PATH,
+    LEVERS_ENV,
     REVIEW_GRACE_DAYS,
     RAMP_REQUIRED_FROM,
     ROOT,
@@ -378,6 +379,55 @@ def load_base_admission(
     return parse_admission_baseline(content)
 
 
+def base_read_keys(root: Path, base_sha: str, candidates: set[str], known: set[str]) -> set[str]:
+    """The candidate keys a flag-read site already reads in the merge-base tree.
+
+    Seeding the admission baseline must not grandfather a read the same diff adds, so each candidate
+    is proven against the base blobs of the relevant files whose text names it.
+    """
+    if not candidates:
+        return set()
+    needles = sorted({key.split(".", 1)[1] if key.startswith(f"{LEVERS_ENV}.") else key for key in candidates})
+    patterns = [arg for needle in needles for arg in ("-e", needle)]
+    result = subprocess.run(
+        ["git", "grep", "-l", "-F", *patterns, base_sha, "--"],
+        cwd=root,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode not in (0, 1):
+        raise subprocess.SubprocessError(f"git grep at {base_sha}: {result.stderr.strip()}")
+    paths = [
+        path
+        for line in result.stdout.splitlines()
+        if relevant_code(path := line.split(":", 1)[1] if line.startswith(f"{base_sha}:") else line)
+    ]
+    if not paths:
+        return set()
+    # One cat-file process for every blob: a git process per file costs seconds on a wide seed.
+    blobs = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        input="".join(f"{base_sha}:{path}\n" for path in paths).encode(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    found: set[str] = set()
+    offset = 0
+    for path in paths:
+        header_end = blobs.index(b"\n", offset)
+        size = int(blobs[offset:header_end].split()[2])
+        text = blobs[header_end + 1 : header_end + 1 + size].decode("utf-8", errors="replace")
+        offset = header_end + 2 + size
+        found.update(read.key for read in extract_file_reads(path, text, known, scan_all=True))
+    return found & candidates
+
+
 def known_keys(registry: dict[str, Any]) -> set[str]:
     return (
         {entry["key"] for entry in registry["flags"]}
@@ -416,8 +466,15 @@ def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date |
     if admission is not None:
         base_flags = {entry["key"]: entry for entry in base_registry["flags"]} if base_registry else None
         errors.extend(admission_errors(registry, admission, base_flags=base_flags, as_of=current_date))
+        seeded = (
+            base_read_keys(root, base_sha, set(admission["unregistered_reads"]), known)
+            if previous is None and base_registry is not None
+            else None
+        )
         errors.extend(
-            admission_baseline_errors(admission, previous, base_registry, registry, present=None, known=known)
+            admission_baseline_errors(
+                admission, previous, base_registry, registry, present=None, known=known, base_reads=seeded
+            )
         )
     grandfathered = set(admission["unregistered_reads"]) if admission else set()
     for path in changed_files:
@@ -529,10 +586,15 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     grandfathered_reads: set[str] = set()
     if admission is not None:
         grandfathered_reads = set(admission["unregistered_reads"])
+        seeded = (
+            base_read_keys(root, base_sha, grandfathered_reads, known)
+            if previous_admission is None and base is not None
+            else None
+        )
         errors.extend(admission_errors(registry, admission, base_flags=base_flags, as_of=current_date))
         errors.extend(
             admission_baseline_errors(
-                admission, previous_admission, base, registry, present=present, known=known
+                admission, previous_admission, base, registry, present=present, known=known, base_reads=seeded
             )
         )
     for read in reads:

@@ -55,3 +55,19 @@ def test_record_is_a_no_op_without_a_counter_and_swallows_errors():
     broken.labels.side_effect = RuntimeError('registry gone')
     with mock.patch.object(flag_evaluations, '_TOTAL', broken):
         flag_evaluations.record('EVAL_TEST_ENABLED', True)
+
+
+def test_serving_for_counts_once_and_composites_never_double_count():
+    def counts() -> tuple[float, float]:
+        return _count('EVAL_TEST_SERVE_MODE', 'on'), _count('EVAL_TEST_SERVE_MODE', 'off')
+
+    on, off = counts()
+    assert refactor_modes.serving_for('EVAL_TEST_SERVE_MODE', 'uid-1', environ={'EVAL_TEST_SERVE_MODE': 'serve'})
+    assert counts() == (on + 1, off)
+    assert not refactor_modes.serving_for('EVAL_TEST_SERVE_MODE', 'uid-1', environ={'EVAL_TEST_SERVE_MODE': 'off'})
+    assert counts() == (on + 1, off + 1)
+    # shadow_sampled consults the serving cohort and the mode, but is one logical evaluation.
+    shadow = {'EVAL_TEST_SERVE_MODE': 'shadow', 'EVAL_TEST_SERVE_MODE_SHADOW_PERCENT': '0'}
+    with mock.patch.dict('os.environ', shadow):
+        assert refactor_modes.shadow_sampled('EVAL_TEST_SERVE_MODE', 'uid-1', 100) is False
+    assert counts() == (on + 1, off + 2)
