@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
-import type { ChatMessage, CodingAgentEvent } from '../../../shared/types'
+import type { AgentThreadCardMsg, ChatMessage, CodingAgentEvent } from '../../../shared/types'
 
 // useChat is the app's single chat engine. These tests cover the two wiring
 // fixes: C4 — the terminal `done:` payload (citation-stripped text + server id +
@@ -764,6 +764,182 @@ describe('useChat — C5 abort on reset (agent-task path)', () => {
 })
 
 describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/TTS)', () => {
+  it.each(['mount', 'thread', 'app'])(
+    'keeps a voice turn when the local %s read finishes late',
+    async (scope) => {
+      if (scope === 'mount') prefs.chatHistoryMode = 'infinite'
+      const prior = [
+        { id: 'older', role: 'user' as const, content: 'hello' },
+        { id: 'answer', role: 'assistant' as const, content: 'hi' }
+      ]
+      const stored = {
+        id: 'chat',
+        startedAt: 1,
+        endedAt: 2,
+        createdAt: 1,
+        transcript: 'hello',
+        messages: prior
+      }
+      const read = Promise.withResolvers<typeof stored>()
+      vi.spyOn(window.omi, 'getLocalConversation')
+        .mockReturnValueOnce(read.promise)
+        .mockResolvedValue(stored)
+      const { result } = renderHook(() => useChat())
+      act(() => {
+        if (scope === 'thread') {
+          result.current.switchThread('session-1')
+          result.current.switchThread(null)
+        } else if (scope === 'app') {
+          result.current.selectApp('app-1')
+          result.current.selectApp(null)
+        }
+      })
+      act(() => result.current.recordVoiceTurn('hello', 'hi'))
+      const live = result.current.history
+      expect(live).toHaveLength(2)
+      await act(async () => read.resolve(stored))
+
+      expect(result.current.history).toEqual([...prior, ...live])
+      expect(persisted).toHaveLength(1)
+      expect(voiceHubRecordTurnSpy).toHaveBeenCalledTimes(1)
+      expect(saveDesktopMessageSpy).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each(['session', 'app', 'app default'])(
+    'keeps voice order when the %s read echoes only the reply',
+    async (scope) => {
+      const read = Promise.withResolvers<unknown[]>()
+      const { result } = renderHook(() => useChat())
+      if (scope === 'app default') {
+        act(() => result.current.selectApp('app-1'))
+        act(() => result.current.switchThread('session-1'))
+      }
+      sessionMocks.getMessages.mockReturnValueOnce(read.promise)
+      act(() => {
+        if (scope === 'app') result.current.selectApp('app-1')
+        else result.current.switchThread(scope === 'session' ? 'session-1' : null)
+      })
+      act(() => result.current.recordVoiceTurn('hello', 'hi'))
+      const live = result.current.history
+      expect(live).toHaveLength(2)
+      // GET /v2/desktop/messages returns the newest rows first.
+      const page = [
+        { id: live[1].id, sender: 'ai', text: 'hi' },
+        { id: 'a2', sender: 'ai', text: 'second reply' },
+        { id: 'q2', sender: 'human', text: 'second question' },
+        { id: 'a1', sender: 'ai', text: 'hi' },
+        { id: 'q1', sender: 'human', text: 'hello' }
+      ]
+      Object.freeze(page)
+      await act(async () => read.resolve(page))
+
+      expect(result.current.history).toEqual([
+        { id: 'q1', role: 'user', content: 'hello' },
+        { id: 'a1', role: 'assistant', content: 'hi' },
+        { id: 'q2', role: 'user', content: 'second question' },
+        { id: 'a2', role: 'assistant', content: 'second reply' },
+        ...live
+      ])
+      expect(voiceHubRecordTurnSpy).toHaveBeenCalledTimes(1)
+      expect(saveDesktopMessageSpy).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('keeps a live agent card even when the stored card list is still empty', async () => {
+    const subscribe = vi.fn<typeof window.omi.onAgentCardEvent>(() => () => {})
+    window.omi.onAgentCardEvent = subscribe
+    window.omi.getAgentCardsForChat = async () => []
+    const read = Promise.withResolvers<unknown[]>()
+    sessionMocks.getMessages.mockReturnValueOnce(read.promise)
+    const { result } = renderHook(() => useChat())
+    act(() => result.current.switchThread('session-1'))
+    const [emit] = subscribe.mock.calls[0]
+    act(() => {
+      emit({
+        chatId: 'session-1',
+        createdAtMs: 1,
+        block: {
+          type: 'agentSpawn',
+          id: 'card',
+          sessionId: 'agent',
+          runId: 'run',
+          title: 'Check',
+          objective: 'Check'
+        }
+      })
+    })
+    await act(async () => read.resolve([{ id: 'older', sender: 'human', text: 'hello' }]))
+
+    expect(result.current.history.map((m) => m.id)).toEqual(['older', 'card'])
+    expect(persisted).toEqual([])
+  })
+
+  it.each(['before', 'echo', 'tie'])(
+    'keeps a delayed spawn before its live completion (%s)',
+    async (snapshot) => {
+      const subscribe = vi.fn<typeof window.omi.onAgentCardEvent>(() => () => {})
+      window.omi.onAgentCardEvent = subscribe
+      const read = Promise.withResolvers<AgentThreadCardMsg[]>()
+      window.omi.getAgentCardsForChat = () => read.promise
+      const { result } = renderHook(() => useChat())
+      await act(async () => result.current.switchThread('session-1'))
+      const [emit] = subscribe.mock.calls[0]
+      const task = { sessionId: 'agent', runId: 'run', title: 'Check' }
+      const spawn: AgentThreadCardMsg = {
+        chatId: 'session-1',
+        createdAtMs: snapshot === 'tie' ? 2 : 1,
+        block: { ...task, type: 'agentSpawn', id: 'start', objective: 'Check' }
+      }
+      const done: AgentThreadCardMsg = {
+        chatId: 'session-1',
+        createdAtMs: 2,
+        block: {
+          ...task,
+          type: 'agentCompletion',
+          id: 'end',
+          status: 'succeeded',
+          promptSnippet: 'Check',
+          output: 'Done'
+        }
+      }
+      act(() => emit(done))
+      act(() => result.current.recordVoiceTurn('question', 'answer'))
+      const live = result.current.history
+      const later: AgentThreadCardMsg = {
+        ...spawn,
+        createdAtMs: 3,
+        block: { ...spawn.block, id: 'next', runId: 'other' }
+      }
+      await act(async () => {
+        read.resolve(snapshot === 'before' ? [spawn] : [later, done, spawn, spawn])
+      })
+
+      expect(result.current.history.map((m) => m.id)).toEqual([
+        'start',
+        'end',
+        live[1].id,
+        live[2].id,
+        ...(snapshot === 'before' ? [] : ['next'])
+      ])
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0].map((m) => m.content)).toEqual(['question', 'answer'])
+    }
+  )
+
+  it('does not merge a previous session into a voice turn on a new thread', async () => {
+    const read = Promise.withResolvers<unknown[]>()
+    sessionMocks.getMessages.mockReturnValueOnce(read.promise)
+    const { result } = renderHook(() => useChat())
+    act(() => result.current.switchThread('old'))
+    act(() => result.current.recordVoiceTurn('old question', ''))
+    await act(async () => result.current.switchThread('new'))
+    act(() => result.current.recordVoiceTurn('', 'new reply'))
+    await act(async () => read.resolve([{ id: 'stale', sender: 'human', text: 'old' }]))
+
+    expect(result.current.history.map((m) => m.content)).toEqual(['new reply'])
+  })
+
   it('appends the user + assistant messages and persists them, with NO fetch', async () => {
     const { result } = renderHook(() => useChat())
     act(() => result.current.recordVoiceTurn('what time is it', "it's noon"))

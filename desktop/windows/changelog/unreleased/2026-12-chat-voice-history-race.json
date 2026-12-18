@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Reopened chats keep new voice messages and replies visible, show earlier messages in order, and place background task updates in the order they happened."
+  ]
+}
