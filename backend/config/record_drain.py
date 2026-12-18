@@ -72,6 +72,9 @@ def record_drain_privacy_defer_seconds() -> int:
     return max(0, min(value, 86400))
 
 
+RECORD_ADMISSION_RETRY_SECONDS = 3600
+
+
 # A record_pending row whose capture upload/finalization barrier is still open cannot be
 # admitted until its conversation completes and its upload sessions close. Retrying every
 # 60 s re-read ~19k such rows per minute (2026-11-07). Young rows keep the fast retry.

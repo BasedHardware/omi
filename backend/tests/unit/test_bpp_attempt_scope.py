@@ -47,7 +47,9 @@ def test_retention_entry_points_execute_inside_the_scope(monkeypatch):
     from utils.batch_pipeline import retention
 
     seen = []
-    monkeypatch.setattr(retention, '_register_batch_artifact', lambda *a, **k: seen.append(current_attempt()) or 'id')
+    monkeypatch.setattr(
+        retention, '_register_batch_artifact', lambda *a, **k: seen.append(current_attempt()) or ('id', None)
+    )
     monkeypatch.setattr(retention, '_expire_completed_segment', lambda *a, **k: seen.append(current_attempt()) or True)
     enable(monkeypatch, 'bpp_attempt_scope')
     assert retention.register_batch_artifact(None, UID, 'seg', 'gs://b/o', 'audio', 3) == 'id'

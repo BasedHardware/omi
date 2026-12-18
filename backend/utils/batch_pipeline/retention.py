@@ -32,7 +32,7 @@ from config.record_wal_storage import canonical_archive_buckets
 from database import rpc_deadline
 from database import batch_pipeline_privacy_queries as queries
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
-from database.batch_privacy_attempt import current_attempt
+from database.batch_privacy_attempt import current_attempt, scoped_privacy_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_leader import LeaseGuard, LeaseLost
 from database.batch_pipeline_shadow_hook import mirror_refresh
@@ -50,7 +50,11 @@ from database.batch_pipeline_staging import (
 )
 
 from utils.batch_pipeline import cleanup_pace
-from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
+from utils.batch_pipeline.upload_policy import (
+    UPLOAD_FINISH_BUDGET_SECONDS,
+    UPLOAD_PENDING_SECONDS,
+    UPLOAD_START_GRACE_SECONDS,
+)
 from utils.batch_pipeline.voice_centroids import deadline as voice_deadline, FINALIZED_TTL
 from utils.audio_cleanup_custody import cleanup_hold_reason
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
@@ -143,7 +147,7 @@ def _register_batch_artifact(
     record_lane_owner: str | None = None,
     result_reservation_id: str | None = None,
     intake_silence: bool = False,
-) -> str:
+) -> tuple[str, float | None]:
     """Register BEFORE object upload; rejected late upload must delete its object.
 
     Caller repeats the privacy guard after storage IO. The pre-upload reference
@@ -330,6 +334,7 @@ def _register_batch_artifact(
                 {'uri': uri, 'generation': item.journal_generation},
             )
         if not existing.exists:
+            pending_started_at = time.monotonic()
             transaction.create(
                 reference,
                 {
@@ -355,25 +360,35 @@ def _register_batch_artifact(
                     ),
                 },
             )
-        else:
-            old = existing.to_dict() or {}
-            if result_reservation_id:
-                # Recover a deterministic existing upload under its original reservation.
-                # A new upload must never inherit the old reservation's authority.
-                raise ResultReservationUnavailable('result already reserved')
-            provenance = {}
-            if origin is not None and old.get('record_origin') is None:
-                provenance['record_origin'] = origin
-            if origin is True and old.get('record_origin') is False:
-                provenance['record_origin'] = True
-            if lane is not None and old.get('record_lane_owner') is None:
-                provenance['record_lane_owner'] = lane
-            if provenance:
-                transaction.update(reference, provenance)
+            return pending_started_at + UPLOAD_PENDING_SECONDS
+        old = existing.to_dict() or {}
+        if result_reservation_id:
+            # An existing upload is recoverable under its original reservation only.
+            raise ResultReservationUnavailable('result already reserved')
+        provenance = {}
+        if origin is not None and old.get('record_origin') is None:
+            provenance['record_origin'] = origin
+        if origin is True and old.get('record_origin') is False:
+            provenance['record_origin'] = True
+        if lane is not None and old.get('record_lane_owner') is None:
+            provenance['record_lane_owner'] = lane
+        if provenance:
+            transaction.update(reference, provenance)
+        pending_until = old.get('write_pending_until')
+        if pending_until is None:
+            return None
+        return time.monotonic() + (pending_until - datetime.now(timezone.utc)).total_seconds()
 
-    register(client.transaction())
+    pending_until = register(client.transaction())
+    # The short grace starts at commit acknowledgement. The persisted pending
+    # window still has to cover the whole upload, even if that commit was slow.
+    start_by = (
+        min(time.monotonic() + UPLOAD_START_GRACE_SECONDS, pending_until - UPLOAD_FINISH_BUDGET_SECONDS)
+        if pending_until is not None
+        else None
+    )
     mirror_refresh(namespace, [('artifacts', artifact_id)])  # A2 shadow: no-op unless shadow mode
-    return artifact_id
+    return artifact_id, start_by
 
 
 def bind_result_generation(store, item, uri: str, reservation_id: str) -> None:
@@ -1375,21 +1390,24 @@ def batch_artifact_register(
     record_lane_owner: str | None = None,
     result_reservation_id: str | None = None,
     intake_silence: bool = False,
-) -> None:
-    """B's register_artifact(item, uri, kind, context) callback (before upload)."""
-    register_batch_artifact(
-        store,
-        item.owner_id,
-        item.segment_id,
-        uri,
-        kind,
-        context.generation,
-        item=item,
-        record_origin=record_origin,
-        record_lane_owner=record_lane_owner,
-        result_reservation_id=result_reservation_id,
-        intake_silence=intake_silence,
-    )
+) -> float | None:
+    """Register the receipt and return its latest permissible monotonic upload start."""
+    with scoped_privacy_attempt(item.owner_id):
+        _, start_by = _register_batch_artifact(
+            store,
+            item.owner_id,
+            item.segment_id,
+            uri,
+            kind,
+            context.generation,
+            item=item,
+            record_origin=record_origin,
+            record_lane_owner=record_lane_owner,
+            result_reservation_id=result_reservation_id,
+            intake_silence=intake_silence,
+        )
+
+    return start_by
 
 
 def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool = False) -> None:
@@ -1428,10 +1446,8 @@ def register_batch_artifact(
     intake_silence: bool = False,
 ) -> str:
     """Scoped entry point (lever bpp_attempt_scope, key = uid); see _register_batch_artifact."""
-    from database.batch_privacy_attempt import scoped_privacy_attempt
-
     with scoped_privacy_attempt(uid):
-        return _register_batch_artifact(
+        artifact_id, _ = _register_batch_artifact(
             store,
             uid,
             segment_id,
@@ -1444,6 +1460,8 @@ def register_batch_artifact(
             result_reservation_id=result_reservation_id,
             intake_silence=intake_silence,
         )
+
+    return artifact_id
 
 
 def expire_completed_segment(store: Any, uid: str, segment_id: str, now: float) -> bool:

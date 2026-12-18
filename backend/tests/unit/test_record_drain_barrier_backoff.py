@@ -191,3 +191,19 @@ def test_inventory_backoff_excludes_transient_and_unrelated_timeouts(drained):
     assert run(0, TimeoutError('deadline exceeded'), stage='discovery') == 60
     assert run(0, TimeoutError('speaker audio listing budget exhausted'), stage='staging') == 60
     assert run(0, TimeoutError('batch artifact upload deadline exceeded'), stage='partial') == 60
+
+
+@pytest.mark.parametrize(
+    'error,reason,stage',
+    [
+        (TimeoutError('artifact registration too old to begin upload'), '-', 'artifact_registration'),
+        (TimeoutError('batch artifact upload deadline exceeded'), '-', 'artifact_upload'),
+        (ValueError('Failed to commit transaction in 1 attempts.'), 'firestore_transaction_exhausted', 'admission'),
+        (ValueError('sensitive error details'), 'invalid_admission', 'admission'),
+    ],
+)
+def test_retry_logs_use_bounded_reasons_and_stages(drained, caplog, error, reason, stage):
+    run, _ = drained
+    run(99999, error)
+    assert f'reason={reason} stage={stage}' in caplog.text
+    assert 'sensitive error details' not in caplog.text
