@@ -1,6 +1,7 @@
 package sessionprivacy
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -41,4 +42,40 @@ func TestPrivacyPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "page", publicationPageSQL, now, "", "", time.Time{}, now)
 	pgtest.CheckPlan(t, s.pool, "purge", purgeDueSQL)
 	pgtest.CheckPlan(t, s.pool, "refresh", refreshOwnersSQL)
+}
+
+func TestPurgeChunksPlan(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	_, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) SELECT n FROM generate_series(1,20000) n;
+ INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
+ SELECT uid,'s'||k,CASE WHEN k=1 THEN 'conv' END,k,k+1 FROM queue_tenants, generate_series(1,2) k;
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state)
+ SELECT uid,'c'||k,'s'||k,k,k+1,'complete' FROM queue_tenants, generate_series(1,2) k;
+ INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,metadata)
+ SELECT uid,'silent',1,2,'silent','{"conversation_id":"conv"}' FROM queue_tenants;
+ ANALYZE queue_tenants; ANALYZE sessions; ANALYZE session_chunks;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The former statement, kept here to prove the rewrite pages the same keys.
+	const former = `SELECT c.chunk_key FROM session_chunks c LEFT JOIN sessions s USING (uid,session_id)
+        WHERE (s.` + matchesPurge + `) OR (c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
+            AND c.metadata->>'conversation_id'=$2) ORDER BY c.chunk_key LIMIT $3`
+	for _, conversation := range []string{"conv", "s2", "none"} {
+		for _, limit := range []int{1, 16} {
+			var want, got []string
+			if err := s.pool.QueryRow(ctx, "SELECT COALESCE(array_agg(chunk_key),'{}') FROM ("+former+") q", "7", conversation, limit).Scan(&want); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.pool.QueryRow(ctx, "SELECT COALESCE(array_agg(chunk_key),'{}') FROM ("+purgeChunksSQL+") q", "7", conversation, limit).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s/%d: got %v, want %v", conversation, limit, got, want)
+			}
+		}
+	}
+	pgtest.CheckPlan(t, s.pool, "chunks", purgeChunksSQL, "7", "conv", 16)
 }

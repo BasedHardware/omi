@@ -1097,6 +1097,7 @@ def test_claimable_election_refresh_expiry_and_failure_are_independent_of_capaci
     assert registries[0].get_sample_value(stamp, scope) == 100
     assert registries[0].get_sample_value(excluded, dict(labels, reason='privacy')) == 2
     assert registries[1].get_sample_value(ready, labels) is None
+    assert registries[0].get_sample_value('omi_batch_pipeline_claimable_bounded', scope) == 0
     census = 'omi_batch_pipeline_claimable_census_at_seconds'
     for tick in (160, 220, 280, 340):
         clock[0] = tick
@@ -1281,3 +1282,45 @@ def test_crashed_worker_sampler_hands_over_within_adapter_freshness_window(monke
             break
     else:
         raise AssertionError('surviving follower did not take over within adapter freshness window')
+
+
+def test_bounded_claimable_census_publishes_capped_reachable_without_growth(monkeypatch):
+    """SCA-5987: a row-budget census is published (never empty) and flagged bounded."""
+    from concurrent.futures import Future
+    from utils.batch_pipeline import metrics as module
+
+    clock = [100.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(module.time, 'time', lambda: clock[0])
+    leader = Mock(token='same')
+    registry = CollectorRegistry()
+    metrics = QueueMetrics(registry, capacity_sampling=True, claimable_leader=leader)
+    monkeypatch.setattr(metrics, '_refresh_vendor_held', Mock())
+    store = Mock(spec=module.FirestoreStore)
+    store.oldest.return_value = store.oldest_retry.return_value = None
+    store.ready_for_capacity.return_value = 20_000
+
+    def sample(store, now, budget):
+        budget.bounded = True
+        counts = {p: {} for p in module.claimable_ready.PRIORITIES}
+        counts[Priority.RECENT] = {None: 160, 'privacy': 3}
+        return counts
+
+    monkeypatch.setattr(module.claimable_ready, 'sample', sample)
+
+    def inline(executor, func, *args):
+        func(*args)
+        future = Future()
+        future.set_result(None)
+        return future
+
+    monkeypatch.setattr(module, 'submit_with_context', inline)
+    scope = {'worker_release': 'unscoped', 'namespace': 'unscoped'}
+    ready = 'omi_batch_pipeline_claimable_ready_units'
+    for tick in (100, 160):
+        clock[0] = tick
+        metrics._refresh_queue(store, tick)
+        assert registry.get_sample_value(ready, dict(scope, priority='recent')) == 160
+        assert registry.get_sample_value(ready, dict(scope, priority='deep')) == 0
+        assert registry.get_sample_value('omi_batch_pipeline_claimable_bounded', scope) == 1
+        assert registry.get_sample_value('omi_batch_pipeline_claimable_census_at_seconds', scope) == 100

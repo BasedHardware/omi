@@ -14,6 +14,7 @@ Read the guide for the area you are changing. `CLAUDE.md` points here.
 | Web app / admin | `web/app/AGENTS.md` / `web/admin/AGENTS.md` |
 | Firmware | `omi/firmware/AGENTS.md` |
 | CI / deployment workflows | `.github/AGENTS.md` |
+| Mobile release, OTA (Shorebird) patches | `.github/agent-docs/mobile-release-process.md` |
 | Public documentation | `docs/AGENTS.md` |
 | Product behavior / UI | `PRODUCT.md`, `product/invariants/`; macOS UI: `desktop/macos/docs/ux-contract.md` |
 | Shared client behavior | `contracts/parity/README.md` |

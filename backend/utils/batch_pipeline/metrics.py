@@ -256,6 +256,9 @@ class _Census(NamedTuple):
     timestamp: float
     token: str
     counts: dict
+    # A bounded ring census (due rows over MAX_ROWS) is a capped reachable count with
+    # head-only exclusions, so it publishes no growth term above its own count.
+    bounded: bool = False
 
     def excluded(self, priority):
         row = self.counts[priority]
@@ -264,6 +267,8 @@ class _Census(NamedTuple):
     def ready(self, priority, total):
         # Treat all net growth as reachable so bursts need not wait for the
         # next privacy walk. Only a complete walk may lower the baseline.
+        if self.bounded:
+            return self.counts[priority].get(None, 0)
         return max(self.counts[priority].get(None, 0), total - self.excluded(priority))
 
 
@@ -292,7 +297,7 @@ class _ClaimableMetrics:
         generation = self.generation
         if generation is None:
             return None
-        epoch, started, _, token, _ = generation
+        epoch, started, token = generation.epoch, generation.started, generation.token
         if (
             epoch is not self.epoch
             or time.monotonic() - started >= claimable_ready.CENSUS_TTL
@@ -347,9 +352,13 @@ class _ClaimableMetrics:
             ):
                 raise claimable_ready.Incomplete('invalid counts')
             if epoch is self.epoch and self.leader.token == token and self.leader.is_current_holder():
-                self.generation = _Census(epoch, started, timestamp, token, counts)
+                self.generation = _Census(epoch, started, timestamp, token, counts, budget.bounded)
                 logging.getLogger(__name__).info(
-                    'event=batch_claimable outcome=complete rows=%d points=%d', budget.rows, budget.points
+                    'event=batch_claimable outcome=%s rows=%d points=%d reachable=%d',
+                    'bounded' if budget.bounded else 'complete',
+                    budget.rows,
+                    budget.points,
+                    sum(row.get(None, 0) for row in counts.values()),
                 )
         except Exception as error:
             # A failed walk still spent its read budget. Keep its scheduled interval.
@@ -368,7 +377,7 @@ class _ClaimableMetrics:
         generation = self.current()
         if generation is None:
             return
-        _, observed, census_at, _, counts = generation
+        observed, census_at, counts = generation.started, generation.timestamp, generation.counts
         timestamp = census_at
         capacity = self.capacity
         # Never combine a new census with a refresh capped for its predecessor.
@@ -399,6 +408,11 @@ class _ClaimableMetrics:
             'Start of the last complete gate census',
             labels=scope,
         )
+        bounded = GaugeMetricFamily(
+            'omi_batch_pipeline_claimable_bounded',
+            'Whether the census is the capped ring walk used when due rows exceed the row budget',
+            labels=scope,
+        )
         for priority in claimable_ready.PRIORITIES:
             labels = [*self.scope, LABELS[priority]]
             ready.add_metric(labels, generation.ready(priority, totals.get(priority, 0)))
@@ -406,7 +420,8 @@ class _ClaimableMetrics:
                 excluded.add_metric([*labels, reason], counts[priority].get(reason, 0))
         clock.add_metric(list(self.scope), timestamp)
         census_clock.add_metric(list(self.scope), census_at)
-        yield from (ready, excluded, clock, census_clock)
+        bounded.add_metric(list(self.scope), int(generation.bounded))
+        yield from (ready, excluded, clock, census_clock, bounded)
 
 
 class QueueMetrics:
