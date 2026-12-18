@@ -304,6 +304,14 @@ separate control, with its existing default of 900 seconds.
 
 [Change and verification](changes/2026-11-14-record-drain-pacing.md).
 
+[Strict inventory overflow](changes/2026-12-18-inventory-overflow.md) uses the
+failure retry schedule by pending age (60 seconds, five minutes after ten
+minutes, fifteen minutes after one hour). `RECORD_DRAIN_INVENTORY_BACKOFF=off`
+restores one-minute retries for these rows. Monitor `inventory_limit` by stage
+in the [admission counter](changes/2026-12-11-audio-discovery-admission.md)
+alongside [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
+A retry leaves custody and the pending obligation intact.
+
 ### Held staging input expiry
 
 `BATCH_INPUT_EXPIRING_ENABLED` defaults on via `config/refactor_modes.py`;
