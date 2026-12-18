@@ -1165,7 +1165,10 @@ overlay:
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
           # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
           # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
-          # Rollback: 'off' (no reads, webhooks answer disabled).
+          # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
+          # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
+          # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
+          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
           SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
