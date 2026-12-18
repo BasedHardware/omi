@@ -26,6 +26,7 @@ from utils.memory.canonical_memory_adapter import (
 )
 from utils.memory.knowledge_ledger import LedgerProvenance, evidence_id_for_ledger_provenance, save_fact
 from utils.memory.memory_system import ensure_canonical_apply_control_state
+from utils.memory.required_promotion import required_processing_payload
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 MAX_RELATED = 30
@@ -415,8 +416,7 @@ def save_user_fact(
     if mode == WriterMode.compatibility:
         # An initial append has no superseded row. Apply classifies it by schema
         # even with direct-user authority, so keep this payload free of ledger fields.
-        return write_canonical_external_memory(
-            uid,
+        payload = required_processing_payload(
             {
                 'id': extraction_memory_id(
                     uid=uid, source_id=provenance.action_id, content=text, subject_entity_id=entity_id
@@ -435,8 +435,9 @@ def save_user_fact(
                     }
                 ],
             },
-            db_client=client,
+            source_surface='entity_correction',
         )
+        return write_canonical_external_memory(uid, payload, db_client=client)
     if mode != WriterMode.ledger:
         raise WriterAdmissionError('No entity fact writer is admitted')
     return save_fact(

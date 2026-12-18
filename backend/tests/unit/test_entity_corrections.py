@@ -1,15 +1,19 @@
 """Exercise entity corrections through both writer admission checks and the apply transaction."""
 
+from datetime import datetime, timezone
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from models.memory_apply import ApplyStatus, MemoryControlState, WriterMode
-from models.product_memory import LedgerWriteReason, MemoryItem, MemorySubjectScope
+from models.product_memory import LedgerWriteReason, MemoryItem, MemoryLayer, MemorySubjectScope
 from routers import review
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import entity_pages
-from utils.memory import canonical_memory_adapter
+from utils.memory import canonical_memory_adapter, required_intake
+from utils.memory.canonical_consolidation import complete_required_memory_item
+from utils.memory.canonical_required_processing import ProcessedRequiredMemory, is_pending_required_processing
 
 UID = 'correction-owner'
 CONTROL = ('users', UID, 'memory_state', 'apply_control')
@@ -22,7 +26,7 @@ def db(monkeypatch):
     client = StrictFirestore()
     monkeypatch.setattr(entity_pages.store, 'client', lambda: client)
     monkeypatch.setattr(entity_pages, 'resolve_entity', lambda uid, entity_id: {'entity_id': 'person:alex'})
-    monkeypatch.setattr(canonical_memory_adapter, 'process_required_after_capture', lambda *a, **kw: None)
+    monkeypatch.setenv('MEMORY_REQUIRED_INTAKE_ENABLED', 'false')
     return client
 
 
@@ -72,7 +76,36 @@ def test_correction_persists_user_fact(http, db, mode):
         assert fact.write_reason == LedgerWriteReason.direct_user_statement
     else:
         assert fact.ledger_schema_version is None
+        assert is_pending_required_processing(fact)
     assert db.rows[CONTROL]['writer_mode'] == mode.value
+
+
+def test_compatibility_correction_promotes_through_required_intake(http, db, monkeypatch):
+    set_mode(db, WriterMode.compatibility)
+    monkeypatch.setenv('MEMORY_REQUIRED_INTAKE_ENABLED', 'true')
+    monkeypatch.setattr(
+        required_intake,
+        'normalize',
+        lambda item, **kwargs: ProcessedRequiredMemory(
+            content=item.content,
+            subject_entity_id=item.subject_entity_id,
+            predicate='works_in',
+            arguments={'field': 'design'},
+        ),
+    )
+
+    assert http.post(URL, json={'text': TEXT}).status_code == 204
+    (submitted,) = facts(db)
+    assert complete_required_memory_item(
+        UID, submitted, db_client=db, now=datetime.now(timezone.utc), run_id='correction-intake'
+    )
+    (promoted,) = facts(db)
+    assert promoted.memory_id == submitted.memory_id
+    assert promoted.tier == MemoryLayer.long_term
+    assert promoted.expires_at is None
+    assert promoted.content == TEXT
+    assert promoted.subject_entity_id == 'person:alex'
+    assert promoted.promotion['admission_receipt']
 
 
 @pytest.mark.parametrize('mode', [WriterMode.transitioning_to_ledger, WriterMode.transitioning_to_compatibility])
