@@ -40,6 +40,30 @@ void main() {
     expect(aborted, isTrue, reason: 'the request is aborted, not left downloading');
     expect(await result, isFalse);
   });
+
+  testWidgets('leaving the page before the response arrives cancels cleanly', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => Directory.systemTemp.path,
+    );
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null));
+
+    final key = GlobalKey<_FirmwareHarnessState>();
+    await tester.pumpWidget(MaterialApp(home: _FirmwareHarness(key: key)));
+    final pending = Completer<http.StreamedResponse>();
+    final state = key.currentState!
+      ..pendingResponse = pending
+      ..latestFirmwareDetails = {'zip_url': 'https://firmware.invalid/fw.zip'};
+
+    final result = state.downloadFirmware();
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    // The aborted request fails; the cancellation must not surface as an uncaught error.
+    pending.completeError(http.RequestAbortedException(Uri.parse('https://firmware.invalid/fw.zip')));
+    await tester.pump();
+    expect(await result, isFalse);
+  });
 }
 
 class _FirmwareHarness extends StatefulWidget {
@@ -51,11 +75,14 @@ class _FirmwareHarness extends StatefulWidget {
 
 class _FirmwareHarnessState extends State<_FirmwareHarness> with FirmwareMixin<_FirmwareHarness> {
   late http.StreamedResponse response;
+  Completer<http.StreamedResponse>? pendingResponse;
   Future<void>? abortTrigger;
 
   @override
   Future<http.StreamedResponse> requestFirmwareZip(String url, Future<void> abortTrigger) async {
     this.abortTrigger = abortTrigger;
+    final pending = pendingResponse;
+    if (pending != null) return pending.future;
     return response;
   }
 

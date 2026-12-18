@@ -75,6 +75,28 @@ void main() {
     expect(MicrophoneAccess.available, isTrue);
   });
 
+  test('a new voice note does not start while the previous service has not stopped', () {
+    fakeAsync((async) {
+      platform.stopTakesEffect = false;
+      final service = BackgroundService();
+      service.ensureRunning();
+      async.flushMicrotasks();
+      service.stop();
+
+      Object? error;
+      service.ensureRunning().catchError((Object e) => error = e);
+      async.elapse(const Duration(seconds: 4));
+      expect(error, isA<StateError>(), reason: 'its pending stopSelf() would kill the new recording');
+      expect(platform.count('stop'), 1);
+
+      platform.running = false;
+      var started = false;
+      service.ensureRunning().then((_) => started = true);
+      async.elapse(const Duration(seconds: 1));
+      expect(started, isTrue);
+    });
+  });
+
   test('the service watchdog stops pinging once the service is told to stop', () {
     fakeAsync((async) {
       final instance = _FakeServiceInstance();
@@ -107,6 +129,7 @@ class _Bus {
 class _FakePlatform extends FlutterBackgroundServicePlatform {
   final _bus = _Bus();
   bool running = false;
+  bool stopTakesEffect = true;
   Future<void>? configureGate;
 
   void emit(String method, [Map<String, dynamic>? args]) => _bus.emit(method, args);
@@ -132,7 +155,7 @@ class _FakePlatform extends FlutterBackgroundServicePlatform {
   void invoke(String method, [Map<String, dynamic>? args]) {
     _bus.invoked.add(method);
     // The service isolate answers a stop with stopSelf().
-    if (method == 'stop') running = false;
+    if (method == 'stop' && stopTakesEffect) running = false;
   }
 
   @override

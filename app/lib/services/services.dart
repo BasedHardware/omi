@@ -167,6 +167,7 @@ class BackgroundService {
   BackgroundServiceStatus? _status;
   StreamSubscription? _pingSubscription;
   Future<void>? _stopping;
+  bool _stopPending = false;
 
   BackgroundServiceStatus? get status => _status;
 
@@ -191,8 +192,8 @@ class BackgroundService {
   Future<void> ensureRunning() async {
     // A stop sent for the last voice note ends with stopSelf(); starting before it lands would
     // have that stopSelf() kill the new recording.
-    final stopping = _stopping;
-    if (stopping != null) await stopping;
+    if (_stopPending) await (_stopping ?? _awaitStopped());
+    if (_stopPending) throw StateError('The previous microphone service is still stopping');
     await init();
     await start();
   }
@@ -221,12 +222,17 @@ class BackgroundService {
     _pingSubscription = null;
     _service.invoke("stop");
     _status = BackgroundServiceStatus.initiated;
+    _stopPending = true;
     _stopping ??= _awaitStopped();
   }
 
   Future<void> _awaitStopped() async {
     try {
-      for (var i = 0; i < 30 && await _service.isRunning(); i++) {
+      for (var i = 0; i < 30; i++) {
+        if (!await _service.isRunning()) {
+          _stopPending = false;
+          return;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
     } catch (e) {

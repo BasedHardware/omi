@@ -580,6 +580,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
 
     final abort = Completer<void>();
     final completer = Completer<void>();
+    // Cancelled before the response arrives, nothing awaits this; keep that error from going uncaught.
+    completer.future.ignore();
     StreamSubscription<List<int>>? subscription;
     List<List<int>> chunks = [];
     void cancel() {
