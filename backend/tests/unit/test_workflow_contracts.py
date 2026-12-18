@@ -3427,6 +3427,15 @@ def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
 
 BLOBLESS_CHECKOUT_JOBS = ("changes", "main-push-manifest", "hygiene", "formatting")
 
+# Run 50377370449 attempt 1 (job 155422385641, Priority / Detect Changes) died
+# with "Failed to connect to github.com port 443 ... Couldn't connect to
+# server" and "Connection reset by peer" across actions/checkout's three ref
+# fetches and the recovery's three 20s-spaced attempts (~90s total); attempt 2
+# of the same commit passed. The recovery must wait out a connectivity outage
+# inside its step ceiling instead of stopping at a fixed short attempt count.
+MIN_CHECKOUT_RETRY_SECONDS = 240
+MIN_CHECKOUT_RETRY_MARGIN_SECONDS = 60
+
 
 def _blobless_workflow_documents(workflows: list[Path]) -> dict[str, dict]:
     """Parse only the workflows whose text can declare a blobless checkout.
@@ -3497,6 +3506,23 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             workdir = str(recovery.get("working-directory", ""))
             if workdir and "${{ github.workspace }}" not in workdir:
                 gaps.append(f"{where} recovery runs in {workdir!r}, not the checkout root")
+            deadline = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", script)
+            if deadline is None:
+                gaps.append(f"{where} recovery has no wall-clock retry deadline")
+            else:
+                retry_seconds = int(deadline.group(1))
+                if retry_seconds < MIN_CHECKOUT_RETRY_SECONDS:
+                    gaps.append(
+                        f"{where} recovery retries for only {retry_seconds}s, shorter than {MIN_CHECKOUT_RETRY_SECONDS}s"
+                    )
+                if "while (( SECONDS < retry_deadline )); do" not in script:
+                    gaps.append(f"{where} recovery defines a deadline it never enforces")
+                ceiling = recovery.get("timeout-minutes")
+                if not isinstance(ceiling, int) or ceiling * 60 - retry_seconds < MIN_CHECKOUT_RETRY_MARGIN_SECONDS:
+                    gaps.append(
+                        f"{where} recovery ceiling {ceiling!r} leaves under "
+                        f"{MIN_CHECKOUT_RETRY_MARGIN_SECONDS}s beyond its {retry_seconds}s deadline"
+                    )
             for needed, reason in (
                 ("--filter=blob:none", "re-fetches without the blobless filter"),
                 ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
@@ -3594,6 +3620,8 @@ def test_adversarial_blobless_checkout_recovery_removal_detected():
         ("fetch-depth: 0", "fetch-depth: 1"),
         ("SPARSE_PATTERNS: /", "SPARSE_IGNORED: /"),
         ("git sparse-checkout set --no-cone", "true"),
+        ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 60 ))"),
+        ("while (( SECONDS < retry_deadline )); do", "for attempt in 1 2 3; do"),
         ("exit 1", "exit 0"),
     ):
         assert tamper in text, tamper
