@@ -1908,7 +1908,7 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           DREAM_AGENT_MANUAL_RUNS_PER_DAY: {value: '3', category: rollout}
           DREAM_AGENT_HUNT_INTERVAL_HOURS: {value: '2', category: rollout}
-          CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'true', category: rollout}
+          CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
           CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
