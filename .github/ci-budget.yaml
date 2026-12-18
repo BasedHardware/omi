@@ -3826,14 +3826,14 @@
     "mobile-main-issues.yml/report": {
       "budget_p50_minutes": 1,
       "display_name": "report",
-      "expected_runs_class": "main-push-and-schedule",
-      "expected_runs_per_day": 61,
-      "if": "github.event.workflow_run.path == '.github/workflows/mobile-app-checks.yml' && github.event.workflow_run.head_repository.full_name == github.repository && contains(fromJSON('[\"push\",\"schedule\"]'), github.event.workflow_run.event)",
+      "expected_runs_class": "schedule",
+      "expected_runs_per_day": 1,
+      "if": "github.event.workflow_run.path == '.github/workflows/mobile-app-checks.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'schedule'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Reconcile trusted suite outcomes after roughly 60 main pushes and one scheduled run.",
+      "rationale": "Reconcile trusted suite outcomes after roughly 60 main pushes and one scheduled run. SCA-9202 (2026-12-18): limited to the nightly schedule run, the only Mobile App Checks run that uploads mobile-outcomes (its uploader is schedule-only); the restored main push runs mint release evidence and are not reconciled here. 61 -> 1 run/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
