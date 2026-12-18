@@ -25,7 +25,8 @@ collection-group composite index must be READY before deployment. Discovery
 reads only finish/closed metadata. Lead ruling `f79d45` authorizes a maintenance
 read/write per apply cycle; ruling `4cbd2a` extends this to two encrypted
 point writes on the same document and key at
-`batch_pipeline_prod_maintenance/record_seal_repair_cursor_v2`. The cursor's
+`batch_pipeline_prod_maintenance/record_seal_repair_cursor_v2_<shards>_<index>` (each cursor carries the
+shard-count suffix, one pod included, so a shard-count change starts fresh passes). The cursor's
 finish time and private path are authenticated/encrypted with a domain-separated
 key derived from the existing job encryption secret; no plaintext identities or
 cursor payloads are logged. Firestore nanoseconds round-trip without truncation.
@@ -127,6 +128,11 @@ SDK stdout/stderr is suppressed; IDs, exceptions, paths and plan digests are
 never output. `log-metrics.json` defines rows by disposition and seal-age
 distribution and proof-reason counts; lead installs these metrics through the normal monitoring path.
 Metric filters/labels are allowlisted and fixture-tested against private tokens.
+Apply and check them with `backend/scripts/messaging_operations.py
+record-seal-repair-log-metrics`. Logging accepts a value extractor only on a
+DISTRIBUTION, so the five per-row counters carry none (each row line counts 1)
+and `omi_record_seal_repair_invalid_clock_rows` is a DELTA distribution of the
+per-run count: query its `_sum`.
 
 Rollback: set `recordSealRepair.runtimeEnabled=false` (registered env kill
 switch `RECORD_SEAL_REPAIR_ENABLED=false`), or remove only this job with

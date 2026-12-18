@@ -198,7 +198,9 @@ class OnDeviceSettingsView extends StatelessWidget {
                       value: settings.enabled,
                       onChanged: (value) {
                         unawaited(() async {
-                          await controller.updateSettings(settings.copyWith(enabled: value));
+                          await controller.updateSettings(
+                            settings.copyWith(enabled: value, saveLiveHours: value ? settings.saveLiveHours : false),
+                          );
                           if (!context.mounted || !value) return;
                           final model = controller.model;
                           if (!model.engineResolved) await model.refresh();
@@ -241,8 +243,8 @@ class OnDeviceSettingsView extends StatelessWidget {
                       key: const Key('on_device_settings_save_hours'),
                       title: l10n.onDeviceSaveLiveHours,
                       subtitle: l10n.onDeviceSaveLiveHoursSubtitle,
-                      value: settings.saveLiveHours,
-                      onChanged: (value) => controller.updateSettings(settings.copyWith(saveLiveHours: value)),
+                      value: settings.enabled && settings.saveLiveHours,
+                      onChanged: (value) => setSaveLiveHours(context, controller, value),
                     ),
                   ],
                 ),

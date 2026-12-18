@@ -51,6 +51,11 @@ def entries():
             },
         ),
         DriverEntry(
+            'database.missing_target_placement_reads.committed_between',
+            domains={'namespace': namespaces},
+            base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
+        ),
+        DriverEntry(
             'database.record_wal_handoff.pending_sample',
             domains={'namespace': namespaces},
         ),
@@ -175,6 +180,28 @@ def entries():
                 'metric_ages': (None, 'output-only validated gauge samples; no filter or ordering change'),
                 'exclude': (frozenset(), 'in-memory deduplication only; no query shape change'),
             },
+        ),
+        CoveredByEntry(
+            'database.record_pushd_inventory.marked_conversations',
+            covered_by=(
+                'database.record_pushd_inventory.inventory_count',
+                'database.record_pushd_inventory.marked_paths',
+            ),
+            reason='shared builder executed by the count and projected path drivers',
+            expect_observed=False,
+            body_digest='d68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.count_receipt',
+            neutrals={'clock': (lambda: 100.0, 'receipt timestamp'), 'timeout': (10, 'RPC deadline only')},
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.inventory_count',
+            neutrals={'timeout': (10, 'RPC deadline only')},
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.marked_paths',
+            neutrals={'timeout': (10, 'RPC deadline only')},
         ),
         DriverEntry(
             'utils.batch_pipeline.record_seal_sweeper.discover_pending',
@@ -359,6 +386,23 @@ def entries():
                 'since': (1.0, 'quarantine-time lower bound operand only'),
                 'limit': (10, 'bounded page size'),
             },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_empty_asr_candidates',
+            domains={
+                'namespace': namespaces,
+                'after_id': [None, 'held-09'],
+            },
+            neutrals={'limit': (64, 'bounded page size')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_language_candidates',
+            domains={
+                'namespace': namespaces,
+                'owner_id': ['synthetic-owner', None],
+                'after_id': [None, 'held-09'],
+            },
+            neutrals={'limit': (8, 'bounded page size')},
         ),
         DriverEntry(
             'utils.batch_pipeline.parked_sweep.parked_page',

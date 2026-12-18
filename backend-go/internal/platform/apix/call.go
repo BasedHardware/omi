@@ -24,6 +24,8 @@ type call struct {
 	idemKey     string
 	requestID   string
 	audienceUID func() string
+	// admissionFenced: the gate admitted this tenant on an admission-only route (admission_fence.go).
+	admissionFenced bool
 }
 
 // newCall mints the capability for one request. stopped, when not nil, reports the server's
@@ -37,6 +39,7 @@ func newCall(ctx context.Context, stopped func() error, principal Principal, rou
 
 func (x *exchange) requestCall(ctx context.Context) *call {
 	c := newCall(ctx, x.s.stoppedErr, x.principal, x.m.identity, x.r.Header.Get("Idempotency-Key"), x.requestID)
+	c.admissionFenced = x.gated && admissionOnly(x.m.identity.method, x.m.identity.pattern)
 	auth := x.s.auth[AuthFirebaseUser]
 	if x.m.route.Policy.OptionalFirebaseAudience && auth != nil && x.r.Header.Get("Authorization") != "" {
 		c.audienceUID = sync.OnceValue(func() string {

@@ -57,6 +57,8 @@ class _Trace {
   bool? previousPlausible;
   int? previousOrdinal;
   int readRecords = 0;
+  int legacyFramedAccepted = 0;
+  int legacyFramedRefused = 0;
 }
 
 /// Small process-local flight recorder. Never used for custody or dedup.
@@ -185,6 +187,13 @@ class RingCustodyDiagnostics {
     _prune(t);
   }
 
+  /// Old-firmware records one ring pass read on updated firmware, and refused.
+  void legacyFramedRecords(String deviceId, {required int accepted, required int refused}) {
+    final t = _trace(deviceId);
+    t.legacyFramedAccepted += accepted;
+    t.legacyFramedRefused += refused;
+  }
+
   void timeout(String deviceId, RingDiagnosticReason reason) {
     final t = _trace(deviceId);
     event(deviceId, RingDiagnosticEvent.readTimeout, records: t.readRecords, reason: reason);
@@ -291,6 +300,10 @@ class RingCustodyDiagnostics {
       },
       'live_persistence_granted_at_ms': t?.epoch == device['connection_epoch'] ? t?.grantedAtMs : null,
       'events': [for (final e in t?.events ?? <Map<String, Object?>>[]) Map<String, Object?>.of(e)],
+      'legacy_framed_records': {
+        'accepted': t?.legacyFramedAccepted ?? 0,
+        'refused': t?.legacyFramedRefused ?? 0,
+      },
       'capture_mute_readbacks': {
         if (t?.lastConfirmedMuteReadback case final entry?) 'last_confirmed': Map<String, Object?>.of(entry),
         if (t?.lastUnconfirmedMuteReadback case final entry?) 'last_unconfirmed': Map<String, Object?>.of(entry),

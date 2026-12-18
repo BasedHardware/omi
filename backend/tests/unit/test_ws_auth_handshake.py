@@ -20,7 +20,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from fastapi import Depends, FastAPI, WebSocket, WebSocketException
@@ -253,7 +253,7 @@ class TestWebSocketAuthListen(WebSocketAuthTestCase):
         with self.client.websocket_connect("/ws-listen", headers={"Authorization": "Bearer valid_token"}) as ws:
             data = ws.receive_json()
             self.assertEqual(data["uid"], "test-uid-123")
-        mock_verify.assert_called_once_with("valid_token")
+        mock_verify.assert_called_once_with("valid_token", request=ANY)
 
     def test_empty_bearer_token_sends_close_1008(self):
         """Authorization: 'Bearer ' (empty token) -> close with 1008."""
@@ -302,7 +302,7 @@ class TestWebSocketAuthWithRateLimit(WebSocketAuthTestCase):
         with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer valid_token"}) as ws:
             data = ws.receive_json()
             self.assertEqual(data["uid"], "test-uid-123")
-        mock_verify.assert_called_once_with("valid_token")
+        mock_verify.assert_called_once_with("valid_token", request=ANY)
         mock_lock.assert_called_once_with("test-uid-123")
 
     @patch('utils.other.endpoints.try_acquire_listen_lock', return_value=False)
@@ -313,7 +313,7 @@ class TestWebSocketAuthWithRateLimit(WebSocketAuthTestCase):
             with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer valid_token"}):
                 self.fail("Expected WebSocket to be closed due to rate limit")
         self.assertEqual(ctx.exception.code, 1008)
-        mock_verify.assert_called_once_with("valid_token")
+        mock_verify.assert_called_once_with("valid_token", request=ANY)
         mock_lock.assert_called_once_with("test-uid-456")
 
     @patch('utils.other.endpoints.try_acquire_listen_lock', side_effect=ConnectionError('redis down'))

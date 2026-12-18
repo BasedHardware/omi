@@ -122,14 +122,20 @@ func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
 
 func TestRecoverUsageWithoutEligibleTargets(t *testing.T) {
 	t.Parallel()
-	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "removed"} {
+	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "historical", "removed"} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
 			bench := docstoretest.Open(t)
 			guard := queuetest.Guarded(t, "owner", "job")
 			store := integrations.Receipts{Store: bench.Store}
 			port := integrationDelivery{service: integrationfanout.Service{Receipts: store}}
-			event := finalization.IntegrationEvent{ConversationID: "cid", Revision: 1, Locked: state == "locked", Discarded: state == "discarded"}
+			event := finalization.IntegrationEvent{
+				ConversationID: "cid",
+				Revision:       1,
+				Locked:         state == "locked",
+				Discarded:      state == "discarded",
+				Historical:     state == "historical",
+			}
 			targets := []finalization.Target{{AppID: "market", Enabled: state != "disabled", Created: true, URL: "https://example.invalid"}}
 			if state == "cleared" {
 				targets[0].URL = ""

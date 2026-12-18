@@ -7,6 +7,7 @@ retries it. Switching admission off does not stop existing obligations.
 from config.llm_spend import (
     background_outline_flex_enabled,
     outline_cache_prefix_enabled,
+    v3_outline_compact_reuse_enabled,
     v3_summary_first_open_gating_enabled,
 )
 from database import transcript_multipart, transcript_part_retirement
@@ -29,8 +30,9 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations import end_checkpoint
-from config import reliability_experiments
+from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
+from config import historical_tier, reliability_experiments
+from utils.conversations.historical_batch import stamp_batch
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
@@ -82,6 +84,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
+from utils.conversations.v3 import outline_reuse
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -163,6 +166,13 @@ def redacted_cause(error):
         return ' '.join(filter(None, (type(cause).__name__, detail)))
     sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
+
+
+def _record_account_deletion_blocked(report):
+    metrics.safe_metric(lambda: metrics.RECONCILES.labels('blocked').inc())
+    metrics.safe_metric(lambda: metrics.BLOCKED.labels('account_deletion').inc())
+    report['blocked_reason'] = 'account_deletion'
+    return 'blocked'
 
 
 async def _drain_blocked(uid, reason, lane=handoff.BACKGROUND):
@@ -287,17 +297,29 @@ def historical_stretches(eligible, now, *, since, until, internal_end=False):
     return groups
 
 
-def _outline_flex_budget(group, flex_owner_deadline):
-    if flex_owner_deadline is None or not group['finished'] or group['manual_end']:
-        return 0
+def _outline_route(group, flex_owner_deadline):
+    """(Flex budget in ms, route label). The label is 'flex' when the budget admits Flex, else why it does not."""
+    if flex_owner_deadline is None:
+        return 0, 'not_background'
+    if not group['finished']:
+        return 0, 'unfinished'
+    if group['manual_end']:
+        return 0, 'manual_end'
+    seconds = flex_owner_deadline - time.monotonic()
+    route = 'pass_window'
     seconds_to_publish = (group['end'] + OUTLINE_PUBLICATION_DEADLINE - datetime.now(timezone.utc)).total_seconds()
-    return int(
-        min(
-            flex_owner_deadline - time.monotonic(),
-            seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS,
-        )
-        * 1000
-    )
+    # Hold Flex back only while close + 2h can still be met. A stretch already past it (a re-outline after a
+    # preceding stretch changed, late-landing speech, a stored outline without a lines key) has no publication
+    # deadline left to protect, so only the pass window bounds its Flex attempt.
+    if seconds_to_publish > 0 and seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS < seconds:
+        seconds = seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS
+        route = 'publication_deadline'
+    budget_ms = int(seconds * 1000)
+    return budget_ms, 'flex' if budget_ms >= OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000 else route
+
+
+def _outline_flex_budget(group, flex_owner_deadline):
+    return _outline_route(group, flex_owner_deadline)[0]
 
 
 async def _derive_outline(
@@ -316,11 +338,14 @@ async def _derive_outline(
     end_watch=None,
     tz: tzinfo = timezone.utc,
     call_labels=None,
+    save_extra=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
+    source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
     background_attempt = False
 
-    def record_attempt():
+    def record_attempt(route):
+        metrics.outline_routed(route)
         metrics.MODEL_CALLS.labels('outline').inc()
         metrics.outline_called(call_labels)
         report['outline_calls'] = report.get('outline_calls', 0) + 1
@@ -332,7 +357,7 @@ async def _derive_outline(
             return 0
         await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
-            db_executor, store.outline_attempt, uid, token, fingerprint, preemptible=True
+            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True
         )
         if not background_attempt:
             return 0
@@ -340,7 +365,7 @@ async def _derive_outline(
         budget_ms = _outline_flex_budget(group, flex_owner_deadline)
         if budget_ms < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
             return 0
-        record_attempt()
+        record_attempt('flex')
         return budget_ms
 
     try:
@@ -351,7 +376,10 @@ async def _derive_outline(
                 + messages[2:]
             )
         content = None
-        if _outline_flex_budget(group, flex_owner_deadline) >= OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+        route = 'flex'
+        if _outline_flex_budget(group, flex_owner_deadline) < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+            route = _outline_route(group, flex_owner_deadline)[1]
+        if route == 'flex':
             await run_blocking(
                 db_executor,
                 models.require_current_generated_compute,
@@ -365,11 +393,13 @@ async def _derive_outline(
             finally:
                 if background_attempt:
                     await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, False)
+            if content is None:
+                route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
-            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
+            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
-            record_attempt()
+            record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
     except RuntimeError as error:
         if str(error) != 'v3_lease_lifetime_exhausted':
@@ -379,13 +409,13 @@ async def _derive_outline(
     preview_fields = {}
     try:
         entries = outline.parse(content, group)
+        saved: dict[str, Any] = (
+            {**keyed, 'extra': save_extra(entries)} if save_extra else keyed
+        )  # its lines key and growth baseline
         if preview_key and not group['locked']:
             preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
-            await run_blocking(
-                db_executor, store.save_outline, uid, token, fingerprint, entries, key=key, preview=preview_fields
-            )
-        else:
-            await run_blocking(db_executor, store.save_outline, uid, token, fingerprint, entries, **keyed)
+            saved = {**saved, 'key': key, 'preview': preview_fields}
+        await run_blocking(db_executor, store.save_outline, uid, token, fingerprint, entries, **saved)
         return entries, preview_fields
     except (ValueError, KeyError, TypeError):
         metrics.RECONCILES.labels('outline_fallback').inc()
@@ -771,6 +801,9 @@ async def _outlines_by_lines(
     clock,
     end_watch,
     derive,
+    recordings=None,
+    quarantine_anchor=None,
+    ownership=None,
 ):
     """A stretch's outlines under ``OMI_V3_OUTLINE_POLICY`` ``key`` (the default) and ``key_np``.
 
@@ -789,10 +822,18 @@ async def _outlines_by_lines(
     consumed_previews = set()
     outlines, cache = [], []
     sources = None
+    reuse = v3_outline_compact_reuse_enabled()
+    paid_rows = outline_reuse.paid_rows(cached) if reuse else {}
     tz = await capture_timezone.outline_timezone(uid) if groups else timezone.utc
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
+        if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
+            group, recordings, quarantine_anchor
+        ):
+            outlines.append([dict(PLACEHOLDER_OUTLINE)])
+            evidence.visited(False)
+            continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         preceding = (
@@ -801,6 +842,7 @@ async def _outlines_by_lines(
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
         said = messages, [] if policy_name == 'key_np' else preceding
         lines_key = context.lines_key(group, *said)
+        prompt_key = outline_reuse.prompt_key(said[1]) if reuse else None
         hit = stored.get(lines_key)
         preview = previews.get(preview_key) if preview_key else None
         if preview_key and preview is None and hit is None:
@@ -810,6 +852,13 @@ async def _outlines_by_lines(
                 consumed_previews.add(matched_key)
         asked = group['outline_ready'] or on_open
         preview_fields = {}
+        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+            entries = [dict(PLACEHOLDER_OUTLINE)]
+            outlines.append(entries)
+            evidence.visited(False)
+            continue
+        if reuse and not hit and preview is None and asked:
+            hit = outline_reuse.reuse(group, ownership, paid_rows.get(group['key']), prompt_key, lines_key, report)
         if hit:
             entries = hit['entries']
             report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
@@ -842,16 +891,24 @@ async def _outlines_by_lines(
                     end_watch=end_watch,
                     tz=tz,
                     call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
+                    save_extra=outline_reuse.saved_fields(group, lines_key, prompt_key, reuse),
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
             entries = [dict(PLACEHOLDER_OUTLINE)]
         evidence.visited(not hit and preview is None and asked)
         outlines.append(entries)
+        if hit and hit.get('settled'):
+            # Keep synthetic card text out of exact-key and preview hits on later passes.
+            if group['key'] in paid_rows:
+                cache.append(paid_rows[group['key']])
+            continue
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
             if preview_key and not group['locked'] and not outline_failed:
                 preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
+            if reuse and (hit or asked) and not outline_failed:
+                preview_fields = {**preview_fields, **outline_reuse.row_fields(group, entries, prompt_key, hit)}
             cache.append({'fingerprint': lines_key, 'entries': entries, 'lines_key': lines_key, **preview_fields})
 
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
@@ -883,6 +940,8 @@ async def _reconcile_outlines(
     end_watch=None,
     derive=False,
     existing=None,
+    recordings=None,
+    quarantine_anchor=None,
 ):
     evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)
     by_lines = outline_policy()
@@ -908,6 +967,9 @@ async def _reconcile_outlines(
             clock=clock,
             end_watch=end_watch,
             derive=derive,
+            recordings=recordings,
+            quarantine_anchor=quarantine_anchor,
+            ownership=ownership,
         )
     # TODO(SCA-6906, #27703): delete the rest of this function, ``_can_reuse_unpinned_outline`` and experiments
     # ``outline_keep_stored`` and ``outline_context_on_demand`` once ``key`` has served cleanly for one release.
@@ -934,6 +996,12 @@ async def _reconcile_outlines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
+        if group.get('_v3_historical') or pre_pairing_quarantine.group_quarantined(
+            group, recordings, quarantine_anchor
+        ):
+            outlines.append([dict(PLACEHOLDER_OUTLINE)])
+            evidence.visited(False)
+            continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         # Resume evidence is part of the cache key too.
@@ -1130,6 +1198,7 @@ async def _plan_projection(
     first_open_gating,
     recover_failed_outline=False,
     ownership: planner.Ownership | None = None,
+    quarantine_anchor=None,
 ):
     preferred = conversation_id if on_open and custom_timing else None
     revoked_native_ids = {
@@ -1260,6 +1329,11 @@ async def _plan_projection(
                 recordings,
                 current_window,
                 allocated=allocated,
+                **(
+                    {'quarantine_anchor': quarantine_anchor, 'quarantine_now': now}
+                    if quarantine_anchor is not None
+                    else {}
+                ),
             )
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
@@ -1289,7 +1363,18 @@ async def _plan_projection(
                     routed = locked_append.continuations(window, rest, owner=None if choosing else prior)
                     short = []
                     for part in list(routed) if choosing else ():
-                        if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
+                        if planner.build(
+                            uid,
+                            part,
+                            recordings,
+                            None,
+                            allocated=allocated,
+                            **(
+                                {'quarantine_anchor': quarantine_anchor, 'quarantine_now': now}
+                                if quarantine_anchor is not None
+                                else {}
+                            ),
+                        )['home_hidden']:
                             routed.remove(part)
                             short.extend(part['lines'])
 
@@ -1304,6 +1389,11 @@ async def _plan_projection(
                             recordings,
                             current_window,
                             allocated=allocated,
+                            **(
+                                {'quarantine_anchor': quarantine_anchor, 'quarantine_now': now}
+                                if quarantine_anchor is not None
+                                else {}
+                            ),
                         )
                         if lines
                         else None
@@ -1425,7 +1515,7 @@ async def _plan_projection(
                 and not prior.get('v3_notes_written')
                 and not row.get(policy.NATIVE_MANUAL_BINDING)
             )
-            if recovered_native_notes:
+            if recovered_native_notes and visibility_receipt is not None:
                 # The output committed while the proof was valid. Releasing its stale work
                 # must not trigger a second model call because settlement was interrupted.
                 row.update(
@@ -1510,15 +1600,18 @@ async def _plan_projection(
                 row['status'] = prior['status']
                 done = recovered_native_notes or companion_recovered
                 row['tile_state'] = 'done' if done else prior.get('tile_state', 'done')
-            waiting = not transcription_failed and any(
-                policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
+            quarantined_row = pre_pairing_quarantine.is_pre_pairing_quarantined(row)
+            waiting = (
+                not transcription_failed
+                and not quarantined_row
+                and any(policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines'])
             )
-            if ended and waiting and (not recovered_native_notes or rewrite):
+            if ended and waiting and not quarantined_row and (not recovered_native_notes or rewrite):
                 row['tile_state'] = 'transcribing'
                 row['v3_process_pending'] = False
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
-            if ended and not waiting and needs_processing:
+            if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 row['v3_process_pending'] = True
@@ -1561,6 +1654,27 @@ async def _plan_projection(
                 # queue never pick up historical notes.
                 row['v3_process_pending'] = False
                 row['v3_backfill_process_pending'] = True
+            if historical_tier.is_historical(prior) or any(
+                historical_tier.is_historical(recordings.get(rid)) for rid in row['v3_recording_ids']
+            ):
+                stamp_batch(row)
+                row.update(
+                    v3_process_pending=False,
+                    v3_memory_pending=False,
+                    v3_created_pending=False,
+                    v3_backfill_process_pending=False,
+                )
+                if ended and not waiting and not transcription_failed:
+                    row.update(status='completed', tile_state='done')
+            if quarantined_row:
+                pre_pairing_quarantine.stamp_quarantine(row, now=now, existing=prior)
+                for key_name in (
+                    'v3_created_pending',
+                    'v3_backfill_process_pending',
+                    'end_tail_rewrite',
+                    'v3_process_retry_after',
+                ):
+                    row.pop(key_name, None)
             rows.append(row)
             planned[row['id']] = row
             for rid, claims in row['_v3_claims'].items():
@@ -1570,7 +1684,7 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return visibility.with_short_beside_hidden(rows, existing)
+        return visibility.keep_settled(visibility.with_short_beside_hidden(rows, existing), existing, now)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
@@ -1632,6 +1746,14 @@ def _groups_for_open(groups, target, *, promote_outline, outline_retry):
     ]
 
 
+def _resolve_quarantine_anchor(uid, recordings):
+    return pre_pairing_quarantine.resolve_pairing_anchor(
+        uid,
+        recordings=recordings,
+        firestore_client=store.get_firestore_client(),
+    )
+
+
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
@@ -1663,13 +1785,13 @@ async def reconcile(
     ``lane`` is the queue lane the task arrived on (handoff.py). It changes nothing in the pass itself,
     only where the summaries it leaves owed are written: see ``drain_processing``.
 
-    A derive pass applies every live planning, visibility and notes rule; it differs only in its
-    inputs (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in
-    queueing notes on its own marker, drained by the backfill task instead of the live queue.
-    ``live`` (with ``derive``) replans the owner's finished live windows from their sealed sources:
-    see rederive_store.load_live_rederive and rederive_plan.live_outcome. An explicit historical timing
-    receipt opts that repair into the serving sit-down profile.
+    A derive pass applies every live planning, visibility and notes rule; it differs only in its inputs
+    (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in queueing notes
+    on its own marker, drained by the backfill task instead of the live queue. ``live`` (with ``derive``)
+    replans the owner's finished live windows from their sealed sources (rederive_store.load_live_rederive,
+    rederive_plan.live_outcome); an explicit historical timing receipt opts into the serving sit-down profile.
     """
+    pass_budget.set_background_continuation(False)
     pass_budget.checkpoint()
     report = {} if report is None else report
     key = store.BACKFILL_LEASE if derive else 'builder'
@@ -1706,12 +1828,17 @@ async def reconcile(
             until = store.backoff_of(row)[0]
             return 'backoff' if _seed_ceiling is None and until and until > datetime.now(timezone.utc) else None
 
-        token, lease_row, refused = await end_priority.first_claim(
-            uid,
-            ends_first,
-            lambda: run_blocking(db_executor, leases.acquire_observed, uid, key, gate=backoff_gate),
-            ended=end_priority.observed_claim_ended,
-        )
+        try:
+            token, lease_row, refused = await end_priority.first_claim(
+                uid,
+                ends_first,
+                lambda: run_blocking(db_executor, leases.acquire_observed, uid, key, gate=backoff_gate),
+                ended=end_priority.observed_claim_ended,
+            )
+        except Conflict as error:
+            if str(error) != 'account_deletion':
+                raise
+            return _record_account_deletion_blocked(report)
         parked = lease_row.get('v3_blocked_reason')
         if refused:
             metrics.RECONCILES.labels('backoff').inc()
@@ -1742,12 +1869,17 @@ async def reconcile(
     promote_outline = on_open and promote_llm and flex_enabled and not derive
     promote = {'promote_llm': True} if promote_outline and not outline_retry else {}
     if not lean:
-        token = await end_priority.first_claim(
-            uid,
-            ends_first,
-            lambda: run_blocking(db_executor, leases.acquire, uid, key, **promote),
-            ended=end_priority.claim_ended,
-        )
+        try:
+            token = await end_priority.first_claim(
+                uid,
+                ends_first,
+                lambda: run_blocking(db_executor, leases.acquire, uid, key, **promote),
+                ended=end_priority.claim_ended,
+            )
+        except Conflict as error:
+            if str(error) != 'account_deletion':
+                raise
+            return _record_account_deletion_blocked(report)
     pass_timing.mark('lease')
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
@@ -1901,6 +2033,16 @@ async def reconcile(
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
             await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
         pass_timing.mark('stretch')
+        quarantine_anchor = (
+            await run_blocking(
+                db_executor,
+                _resolve_quarantine_anchor,
+                uid,
+                recordings,
+            )
+            if pre_pairing_quarantine.has_untrusted_recording(recordings)
+            else None
+        )
         ownership = None
         # Custom timing can refine multiple published cards from the model's partitions.
         # Without cohesion a model entry can resume the preceding stretch.
@@ -1919,6 +2061,10 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
+        # Both outline policies must skip paid work before building prompts or consulting a paid cache.
+        for group in groups:
+            if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
+                group['_v3_historical'] = True
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
@@ -1941,6 +2087,11 @@ async def reconcile(
             derive=derive,
             existing=existing,
             **({'clock': clock} if lean else {}),
+            **(
+                {'recordings': recordings, 'quarantine_anchor': quarantine_anchor}
+                if quarantine_anchor is not None
+                else {}
+            ),
         )
         pass_timing.mark('outline')
         refine_locked = (
@@ -1981,6 +2132,7 @@ async def reconcile(
             run_id=run_id,
             first_open_gating=first_open_gating,
             recover_failed_outline=promote_outline,
+            **({'quarantine_anchor': quarantine_anchor} if quarantine_anchor is not None else {}),
         )
 
         rows = await plan(ownership=ownership)
@@ -2375,7 +2527,12 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
     """
     pass_budget.checkpoint()
     key = 'summary-' + cid
-    token = await run_blocking(db_executor, leases.acquire, uid, key)
+    try:
+        token = await run_blocking(db_executor, leases.acquire, uid, key)
+    except Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        return 'blocked'
     if token is None:
         return 'busy'
     primary_failed = False
@@ -2389,9 +2546,13 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
+            if result != NOT_BEGUN:
+                pass_budget.settled()
     except FinalizationOwnedElsewhere:
         return 'done'
     except Conflict as error:
+        if str(error) == 'account_deletion':
+            return 'blocked'
         if str(error) != 'lease_lost':
             primary_failed = True
             raise
@@ -2421,15 +2582,15 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
     """
     pass_budget.checkpoint()
     rows = await run_blocking(db_executor, pending_processing, uid)
-    if lane == handoff.USER:
-        # The user is waiting for these; nothing else of the owner's runs in this task before them.
-        rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
+    # User-ended rows run first; once only background rows remain, a budget yield hands back to conversations-v3.
+    rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
     memory_owed = False
     for row in rows:
         if row is None or not python_owns_finalization(row):
             continue
-        pass_budget.checkpoint()
         user_ended = policy.manual_intent(row)
+        pass_budget.set_background_continuation(not user_ended)
+        pass_budget.checkpoint()
         row_lane = lane if lane == handoff.USER and user_ended else handoff.BACKGROUND
         outcome = await handoff.hand_off(
             uid,
@@ -2444,6 +2605,8 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
             ),
             run=partial(summarise, uid, row['id'], **({'lane': row_lane} if row_lane != handoff.BACKGROUND else {})),
         )
+        if outcome == 'blocked':
+            return
         if outcome == 'busy':
             await run_blocking(
                 db_executor,
@@ -2453,6 +2616,7 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
                 at=datetime.now(timezone.utc) + timedelta(minutes=1),
             )
         memory_owed = memory_owed or outcome == 'memory_owed'
+    pass_budget.set_background_continuation(True)
     await _after_summaries(uid, lane, memory_owed=memory_owed)
 
 
@@ -2476,7 +2640,7 @@ async def run_summary_task(uid, cid):
     # The hand-offs below are decided on this event loop: learn the account's switch first.
     await reliability_experiments.warm(uid)
     outcome = await summarise(uid, cid)
-    if outcome not in ('busy', 'deferred'):
+    if outcome not in ('busy', 'deferred', 'blocked'):
         await _after_summaries(uid, memory_owed=outcome == 'memory_owed')
     # busy and deferred leave the summary owed: the route answers them as a retry, so the queue delivers
     # the task again instead of its finished name holding the work back.
@@ -2524,10 +2688,11 @@ NOT_BEGUN = 'not_begun'
 def _process(uid, row, token, lane=handoff.BACKGROUND):
     from utils.conversations import lifecycle
     from utils.conversations.process_conversation import process_conversation
+    from utils.conversations.v3 import memory as v3_memory
 
     if not row or not python_owns_finalization(row):
         return
-    if row.get('deleted') or row.get('is_locked'):
+    if row.get('deleted') or row.get('is_locked') or pre_pairing_quarantine.is_pre_pairing_quarantined(row):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
     if policy.transcription_failed(row):
@@ -2601,6 +2766,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
                 live_tail.summarising(tail_text),
+                speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
             ):
                 result = process_conversation(
                     uid,
@@ -2616,6 +2782,14 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                             'memory_deferred_observer': lambda: memory_owed.append(True),
                         }
                         if defer_memory
+                        else {}
+                    ),
+                    # Inline background memory extraction (an account whose stages are not split) gets the
+                    # same memory_l1 Flex scope as the memory stage. The summary's own Flex scope is nested
+                    # inside the model call and has ended by then.
+                    **(
+                        {'memory_flex': partial(v3_memory.flex_scope, row.get('finished_at'))}
+                        if not (defer_memory or manual or row.get('backfilled'))
                         else {}
                     ),
                 )
@@ -2746,6 +2920,8 @@ async def sweep():
                     log=logger,
                 )
                 held = frozenset()
+            if skipped := len(ids & held):
+                metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc(skipped))
             if ids <= held:
                 continue
         users.add(uid)
@@ -2872,7 +3048,13 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     rows, cursor, foreign, paused = await scan(after)
 
     async def one(row):
-        token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+        try:
+            token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+        except Conflict as error:
+            if str(error) != 'account_deletion':
+                raise
+            counts['account_deletion'] = 1
+            return
         if token is None:
             counts['busy'] += 1
             return

@@ -301,14 +301,18 @@ def test_main_audits_configured_canonical_successor(monkeypatch, capsys, prefix)
 
 
 @pytest.mark.parametrize('age', [30, 59, 60])
-def test_live_batch_metadata_is_checked_against_the_runtime_terminal(age):
+@pytest.mark.parametrize('held_audio_kept', [True, False])
+def test_live_batch_metadata_is_checked_against_the_runtime_terminal(age, held_audio_kept):
     from scripts import retention_contract
     from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
     contract = copy.deepcopy(retention_contract.load())
     contract['holds']['batch_finalization_alarm']['control_verified'] = True
+    if not held_audio_kept:  # Show the runtime terminal floor alone.
+        contract['buckets'][STAGING_BUCKET]['holds'].remove('allowance_held')
     metadata = {
         'metageneration': 15,
         'lifecycle': {'rule': [{'action': {'type': 'Delete'}, 'condition': {'age': age}}]},
     }
-    assert guard.policy_failure(metadata, STAGING_BUCKET, contract) == (None if age == 60 else 'lifecycle_delete')
+    expected = None if age == 60 and not held_audio_kept else 'lifecycle_delete'
+    assert guard.policy_failure(metadata, STAGING_BUCKET, contract) == expected

@@ -426,7 +426,7 @@ The adapter translates Prometheus queries into K8s metrics APIs so HPAs can scal
 | `diarizer_request_latency_p99` | Stackdriver ILB histogram | diarizer HPA |
 | `omi_diarization_v2_queue_depth_max` | maximum ready batch-pod queue depth | diarizer-batch HPA |
 | `backend_listen_response_code_500` | Stackdriver LB counter | backend-listen HPA |
-| `backend_listen_requests_per_pod` | Stackdriver LB counter of successful upgrades (`response_code="101"`) / replica count | backend-listen HPA |
+| `backend_listen_requests_per_pod` | Stackdriver LB counter, all response codes / replica count (dev: `response_code="101"` only) | backend-listen HPA |
 | `engine_active_requests_stt_streaming` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_stt_batch` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_tts_batch` | DG engine gauge | DG engine HPA |
@@ -448,20 +448,20 @@ Bridges GCP Cloud Monitoring into Prometheus. Two releases share the existing Wo
 
 - `prod-omi-prometheus-stackdriver-exporter` exposes LB and Firestore metrics sampled by Google every 60 seconds; the production scrape is 60 seconds. HPA rate windows remain five minutes.
 - `prod-omi-cloud-run-metrics-exporter` reads only `prometheus.googleapis.com/omi_*`, filtered to the Cloud Run monitored-resource namespaces `backend`, `desktop-backend`, and `notifications-job`; Prometheus scrapes this release every 60 seconds.
-- `prod-omi-cloud-run-sync-metrics-exporter` (`prometheus-stackdriver-exporter/<env>_sync_omi_cloud_run_metrics_exporter.yaml`) reads only the consumed families from `backend-sync`, `backend-sync-backfill`, and `backend-integration`: `omi_sync_*`, `omi_journey_*`, `omi_client_journey_*`, `omi_capture_finalization_*`, `omi_queue_oldest_ready_*`, `omi_owner_recognition_conversations_total`, `omi_conversation_duration_seconds`, `omi_conversation_relevance_decision_total`, `omi_conversation_summary_vector_upserts_total`, and `omi_firestore_documents_per_operation`. Those services run the full backend codebase, so importing every family from them took a collection from ~52k to ~187k series and OOMKilled the exporter at 2Gi (2026-10-16). It is a separate release because the exporter ANDs every matching filter and Cloud Monitoring rejects `OR` across `resource.labels` (HTTP 400), so one filter cannot select "all families here, some families there". Add a family only together with the alert or dashboard that reads it from those services. Both releases are scraped as `cloud-run-application-metrics`.
+- `prod-omi-cloud-run-sync-metrics-exporter` (`prometheus-stackdriver-exporter/<env>_sync_omi_cloud_run_metrics_exporter.yaml`) reads only the consumed families from `backend-sync`, `backend-sync-backfill`, and `backend-integration`: `omi_sync_*`, `omi_journey_*`, `omi_client_journey_*`, `omi_capture_finalization_*`, `omi_queue_oldest_ready_*`, `omi_owner_recognition_conversations_total`, `omi_conversation_relevance_decision_total`, `omi_conversation_summary_vector_upserts_total`, and `omi_firestore_documents_per_operation`. Those services run the full backend codebase, so importing every family from them took a collection from ~52k to ~187k series and OOMKilled the exporter at 2Gi (2026-10-16). It is a separate release because the exporter ANDs every matching filter and Cloud Monitoring rejects `OR` across `resource.labels` (HTTP 400), so one filter cannot select "all families here, some families there". Add a family only together with the alert or dashboard that reads it from those services. Both releases are scraped as `cloud-run-application-metrics`.
 
 The application exporter is separate to prevent Cloud Monitoring API read cost from multiplying every per-instance application series by the legacy 1-second scrape rate. Stackdriver exporter exposes normalized names such as `stackdriver_prometheus_target_prometheus_googleapis_com_<metric>_<type>`; retain the `service_name` and `instance` labels and aggregate counters across instances in PromQL.
 
 ### Deployment verification: scrape Cloud Run `backend-sync`
 
-The sync exporter release imports `omi_sync_*`, `omi_conversation_duration_seconds`, and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`, which no alert or dashboard reads from them). Until the values deploy, sync-service series for `omi_sync_intake_total`, `omi_sync_lane_jobs_total`, `omi_conversation_duration_seconds{source="sync"}`, and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
+The sync exporter release imports `omi_sync_*` and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_duration_seconds`, `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`: their readers query `gmp-cloud-run`, SCA-3881). Until the values deploy, sync-service series for `omi_sync_intake_total`, `omi_sync_lane_jobs_total`, and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
 
 Concrete change, cost, verify:
 
 1. **Exporter filter** — `backend/charts/monitoring/prometheus-stackdriver-exporter/{dev,prod}_sync_omi_cloud_run_metrics_exporter.yaml` restricts Cloud Monitoring reads to the listed family prefixes with `resource.labels.namespace=one_of("backend-sync","backend-sync-backfill","backend-integration")`; `{dev,prod}_omi_cloud_run_metrics_exporter.yaml` covers `backend`, `desktop-backend`, and `notifications-job`. Apply those values through the metrics-egress workflow. Keep the `prometheus.googleapis.com/omi_*` prefix. Do **not** fold this into the 1-second load-balancer exporter.
 2. **Sidecar on the service** — `.github/workflows` that deploy `backend-sync` must attach the same GMP sidecar + `PROMETHEUS_SIDECAR_PORT=9090` loopback listener used by `backend` / `desktop-backend` (`backend/docs/runbooks/cloud-run-metrics-ingestion.md`). Without the sidecar there is nothing for Cloud Monitoring to ingest.
 3. **Cost** — GMP samples scale with `series × instances × 30s`. Shape histograms are 342 children per process (6 sources × 3 families); sync only populates `source="sync"` plus the existing `omi_sync_*` families. Sidecar adds 1 vCPU + 512 MiB per active `backend-sync` instance (same as backend). Isolated exporter API reads grow by one namespace, still at 30s.
-4. **Verify** — after deploy, `count({job="cloud-run-application-metrics", __name__=~"omi_.*", service_name="backend-sync"})` must be > 0, and `omi-cloud-run-metric-names-unnormalized` stays at 0. Then `sum(rate(omi_conversation_duration_seconds_count{source="sync"}[5m]))` and `sum(rate(omi_sync_intake_total[5m]))` should match Cloud Logging counts of `omi_conversation_shape source=sync` and `omi_sync_intake` within the 30s exporter offset. Do not enable a Prometheus alert on those series before this proof.
+4. **Verify** — after deploy, `count({job="cloud-run-application-metrics", __name__=~"omi_.*", service_name="backend-sync"})` must be > 0, and `omi-cloud-run-metric-names-unnormalized` stays at 0. Then `sum(rate(omi_conversation_duration_seconds_count{source="sync"}[5m]))` on `gmp-cloud-run` and `sum(rate(omi_sync_intake_total[5m]))` in-cluster should match Cloud Logging counts of `omi_conversation_shape source=sync` and `omi_sync_intake` within the 30s exporter offset. Do not enable a Prometheus alert on those series before this proof.
 
 ## Values Files
 
@@ -726,6 +726,17 @@ missing Helm ownership, and verify the deployed Helm rollback manifest retains
 all live rules. The linked prerequisite documents these remaining live HOLDs.
 The prod NLLB external rule is intentionally absent: the live NLLB HPA uses CPU,
 and adding a metric should be a separate reviewed change.
+
+**Agent-runnable path (SCA-8856):** dispatch `Deploy Cloud Run Metrics Egress`
+from `main` with `adapter_only=true`. As `omi-ci-monitoring-prod@` it captures
+the live ConfigMap, Deployment and APIServices plus the deployed Helm revision,
+runs `diff_prod_adapter.py --require-live-config` on that revision's stored
+manifest and `diff_prod_adapter.py` on the chart 4.14.2 render, writes the prior
+revision and rollback command to the run summary, then runs the atomic
+`helm upgrade` and reads back the Listen rule, metric and HPA. Every other job
+skips. Roll back with `adapter_rollback_revision=<revision>` from that summary.
+The gates hold on a missing APIService, unreviewed rule drift or unadopted Helm
+ownership; adoption itself stays a reviewed manual step.
 
 ### Grafana Dashboards
 

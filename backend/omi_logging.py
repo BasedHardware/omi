@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
 from typing import Any, Awaitable, Callable, Mapping, TextIO, cast
 
 _TRACE: contextvars.ContextVar[tuple[str, str, bool] | None] = contextvars.ContextVar('omi_log_trace', default=None)
@@ -126,6 +128,30 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=True, separators=(',', ':'))
 
 
+class InfoBurstFilter(logging.Filter):
+    """One token bucket across all loggers on a pod's application stream."""
+
+    def __init__(self, rate: int = 100, burst: int = 500):
+        super().__init__()
+        self.rate = rate
+        self.burst = burst
+        self.tokens = float(burst)
+        self.updated = time.monotonic()
+        self.lock = threading.Lock()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO:
+            return True
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.burst, self.tokens + self.rate * (now - self.updated))
+            self.updated = now
+            if self.tokens < 1:
+                return False
+            self.tokens -= 1
+            return True
+
+
 class BelowWarningFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         return record.levelno < logging.WARNING
@@ -211,6 +237,8 @@ def configure_logging(
     handler.setLevel(level)
     if on_kubernetes and service in ('backend', 'pusher'):
         handler.addFilter(WebSocketConnectionFilter())
+    if (on_kubernetes or cloud_run) and os.getenv('OMI_LOG_INFO_CAP_ENABLED', 'true').strip().lower() != 'false':
+        handler.addFilter(InfoBurstFilter())
     handlers = [handler]
     if on_gcp and not structured:
         handler.addFilter(BelowWarningFilter())

@@ -1,7 +1,4 @@
-"""Keep the historical 4/16 retune witnesses separate from the production 6/24 bounds.
-
-The ceiling of 24 is a target until applied: it follows the node pool maximum.
-"""
+"""Replay production HPA bounds and pinned historical and sensitivity scenarios."""
 
 import importlib.util
 from pathlib import Path
@@ -80,12 +77,9 @@ def test_historical_volume_capacity_retains_the_retune_witness():
 
 def test_current_volume_capacity_stays_cool_and_at_the_audited_floor():
     result = FRONTIER.stats(FRONTIER.series, FRONTIER.cfg)
-    # #25842 raised the live floor to six. The weekday-peak floor of twelve (2026-12-01) never
-    # reached prod and the floor is six again (2026-12-09, owner decision on cost). The ceiling
-    # is 24 (a target of 2026-12-01 that follows the pool maximum, superseding David's 12 of the
-    # same day). This fixture's volume never asks for a seventh worker.
+    # The production floor is six. This fixture never asks for a seventh worker.
     assert FRONTIER.cfg['min_replicas'] == 6
-    assert FRONTIER.cfg['max_replicas'] == 24
+    assert FRONTIER.cfg['max_replicas'] == 12
     assert result['mean'] == 6
     assert result['max'] == 6
     assert result['hot'] == 0
@@ -95,8 +89,8 @@ def test_current_volume_capacity_stays_cool_and_at_the_audited_floor():
 def test_historical_full_volume_sensitivity_retains_the_leads_hot_minute_budget():
     # A synthetic 3.7x fleet-total model, not full-volume qualification. At cap16
     # even the prior 32/0.5 shape has hot minutes; never call this zero-hot safe.
-    # This is the historical 4/16 retune witness. The production 6/24 bounds
-    # have their own model reading below; neither is full-volume qualification.
+    # This is the historical 4/16 retune witness. The 6/12 and 6/24 scenarios
+    # have their own model readings below; neither is full-volume qualification.
     result = FRONTIER.stats(FRONTIER.full, HISTORICAL_CFG)
     assert result['mean'] == pytest.approx(11.46, abs=0.01)
     assert result['max'] == 16

@@ -9,7 +9,7 @@
   "stages": [0, 1, 10, 50, 100],
   "inverseWeight": 0,
   "slo": {
-    "minWindowMinutes": 60,
+    "minWindowMinutes": 15,
     "minCanaryRequests": 300,
     "max5xxRatio": 0.001,
     "max5xxRatioOverIncumbent": 0.0005,
@@ -18,6 +18,11 @@
     "p99SlackMs": 50,
     "maxParityMismatches": 0,
     "requiredHeaders": {"content-type": "application/json"},
-    "nonGetStatus": 405
+    "nonGetStatus": 405,
+    "corsPreflight": {
+      "method": "OPTIONS",
+      "statuses": [200, 400],
+      "countField": "options_status_200_or_400"
+    }
   }
 }

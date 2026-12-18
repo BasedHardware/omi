@@ -4,7 +4,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 
 | API | Wire name | Properties | Status | Consumers |
 | --- | --- | --- | --- | --- |
-| walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals | active | wal-speech-retention |
+| walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals, transcript_only_early_removals | active | wal-speech-retention |
 | onDeviceTranscriptionUsed | On Device Transcription Used | route, audio_ms, segment_count | active | on-device-transcription-usage |
 | walWriteReceipt | WAL Write Receipt | result, recovered, withheld | active | wal-write-receipt |
 | savedPendantReconnectObserved | Saved Pendant Reconnect | trigger, attempt, result, disconnected_ms | active | saved-pendant-reconnect |
@@ -237,8 +237,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | subscriptionPaymentIssueMonthlyTapped | Subscription Payment Issue Monthly Tapped | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlySwitched | Subscription Payment Issue Monthly Switched | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyFailed | Subscription Payment Issue Monthly Failed | reason | active | subscription-payment-recovery |
-| subscriptionQuietRowShown | Subscription Quiet Row Shown | none | active | subscription-quiet-row |
-| subscriptionQuietRowTapped | Subscription Quiet Row Tapped | none | active | subscription-quiet-row |
+| subscriptionQuietRowShown | Subscription Quiet Row Shown | owner_audience | active | subscription-quiet-row |
+| subscriptionQuietRowTapped | Subscription Quiet Row Tapped | owner_audience | active | subscription-quiet-row |
 | planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
@@ -289,6 +289,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallTrialTermsCheckout | Paywall Trial Terms Checkout | arm, interval, trial, outcome | active | paywall-trial-yearly-only |
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
+| lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
 
 ## App Review Opportunity decisions
 

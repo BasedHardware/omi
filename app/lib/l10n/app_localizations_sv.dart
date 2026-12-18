@@ -292,7 +292,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Detta kommer att kombinera $count konversationer till en. Allt innehåll kommer att slås ihop och genereras på nytt.';
+    return 'Detta kommer att kombinera $count konversationer till en. De ursprungliga konversationerna raderas och kan inte återställas.';
   }
 
   @override
@@ -972,10 +972,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get showShortConversationsDesc => 'Visa konversationer som är kortare än tröskelvärdet';
 
   @override
-  String get showDiscardedConversations => 'Visa kasserade konversationer';
+  String get showDiscardedConversations => 'Visa filtrerade konversationer';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkludera konversationer markerade som kasserade';
+  String get showDiscardedConversationsDesc =>
+      'Inkludera filtrerade konversationer och konversationer med bakgrundsbrus på Hem';
 
   @override
   String get shortConversationThreshold => 'Kort konversationströskel';
@@ -7643,6 +7644,9 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Den här anslutningen kräver en ny inloggning.';
+
+  @override
   String get mcpConnectionFailed => 'Kunde inte ansluta till MCP-server';
 
   @override
@@ -12576,7 +12580,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Inga körningar än';
 
   @override
-  String get dreamReportEmptyBody => 'Dream tittar på vad som har ändrats i ditt konto ungefär varje timme.';
+  String get dreamReportEmptyBody =>
+      'Dream gör ett pass i bakgrunden när det har byggts upp tillräckligt med ny aktivitet, eller när du trycker Kör nu.';
 
   @override
   String get dreamReportScheduled => 'Schemalagd';
@@ -15239,6 +15244,19 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Din årsbetalning på $yearly gick inte igenom. Den $date eller senare flyttar vi dig till månadsabonnemanget för $monthly per månad. Uppdatera ditt kort för att behålla årsabonnemanget, eller säg upp i $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Du har nu månadsabonnemanget';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Den $date drogs $price och abonnemanget förnyas varje månad. Säg upp i $settings. Skriv till $email för återbetalning.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Din Omi-plan startade inte. Uppdatera ditt kort för att slå på den.';
 
   @override
@@ -15425,6 +15443,9 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Uppladdningar som väntar på servern';
+
+  @override
+  String get syncSectionUploaded => 'Uppladdade';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ditt ljud är säkert på din enhet eller telefon';
@@ -15939,7 +15960,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi spelar in en konversation just nu. Avsluta den först och kom sedan tillbaka för att lära Omi din röst.';
+      'Omi spelar in en konversation just nu. Öppna den högst upp på Hem, tryck på ”Avsluta konversation” och kom sedan tillbaka för att lära Omi din röst.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16400,6 +16421,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Avsluta samtalet och lär Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Din Omi är pausad. Återuppta inspelningen för att lära Omi din röst.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Det gick inte att återuppta inspelningen. Försök igen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Det gick inte att avsluta samtalet. Försök igen.';
@@ -17186,6 +17213,58 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Förbereder $doneString av $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '$savedString av $totalString filer sparades. $failedString kunde inte läsas.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Inte tillräckligt med ledigt utrymme. Att spara det här ljudet kräver cirka $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar kan inte kopplas till ditt konto',
+      one: '1 inspelning kan inte kopplas till ditt konto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'De kan komma från ett annat konto som använts på den här telefonen.',
+      one: 'Den kan komma från ett annat konto som använts på den här telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Ladda ner alla';
 
   @override
@@ -17432,4 +17511,89 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Väntar på uppladdning';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Endast på enheten';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream städar upp i ditt konto i bakgrunden. Det rättar stavfel och namn som hörts fel i dina samtal, slår ihop dubbletter och gör det du pratar om till minnen och föreslagna uppgifter.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Varje körning är ett pass: en genomgång av vad som har ändrats i ditt konto sedan senaste passet. Du kan ångra alla ändringar som Dream gör i Senaste ändringar.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Dina uppgifter synkroniseras till ditt Google Tasks-konto. Google Tasks behåller förfallodatumet men inte klockslaget, så Omis egna påminnelser påminner dig fortfarande vid den tidpunkt du har ställt in.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Inspelningar på enheten';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Välj vilka inspelningar som ska transkriberas i molnet. Inget skickas förrän du bekräftar.';
+
+  @override
+  String get phoneRecordingsSearch => 'Sök efter dag eller tid';
+
+  @override
+  String get phoneRecordingFromOmi => 'Från Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar valda',
+      one: '1 inspelning vald',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Skicka $duration till molnet';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Skicka $count inspelningar till molnet?',
+      one: 'Skicka 1 inspelning till molnet?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Sparade säkerhetskopior av konversationer';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Dina konversationer är redan sparade. Om du raderar dessa kopior på telefonen frigörs utrymme, men korta avbrott som transkriptionen på enheten missade kan inte återställas.';
+
+  @override
+  String get storageDeleteBackups => 'Radera säkerhetskopior från den här telefonen';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Ta bort säkerhetskopior av konversationer ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Dina sparade konversationer finns kvar. Korta avbrott som transkriptionen på enheten missade kan inte återställas från dessa kopior efteråt. Synkroniseringen pausar medan de raderas.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Raderar även säkerhetskopior av sparade konversationer ($duration). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Anslutningshistorik är inte tillgänglig';
 }

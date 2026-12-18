@@ -21,8 +21,8 @@ func main() {
 }
 
 type config struct {
-	python, goInput, output, commit string
-	whatIf, final, requireBudget    bool
+	python, goInput, output, commit, pythonCommit string
+	whatIf, final, requireBudget, rollout         bool
 }
 
 func parseArgs(args []string) (config, bool) {
@@ -33,20 +33,29 @@ func parseArgs(args []string) (config, bool) {
 	flags.StringVar(&cfg.goInput, "go", "", "Go decision JSONL")
 	flags.StringVar(&cfg.output, "output", "", "new report JSON file")
 	flags.StringVar(&cfg.commit, "commit", "", "full Go implementation commit")
+	flags.StringVar(&cfg.pythonCommit, "python-commit", "", "full Python implementation commit for rollout evidence")
 	flags.BoolVar(&cfg.whatIf, "what-if", false, "evaluate proposed divergence rules")
 	flags.BoolVar(&cfg.final, "final", false, "compare quiet JSON snapshots instead of decisions")
 	flags.BoolVar(&cfg.requireBudget, "require-firestore-budget", false, "require paired Firestore counters in quiet snapshots")
+	flags.BoolVar(&cfg.rollout, "rollout", false, "reconcile matched Batch rollout receipts")
 	err := flags.Parse(args)
-	_, hexErr := hex.DecodeString(cfg.commit)
 	return cfg, err == nil && flags.NArg() == 0 && cfg.python != "" && cfg.goInput != "" &&
-		cfg.output != "" && len(cfg.commit) == 40 && hexErr == nil && strings.ToLower(cfg.commit) == cfg.commit &&
-		(!cfg.requireBudget || cfg.final)
+		cfg.output != "" && validCommit(cfg.commit) && (!cfg.requireBudget || cfg.final) &&
+		(!cfg.rollout || !cfg.final && !cfg.whatIf && validCommit(cfg.pythonCommit))
+}
+
+func validCommit(commit string) bool {
+	_, err := hex.DecodeString(commit)
+	return len(commit) == 40 && err == nil && strings.ToLower(commit) == commit
 }
 
 func run(args []string, stderr io.Writer) int {
 	cfg, ok := parseArgs(args)
 	if !ok {
-		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <40hex> [-what-if] [-final [-require-firestore-budget]]")
+		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <go-40hex> [-what-if] [-final [-require-firestore-budget] | -rollout -python-commit <python-40hex>]")
+	}
+	if cfg.rollout {
+		return runRollout(cfg, stderr)
 	}
 	if cfg.final {
 		return runFinal(cfg, stderr)

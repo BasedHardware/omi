@@ -213,6 +213,7 @@ batch:
   - backend/database/batch_privacy_attempt.py
   - backend/database/batch_privacy_negative_cache.py
   - backend/database/batch_ramp.py
+  - backend/database/missing_target_placement_reads.py
   - backend/database/record_recovery_gate.py
   - backend/database/record_wal_capacity.py
   - backend/database/record_wal_handoff.py
@@ -254,6 +255,8 @@ batch:
   - backend/utils/batch_pipeline/live_upload.py
   - backend/utils/batch_pipeline/merge.py
   - backend/utils/batch_pipeline/metrics.py
+  - backend/utils/batch_pipeline/missing_target_placement.py
+  - backend/utils/batch_pipeline/missing_target_placement_guard.py
   - backend/utils/batch_pipeline/packing_counterfactual.py
   - backend/utils/batch_pipeline/projection.py
   - backend/utils/batch_pipeline/projection_delivery.py

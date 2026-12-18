@@ -194,45 +194,26 @@ first auth message; the backend fixes its platform to `web` before creating
 the conversation. Missing provenance remains unknown rather than being
 assigned to a different device.
 
-### Mobile Standard batch admission (default off)
+### Mobile Standard batch admission
 
-New Flutter clients reuse `client_state` visibility and add
-`mobile_batch_capability_v1: true` to request authorization on the existing listen
-control channel (renewed every 60 seconds). Listen's `service_status` events
-`ready` and `mobile_batch_admission` carry the optional boolean
-`mobile_standard_batch`; absent/false means normal streaming. Permission expires
-on the client after two minutes without renewal and on every socket close.
-`MOBILE_STANDARD_BATCH_ENABLED` and `MOBILE_STANDARD_BATCH_PERCENT` default to
-off/0; the private Firestore `mobile-standard-batch` cohort selects explicit
-members. `MOBILE_STANDARD_BATCH_UIDS` remains a migration fallback only. Admission also requires
-private-cloud sync, ordinary STT and no enabled integrations or developer audio/
-realtime-transcript webhook. Inventory reads are limited to once per 30 seconds;
-unknown inventory keeps streaming. Transcript visibility and voice commands
-win per packet on the phone.
+Flutter requests renewal every 60 seconds with `mobile_batch_capability_v1: true`
+on `client_state`. Listen sends `mobile_standard_batch: true` only alongside
+`local_preview: true` for an admitted socket. The client requires both fields
+and its own effective preview grant. Permission expires after two minutes
+without renewal and clears on revocation, socket replacement, close or account
+change. A standalone grant from an older server leaves capture on the ordinary
+socket and safety WAL path. Server batch policy still applies to socket audio.
 
 Batch-owned pendant frames never enter the socket or streaming safety WAL. Every
 original Opus frame, including silence and padding, is journaled using the
 existing WAL framing and sealed files enter normal `/v2/sync-local-files` recovery.
 The sync upload path archives originals under `raw-mobile-batch/{uid}/` in the
 private-cloud bucket before acceptance or decoding. Enhanced protection encrypts
-unchanged bytes; the account-deletion storage gate/purge owns this prefix. It has
+unchanged bytes. The account-deletion storage gate/purge owns this prefix. It has
 no application TTL. Sync playback and backend VAD's conversation assignment stay
-unchanged. Deploy archive acceptance on backend-sync before advertising permission
-on listen; rollback revokes new batching but continues accepting pending files.
-Production admission binds `MOBILE_STANDARD_BATCH_ENABLED=true` and
-`MOBILE_STANDARD_BATCH_PERCENT=0` only on backend-listen. Seed intended members
-in `rollout_cohorts/{uid}.cohorts.prod.mobile-standard-batch` with the
-[operator script](../runbooks/rollout-cohorts.md); keep the UID env key absent.
-Dev membership uses its separate `cohorts.dev` map in the same customer project.
-Sync archive acceptance is unconditional; backend, sync workers and pusher
-require no admission flags. Demand-driven STT presence must finish its global
-presence rollout and drain old sockets before enabling the mobile cohort.
-Production Helm
-workflow source is pinned to `main`; its branch input cannot select an
-intermediate presence-only commit. The lead must pre-roll presence on the
-existing dark revision before dispatching the cohort workflow.
-Policy, storage-parity evidence, bounds, VAD benchmark and lead-owned 5%/12-hour
-ramp: [mobile Standard batch](../../../app/docs/mobile-standard-batch.md).
+unchanged. Deploy and verify archive acceptance on backend-sync before Listen
+advertises permission. Keep accepting pending files from released clients
+during rollback, even when new grants stop. See [mobile journal recovery](../../../app/docs/mobile-standard-batch.md).
 
 ### Mobile local-preview lane (kill switch, default on)
 
@@ -242,17 +223,15 @@ A mobile client that renders its own on-device streaming preview opens
 `LOCAL_PREVIEW_BATCH_ENABLED` is on, the uid is on the batch record lane
 (`resolve_batch_policy(uid).batch_enabled`: batch allowlist or batch percent),
 private cloud sync is on, and the session is not custom STT, multi-channel,
-onboarding or a phone call. The decision is pinned for the session and counted
-in `omi_listen_local_preview_sessions_total{outcome}`.
+onboarding, an older build needing first-run live words or a phone call. The decision is pinned for the session and counted
+in `omi_listen_local_preview_sessions_total{outcome,client_platform}`.
 
 An admitted session sends `local_preview: true` with `mobile_standard_batch: true`
-on `ready` and every `mobile_batch_admission` renewal, without the cohort or
-integration checks of the Standard batch admission: realtime apps and webhooks
+on `ready` and every `mobile_batch_admission` renewal. Realtime apps and webhooks
 get no live segments for these sessions (David, 2026-10-25); they receive each
 committed batch part on arrival instead (below). The client then
-journals every pendant frame, visible or not, through the mobile Standard batch
-route above (lossless WAL, `/v2/sync-local-files`, batch record), so the batch
-lane owns the transcript.
+journals accepted pendant or phone mic frames regardless of visibility.
+If the journal refuses a frame, the normal socket and safety WAL path handles it.
 
 **Batch-arrival realtime webhooks (SCA-3363).** After projection commits a unit
 part, `utils/batch_pipeline/realtime_webhooks.py` sends that assignment's
@@ -262,7 +241,9 @@ parts are sent only with the `server_batch_only` marker (no live stream covered
 them); locked rows, redrives and captures that ended more than
 two hours ago (fixed `MAX_AGE_SECONDS`) are not.
 Delivery is at most once per `(segment_id, part_index)` (Redis `SET NX`, TTL 1
-day) and best effort: a full in-flight cap (64) drops the part. Kill switch
+day) and best effort: a full in-flight cap (64) drops the part. App shutdown
+refuses new parts (`dropped_shutdown`) and gives in-flight ones 3 s before the
+shared executors close, then cancels the rest. Kill switch
 `BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on). Counted in
 `omi_batch_realtime_webhook_dispatch_total{outcome}`.
 
@@ -737,6 +718,27 @@ Order: C0 `SERVING:` and its 24 h readback, then the permanent floor
 `gcp_diarizer.yml`), then the coverage key, then pushd live custody, which refuses to
 start until the key names pushd. Setting the key back to `pusher` is safe at any time on
 a contract-2 image.
+
+**Pushd rollback inventory (custody C2).** Release first routes capture back to Python,
+confirms that the pushd Deployment has zero desired and observed replicas, and
+waits for repair with dual producer coverage. The hourly seal sweeper logs a
+`record_pushd_token_inventory` receipt only after both its complete dual-label
+Pod LIST and the Firestore count succeed. An apply sweep examines up to 50
+marked paths when the count is positive, and removes a stale marker only after
+re-reading the producer map within the removal transaction. A reconciled marker
+still counts in that run's receipt.
+
+From the `backend` directory with the `ro-prod` tier, run
+`python scripts/record_pushd_token_inventory.py --context <prod-context>`.
+Use the production context explicitly. The script prints the count, observation
+time, pod count, and up to 50 marked document paths. Keep path output private.
+For the rollback readback, use 24 hours of hourly zero-count, zero-pod receipts,
+with gaps no larger than 75 minutes, and a zero final check no more than 10
+minutes old. A missing receipt, failed read, nonzero count or pushd pod resets
+the window. Release applies the source-pinned Firestore index
+`conversations.record_pushd_tokens_held` and verifies READY before enabling the
+dual-label key. The permanent producer-proof floor continues to apply if the
+key is set back to `pusher`.
 
 Required release procedure (lead rulings 34e19f and 5dbd80): deploy the Cloud Run
 CPU reconciliation/admission consumer first with

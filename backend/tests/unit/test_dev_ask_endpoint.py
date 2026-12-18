@@ -20,6 +20,7 @@ import routers.developer as dev
 import pytest
 from fastapi import HTTPException
 from utils.conversations.search import ConversationSearchUnavailableError
+from utils.llm import chat
 
 
 def _conv(cid="c1", title="Pricing sync", overview="We discussed pricing.", text="Raise prices 10%."):
@@ -31,20 +32,28 @@ def _conv(cid="c1", title="Pricing sync", overview="We discussed pricing.", text
     )
 
 
-def test_ask_returns_a_grounded_cited_answer():
+def test_ask_answers_from_conversations_without_reading_saved_facts():
     with patch.object(dev, "search_conversations", return_value={"items": [{"id": "c1"}]}), patch.object(
         dev.conversations_db, "get_conversations_by_id", return_value=[{"id": "c1"}]
     ), patch.object(dev, "deserialize_conversations", return_value=[_conv()]), patch.object(
-        dev, "qa_rag", return_value="You decided to raise prices 10%."
-    ) as qa:
+        chat, "get_prompt_memories"
+    ) as read_facts, patch.object(
+        chat, "track_usage"
+    ), patch.object(
+        chat, "get_llm"
+    ) as get_llm:
+        model = get_llm.return_value
+        model.invoke.return_value.content = "You decided to raise prices 10%.[1]"
         resp = dev.ask_conversations(dev.DeveloperAskRequest(question="what did I decide about pricing?"), uid="u1")
 
-    assert resp.answer == "You decided to raise prices 10%."
+    read_facts.assert_not_called()
+    model.invoke.assert_called_once()
+    prompt = model.invoke.call_args.args[0]
+    assert "Raise prices 10%." in prompt
+    assert "You MUST cite" in prompt
+    assert resp.answer == "You decided to raise prices 10%.[1]"
     assert [s.id for s in resp.sources] == ["c1"]
     assert resp.sources[0].title == "Pricing sync"
-    # Retrieval flows into qa_rag as grounded, citation-enabled context.
-    assert qa.call_args.kwargs["cited"] is True
-    assert "Raise prices 10%." in qa.call_args.args[2]  # the context string
 
 
 def test_ask_does_not_call_the_llm_when_no_conversation_matches():
@@ -107,10 +116,8 @@ def test_ask_endpoint_is_bound_to_the_dev_ask_rate_limited_dependency():
     async def fake_enforce(*, request, auth, policy_name):
         enforced["policy"] = policy_name
 
-    auth = SimpleNamespace(uid="u1", app_id="a1", key_id="k1")
-    with patch.object(deps, "_require_conversations_read_scope", lambda a: None), patch.object(
-        deps, "check_developer_api_key_rate_limit", fake_enforce
-    ):
+    auth = SimpleNamespace(uid="u1", app_id="a1", key_id="k1", scopes=["conversations:read"])
+    with patch.object(deps, "check_developer_api_key_rate_limit", fake_enforce):
         uid = asyncio.run(deps.get_uid_with_conversations_read_ask(auth=auth, request=None))
 
     assert uid == "u1"

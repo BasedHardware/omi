@@ -413,3 +413,30 @@ def test_successful_liveness_is_filtered_but_failure_is_kept(monkeypatch):
     assert not output.getvalue()
     logger.info('%s %s %s %s %s', 'client', 'GET', '/live', '1.1', 503)
     assert json.loads(output.getvalue())['logger'] == 'uvicorn.access'
+
+
+@pytest.mark.parametrize('mode', ['text', 'json'])
+def test_info_burst_is_shared_and_high_severities_bypass(monkeypatch, mode):
+    monkeypatch.setenv('KUBERNETES_SERVICE_HOST', 'synthetic')
+    monkeypatch.setenv('OMI_LOG_FORMAT', mode)
+    monkeypatch.delenv('OMI_LOG_INFO_CAP_ENABLED', raising=False)
+    now = [10.0]
+    monkeypatch.setattr(logs.time, 'monotonic', lambda: now[0])
+    output = io.StringIO()
+    logs.configure_logging('backend', stdout=output, stderr=output)
+    for _ in range(500):
+        logging.info('ordinary')
+    other = logging.getLogger('another')
+    other.info('excess')
+    other.warning('warning')
+    other.error('error')
+    other.critical('critical')
+    now[0] += 0.5
+    for _ in range(51):
+        other.info('refill')
+    assert 'excess' not in output.getvalue()
+    assert len(output.getvalue().splitlines()) == 553
+    assert output.getvalue().count('refill') == 50
+    monkeypatch.setenv('OMI_LOG_INFO_CAP_ENABLED', 'false')
+    logs.configure_logging('backend', stdout=output, stderr=output)
+    assert not any(isinstance(item, logs.InfoBurstFilter) for item in logging.getLogger().handlers[0].filters)
