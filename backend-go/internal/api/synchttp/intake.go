@@ -220,17 +220,21 @@ func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, i
 }
 
 func (p Ports) processUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake, processing chan struct{}) (output, error) {
+	if p.OrdinaryOnly {
+		// Leave the request budget for Python if another upload owns the decode slot.
+		select {
+		case processing <- struct{}{}:
+			defer func() { <-processing }()
+			return p.ordinaryUpload(ctx, c, in, intake), nil
+		default:
+			return output{ForwardUpload: true}, nil
+		}
+	}
 	select {
 	case processing <- struct{}{}:
 		defer func() { <-processing }()
+		return p.receive(ctx, c, in, false, intake), nil
 	case <-ctx.Done():
-		if p.OrdinaryOnly {
-			return output{ForwardUpload: true}, nil
-		}
 		return output{}, ctx.Err()
 	}
-	if p.OrdinaryOnly {
-		return p.ordinaryUpload(ctx, c, in, intake), nil
-	}
-	return p.receive(ctx, c, in, false, intake), nil
 }
