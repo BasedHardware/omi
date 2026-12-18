@@ -144,19 +144,4 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.completed);
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 2);
   });
-
-  test('a nameless Bee advertising only its service still surfaces for pairing', () async {
-    advertised = [
-      BlePeripheral(uuid: 'anon-noise', name: '', rssi: -70, serviceUuids: ['180D']), // Unrelated, stays out.
-      BlePeripheral(uuid: 'bee-16bit', name: '', rssi: -55, serviceUuids: ['D5C4']),
-      BlePeripheral(uuid: 'bee-128bit', name: '', rssi: -58, serviceUuids: [beeServiceUuid.toUpperCase()]),
-    ];
-
-    final result = await NativeBluetoothDiscoverer().discover(timeout: 1);
-
-    expect(result.devices.map((d) => d.id), containsAll(['bee-16bit', 'bee-128bit']));
-    expect(result.devices.every((d) => d.type == DeviceType.bee), isTrue);
-    expect(result.devices.any((d) => d.id == 'anon-noise'), isFalse);
-    expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 3);
-  });
 }

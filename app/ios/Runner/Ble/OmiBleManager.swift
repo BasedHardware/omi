@@ -416,17 +416,9 @@ final class OmiBleManager: NSObject {
     /// Scanning state.
     private var isScanning = false
     private var scanTimer: Timer?
-    /// During an unfiltered discovery scan, a short repeating sweep that filters on the Bee
-    /// service. iOS reports a 128-bit service UUID advertised only in its overflow area to a
-    /// scan that filters on that UUID, not to an unfiltered one, so a reset Bee that advertises
-    /// its service with no name surfaces here the way Myna's service-filtered scanner finds it.
-    private var beeDiscoverySweepTimer: Timer?
-    private var beeDiscoverySweepActive = false
-    /// A Bee sweep runs for `beeSweepWindow` out of every `beeSweepPeriod`; the unfiltered base
-    /// scan keeps the rest of each cycle so every other accessory still surfaces.
-    private static let beeSweepPeriod: TimeInterval = 2
-    private static let beeSweepWindow: TimeInterval = 0.8
-    private static let beeDiscoveryServices = [OmiBeeLinkPolicy.serviceUuid, OmiBeeLinkPolicy.advertisedServiceUuid]
+    /// Bee service UUIDs a system-connected (bonded, non-advertising) Bee reports under; used to
+    /// surface such a Bee into discovery, since it never advertises while the system holds its link.
+    private static let beeReconnectServices = ["03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4"]
     /// Queued scan request if Bluetooth wasn't ready when startScan was called.
     private var pendingScan: (timeout: Int, serviceUuids: [String])?
 
@@ -620,38 +612,44 @@ final class OmiBleManager: NSObject {
             }
         }
 
-        // Only the unfiltered discovery scan (no explicit filter) needs the Bee sweep; an
-        // already service-filtered scan reveals the Bee service on its own.
+        // A bonded Bee does not advertise while the system holds its link, so an unfiltered
+        // discovery scan never hears it; surface any system-connected Bee into the list directly.
         if serviceUuids.isEmpty {
-            startBeeDiscoverySweep()
-        } else {
-            stopBeeDiscoverySweep()
+            reportSystemConnectedBees()
         }
     }
 
-    /// Interleaves a short Bee-service-filtered scan into the unfiltered discovery scan so a
-    /// reset Bee advertising its service only in the 128-bit overflow area still surfaces.
-    private func startBeeDiscoverySweep() {
-        beeDiscoverySweepTimer?.invalidate()
-        beeDiscoverySweepActive = false
-        beeDiscoverySweepTimer = Timer.scheduledTimer(withTimeInterval: Self.beeSweepPeriod, repeats: true) { [weak self] _ in
-            guard let self, self.isScanning, self.presenceProbe == nil else { return }
-            self.beeDiscoverySweepActive = true
-            self.centralManager?.scanForPeripherals(withServices: Self.beeDiscoveryServices,
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.beeSweepWindow) { [weak self] in
-                guard let self, self.isScanning, self.beeDiscoverySweepActive, self.presenceProbe == nil else { return }
-                self.beeDiscoverySweepActive = false
-                self.centralManager?.scanForPeripherals(withServices: nil,
-                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    /// A Bee the system already holds a link to does not advertise, so a normal discovery scan
+    /// never hears it. Surface any system-connected Bee into the discovery list the same way
+    /// didDiscover reports an advertising one, so a reset/bonded Bee can still be picked.
+    private func reportSystemConnectedBees() {
+        guard let central = centralManager, central.state == .poweredOn else { return }
+        var matched: [String: (peripheral: CBPeripheral, services: [CBUUID])] = [:]
+        for service in Self.beeReconnectServices {
+            let cbuuid = CBUUID(string: service)
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [cbuuid]) {
+                let uuid = peripheralUuidString(peripheral)
+                var entry = matched[uuid] ?? (peripheral, [])
+                entry.services.append(cbuuid)
+                matched[uuid] = entry
             }
         }
-    }
-
-    private func stopBeeDiscoverySweep() {
-        beeDiscoverySweepTimer?.invalidate()
-        beeDiscoverySweepTimer = nil
-        beeDiscoverySweepActive = false
+        for (uuid, entry) in matched {
+            entry.peripheral.delegate = self
+            peripherals[uuid] = entry.peripheral
+            markBeeLink(uuid, services: entry.services)
+            let blePeripheral = BlePeripheral(
+                uuid: uuid,
+                name: OmiBleDiscoveryNaming.discoveredName(
+                    advertisedLocalName: nil,
+                    cachedName: entry.peripheral.name,
+                    advertisementData: [:]
+                ),
+                rssi: 0,
+                serviceUuids: entry.services.map { $0.uuidString }
+            )
+            flutterApi?.onPeripheralDiscovered(peripheral: blePeripheral) { _ in }
+        }
     }
 
     /// Which of [ids] are near the phone now, with their RSSI: a peripheral the system already holds a
@@ -703,7 +701,6 @@ final class OmiBleManager: NSObject {
         pendingScan = nil
         guard isScanning else { return }
         isScanning = false
-        stopBeeDiscoverySweep()
         scanTimer?.invalidate()
         scanTimer = nil
         if presenceProbe != nil {
