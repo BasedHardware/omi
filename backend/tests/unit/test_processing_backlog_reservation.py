@@ -651,6 +651,9 @@ async def test_pl1185_held_refusal_only_blocks_its_own_scope(
         return response
 
     monkeypatch.setattr(intake, 'accept_upload', accept)
+    finish_choice = store.finish
+    interrupted_finish = Mock(side_effect=OSError('synthetic interruption before choice settlement'))
+    monkeypatch.setattr(store, 'finish', interrupted_finish)
     await worker.run(UID, continuation=True)
     expected = ('sync_batch_privacy_blocked', privacy) if privacy else ('sync_batch_unavailable', 'go_missing_target')
     assert refused == [expected]
@@ -662,6 +665,7 @@ async def test_pl1185_held_refusal_only_blocks_its_own_scope(
         assert seen == ['excluded'] and h.choice['reserved'] == h.reserved
         assert h.choice['remaining'] == remaining and h.choice['release_day_units'] == 5.0
         assert h.client.rows[source_path('audio', 'live')]['state'] == 'held'
+        interrupted_finish.assert_not_called()
         return
 
     # Refund the refused 3-unit hold, then debit the two-unit sibling in the same turn.
@@ -672,11 +676,16 @@ async def test_pl1185_held_refusal_only_blocks_its_own_scope(
     assert h.choice['reserved'] == {}
     assert h.choice['remaining'] == (None if remaining is None else 8.0)
     assert h.choice['release_day_units'] == pytest.approx(4.0)
-    # Re-running never retries the skipped hold or double-refunds.
+    # Resume the active choice after losing the finish call, with the decision and cursor already persisted.
+    interrupted_finish.assert_called_once()
+    assert h.choice['state'] == 'processing'
+    monkeypatch.setattr(store, 'finish', finish_choice)
+    pages_before_resume = len(h.pages)
     await worker.run(UID, continuation=True)
+    assert h.pages[pages_before_resume:] == ['audio', 'text']
+    assert h.choice['state'] == 'waiting_choice' and h.choice['reserved'] == {}
     assert seen == ['excluded', 'live']
     assert h.choice['remaining'] == (None if remaining is None else 8.0)
-    assert h.choice['release_day_units'] == pytest.approx(4.0)
     assert h.choice['release_day_units'] == pytest.approx(4.0)
 
 
