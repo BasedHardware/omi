@@ -4,10 +4,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Dev GPU feed replay
 
-The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends
-one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
-The worker calls `process_batch` once per flight and returns dispositions in
-request order. The model window limit remains independent of the flight size.
+The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
+The worker calls `process_batch` once per flight and returns dispositions in request order. The model window limit remains independent of the flight size.
 This replay does not change production admission or serving configuration.
 
 ## Batch final pass binding
@@ -559,11 +557,7 @@ dev/prod CPU recovery manifests and code remain off under ruling 404ca5.
 The worker chart also pins `worker.independentLanguageRecoveryEnabled=false`,
 keeping the separately deployed reader aligned. The approved config change must
 align both controls; no new Soniox credential is exposed to the GPU worker.
-The rollout lead owns a 2026-10-26 morning review, then op1 uses an exact-ID
-one-unit canary, verifies recovered words or evidenced hold and clean T1/T2/T4,
-and expands the approved ten-unit prefix only after lead approval. Keep batch
-admission at its approved percentage until the existing ramp gates clear;
-report an unactivated path at the morning review rather than silently deferring it.
+See the [October 26 canary plan](changes/2026-10-26-independent-language-canary.md).
 
 The serving coordinator awaits Soniox requests and polling outside the shared
 sync executor, using the shared async STT client and releasing its semaphore
