@@ -655,13 +655,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             title: l10n.disconnectDevice,
             showChevron: false,
             onTap: () => _disconnectDevice(provider),
-          )
-        else
-          OmiSettingsRow(
-            key: const Key('connect_device_button'),
-            leading: const FaIcon(FontAwesomeIcons.bluetooth),
-            title: l10n.connectDevice,
-            onTap: _openConnect,
           ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
@@ -733,7 +726,17 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           if (provider.isConnected)
             _customizationGroup(paired ?? connected, provider)
           else
-            const DeviceDisconnectedCard(),
+            OmiSettingsGroup(
+              children: [
+                const DeviceDisconnectedMessage(),
+                OmiSettingsRow(
+                  key: const Key('connect_device_button'),
+                  leading: const FaIcon(FontAwesomeIcons.bluetooth),
+                  title: context.l10n.connectDevice,
+                  onTap: _openConnect,
+                ),
+              ],
+            ),
           gap,
           _deviceGroup(provider),
           gap,
@@ -783,7 +786,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
       final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
       // One inventory pass feeds both the tile amounts and the pipeline status.
       final (local, pipeline) = context.select<SyncProvider?, (DeviceCatchUpLocal, AudioPipelineStatus)>((s) {
-        final rows = s?.derivedWals.pendingWork ?? const <Wal>[];
+        final rows = s?.derivedWals.pendingMembers ?? const <Wal>[];
         return (
           deviceCatchUpLocal(rows, alreadyCollapsed: true),
           s?.pipelineStatus(online: online, rows: rows) ?? AudioPipelineStatus.calm,

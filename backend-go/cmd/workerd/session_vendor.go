@@ -116,11 +116,17 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		if err != nil {
 			return err
 		}
+		// Read before the grant, so a slow preference read never sits between grant and
+		// send, and a deleting owner leaves the lease unbilled and unsent.
+		hint, err := s.language.hint(call, a, c.Route, m.Language)
+		if err != nil {
+			return err
+		}
 		granted, err := s.store.Authorize(call, a, c.Key, token)
 		if !granted || err != nil {
 			return err
 		}
-		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language})
+		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
 		if err != nil {
 			// A lost vendor response offers no evidence that another call is
 			// safe. Record the attempt and never send this chunk again.

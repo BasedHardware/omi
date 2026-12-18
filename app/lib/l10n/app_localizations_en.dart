@@ -17721,4 +17721,31 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Anyone with this key can decrypt your bracelet\'s audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'No active plan found. Did your purchase include Pro? Check your order email for a link or code.';
+
+  @override
+  String get restoreEnterCode => 'Enter code';
+
+  @override
+  String get shopifyClaimUsed => 'This offer has already been claimed.';
+
+  @override
+  String get shopifyClaimHasPlan => 'You already have an active plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'This offer is no longer available.';
+
+  @override
+  String get shopifyClaimInvalid => 'This link is invalid. Check your order email for the original link.';
+
+  @override
+  String get shopifyClaimFailed => 'Couldn’t claim Omi Pro. Please try again.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro is active until $date.';
+  }
 }

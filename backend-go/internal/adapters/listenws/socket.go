@@ -3,6 +3,7 @@ package listenws
 
 import (
 	"errors"
+	"io"
 	"math"
 	"net"
 	"strconv"
@@ -94,7 +95,20 @@ func (s *Socket) beginPing(id uint64) bool {
 
 // Receive returns one message or the peer's close details.
 func (s *Socket) Receive(_ listen.Session) (listen.Message, *rules.Peer) {
-	kind, data, err := s.conn.ReadMessage()
+	kind, reader, err := s.conn.NextReader()
+	if err != nil {
+		return listen.Message{}, parseClose(err)
+	}
+	// The read limit counts wire bytes, so also bound a compressed message once inflated.
+	data, err := io.ReadAll(io.LimitReader(reader, MessageLimit+1))
+	if err == nil && len(data) > MessageLimit {
+		closing := websocket.FormatCloseMessage(websocket.CloseMessageTooBig, "")
+		if writeErr := s.conn.WriteControl(websocket.CloseMessage, closing, s.wall.Now().Add(writeTimeout)); writeErr != nil {
+			err = writeErr
+		} else {
+			err = websocket.ErrReadLimit
+		}
+	}
 	if err != nil {
 		return listen.Message{}, parseClose(err)
 	}

@@ -3,12 +3,21 @@
 enabled: false
 service:
   enabled: false
+  # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+  # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+  trafficDistribution: ""
 # Existing Secret containing PUSHER_SHARED_SECRET for trigger stream verification.
 sharedSecretName: ""
 environment: dev
 image:
   digest: ""
 replicas: 0
+# Serve scaling. Enabled, the HPA owns the replica count and `replicas` is not rendered.
+autoscaling:
+  enabled: false
+  minReplicas: 8
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
 # shadow: every port uses its counting adapter (no egress). serve is refused by the binary
 # while any port lacks a production adapter (cmd/pushd/README.md).
 mode: shadow
@@ -19,6 +28,27 @@ settings: fixed
 # in place of the read-only settings identity. The binary still enforces its gates.
 custody: "off"
 custodyServiceAccount: ""
+# Live custody writes this bucket with owner keys derived from encryptionSecret's
+# ENCRYPTION_SECRET key, the Python pusher's names and values.
+privateCloudBucket: ""
+encryptionSecret: ""
+# RECORD_PRODUCER_PROOF_COVERAGE, mirroring the batch-pipeline-worker chart's
+# recordProducerProof.coverage. Live custody refuses anything but "pusher,pushd", which is
+# set only after record seal repair lists pushd pods (C0 SERVING, its 24 h readback, the floor).
+recordProducerProofCoverage: "pusher"
+# AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED for live custody, matching the Python pusher's value.
+# pushd does not port regional raw-live, so true makes live custody refuse to start.
+regionalRawLive: false
+# The remaining serve-only adapters. Each live value needs mode=serve and live settings;
+# serve needs every one live. FCM's project is the Firestore project.
+devWebhooks: shadow
+fcm: shadow
+speakerLearning:
+  mode: shadow
+  # "approved" only after backend-sync's learning readback.
+  readback: ""
+  handlerUrl: ""
+  invokerServiceAccount: ""
 appIntegrations:
   mode: "off"
   url: ""
@@ -28,7 +58,8 @@ appIntegrations:
 shadowSettings:
   audioApps: false
   webhookSeconds: ""
-# A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings.
+# The Secret holding REDIS_DB_PASSWORD, required for live settings. The host comes from the
+# <env>-omi-backend-config ConfigMap and the port is 13151, as for the Python pusher.
 redisSecret: ""
 # Workload Identity GSA for live settings when custody is off.
 firestoreServiceAccount: ""

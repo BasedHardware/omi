@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Configurarea audio criptat a eșuat. Reconectează-te pentru a încerca din nou.",
     "beeFirmwareNeedsKey": "Dispozitivul tău {name} rulează firmware-ul v{version}, care criptează audio.\n\nOmi îl poate decoda după ce are cheia audio a brățării: deschide Setări dispozitiv, atinge Cheie audio Bee, obține cheia cu contul tău Bee sau lipește una pe care o ai deja, apoi reconectează-te.\n\nPână când se adaugă o cheie, înregistrarea audio nu va funcționa cu acest firmware.",
     "beeAudioKeyCopyTitle": "Copiezi cheia?",
-    "beeAudioKeyCopyBody": "Oricine are această cheie poate decripta audio de la brățara ta, iar alte aplicații pot citi clipboardul. Lipește-o imediat într-un loc privat. Omi golește clipboardul după 1 minut."
+    "beeAudioKeyCopyBody": "Oricine are această cheie poate decripta audio de la brățara ta, iar alte aplicații pot citi clipboardul. Lipește-o imediat într-un loc privat. Omi golește clipboardul după 1 minut.",
+    "restoreNoPlanHint": "Nu s-a găsit niciun plan activ. Achiziția ta include Pro? Verifică e-mailul comenzii pentru un link sau un cod.",
+    "restoreEnterCode": "Introdu codul",
+    "shopifyClaimUsed": "Această ofertă a fost deja folosită.",
+    "shopifyClaimHasPlan": "Ai deja un plan activ.",
+    "shopifyClaimRevoked": "Această ofertă nu mai este disponibilă.",
+    "shopifyClaimInvalid": "Acest link este invalid. Verifică e-mailul comenzii pentru linkul original.",
+    "shopifyClaimFailed": "Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.",
+    "shopifyClaimSuccess": "Omi Pro este activ până pe {date}."
 }

@@ -17805,4 +17805,31 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'ಈ ಕೀ ಇರುವ ಯಾರಾದರೂ ನಿಮ್ಮ ಬ್ರೇಸ್‌ಲೆಟ್‌ನ ಆಡಿಯೋವನ್ನು ಡಿಕ್ರಿಪ್ಟ್ ಮಾಡಬಹುದು, ಮತ್ತು ಇತರ ಆ್ಯಪ್‌ಗಳು ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಅನ್ನು ಓದಬಹುದು. ತಕ್ಷಣ ಅದನ್ನು ಖಾಸಗಿ ಸ್ಥಳದಲ್ಲಿ ಅಂಟಿಸಿ. Omi 1 ನಿಮಿಷದ ನಂತರ ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಅನ್ನು ತೆರವುಗೊಳಿಸುತ್ತದೆ.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'ಯಾವುದೇ ಸಕ್ರಿಯ ಯೋಜನೆ ಕಂಡುಬಂದಿಲ್ಲ. ನಿಮ್ಮ ಖರೀದಿಯಲ್ಲಿ Pro ಸೇರಿದೆಯೇ? ಲಿಂಕ್ ಅಥವಾ ಕೋಡ್‌ಗಾಗಿ ನಿಮ್ಮ ಆರ್ಡರ್ ಇಮೇಲ್ ಅನ್ನು ಪರಿಶೀಲಿಸಿ.';
+
+  @override
+  String get restoreEnterCode => 'ಕೋಡ್ ನಮೂದಿಸಿ';
+
+  @override
+  String get shopifyClaimUsed => 'ಈ ಆಫರ್ ಅನ್ನು ಈಗಾಗಲೇ ಪಡೆಯಲಾಗಿದೆ.';
+
+  @override
+  String get shopifyClaimHasPlan => 'ನಿಮ್ಮ ಬಳಿ ಈಗಾಗಲೇ ಸಕ್ರಿಯ ಯೋಜನೆ ಇದೆ.';
+
+  @override
+  String get shopifyClaimRevoked => 'ಈ ಆಫರ್ ಈಗ ಲಭ್ಯವಿಲ್ಲ.';
+
+  @override
+  String get shopifyClaimInvalid => 'ಈ ಲಿಂಕ್ ಅಮಾನ್ಯವಾಗಿದೆ. ಮೂಲ ಲಿಂಕ್‌ಗಾಗಿ ನಿಮ್ಮ ಆರ್ಡರ್ ಇಮೇಲ್ ಅನ್ನು ಪರಿಶೀಲಿಸಿ.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro ಪಡೆಯಲು ವಿಫಲವಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date ವರೆಗೆ ಸಕ್ರಿಯವಾಗಿದೆ.';
+  }
 }

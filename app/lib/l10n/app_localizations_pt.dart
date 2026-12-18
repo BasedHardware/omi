@@ -17792,4 +17792,31 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Qualquer pessoa com esta chave pode descriptografar o áudio da sua pulseira, e outros apps podem ler a área de transferência. Cole-a imediatamente em um lugar privado. O Omi limpa a área de transferência após 1 minuto.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nenhum plano ativo encontrado. Sua compra inclui Pro? Verifique o e-mail do pedido para ver um link ou código.';
+
+  @override
+  String get restoreEnterCode => 'Inserir código';
+
+  @override
+  String get shopifyClaimUsed => 'Esta oferta já foi resgatada.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Você já tem um plano ativo.';
+
+  @override
+  String get shopifyClaimRevoked => 'Esta oferta não está mais disponível.';
+
+  @override
+  String get shopifyClaimInvalid => 'Este link é inválido. Verifique o e-mail do pedido para ver o link original.';
+
+  @override
+  String get shopifyClaimFailed => 'Não foi possível resgatar o Omi Pro. Tente novamente.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'O Omi Pro está ativo até $date.';
+  }
 }

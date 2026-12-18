@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Šifrētā audio iestatīšana neizdevās. Savienojiet vēlreiz, lai mēģinātu atkārtoti.",
     "beeFirmwareNeedsKey": "Jūsu {name} darbojas ar programmaparatūru v{version}, kas šifrē audio.\n\nOmi to var dekodēt, kad tai ir aproces audio atslēga: atveriet Ierīces iestatījumi, pieskarieties Bee audio atslēga, iegūstiet atslēgu ar Bee pieteikšanos vai ielīmējiet jau esošu atslēgu, pēc tam savienojiet vēlreiz.\n\nKamēr atslēga nav pievienota, audio ierakstīšana ar šo programmaparatūru nedarbosies.",
     "beeAudioKeyCopyTitle": "Vai kopēt atslēgu?",
-    "beeAudioKeyCopyBody": "Ikviens, kam ir šī atslēga, var atšifrēt jūsu aproces audio, un citas lietotnes var nolasīt starpliktuvi. Nekavējoties ielīmējiet to privātā vietā. Omi notīra starpliktuvi pēc 1 minūtes."
+    "beeAudioKeyCopyBody": "Ikviens, kam ir šī atslēga, var atšifrēt jūsu aproces audio, un citas lietotnes var nolasīt starpliktuvi. Nekavējoties ielīmējiet to privātā vietā. Omi notīra starpliktuvi pēc 1 minūtes.",
+    "restoreNoPlanHint": "Aktīvs plāns nav atrasts. Vai jūsu pirkums ietver Pro? Pārbaudiet pasūtījuma e-pastu, lai atrastu saiti vai kodu.",
+    "restoreEnterCode": "Ievadīt kodu",
+    "shopifyClaimUsed": "Šis piedāvājums jau ir izmantots.",
+    "shopifyClaimHasPlan": "Jums jau ir aktīvs plāns.",
+    "shopifyClaimRevoked": "Šis piedāvājums vairs nav pieejams.",
+    "shopifyClaimInvalid": "Šī saite nav derīga. Oriģinālo saiti meklējiet pasūtījuma e-pastā.",
+    "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
+    "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}."
 }

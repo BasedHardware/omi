@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Configurazione dell'audio cifrato non riuscita. Riconnettiti per riprovare.",
     "beeFirmwareNeedsKey": "Il tuo {name} usa il firmware v{version}, che cifra l'audio.\n\nOmi può decodificarlo quando ha la chiave audio del braccialetto: apri Impostazioni Dispositivo, tocca Chiave audio Bee, recupera la chiave con il tuo accesso Bee o incollane una che hai già, poi riconnettiti.\n\nFinché non viene aggiunta una chiave, l'acquisizione audio non funzionerà con questo firmware.",
     "beeAudioKeyCopyTitle": "Copiare la chiave?",
-    "beeAudioKeyCopyBody": "Chiunque abbia questa chiave può decifrare l'audio del tuo braccialetto e altre app possono leggere gli appunti. Incollala subito in un posto privato. Omi cancella gli appunti dopo 1 minuto."
+    "beeAudioKeyCopyBody": "Chiunque abbia questa chiave può decifrare l'audio del tuo braccialetto e altre app possono leggere gli appunti. Incollala subito in un posto privato. Omi cancella gli appunti dopo 1 minuto.",
+    "restoreNoPlanHint": "Nessun piano attivo trovato. Il tuo acquisto include Pro? Controlla l'email dell'ordine per un link o un codice.",
+    "restoreEnterCode": "Inserisci codice",
+    "shopifyClaimUsed": "Questa offerta è già stata riscattata.",
+    "shopifyClaimHasPlan": "Hai già un piano attivo.",
+    "shopifyClaimRevoked": "Questa offerta non è più disponibile.",
+    "shopifyClaimInvalid": "Questo link non è valido. Controlla l'email dell'ordine per il link originale.",
+    "shopifyClaimFailed": "Impossibile riscattare Omi Pro. Riprova.",
+    "shopifyClaimSuccess": "Omi Pro è attivo fino al {date}."
 }

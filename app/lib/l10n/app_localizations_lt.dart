@@ -17777,4 +17777,31 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Bet kas, turintis šį raktą, gali iššifruoti jūsų apyrankės garsą, o kitos programos gali skaityti iškarpinę. Iškart įklijuokite jį į privačią vietą. Omi išvalo iškarpinę po 1 minutės.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktyvaus plano nerasta. Ar jūsų pirkimas apima Pro? Nuorodą ar kodą rasite užsakymo el. laiške.';
+
+  @override
+  String get restoreEnterCode => 'Įvesti kodą';
+
+  @override
+  String get shopifyClaimUsed => 'Šis pasiūlymas jau panaudotas.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Jūs jau turite aktyvų planą.';
+
+  @override
+  String get shopifyClaimRevoked => 'Šis pasiūlymas nebeprieinamas.';
+
+  @override
+  String get shopifyClaimInvalid => 'Ši nuoroda negalioja. Originalią nuorodą rasite užsakymo el. laiške.';
+
+  @override
+  String get shopifyClaimFailed => 'Nepavyko panaudoti Omi Pro. Bandykite dar kartą.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro aktyvus iki $date.';
+  }
 }

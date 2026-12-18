@@ -813,6 +813,13 @@ provisional speech; empty ASR with nonempty VAD retains #21981's recovery contra
 Persisted record ownership excludes both the old #21424 shadow/final pass and
 automatic smart merge. Producer flag rollback never grants the old owner anew.
 
+`GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED` defaults off. When enabled,
+externally Go-pinned uploads for registered live recordings can replay existing
+receipts after checking the exact files and current authority. A miss, batch-sync
+owner or legacy owner returns `record_capture_pending` with body-only pacing.
+Signed retry and recovery requests grant no new cross-engine custody. This
+path never seals an epoch, transfers ownership, or submits audio to Go. See [external Go Record retries](changes/2026-12-17-external-record-replay.md).
+
 ### Rollout and read envelope
 
 **Dark only: no enablement in this PR.** Every declaration of

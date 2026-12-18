@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Nepavyko nustatyti šifruoto garso. Prisijunkite iš naujo ir bandykite dar kartą.",
     "beeFirmwareNeedsKey": "Jūsų {name} veikia su programine įranga v{version}, kuri šifruoja garsą.\n\nOmi gali jį iškoduoti, kai turės apyrankės garso raktą: atidarykite Įrenginio nustatymai, bakstelėkite Bee garso raktas, gaukite raktą prisijungę prie Bee arba įklijuokite turimą raktą, tada prisijunkite iš naujo.\n\nKol raktas nepridėtas, garso įrašymas su šia programine įranga neveiks.",
     "beeAudioKeyCopyTitle": "Kopijuoti raktą?",
-    "beeAudioKeyCopyBody": "Bet kas, turintis šį raktą, gali iššifruoti jūsų apyrankės garsą, o kitos programos gali skaityti iškarpinę. Iškart įklijuokite jį į privačią vietą. Omi išvalo iškarpinę po 1 minutės."
+    "beeAudioKeyCopyBody": "Bet kas, turintis šį raktą, gali iššifruoti jūsų apyrankės garsą, o kitos programos gali skaityti iškarpinę. Iškart įklijuokite jį į privačią vietą. Omi išvalo iškarpinę po 1 minutės.",
+    "restoreNoPlanHint": "Aktyvaus plano nerasta. Ar jūsų pirkimas apima Pro? Nuorodą ar kodą rasite užsakymo el. laiške.",
+    "restoreEnterCode": "Įvesti kodą",
+    "shopifyClaimUsed": "Šis pasiūlymas jau panaudotas.",
+    "shopifyClaimHasPlan": "Jūs jau turite aktyvų planą.",
+    "shopifyClaimRevoked": "Šis pasiūlymas nebeprieinamas.",
+    "shopifyClaimInvalid": "Ši nuoroda negalioja. Originalią nuorodą rasite užsakymo el. laiške.",
+    "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
+    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}."
 }

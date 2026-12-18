@@ -17732,4 +17732,31 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'जिसके पास भी यह कुंजी है, वह आपके ब्रेसलेट का ऑडियो डिक्रिप्ट कर सकता है, और दूसरे ऐप क्लिपबोर्ड पढ़ सकते हैं। इसे तुरंत किसी निजी जगह पर पेस्ट करें। Omi 1 मिनट बाद क्लिपबोर्ड साफ़ कर देता है।';
+
+  @override
+  String get restoreNoPlanHint =>
+      'कोई सक्रिय प्लान नहीं मिला। क्या आपकी खरीद में Pro शामिल था? लिंक या कोड के लिए अपना ऑर्डर ईमेल देखें।';
+
+  @override
+  String get restoreEnterCode => 'कोड दर्ज करें';
+
+  @override
+  String get shopifyClaimUsed => 'यह ऑफ़र पहले ही क्लेम किया जा चुका है।';
+
+  @override
+  String get shopifyClaimHasPlan => 'आपके पास पहले से एक सक्रिय प्लान है।';
+
+  @override
+  String get shopifyClaimRevoked => 'यह ऑफ़र अब उपलब्ध नहीं है।';
+
+  @override
+  String get shopifyClaimInvalid => 'यह लिंक अमान्य है। मूल लिंक के लिए अपना ऑर्डर ईमेल देखें।';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro को क्लेम नहीं किया जा सका। कृपया पुनः प्रयास करें।';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date तक सक्रिय है।';
+  }
 }

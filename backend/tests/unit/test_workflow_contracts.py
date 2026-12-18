@@ -1422,9 +1422,11 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "ready_for_review" in pull_request.get("types", [])
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "pull_request:" not in header
-    assert "push:" not in header
-    assert "merge_group:" in header
-    assert "workflow_dispatch:" in header
+    # SCA-9202: main pushes, not the merge queue, mint mobile release evidence.
+    triggers = yaml.safe_load(mobile_checks)[True]
+    assert triggers["push"] == {"branches": "main"}
+    assert "merge_group" not in triggers
+    assert "workflow_dispatch" in triggers
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
@@ -1702,6 +1704,8 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
     assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
     assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    # SCA-8387: prod is held at zero by the last steady overlay; dropping it restores the HPA floor.
+    assert '--steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_zero_values.yaml' in helm_script
     assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")

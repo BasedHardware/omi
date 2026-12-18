@@ -17844,4 +17844,31 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Chiunque abbia questa chiave può decifrare l\'audio del tuo braccialetto e altre app possono leggere gli appunti. Incollala subito in un posto privato. Omi cancella gli appunti dopo 1 minuto.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nessun piano attivo trovato. Il tuo acquisto include Pro? Controlla l\'email dell\'ordine per un link o un codice.';
+
+  @override
+  String get restoreEnterCode => 'Inserisci codice';
+
+  @override
+  String get shopifyClaimUsed => 'Questa offerta è già stata riscattata.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Hai già un piano attivo.';
+
+  @override
+  String get shopifyClaimRevoked => 'Questa offerta non è più disponibile.';
+
+  @override
+  String get shopifyClaimInvalid => 'Questo link non è valido. Controlla l\'email dell\'ordine per il link originale.';
+
+  @override
+  String get shopifyClaimFailed => 'Impossibile riscattare Omi Pro. Riprova.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro è attivo fino al $date.';
+  }
 }

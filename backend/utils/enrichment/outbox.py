@@ -259,14 +259,20 @@ def wake_row(row: Row) -> None:
     _enqueue(row)
 
 
-def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
-    """A binding belongs to the receiving sync handler, including its audience."""
+def _valid_dispatch_fields(dispatch: object) -> TypeGuard[dict[str, str]]:
     if not isinstance(dispatch, dict):
         return False
     for field in ('queue', 'handler', 'audience', 'invoker_sa'):
         value = dispatch.get(field)
         if not isinstance(value, str) or not value or value != value.strip():
             return False
+    return '/' not in dispatch['queue']
+
+
+def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
+    """A binding belongs to the receiving sync handler, including its audience."""
+    if not _valid_dispatch_fields(dispatch):
+        return False
     try:
         url = urlsplit(dispatch['handler'])
     except ValueError:
@@ -285,12 +291,7 @@ def valid_effects_binding(row: dict[str, Any]) -> bool:
     dispatch = row.get('dispatch')
     if valid_dispatch_binding(dispatch):
         return True
-    if not row.get('effects_only') or not isinstance(dispatch, dict):
-        return False
-    if not all(
-        isinstance(dispatch.get(field), str) and dispatch[field].strip() == dispatch[field] and dispatch[field]
-        for field in ('queue', 'handler', 'audience', 'invoker_sa')
-    ):
+    if not row.get('effects_only') or not _valid_dispatch_fields(dispatch):
         return False
     try:
         handler, audience = urlsplit(dispatch['handler']), urlsplit(dispatch['audience'])
@@ -402,6 +403,8 @@ def _task_name(row: Row) -> str:
 def _wake_exists(row: Row) -> bool:
     from utils.cloud_tasks import named_task_exists
 
+    if not valid_effects_binding(row):
+        raise RuntimeError('sync reprocessing requires a complete worker binding')
     return named_task_exists(row['dispatch']['queue'], _task_name(row))
 
 

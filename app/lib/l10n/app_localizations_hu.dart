@@ -17815,4 +17815,31 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Bárki, akinél ez a kulcs van, visszafejtheti a karkötőd hangját, és más alkalmazások is olvashatják a vágólapot. Azonnal illeszd be egy privát helyre. Az Omi 1 perc múlva törli a vágólapot.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nem található aktív csomag. A vásárlásod tartalmazta a Pro-t? A rendelésed e-mailjében keresd meg a linket vagy a kódot.';
+
+  @override
+  String get restoreEnterCode => 'Kód megadása';
+
+  @override
+  String get shopifyClaimUsed => 'Ezt az ajánlatot már igénybe vették.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Már van aktív csomagod.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ez az ajánlat már nem érhető el.';
+
+  @override
+  String get shopifyClaimInvalid => 'Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.';
+
+  @override
+  String get shopifyClaimFailed => 'Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Az Omi Pro aktív eddig: $date.';
+  }
 }

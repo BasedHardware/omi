@@ -12767,5 +12767,13 @@
     "beeEncryptionSetupFailed": "Hindi nagtagumpay ang setup ng naka-encrypt na audio. Kumonekta ulit para subukan muli.",
     "beeFirmwareNeedsKey": "Gumagamit ang iyong {name} ng firmware v{version}, na nag-e-encrypt ng audio nito.\n\nMade-decode ito ng Omi kapag nasa kanya na ang audio key ng bracelet: buksan ang Mga Device Setting, i-tap ang Bee audio key, kunin ang key gamit ang iyong Bee login o i-paste ang key na mayroon ka na, pagkatapos ay kumonekta ulit.\n\nHangga't walang naidaragdag na key, hindi gagana ang pag-record ng audio sa firmware na ito.",
     "beeAudioKeyCopyTitle": "Kopyahin ang key?",
-    "beeAudioKeyCopyBody": "Kahit sino na may key na ito ay makakapag-decrypt ng audio ng bracelet mo, at nababasa ng ibang app ang clipboard. I-paste ito agad sa isang pribadong lugar. Nililinis ng Omi ang clipboard pagkalipas ng 1 minuto."
+    "beeAudioKeyCopyBody": "Kahit sino na may key na ito ay makakapag-decrypt ng audio ng bracelet mo, at nababasa ng ibang app ang clipboard. I-paste ito agad sa isang pribadong lugar. Nililinis ng Omi ang clipboard pagkalipas ng 1 minuto.",
+    "restoreNoPlanHint": "Walang nakitang aktibong plano. Kasama ba ang Pro sa iyong purchase? Tingnan ang iyong order email para sa link o code.",
+    "restoreEnterCode": "Ilagay ang code",
+    "shopifyClaimUsed": "Na-claim na ang offer na ito.",
+    "shopifyClaimHasPlan": "May aktibong plano ka na.",
+    "shopifyClaimRevoked": "Hindi na available ang offer na ito.",
+    "shopifyClaimInvalid": "Invalid ang link na ito. Tingnan ang iyong order email para sa original na link.",
+    "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
+    "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}."
 }

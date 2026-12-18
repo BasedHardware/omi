@@ -17811,4 +17811,31 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Всеки, който има този ключ, може да декриптира аудиото от вашата гривна, а други приложения могат да четат клипборда. Поставете го веднага на място, достъпно само за вас. Omi изчиства клипборда след 1 минута.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Не е намерен активен план. Включва ли покупката ви Pro? Проверете имейла с поръчката за връзка или код.';
+
+  @override
+  String get restoreEnterCode => 'Въвеждане на код';
+
+  @override
+  String get shopifyClaimUsed => 'Тази оферта вече е използвана.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Вече имате активен план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Тази оферта вече не е налична.';
+
+  @override
+  String get shopifyClaimInvalid => 'Тази връзка е невалидна. Проверете имейла с поръчката за оригиналната връзка.';
+
+  @override
+  String get shopifyClaimFailed => 'Неуспешно активиране на Omi Pro. Моля, опитайте отново.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro е активен до $date.';
+  }
 }

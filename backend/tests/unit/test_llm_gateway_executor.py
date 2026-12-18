@@ -1701,8 +1701,14 @@ async def test_keyed_v3_summary_flex_timeout_still_stops(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_background_outline_requires_explicit_opt_in(monkeypatch):
-    monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+@pytest.mark.parametrize('switch, expected_tier', [(None, 'flex'), ('off', None), ('false', None)])
+async def test_background_outline_flex_defaults_on_and_off_rolls_back(monkeypatch, switch, expected_tier):
+    if switch is None:
+        monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+    else:
+        monkeypatch.setenv(executor.OUTLINE_FLEX_SWITCH, switch)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    _install_retry_clock(monkeypatch)
     lane = 'omi:auto:conversation-v3-outline'
     resolved = resolve_chat_completion_route(
         gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
@@ -1711,7 +1717,7 @@ async def test_background_outline_requires_explicit_opt_in(monkeypatch):
     await execute_chat_completion(
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=110_000
     )
-    assert [call.request.get('service_tier') for call in provider.calls] == [None]
+    assert [call.request.get('service_tier') for call in provider.calls] == [expected_tier]
 
 
 @pytest.mark.asyncio
@@ -1719,7 +1725,7 @@ async def test_background_outline_requires_explicit_opt_in(monkeypatch):
     'outline_switch, summary_switch, expected',
     [
         ('on', None, {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
-        (None, 'on', {'conversation-v3-outline': None, 'conversation-v3-summary': 'flex'}),
+        ('off', 'on', {'conversation-v3-outline': None, 'conversation-v3-summary': 'flex'}),
         ('on', 'on', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': 'flex'}),
         ('on', 'off', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
     ],
@@ -1745,3 +1751,55 @@ async def test_outline_and_summary_flex_switch_independently(monkeypatch, outlin
         )
         tiers[name] = provider.calls[0].request.get('service_tier')
     assert tiers == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'budget,expected_tiers',
+    [(55_000, ['flex']), (0, [None])],
+)
+async def test_async_desktop_flex_rides_the_reserved_routes_luna_fallback(monkeypatch, budget, expected_tiers):
+    lane = 'omi:auto:desktop-vertex-flash-lite'
+    request = {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    resolved = resolve_chat_completion_route(gateway_config(), request)
+    route = resolved.active_route
+    assert route.primary.provider == 'gemini' and route.fallbacks[0].model == LUNA_MODEL
+    vertex = FakeChatCompletionProvider([ProviderFailure(FailureClass.RESERVED_CAPACITY_UNAVAILABLE)])
+    luna = FakeChatCompletionProvider([{**fake_success_response(route.fallbacks[0]), 'service_tier': 'flex'}])
+    _install_retry_clock(monkeypatch)
+
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'gemini': vertex, 'openai': luna}),
+        background_flex_budget_ms=budget,
+    )
+
+    assert 'service_tier' not in vertex.calls[0].request
+    assert [call.request.get('service_tier') for call in luna.calls] == expected_tiers
+    if budget:
+        # The Standard reserve keeps 20s of the 55s budget under the desktop client's 60s timeout.
+        assert luna.calls[0].timeout_ms == pytest.approx(35_000, abs=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', sorted(executor.ASYNC_JOB_FLEX_LANES))
+async def test_async_job_flex_timeout_spends_the_standard_reserve(monkeypatch, lane):
+    request = {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    resolved = resolve_chat_completion_route(gateway_config(), request)
+    route = resolved.active_route
+    luna_ref = route.primary if route.primary.provider == 'openai' else route.fallbacks[0]
+    vertex = FakeChatCompletionProvider([ProviderFailure(FailureClass.RESERVED_CAPACITY_UNAVAILABLE)])
+    luna = FakeChatCompletionProvider(
+        [ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT), fake_success_response(luna_ref)]
+    )
+    _install_retry_clock(monkeypatch)
+
+    await execute_chat_completion(
+        resolved,
+        omi_credentials(),
+        ProviderRegistry({'gemini': vertex, 'openai': luna}),
+        background_flex_budget_ms=55_000,
+    )
+
+    assert [call.request.get('service_tier') for call in luna.calls] == ['flex', None]

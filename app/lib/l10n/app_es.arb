@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Falló la configuración del audio cifrado. Vuelve a conectar para intentarlo de nuevo.",
     "beeFirmwareNeedsKey": "Tu {name} usa el firmware v{version}, que cifra el audio.\n\nOmi puede decodificarlo cuando tenga la clave de audio de la pulsera: abre Ajustes del dispositivo, toca Clave de audio de Bee, obtén la clave con tu inicio de sesión de Bee o pega una que ya tengas y vuelve a conectar.\n\nHasta que se añada una clave, la captura de audio no funcionará con este firmware.",
     "beeAudioKeyCopyTitle": "¿Copiar la clave?",
-    "beeAudioKeyCopyBody": "Cualquiera con esta clave puede descifrar el audio de tu pulsera, y otras apps pueden leer el portapapeles. Pégala enseguida en un lugar privado. Omi borra el portapapeles después de 1 minuto."
+    "beeAudioKeyCopyBody": "Cualquiera con esta clave puede descifrar el audio de tu pulsera, y otras apps pueden leer el portapapeles. Pégala enseguida en un lugar privado. Omi borra el portapapeles después de 1 minuto.",
+    "restoreNoPlanHint": "No se encontró ningún plan activo. ¿Tu compra incluía Pro? Revisa el correo de tu pedido para encontrar un enlace o código.",
+    "restoreEnterCode": "Ingresar código",
+    "shopifyClaimUsed": "Esta oferta ya se ha canjeado.",
+    "shopifyClaimHasPlan": "Ya tienes un plan activo.",
+    "shopifyClaimRevoked": "Esta oferta ya no está disponible.",
+    "shopifyClaimInvalid": "Este enlace no es válido. Revisa el correo de tu pedido para encontrar el enlace original.",
+    "shopifyClaimFailed": "No se pudo canjear Omi Pro. Inténtalo de nuevo.",
+    "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}."
 }

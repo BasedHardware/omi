@@ -101,6 +101,7 @@ def test_default_chart_has_no_resources_or_admission():
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
     assert values['autoscaling']['useClaimableReady'] is False
+    assert values['autoscaling']['claimableExcludesDeep'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -896,6 +897,7 @@ def test_shared_embedding_trunk_ships_on_with_helm_kill_switch(arguments, expect
         ('vadSegmentationReuseEnabled', 'BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED'),
         ('prepareFlightEnabled', 'BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED'),
         ('asrCudaGraphsEnabled', 'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED'),
+        ('kernelFastpathEnabled', 'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED'),
     ],
 )
 @pytest.mark.parametrize('kill', [False, True])
@@ -1697,9 +1699,17 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
     for name in ('synthetic-worker', 'synthetic-worker-borrow'):
         ready, chain = hpas[name]['spec']['metrics']
         queue = ready['external']['metric']
-        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
+        # SCA-5987: prod sizes the backlog on FRESH + RECENT; idle-only DEEP never buys a GPU.
+        assert queue['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
         assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
-        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+        queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
+    # Rollback of the deep exclusion changes only the backlog metric name.
+    assert rendered('--set', 'autoscaling.claimableExcludesDeep=false') == expected
+    invalid = render_prod('--set-string', 'autoscaling.claimableExcludesDeep=false')
+    assert invalid.returncode != 0
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        hpas[name]['spec']['metrics'][0]['external']['metric']['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    # The admissible rollback wins over the deep exclusion, as before.
     assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0

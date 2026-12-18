@@ -25,6 +25,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from models.users import PlanType as PlanTypeForDefinitions
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("subscription_locks")
 
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 _MISSING = object()
@@ -174,6 +177,13 @@ def _install_stub_modules() -> None:
     overage_mod.get_user_overage = _shared_mock()
     overage_mod.is_overage_plan = _shared_mock()
 
+    # The paid-plan Go release (F6): its real import chain reaches the stubbed
+    # database._client and utils.executors.
+    paid_release_mod = types.ModuleType("utils.batch_pipeline.go_paid_release")
+    paid_release_mod.after_paid_save = _shared_mock(return_value=None)
+    paid_release_mod.stored_plan = _shared_mock(return_value=None)
+    sys.modules["utils.batch_pipeline.go_paid_release"] = paid_release_mod
+
     exec_mod = sys.modules["utils.executors"]
     exec_mod.db_executor = _shared_mock()
     exec_mod.stripe_executor = _shared_mock()
@@ -218,11 +228,16 @@ def payment_router():
     utils_attrs = {
         attr: getattr(utils_module, attr, _MISSING) if utils_module else _MISSING for attr in ("stripe", "subscription")
     }
+    # The same parent-attribute rule for ``from utils.batch_pipeline import go_paid_release``.
+    batch_module = modules.get("utils.batch_pipeline")
+    batch_release = getattr(batch_module, "go_paid_release", _MISSING) if batch_module else _MISSING
     try:
         _install_stub_modules()
         if utils_module is not None:
             utils_module.stripe = sys.modules["utils.stripe"]
             utils_module.subscription = sys.modules["utils.subscription"]
+        if batch_module is not None:
+            batch_module.go_paid_release = sys.modules["utils.batch_pipeline.go_paid_release"]
         if "routers.payment" in sys.modules:
             del sys.modules["routers.payment"]
         live_routers_module = sys.modules.get("routers")
@@ -248,6 +263,11 @@ def payment_router():
                     utils_module.__dict__.pop(attr, None)
                 else:
                     setattr(utils_module, attr, saved)
+        if batch_module is not None:
+            if batch_release is _MISSING:
+                batch_module.__dict__.pop("go_paid_release", None)
+            else:
+                batch_module.go_paid_release = batch_release
         if routers_module:
             if router_payment is _MISSING:
                 routers_module.__dict__.pop("payment", None)

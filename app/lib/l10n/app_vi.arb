@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Thiết lập âm thanh mã hóa thất bại. Hãy kết nối lại để thử lại.",
     "beeFirmwareNeedsKey": "{name} của bạn đang chạy firmware v{version}, phiên bản mã hóa âm thanh.\n\nOmi có thể giải mã khi có khóa âm thanh của vòng đeo tay: mở Cài đặt thiết bị, nhấn Khóa âm thanh Bee, lấy khóa bằng tài khoản Bee hoặc dán khóa bạn đã có, rồi kết nối lại.\n\nCho đến khi thêm khóa, tính năng thu âm sẽ không hoạt động với firmware này.",
     "beeAudioKeyCopyTitle": "Sao chép khóa?",
-    "beeAudioKeyCopyBody": "Bất kỳ ai có khóa này đều có thể giải mã âm thanh từ vòng đeo tay của bạn, và các ứng dụng khác có thể đọc bảng nhớ tạm. Hãy dán khóa vào một nơi riêng tư ngay. Omi sẽ xóa bảng nhớ tạm sau 1 phút."
+    "beeAudioKeyCopyBody": "Bất kỳ ai có khóa này đều có thể giải mã âm thanh từ vòng đeo tay của bạn, và các ứng dụng khác có thể đọc bảng nhớ tạm. Hãy dán khóa vào một nơi riêng tư ngay. Omi sẽ xóa bảng nhớ tạm sau 1 phút.",
+    "restoreNoPlanHint": "Không tìm thấy gói đang hoạt động. Lần mua của bạn có bao gồm Pro không? Hãy kiểm tra email đơn hàng để xem liên kết hoặc mã.",
+    "restoreEnterCode": "Nhập mã",
+    "shopifyClaimUsed": "Ưu đãi này đã được nhận rồi.",
+    "shopifyClaimHasPlan": "Bạn đã có gói đang hoạt động.",
+    "shopifyClaimRevoked": "Ưu đãi này không còn khả dụng.",
+    "shopifyClaimInvalid": "Liên kết này không hợp lệ. Hãy kiểm tra email đơn hàng để xem liên kết gốc.",
+    "shopifyClaimFailed": "Không thể nhận Omi Pro. Vui lòng thử lại.",
+    "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}."
 }

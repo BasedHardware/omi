@@ -4265,6 +4265,12 @@ environments:
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
+            SHOPIFY_WEBHOOK_SECRET:
+              secret: SHOPIFY_WEBHOOK_SECRET
+              version: latest
+            SHOPIFY_GRANT_RESEND_API_KEY:
+              secret: RESEND_API_KEY
+              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -4709,6 +4715,7 @@ environments:
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
+            OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -4983,7 +4990,8 @@ environments:
             NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
-            PREPAID_CODE_REDEEM: {value: cohort, category: rollout}
+            PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+            SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
               env_var: MCP_OAUTH_CLAUDE_CLIENT_ID
@@ -5002,6 +5010,9 @@ environments:
               env_var: SYNC_TASKS_HANDLER_URL
               default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
               category: reliability
+            OMI_MEMORY_SEARCH_MAX_SCAN_ROWS:
+              value: '1000'
+              category: config
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
@@ -5547,6 +5558,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -5727,6 +5741,10 @@ environments:
             SYNC_TASKS_QUEUE:
               value: sync-jobs-fresh
               category: reliability
+            PUSHD_APP_INTEGRATIONS_ENABLED: {value: 'false', category: rollout}
+            PUSHD_APP_INTEGRATIONS_INVOKER_SA:
+              value: ''
+              category: service_auth
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
@@ -6261,6 +6279,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6956,6 +6977,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
@@ -7112,7 +7136,7 @@ environments:
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
+            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
             BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'

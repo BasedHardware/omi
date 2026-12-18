@@ -17748,4 +17748,31 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Bất kỳ ai có khóa này đều có thể giải mã âm thanh từ vòng đeo tay của bạn, và các ứng dụng khác có thể đọc bảng nhớ tạm. Hãy dán khóa vào một nơi riêng tư ngay. Omi sẽ xóa bảng nhớ tạm sau 1 phút.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Không tìm thấy gói đang hoạt động. Lần mua của bạn có bao gồm Pro không? Hãy kiểm tra email đơn hàng để xem liên kết hoặc mã.';
+
+  @override
+  String get restoreEnterCode => 'Nhập mã';
+
+  @override
+  String get shopifyClaimUsed => 'Ưu đãi này đã được nhận rồi.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Bạn đã có gói đang hoạt động.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ưu đãi này không còn khả dụng.';
+
+  @override
+  String get shopifyClaimInvalid => 'Liên kết này không hợp lệ. Hãy kiểm tra email đơn hàng để xem liên kết gốc.';
+
+  @override
+  String get shopifyClaimFailed => 'Không thể nhận Omi Pro. Vui lòng thử lại.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro có hiệu lực đến $date.';
+  }
 }

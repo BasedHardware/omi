@@ -281,8 +281,9 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
-  testWidgets('CV1 not_installed says the pendant still works and points to support, not a retry', (tester) async {
-    await pumpPage(tester, _DeviceProvider(batteryLevel: 80));
+  testWidgets('CV1 rollback not_installed says the pendant still works and points to support, not a retry',
+      (tester) async {
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true);
     await showNotInstalled(tester);
     expect(
         en.firmwareUpdateNotInstalledCv1Message('2.0.10'),
@@ -290,7 +291,7 @@ void main() {
         'Please contact support rather than retrying the update.');
     expect(find.text(en.firmwareUpdateNotInstalledCv1Message('2.0.10')), findsOneWidget);
     expect(find.text(en.firmwareUpdateNotInstalledMessage('2.0.10')), findsNothing);
-    await capture(tester, '003-mobile-ios-firmware-cv1-not-installed.png');
+    await capture(tester, '003-mobile-ios-firmware-cv1-rollback-not-installed.png');
     debugDefaultTargetPlatformOverride = null;
   });
 

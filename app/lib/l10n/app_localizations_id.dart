@@ -17772,4 +17772,31 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Siapa pun yang memiliki kunci ini dapat mendekripsi audio gelang Anda, dan aplikasi lain dapat membaca papan klip. Segera tempel kunci di tempat pribadi. Omi menghapus papan klip setelah 1 menit.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Tidak ditemukan paket aktif. Apakah pembelian Anda menyertakan Pro? Periksa email pesanan Anda untuk tautan atau kode.';
+
+  @override
+  String get restoreEnterCode => 'Masukkan kode';
+
+  @override
+  String get shopifyClaimUsed => 'Penawaran ini sudah diklaim.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Anda sudah memiliki paket aktif.';
+
+  @override
+  String get shopifyClaimRevoked => 'Penawaran ini tidak lagi tersedia.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tautan ini tidak valid. Periksa tautan asli di email pesanan Anda.';
+
+  @override
+  String get shopifyClaimFailed => 'Gagal mengklaim Omi Pro. Silakan coba lagi.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro aktif hingga $date.';
+  }
 }

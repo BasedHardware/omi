@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Nastavenie šifrovaného zvuku zlyhalo. Znova sa pripojte a skúste to znova.",
     "beeFirmwareNeedsKey": "Váš {name} používa firmvér v{version}, ktorý šifruje zvuk.\n\nOmi ho dokáže dekódovať, keď bude mať zvukový kľúč náramku: otvorte Nastavenia zariadenia, ťuknite na Zvukový kľúč Bee, získajte kľúč prihlásením do Bee alebo vložte kľúč, ktorý už máte, a potom sa znova pripojte.\n\nKým nebude kľúč pridaný, nahrávanie zvuku s týmto firmvérom nebude fungovať.",
     "beeAudioKeyCopyTitle": "Skopírovať kľúč?",
-    "beeAudioKeyCopyBody": "Ktokoľvek s týmto kľúčom môže dešifrovať zvuk z vášho náramku a ostatné aplikácie môžu čítať schránku. Hneď ho vložte na súkromné miesto. Omi schránku vymaže po 1 minúte."
+    "beeAudioKeyCopyBody": "Ktokoľvek s týmto kľúčom môže dešifrovať zvuk z vášho náramku a ostatné aplikácie môžu čítať schránku. Hneď ho vložte na súkromné miesto. Omi schránku vymaže po 1 minúte.",
+    "restoreNoPlanHint": "Nenašiel sa žiadny aktívny plán. Zahŕňa váš nákup Pro? Odkaz alebo kód nájdete v e-maile s objednávkou.",
+    "restoreEnterCode": "Zadajte kód",
+    "shopifyClaimUsed": "Táto ponuka už bola využitá.",
+    "shopifyClaimHasPlan": "Už máte aktívny plán.",
+    "shopifyClaimRevoked": "Táto ponuka už nie je dostupná.",
+    "shopifyClaimInvalid": "Tento odkaz je neplatný. Pôvodný odkaz nájdete v e-maile s objednávkou.",
+    "shopifyClaimFailed": "Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.",
+    "shopifyClaimSuccess": "Omi Pro je aktívny do {date}."
 }

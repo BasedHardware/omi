@@ -30950,6 +30950,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Anyone with this key can decrypt your bracelet\'s audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.'**
   String get beeAudioKeyCopyBody;
+
+  /// Restore Purchases empty result on the paywall.
+  ///
+  /// In en, this message translates to:
+  /// **'No active plan found. Did your purchase include Pro? Check your order email for a link or code.'**
+  String get restoreNoPlanHint;
+
+  /// Restore Purchases empty result on the paywall.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter code'**
+  String get restoreEnterCode;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'This offer has already been claimed.'**
+  String get shopifyClaimUsed;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'You already have an active plan.'**
+  String get shopifyClaimHasPlan;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'This offer is no longer available.'**
+  String get shopifyClaimRevoked;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'This link is invalid. Check your order email for the original link.'**
+  String get shopifyClaimInvalid;
+
+  /// Feedback after claiming Omi Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t claim Omi Pro. Please try again.'**
+  String get shopifyClaimFailed;
+
+  /// Confirmation after claiming Pro from an order email.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi Pro is active until {date}.'**
+  String shopifyClaimSuccess(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

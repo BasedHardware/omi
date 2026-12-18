@@ -17744,4 +17744,31 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Kdokoli s tímto klíčem může dešifrovat zvuk z vašeho náramku a ostatní aplikace mohou číst schránku. Hned ho vložte na soukromé místo. Omi schránku vymaže po 1 minutě.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Žádný aktivní plán nebyl nalezen. Zahrnuje váš nákup Pro? Odkaz nebo kód najdete v e-mailu s objednávkou.';
+
+  @override
+  String get restoreEnterCode => 'Zadat kód';
+
+  @override
+  String get shopifyClaimUsed => 'Tato nabídka již byla využita.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Již máte aktivní plán.';
+
+  @override
+  String get shopifyClaimRevoked => 'Tato nabídka již není dostupná.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tento odkaz je neplatný. Původní odkaz najdete v e-mailu s objednávkou.';
+
+  @override
+  String get shopifyClaimFailed => 'Nepodařilo se uplatnit Omi Pro. Zkuste to prosím znovu.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro je aktivní do $date.';
+  }
 }

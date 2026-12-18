@@ -5328,5 +5328,13 @@
     "beeEncryptionSetupFailed": "Şifreli ses kurulumu başarısız oldu. Tekrar denemek için yeniden bağlanın.",
     "beeFirmwareNeedsKey": "{name} cihazınız sesi şifreleyen v{version} ürün yazılımını çalıştırıyor.\n\nOmi, bilekliğin ses anahtarına sahip olduğunda sesi çözebilir: Cihaz Ayarları bölümünü açın, Bee ses anahtarı seçeneğine dokunun, anahtarı Bee girişinizle alın veya elinizdeki anahtarı yapıştırın, ardından yeniden bağlanın.\n\nBir anahtar eklenene kadar bu ürün yazılımıyla ses kaydı çalışmaz.",
     "beeAudioKeyCopyTitle": "Anahtar kopyalansın mı?",
-    "beeAudioKeyCopyBody": "Bu anahtara sahip olan herkes bilekliğinizin sesini çözebilir ve diğer uygulamalar panoyu okuyabilir. Anahtarı hemen gizli bir yere yapıştırın. Omi panoyu 1 dakika sonra temizler."
+    "beeAudioKeyCopyBody": "Bu anahtara sahip olan herkes bilekliğinizin sesini çözebilir ve diğer uygulamalar panoyu okuyabilir. Anahtarı hemen gizli bir yere yapıştırın. Omi panoyu 1 dakika sonra temizler.",
+    "restoreNoPlanHint": "Aktif plan bulunamadı. Satın alımınız Pro içeriyor mu? Bağlantı veya kod için sipariş e-postanızı kontrol edin.",
+    "restoreEnterCode": "Kod girin",
+    "shopifyClaimUsed": "Bu teklif zaten kullanıldı.",
+    "shopifyClaimHasPlan": "Zaten aktif bir planınız var.",
+    "shopifyClaimRevoked": "Bu teklif artık mevcut değil.",
+    "shopifyClaimInvalid": "Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.",
+    "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
+    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif."
 }

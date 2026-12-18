@@ -5386,5 +5386,13 @@
     "beeEncryptionSetupFailed": "A titkosított hang beállítása sikertelen. Csatlakozz újra, és próbáld meg ismét.",
     "beeFirmwareNeedsKey": "A(z) {name} eszközöd a v{version} firmware-t futtatja, amely titkosítja a hangot.\n\nAz Omi akkor tudja dekódolni, ha megvan a karkötő hangkulcsa: nyisd meg az Eszköz beállításai menüt, koppints a Bee hangkulcs elemre, kérd le a kulcsot a Bee-bejelentkezéseddel, vagy illessz be egy meglévőt, majd csatlakozz újra.\n\nAmíg nincs kulcs hozzáadva, a hangrögzítés nem működik ezzel a firmware-rel.",
     "beeAudioKeyCopyTitle": "Kimásolod a kulcsot?",
-    "beeAudioKeyCopyBody": "Bárki, akinél ez a kulcs van, visszafejtheti a karkötőd hangját, és más alkalmazások is olvashatják a vágólapot. Azonnal illeszd be egy privát helyre. Az Omi 1 perc múlva törli a vágólapot."
+    "beeAudioKeyCopyBody": "Bárki, akinél ez a kulcs van, visszafejtheti a karkötőd hangját, és más alkalmazások is olvashatják a vágólapot. Azonnal illeszd be egy privát helyre. Az Omi 1 perc múlva törli a vágólapot.",
+    "restoreNoPlanHint": "Nem található aktív csomag. A vásárlásod tartalmazta a Pro-t? A rendelésed e-mailjében keresd meg a linket vagy a kódot.",
+    "restoreEnterCode": "Kód megadása",
+    "shopifyClaimUsed": "Ezt az ajánlatot már igénybe vették.",
+    "shopifyClaimHasPlan": "Már van aktív csomagod.",
+    "shopifyClaimRevoked": "Ez az ajánlat már nem érhető el.",
+    "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
+    "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
+    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}."
 }

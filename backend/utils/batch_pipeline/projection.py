@@ -4,7 +4,7 @@ Synchronous worker seam: offload the call from an async serving coordinator.
 No admission flag is consulted: already accepted work drains after rollback.
 """
 
-from config import batch_pipeline_ambient as ambient
+from config import batch_pipeline_ambient as ambient, historical_tier
 from utils.observability import ambient as ambient_metrics
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
 from config.batch_idle_backlog import stamp_idle_contributor
@@ -60,7 +60,7 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
-from utils.batch_pipeline import missing_target_placement
+from utils.batch_pipeline import missing_target_placement, owner_cloud_sync
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
@@ -1087,6 +1087,8 @@ class Projector:
                 ambient_metrics.observe_text(job, session.entry, assigned[0], self.clock())
         except Exception as error:
             logger.warning('event=ambient_text_metric exception_type=%s', type(error).__name__)
+        if historical_tier.is_historical(assigned[0]):
+            return
         # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
         dispatch_batch_realtime_webhooks(
             binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
@@ -1217,7 +1219,14 @@ class Projector:
                             policy=policy,
                             receipt_source=None if context.target_id else item,
                         )
-                    stamp_idle_contributor(incoming, job, self.clock)
+                        # The row claims cloud sync only while the owner has it now (SCA-9622).
+                        incoming['private_cloud_sync_enabled'] = owner_cloud_sync.owner_cloud_sync(
+                            self.store.client, binding
+                        )
+                    if historical_tier.batch_historical_only(entry, item, self.clock()):
+                        incoming['_batch_historical_only'] = True
+                    else:
+                        stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
@@ -1248,6 +1257,7 @@ class Projector:
                         frame_spans = frame_outcomes.segment_samples(incoming, item.capture_at)
                     admit_projection(binding.owner_id, incoming, manifest, capture_at=item.capture_at)
                     session.incoming_segment_count = len(incoming['transcript_segments'])
+                    session.content_assignment = True  # prepare reads the owner's sync: playback gate
                     receipt_box = []
 
                     def persisted(transaction, planned):
@@ -1507,7 +1517,12 @@ class Projector:
             audio = output.getvalue()
         # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
+        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 
+        # Re-read the owner's live sync at the write boundary, after the fetch and slice: an owner who
+        # turned sync off after the receipt asked for audio gets no chunk and no playback (SCA-9622).
+        if not owner_cloud_sync.owner_cloud_sync(self.store.client, binding):
+            return logger.info('event=batch_projection_playback outcome=skipped_sync_off')
         store_intake_audio(
             binding.owner_id,
             capture_at,
@@ -1519,8 +1534,6 @@ class Projector:
             canonical,
             retry_on=projection_exception_transient,
         )
-        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
-
         persist_sync_playback(binding.owner_id, canonical, row)
 
     def status(self, uid: str, content_id: str) -> dict | None:

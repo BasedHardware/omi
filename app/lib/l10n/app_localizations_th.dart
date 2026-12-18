@@ -17663,4 +17663,31 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'ใครก็ตามที่มีคีย์นี้สามารถถอดรหัสเสียงจากสายรัดข้อมือของคุณได้ และแอปอื่นสามารถอ่านคลิปบอร์ดได้ ให้วางคีย์ไว้ในที่ส่วนตัวทันที Omi จะล้างคลิปบอร์ดหลังจาก 1 นาที';
+
+  @override
+  String get restoreNoPlanHint =>
+      'ไม่พบแผนที่ใช้งานอยู่ การซื้อของคุณมี Pro รวมอยู่หรือไม่ กรุณาตรวจสอบลิงก์หรือโค้ดในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get restoreEnterCode => 'ป้อนโค้ด';
+
+  @override
+  String get shopifyClaimUsed => 'ข้อเสนอนี้ถูกใช้สิทธิ์ไปแล้ว';
+
+  @override
+  String get shopifyClaimHasPlan => 'คุณมีแผนที่ใช้งานอยู่แล้ว';
+
+  @override
+  String get shopifyClaimRevoked => 'ข้อเสนอนี้ไม่พร้อมใช้งานอีกต่อไปแล้ว';
+
+  @override
+  String get shopifyClaimInvalid => 'ลิงก์นี้ไม่ถูกต้อง กรุณาตรวจสอบลิงก์ต้นฉบับในอีเมลคำสั่งซื้อของคุณ';
+
+  @override
+  String get shopifyClaimFailed => 'ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ใช้งานได้ถึง $date';
+  }
 }

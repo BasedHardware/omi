@@ -207,6 +207,11 @@ worker:
   # L4 paired run 2026-11-02: ASR stage -26%, identical words. false restores
   # asserted eager decoding.
   asrCudaGraphsEnabled: true
+  # Kernel fast path (SCA-5987, dev-L4 Bench A 2026-12-17): TDT CUDA graph
+  # reserved at 8 rows x 900 steps (no recaptures), TF32 for the WeSpeaker
+  # trunk only, and the two-anchor single-speaker clustering bypass. 244/244
+  # identical words and speaker counts. false restores all three.
+  kernelFastpathEnabled: true
   emptyAsrRecoveryEnabled: false
   # Activation follows the CPU role's separately approved secret-access change.
   independentLanguageRecoveryEnabled: false
@@ -293,6 +298,12 @@ autoscaling:
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
   # Opt in only after the adapter serves the two-clock claimable rule.
   useClaimableReady: false
+  # SCA-5987: with useClaimableReady, size the backlog signal on FRESH + RECENT
+  # claimable units only. DEEP is idle-only (the scheduler leases it when
+  # foreground work is idle; deep-only flights stay out of the chain metric), so
+  # it must not hold replicas either. Needs the adapter's
+  # omi_batch_pipeline_foreground_claimable_ready_units rule. HPA-only switch.
+  claimableExcludesDeep: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model
@@ -332,6 +343,24 @@ cpuCanary:
   cpu: "3"
   # Required when enabled, e.g. 5 when the primary floor is 6.
   mainReplicasWhenEnabled: null
+# SCA-5987 live speaker embedding on the batch L4s. When on, every primary
+# worker pod also runs diarizer.live_embedding_app (WeSpeaker v2, /v2/embedding)
+# as one more client of the pod's MPS daemon, capped at mpsMemoryLimit on the
+# device (MPS pinned limit and torch allocator alike). The pod gains the label
+# omi.ai/live-embedding=<release> and the container port "embedding"; the chart adds the
+# <release>-live-embedding Service (shared-Gateway backend with its health and
+# backend policies) and a PodDisruptionBudget of one. Traffic moves only when
+# the diarizer release's liveEmbeddingL4.percent points callers here. Needs
+# worker.processes >= 2 (the supervisor and MPS daemon). The CPU canary, the
+# primary pod with fewer cores, serves it too; the T4 fallback and borrowers
+# never do. Kill switch: enabled false
+# after the diarizer percent is back at 0.
+liveEmbedding:
+  enabled: false
+  port: 8090
+  mpsMemoryLimit: 2560M
+  # Shared-Gateway backend timeout, as the T4 /diarizer route.
+  gatewayTimeoutSeconds: 30
 podMonitoring:
   enabled: true
 recordSealRepair:

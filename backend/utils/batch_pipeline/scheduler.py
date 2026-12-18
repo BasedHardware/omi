@@ -46,6 +46,7 @@ from utils.batch_pipeline.queue_transaction import (
     unlink_ready_in_transaction as unlink_ready_in_transaction,
 )
 from utils.batch_pipeline.capacity import within_unit_ceiling
+from utils.batch_pipeline import deleted_head
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.packing_counterfactual import job_observation, sampled as packing_sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
@@ -850,9 +851,10 @@ class Scheduler:
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
                         probe_queue_head(tx, job)
-                    except BatchPrivacyBlocked:
+                    except BatchPrivacyBlocked as error:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
+                        deleted_head.note(observations, error, job, queue)
                     else:
                         privacy_checked_segment = job['segment_id']
                         policy = stage_in_transaction(
@@ -980,6 +982,7 @@ class Scheduler:
             if protected_phase:
                 discovery_budget[1] += sum(budget[1] for budget in attempt_budgets)
         receipts, eligible, observations = outcome[:3]
+        observations = deleted_head.retire(self.store, observations, now, priority, self.metrics)
         if protected_phase and len(outcome) == 4:
             used, _ = outcome[3]
             discovery_budget[0] = used

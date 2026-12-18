@@ -11,6 +11,8 @@ from tests.support.billing_stripe import read_subscription_endpoint
 import pytest
 import stripe as real_stripe
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -23,7 +25,13 @@ UID = 'fixture-user'
 OTHER = 'fixture-other'
 NOW = int(time.time())
 DAY = 86400
-MONTHLY = {'id': 'price_pro_month', 'product': 'prod_pro', 'currency': 'usd', 'unit_amount': 2999}
+MONTHLY = {
+    'id': 'price_pro_month',
+    'product': 'prod_pro',
+    'currency': 'usd',
+    'unit_amount': 2999,
+    'recurring': {'interval': 'month', 'interval_count': 1},
+}
 YEARLY = {'id': 'price_pro_year', 'product': 'prod_pro', 'currency': 'usd', 'unit_amount': 26991}
 
 BUNDLE = {'id': 'omi_shopify_pro_year', 'valid': True, 'percent_off': 100.0, 'amount_off': None, 'currency': None,
@@ -498,7 +506,7 @@ def test_is_prepaid_subscription_reads_only_the_redemption_marker():
 
 
 @pytest.fixture
-def payment_router(monkeypatch):
+def payment_router(subscription_locks, monkeypatch):
     from routers import payment
 
     row = Subscription(

@@ -17759,4 +17759,31 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Свако ко има овај кључ може да дешифрује звук са ваше наруквице, а друге апликације могу да читају привремену меморију. Одмах га налепите на место које је доступно само вама. Omi брише привремену меморију након 1 минута.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Није пронађен активан план. Да ли ваша куповина укључује Pro? Проверите линк или код у имејлу са поруџбином.';
+
+  @override
+  String get restoreEnterCode => 'Унесите код';
+
+  @override
+  String get shopifyClaimUsed => 'Ова понуда је већ искоришћена.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Већ имате активан план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ова понуда више није доступна.';
+
+  @override
+  String get shopifyClaimInvalid => 'Овај линк није важећи. Оригинални линк потражите у имејлу са поруџбином.';
+
+  @override
+  String get shopifyClaimFailed => 'Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro је активан до $date.';
+  }
 }

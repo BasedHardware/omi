@@ -206,7 +206,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         '#28410: parked language holds have no due clock. The page is read only while the parked language '
         'switch and an owner scope are set, and unparking moves a row out of the parked state',
         64,
-        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept per instance',
+        'an eighth of a recovery dispatch pass on the recovery leader, cursor kept in the control store across leaders',
         date(2027, 2, 1),
         'Delete with the parked language pass once the parked language stock is recovered or past day 59',
         '5b58f0f1e747fc621bd1058e32f06385415238537351df431cbf141db3707917',

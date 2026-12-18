@@ -17473,4 +17473,30 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'このキーを持っている人は誰でもブレスレットの音声を復号でき、他のアプリはクリップボードを読み取れます。すぐに他人に見られない場所に貼り付けてください。Omi は 1 分後にクリップボードを消去します。';
+
+  @override
+  String get restoreNoPlanHint => 'アクティブなプランが見つかりませんでした。ご購入にProは含まれていますか？注文メールでリンクまたはコードをご確認ください。';
+
+  @override
+  String get restoreEnterCode => 'コードを入力';
+
+  @override
+  String get shopifyClaimUsed => 'このオファーはすでに利用済みです。';
+
+  @override
+  String get shopifyClaimHasPlan => 'すでにアクティブなプランがあります。';
+
+  @override
+  String get shopifyClaimRevoked => 'このオファーは利用できなくなりました。';
+
+  @override
+  String get shopifyClaimInvalid => 'このリンクは無効です。注文メールで元のリンクをご確認ください。';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Proの受け取りに失敗しました。もう一度お試しください。';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Proは$dateまで有効です。';
+  }
 }

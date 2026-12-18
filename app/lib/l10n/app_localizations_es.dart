@@ -17812,4 +17812,32 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Cualquiera con esta clave puede descifrar el audio de tu pulsera, y otras apps pueden leer el portapapeles. Pégala enseguida en un lugar privado. Omi borra el portapapeles después de 1 minuto.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'No se encontró ningún plan activo. ¿Tu compra incluía Pro? Revisa el correo de tu pedido para encontrar un enlace o código.';
+
+  @override
+  String get restoreEnterCode => 'Ingresar código';
+
+  @override
+  String get shopifyClaimUsed => 'Esta oferta ya se ha canjeado.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Ya tienes un plan activo.';
+
+  @override
+  String get shopifyClaimRevoked => 'Esta oferta ya no está disponible.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Este enlace no es válido. Revisa el correo de tu pedido para encontrar el enlace original.';
+
+  @override
+  String get shopifyClaimFailed => 'No se pudo canjear Omi Pro. Inténtalo de nuevo.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro está activo hasta el $date.';
+  }
 }

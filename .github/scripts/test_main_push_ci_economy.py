@@ -15,10 +15,11 @@ Two workflows keep deliberate exceptions and are asserted as such:
   release planning (``plan-desktop-release.py``) requires this workflow's
   checks on the exact source SHA, so collapsing intermediate main SHAs would
   make them permanently unreleasable. It also must not gain push ``paths``.
-* ``mobile-app-checks.yml`` now supplies release evidence from the merge queue
-  on the exact source SHA, while retaining ``workflow_dispatch`` for manual
-  re-minting. It deliberately has no main-push trigger because every main
-  commit has already passed its matching merge-group run.
+* ``mobile-app-checks.yml`` supplies release evidence from the main push run
+  on the exact source SHA (keyed per SHA like desktop-swift-ci), while
+  retaining ``workflow_dispatch`` for manual re-minting. It deliberately has
+  no merge_group trigger (SCA-9202): no ruleset requires its checks, so queue
+  runs only held runners the required backend checks waited on.
 
 Backend unit tests still trigger on schedule, manual dispatch, or the merge
 queue, and guard the ref collapse with ``github.event_name == 'push'`` so those
@@ -355,12 +356,16 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 ))
                 self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
 
-    def test_mobile_release_evidence_uses_merge_group_without_main_push(self):
+    def test_mobile_release_evidence_uses_main_push_without_merge_group(self):
         doc = load_workflow("mobile-app-checks.yml")
         on = doc.get("on") or {}
-        self.assertNotIn("push", on)
-        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(on))
+        self.assertNotIn("merge_group", on)
+        self.assertEqual({"branches": "main"}, on["push"])
+        self.assertTrue({"push", "schedule", "workflow_call", "workflow_dispatch"}.issubset(on))
         self.assertNotIn("pull_request", on)
+        concurrency = doc["concurrency"]
+        self.assertIn("(github.event_name == 'push' && github.sha)", concurrency["group"])
+        self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
         self.assertEqual(
             "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
             doc["jobs"]["mobile-release-eligibility"]["if"],

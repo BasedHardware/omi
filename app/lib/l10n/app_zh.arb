@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "加密音频设置失败。请重新连接以重试。",
     "beeFirmwareNeedsKey": "您的 {name} 正在运行固件 v{version}，该固件会加密音频。\n\nOmi 获得手环的音频密钥后即可解码：打开设备设置，点按 Bee 音频密钥，使用您的 Bee 登录信息获取密钥或粘贴已有的密钥，然后重新连接。\n\n添加密钥之前，此固件将无法录制音频。",
     "beeAudioKeyCopyTitle": "要复制密钥吗？",
-    "beeAudioKeyCopyBody": "任何拥有此密钥的人都能解密您手环的音频，而且其他应用可以读取剪贴板。请立即将其粘贴到私密的地方。Omi 会在 1 分钟后清空剪贴板。"
+    "beeAudioKeyCopyBody": "任何拥有此密钥的人都能解密您手环的音频，而且其他应用可以读取剪贴板。请立即将其粘贴到私密的地方。Omi 会在 1 分钟后清空剪贴板。",
+    "restoreNoPlanHint": "未找到有效套餐。您的购买是否包含 Pro？请查看订单邮件，获取链接或兑换码。",
+    "restoreEnterCode": "输入兑换码",
+    "shopifyClaimUsed": "该优惠已被领取。",
+    "shopifyClaimHasPlan": "您已有生效中的套餐。",
+    "shopifyClaimRevoked": "该优惠已失效。",
+    "shopifyClaimInvalid": "该链接无效。请在订单邮件中查看原始链接。",
+    "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
+    "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。"
 }

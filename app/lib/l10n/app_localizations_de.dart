@@ -17899,4 +17899,32 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Jeder mit diesem Schlüssel kann das Audio Ihres Armbands entschlüsseln, und andere Apps können die Zwischenablage lesen. Fügen Sie ihn sofort an einem privaten Ort ein. Omi leert die Zwischenablage nach 1 Minute.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Kein aktiver Plan gefunden. Enthält Ihr Kauf Pro? Prüfen Sie Ihre Bestell-E-Mail auf einen Link oder Code.';
+
+  @override
+  String get restoreEnterCode => 'Code eingeben';
+
+  @override
+  String get shopifyClaimUsed => 'Dieses Angebot wurde bereits eingelöst.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Sie haben bereits einen aktiven Plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Dieses Angebot ist nicht mehr verfügbar.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Dieser Link ist ungültig. Prüfen Sie Ihre Bestell-E-Mail auf den ursprünglichen Link.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro ist bis $date aktiv.';
+  }
 }

@@ -675,6 +675,16 @@ overlay:
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
             secret: SUPERWALL_CUSTOM_STORE_API_KEY
             version: '1'
+          # SCA-9589 Shopify prepaid grants: Shopify admin webhook signing secret (store omidotme) for the
+          # orders/paid and refunds webhooks, and the shared Resend key for the claim email. backend-runtime
+          # holds secretAccessor on both (David, 2026-12-17).
+          SHOPIFY_WEBHOOK_SECRET:
+            secret: SHOPIFY_WEBHOOK_SECRET
+            version: latest
+          # Grant-only name: a plain RESEND_API_KEY would also switch on the share-by-email route here.
+          SHOPIFY_GRANT_RESEND_API_KEY:
+            secret: RESEND_API_KEY
+            version: latest
           GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
             secret: go-batch-session-edge-key
             version: '1'
@@ -802,6 +812,10 @@ overlay:
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
+          # SCA-7207 step 2a (David 2026-12-12/12-16, ANX ev_a0df8a3a; runbook list-read-serving.md): serving switch
+          # alone, owner percent unset; omi-deployer guarded canary, 60-min readback before the 5/25/100 owner ramp.
+          # Rollback: delete this line (unset).
+          OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -1150,9 +1164,16 @@ overlay:
           NEW_OWNER_OFFER_ENABLED: {value: 'false', category: rollout}
           NEW_OWNER_OFFER_COUPON_ID:
             value: omi-new-owner-first-year-199
-          # No-card prepaid Pro code redemption: cohort = only members of the prepaid-code-redeem rollout
-          # cohort (one internal test account). Rollback: set 'off' and deploy.
-          PREPAID_CODE_REDEEM: {value: 'cohort', category: rollout}
+          # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
+          # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
+          PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
+          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
+          # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
+          # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
+          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
@@ -1238,6 +1259,7 @@ overlay:
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+          OMI_MEMORY_SEARCH_MAX_SCAN_ROWS: {value: '1000', category: config}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync:
         flags:
@@ -1430,6 +1452,9 @@ overlay:
           # three services (1200 s, 16/6). Kill switch: BATCH_VENDOR_OVERFLOW_ENABLED=false.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -1804,6 +1829,11 @@ overlay:
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+          # Margin-50 row 22E (SCA-8182): pushd's realtime app-integration routes, dark. The routes answer 503
+          # while ENABLED is false. Enabling needs David's dedicated PUSHD_APP_INTEGRATIONS_INVOKER_SA
+          # (R-20261022-01; empty here), its OIDC audience, and the authorization, headroom and retention approvals.
+          PUSHD_APP_INTEGRATIONS_ENABLED: {value: 'false', category: rollout}
+          PUSHD_APP_INTEGRATIONS_INVOKER_SA: {value: '', category: service_auth}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
@@ -1988,6 +2018,9 @@ overlay:
           # due time from the enter seconds; the JSON keeps the health gauges on the serving slot limit.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -2501,6 +2534,9 @@ overlay:
           # here: the pump moves units past the enter seconds, and these are the slot limits that bind.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;
@@ -2775,11 +2811,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 2 24h soak after clean 10/10 Stage 1b proof (#28891): bounded all-owners scan at 50/hr on backend-integration only (300-min monthly cap untouched); rollback: set ENABLED='false', OWNERS='', UNITS='', MAX_PER_HOUR='0'.
+          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
           # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
           # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
           BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}

@@ -17641,4 +17641,31 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'يمكن لأي شخص لديه هذا المفتاح فك تشفير صوت سوارك، ويمكن للتطبيقات الأخرى قراءة الحافظة. الصقه فورًا في مكان خاص. يمسح Omi الحافظة بعد دقيقة واحدة.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'لم يتم العثور على خطة نشطة. هل تتضمن عملية شرائك Pro؟ تحقق من البريد الإلكتروني لطلبك للحصول على رابط أو رمز.';
+
+  @override
+  String get restoreEnterCode => 'أدخل الرمز';
+
+  @override
+  String get shopifyClaimUsed => 'تم الاستفادة من هذا العرض بالفعل.';
+
+  @override
+  String get shopifyClaimHasPlan => 'لديك بالفعل خطة نشطة.';
+
+  @override
+  String get shopifyClaimRevoked => 'لم يعد هذا العرض متاحًا.';
+
+  @override
+  String get shopifyClaimInvalid => 'هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.';
+
+  @override
+  String get shopifyClaimFailed => 'تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro نشط حتى $date.';
+  }
 }

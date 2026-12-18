@@ -140,7 +140,10 @@ func (c strandedCollector) Collect(ch chan<- prometheus.Metric) {
 
 func metricsHandler(registry *prometheus.Registry) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{MaxRequestsInFlight: 2}))
+	// A failed database-backed gauge is left out of its scrape; the
+	// in-memory counters the custody guard reads must still be served.
+	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{
+		MaxRequestsInFlight: 2, ErrorHandling: promhttp.ContinueOnError}))
 	return mux
 }
 

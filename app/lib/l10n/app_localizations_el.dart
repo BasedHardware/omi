@@ -17886,4 +17886,32 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Όποιος έχει αυτό το κλειδί μπορεί να αποκρυπτογραφήσει τον ήχο του βραχιολιού σας, και άλλες εφαρμογές μπορούν να διαβάσουν το πρόχειρο. Επικολλήστε το αμέσως κάπου ιδιωτικά. Το Omi καθαρίζει το πρόχειρο μετά από 1 λεπτό.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Δεν βρέθηκε ενεργό πλάνο. Περιλαμβάνει η αγορά σας το Pro; Ελέγξτε το email της παραγγελίας για σύνδεσμο ή κωδικό.';
+
+  @override
+  String get restoreEnterCode => 'Εισαγωγή κωδικού';
+
+  @override
+  String get shopifyClaimUsed => 'Αυτή η προσφορά έχει ήδη εξαργυρωθεί.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Έχετε ήδη ενεργό πλάνο.';
+
+  @override
+  String get shopifyClaimRevoked => 'Αυτή η προσφορά δεν είναι πλέον διαθέσιμη.';
+
+  @override
+  String get shopifyClaimInvalid =>
+      'Αυτός ο σύνδεσμος δεν είναι έγκυρος. Ελέγξτε το email της παραγγελίας για τον αρχικό σύνδεσμο.';
+
+  @override
+  String get shopifyClaimFailed => 'Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Το Omi Pro είναι ενεργό έως $date.';
+  }
 }

@@ -5293,5 +5293,13 @@
     "beeEncryptionSetupFailed": "Salatun äänen määritys epäonnistui. Yhdistä uudelleen yrittääksesi uudelleen.",
     "beeFirmwareNeedsKey": "{name} käyttää laiteohjelmistoa v{version}, joka salaa äänen.\n\nOmi voi purkaa sen, kun sillä on rannekkeen ääniavain: avaa Laitteen asetukset, napauta Bee-ääniavain, hae avain Bee-kirjautumisellasi tai liitä jo olemassa oleva avain ja yhdistä sitten uudelleen.\n\nEnnen kuin avain on lisätty, äänen tallennus ei toimi tällä laiteohjelmistolla.",
     "beeAudioKeyCopyTitle": "Kopioidaanko avain?",
-    "beeAudioKeyCopyBody": "Kuka tahansa, jolla on tämä avain, voi purkaa rannekkeesi äänen salauksen, ja muut sovellukset voivat lukea leikepöytää. Liitä se heti yksityiseen paikkaan. Omi tyhjentää leikepöydän 1 minuutin kuluttua."
+    "beeAudioKeyCopyBody": "Kuka tahansa, jolla on tämä avain, voi purkaa rannekkeesi äänen salauksen, ja muut sovellukset voivat lukea leikepöytää. Liitä se heti yksityiseen paikkaan. Omi tyhjentää leikepöydän 1 minuutin kuluttua.",
+    "restoreNoPlanHint": "Aktiivista pakettia ei löytynyt. Sisältikö ostuksesi Pro:n? Etsi linkki tai koodi tilauksen sähköpostista.",
+    "restoreEnterCode": "Syötä koodi",
+    "shopifyClaimUsed": "Tämä tarjous on jo lunastettu.",
+    "shopifyClaimHasPlan": "Sinulla on jo aktiivinen paketti.",
+    "shopifyClaimRevoked": "Tämä tarjous ei ole enää saatavilla.",
+    "shopifyClaimInvalid": "Tämä linkki ei kelpaa. Etsi alkuperäinen linkki tilauksen sähköpostista.",
+    "shopifyClaimFailed": "Omi Pro:n lunastus epäonnistui. Yritä uudelleen.",
+    "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti."
 }

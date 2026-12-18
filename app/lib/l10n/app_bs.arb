@@ -12767,5 +12767,13 @@
     "beeEncryptionSetupFailed": "Postavljanje šifrovanog zvuka nije uspjelo. Ponovo se povežite da pokušate opet.",
     "beeFirmwareNeedsKey": "Vaš {name} koristi firmver v{version}, koji šifrira zvuk.\n\nOmi ga može dekodirati kada dobije audio ključ narukvice: otvorite Postavke uređaja, dodirnite Bee audio ključ, preuzmite ključ putem Bee prijave ili zalijepite ključ koji već imate, a zatim se ponovo povežite.\n\nDok se ne doda ključ, snimanje zvuka neće raditi s ovim firmverom.",
     "beeAudioKeyCopyTitle": "Kopirati ključ?",
-    "beeAudioKeyCopyBody": "Svako ko ima ovaj ključ može dešifrovati zvuk s vaše narukvice, a druge aplikacije mogu čitati međuspremnik. Odmah ga zalijepite na privatno mjesto. Omi briše međuspremnik nakon 1 minute."
+    "beeAudioKeyCopyBody": "Svako ko ima ovaj ključ može dešifrovati zvuk s vaše narukvice, a druge aplikacije mogu čitati međuspremnik. Odmah ga zalijepite na privatno mjesto. Omi briše međuspremnik nakon 1 minute.",
+    "restoreNoPlanHint": "Aktivan plan nije pronađen. Uključuje li vaša kupovina Pro? Provjerite email o porudžbi za link ili kod.",
+    "restoreEnterCode": "Unesite kod",
+    "shopifyClaimUsed": "Ova ponuda je već iskorištena.",
+    "shopifyClaimHasPlan": "Već imate aktivan plan.",
+    "shopifyClaimRevoked": "Ova ponuda više nije dostupna.",
+    "shopifyClaimInvalid": "Ovaj link je nevažeći. Provjerite email o porudžbi za originalni link.",
+    "shopifyClaimFailed": "Nije bilo moguće aktivirati Omi Pro. Pokušajte ponovo.",
+    "shopifyClaimSuccess": "Omi Pro je aktivan do {date}."
 }

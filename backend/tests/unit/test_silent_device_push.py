@@ -1169,31 +1169,95 @@ def test_morning_frozen_membership_lower_tenth_is_control():
     assert push.morning.arm_for('f' * 64) == 'test'
 
 
+def test_edu_arm_is_the_rule_the_email_sequence_uses():
+    import hashlib
+
+    arms = {}
+    for index in range(2000):
+        uid = f'uid-{index}'
+        bucket = int(hashlib.sha256(f'wear-trial-edu-v1:{uid}'.encode()).hexdigest(), 16) % 100
+        arms[uid] = 'control' if bucket < 10 else 'test'
+        assert push.morning.edu_arm_for(uid) == arms[uid]
+    assert 150 < sum(arm == 'control' for arm in arms.values()) < 250
+
+
+LA = pytz.timezone('America/Los_Angeles')
+# 08:30 in Los Angeles on NOW's local day: NOW is trial day 1.
+TRIAL_START = int((NOW - timedelta(hours=2)).timestamp())
+
+
+def test_trial_day_one_is_the_first_send_hour_after_the_trial_started():
+    day = push.morning.trial_day
+    assert day(TRIAL_START, NOW, LA) == 1
+    assert day(TRIAL_START, NOW + timedelta(days=4), LA) == 5
+    # Started at 10:05 local: that hour had begun, so the next morning is day 1.
+    late = int(LA.localize(datetime(2026, 12, 2, 10, 5)).timestamp())
+    assert day(late, NOW, LA) == 0
+    assert push.morning.lesson_for(late, NOW, 'America/Los_Angeles') is None
+    assert day(late, NOW + timedelta(days=1), LA) == 1
+
+
+def test_lessons_are_eight_distinct_days_then_the_use_case_tips_rotate():
+    lessons = [
+        push.morning.lesson_for(TRIAL_START, NOW + timedelta(days=offset), 'America/Los_Angeles')
+        for offset in range(push.morning.LESSON_COUNT + 2 * len(push.morning.TIPS))
+    ]
+    assert [lesson.number for lesson in lessons] == list(range(1, len(lessons) + 1))
+    first = lessons[: push.morning.LESSON_COUNT]
+    assert push.morning.LESSON_COUNT >= 8
+    assert len({lesson.slug for lesson in first}) == len({lesson.title for lesson in first}) == len(first)
+    assert [lesson.slug for lesson in first][:7] == [
+        'wear_all_day',
+        'ask_about_yesterday',
+        'tasks',
+        'memories',
+        'omi_for_mac',
+        'connect_ai',
+        'habit',
+    ]
+    later = lessons[push.morning.LESSON_COUNT :]
+    assert [(lesson.title, lesson.body) for lesson in later] == list(push.morning.TIPS) * 2
+    assert {lesson.navigate_to for lesson in later} == {'/settings/device'}
+    for lesson in lessons:
+        # Plain copy: nothing an owner said, no long dash, no price or offer.
+        text = f'{lesson.title} {lesson.body}'
+        assert '\u2014' not in text and '\u2013' not in text and '$' not in text
+        assert len(lesson.title) <= 40 and len(lesson.body) <= 110
+        assert lesson.navigate_to.startswith('/')
+
+
+def test_lesson_links_are_routes_the_app_opens():
+    routes = (ROOT_DIR / 'app/lib/pages/home/home_deep_links.dart').read_text()
+    for slug, _title, _body, navigate_to in push.morning._LESSONS:
+        alias = navigate_to.strip('/').split('/')[0]
+        assert f"case '{alias}':" in routes or f"'{alias}' ||" in routes, slug
+
+
 @pytest.fixture
 def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
     import hashlib
     from types import SimpleNamespace
 
     digest = hashlib.sha256(f'{UID}:sub_1'.encode()).hexdigest()
-    start = int(NOW.timestamp()) - 45 * 86400
-    members = {digest: [start, int(NOW.timestamp()) + 2 * 86400]}
-    state = SimpleNamespace(arm='test', members=members, events=[], sent_days=set(), assigned=False, accept=True)
-    monkeypatch.setattr(push.morning, 'roster', lambda at: members)
+    members = {digest: [TRIAL_START, int((NOW + timedelta(days=2, hours=1)).timestamp())]}
+    state = SimpleNamespace(arm='test', members=members, events=[], sent_days=set(), assigned=set(), accept=True)
+    monkeypatch.setattr(push.morning, 'roster', lambda at: state.members)
     monkeypatch.setattr(
         push.morning.omi_flags,
         'resolve',
         lambda k, uid: SimpleNamespace(enabled=True) if k == push.morning.MORNING_FLAG_KEY else None,
     )
     monkeypatch.setattr(push.morning, 'arm_for', lambda key: state.arm)
-    monkeypatch.setattr(push.claims, 'morning_assigned', lambda uid: state.assigned)
-    monkeypatch.setattr(push.claims, 'mark_morning_assigned', lambda uid, arm: setattr(state, 'assigned', True))
-    monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: None)
+    monkeypatch.setattr(push.morning, 'edu_arm_for', lambda uid: state.arm)
+    monkeypatch.setattr(push.claims, 'morning_assigned', lambda uid, key: (uid, key) in state.assigned)
+    monkeypatch.setattr(push.claims, 'mark_morning_assigned', lambda uid, arm, key: state.assigned.add((uid, key)))
 
     def claim(uid, local, utc, cap):
-        assert cap == 515
-        if local in state.sent_days:
+        # At or above the 3,000 members the publisher refuses a roster at.
+        assert cap == push.morning.MAX_LESSONS_PER_DAY >= 3000
+        if (uid, local) in state.sent_days:
             return False
-        state.sent_days.add(local)
+        state.sent_days.add((uid, local))
         world.claims[uid] = world.now + timedelta(days=7)
         return True
 
@@ -1206,41 +1270,123 @@ def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
     return state
 
 
-def test_morning_trial_even_on_active_days_once_then_hold_after_conversion(world, morning_world):
+def test_lesson_goes_every_trial_day_wearing_or_not_and_ends_with_the_trial(world, morning_world):
     world.newest[UID] = NOW - timedelta(minutes=40)
-    world.run()
+    assert world.run()['morning_sent'] == 1
     world.run(NOW + timedelta(minutes=15))
+    world.newest[UID] = NOW - timedelta(hours=30)
     world.run(NOW + timedelta(days=1))
-    assert [e['event'] for e in morning_world.events] == [
-        '$feature_flag_called',
-        push.morning.RESULT,
-        push.morning.RESULT,
-    ]
-    assert morning_world.events[0]['properties']['$feature_flag_response'] == 'test'
-    assert morning_world.events[1]['properties']['accepted'] is True
-    assert len(world.sent) == 2 and world.sent[0].title != world.sent[1].title
     world.run(NOW + timedelta(days=2))
-    assert len(world.sent) == 2
+    assert [e['event'] for e in morning_world.events] == ['$feature_flag_called'] + [push.morning.RESULT] * 3
+    exposure = morning_world.events[0]['properties']
+    assert exposure['$feature_flag'] == 'wear-trial-morning-v1' and exposure['$feature_flag_response'] == 'test'
+    assert exposure['$feature/wear-trial-morning-v1'] == 'test' and exposure['trial_day'] == 1
+    results = [e['properties'] for e in morning_world.events[1:]]
+    assert [r['lesson'] for r in results] == [1, 2, 3]
+    assert [r['lesson_id'] for r in results] == ['wear_all_day', 'ask_about_yesterday', 'tasks']
+    assert all(r['outcome'] == 'sent' and r['accepted'] and r['treatment'] and r['daily'] for r in results)
+    assert all(r['experiment'] == 'wear-trial-morning-v1' for r in results)
+    assert [s.title for s in world.sent] == ['Wear Omi all day', 'Ask Omi about yesterday', 'Omi keeps your tasks']
+    assert [s.data['navigate_to'] for s in world.sent] == ['/conversations', '/chat', '/action-items']
+    assert all(s.source == 'wear_morning' and s.data['_wear_morning'] == '1' for s in world.sent)
+    # The trial is over: no lesson, no result, and the account is an ordinary one again.
+    world.claims.clear()
+    world.newest[UID] = NOW + timedelta(days=3) - timedelta(minutes=5)
+    assert world.run(NOW + timedelta(days=3))['recorded_recently'] == 1
+    assert len(world.sent) == 3 and len(morning_world.events) == 4
 
 
-def test_morning_control_keeps_original_cooldown_and_copy(world, morning_world):
+@pytest.mark.parametrize('newest', ['unproven', 'other_source', 'none'])
+def test_lesson_does_not_ask_the_newest_conversation_for_proof(world, morning_world, newest):
+    """The roster proved the pendant. A conversation still being recorded names no platform yet,
+    and that cost 12 owners who were wearing it their tip on 2026-12-17 (``no_pendant_proof``)."""
+    if newest == 'unproven':
+        world.last_from[UID] = ('omi', None)
+        world.recordings[UID] = ()
+    elif newest == 'other_source':
+        world.last_from[UID] = ('phone', 'ios')
+    else:
+        world.newest[UID] = None
+    outcomes = world.run()
+    assert outcomes['morning_sent'] == 1 and outcomes['no_pendant_proof'] == 0
+    assert [s.title for s in world.sent] == ['Wear Omi all day']
+    assert not any(read.startswith('paired:') for read in world.reads)
+
+
+def test_lessons_go_when_the_usual_reminders_have_used_their_day(world, morning_world):
+    world.day_counts['2026-12-02'] = push.MAX_SENDS_PER_DAY
+    world.add_silent_owner('other')
+    outcomes = world.run()
+    assert outcomes['morning_sent'] == 1 and outcomes[push.DAILY_CAP] == 1
+    assert [s.user_id for s in world.sent] == [UID]
+    assert world.day_counts['2026-12-02'] == push.MAX_SENDS_PER_DAY
+
+
+def test_a_full_day_with_no_roster_still_reads_nothing(world, morning_world):
+    morning_world.members = {}
+    world.day_counts['2026-12-02'] = push.MAX_SENDS_PER_DAY
+    assert world.run() == {'daily_cap_reached': 1}
+    assert world.reads == []
+
+
+def test_lesson_failed_delivery_is_reported_with_its_outcome(world, morning_world):
+    world.delivered = 0
+    assert world.run()[push.NOT_DELIVERED] == 1
+    result = morning_world.events[-1]['properties']
+    assert result['outcome'] == 'not_delivered' and result['accepted'] is False and result['lesson'] == 1
+
+
+def test_trial_started_at_or_after_the_cutover_is_measured_under_the_edu_key(world, morning_world, monkeypatch):
+    monkeypatch.setattr(push.morning, 'EDU_CUTOVER', TRIAL_START)
+    world.run()
+    exposure, result = (e['properties'] for e in morning_world.events)
+    assert exposure['$feature_flag'] == 'wear-trial-edu-v1' and exposure['$feature/wear-trial-edu-v1'] == 'test'
+    assert result['experiment'] == 'wear-trial-edu-v1' and result['$feature/wear-trial-edu-v1'] == 'test'
+    assert morning_world.assigned == {(UID, 'wear-trial-edu-v1')}
+    monkeypatch.setattr(push.morning, 'EDU_CUTOVER', TRIAL_START + 1)
+    assert push.morning.member(morning_world.members, UID, _user(), NOW).key == 'wear-trial-morning-v1'
+
+
+def test_a_trial_that_runs_for_months_gets_a_month_of_lessons(world, morning_world):
+    key = next(iter(morning_world.members))
+    morning_world.members[key] = [TRIAL_START, TRIAL_START + 372 * 86400]
+    world.users[UID] = _user(subscription={'current_period_end': TRIAL_START + 372 * 86400})
+    member = push.morning.member
+    assert member(morning_world.members, UID, world.users[UID], NOW + timedelta(days=30)) is not None
+    assert member(morning_world.members, UID, world.users[UID], NOW + timedelta(days=31)) is None
+    # From then on it is an ordinary account: silent for two days, it gets the usual reminder.
+    world.newest[UID] = NOW + timedelta(days=31) - timedelta(hours=50)
+    assert world.run(NOW + timedelta(days=31))[push.SENT] == 1
+    assert world.sent[-1].body == push.PUSH_BODY and not morning_world.events
+
+
+def test_cutover_is_december_18_utc():
+    assert push.morning.EDU_CUTOVER == int(datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp())
+
+
+def test_morning_control_keeps_the_usual_reminder_and_its_rules(world, morning_world):
     morning_world.arm = 'control'
     world.newest[UID] = NOW - timedelta(minutes=10)
-    world.run()
+    assert world.run()['recorded_recently'] == 1
     assert not world.sent and morning_world.assigned
-    world.run(NOW + timedelta(days=1))
+    # Silent a day later, but nothing vouches for a pendant: the usual reminder asks for proof.
+    world.last_from[UID] = ('omi', None)
+    assert world.run(NOW + timedelta(days=1))['no_pendant_proof'] == 1
+    world.paired.add(UID)
     world.run(NOW + timedelta(days=2))
     assert [s.body for s in world.sent] == [push.PUSH_BODY]
-    assert morning_world.events[-1]['properties']['treatment'] is False
+    assert world.sent[0].data == push.PUSH_DATA
+    result = morning_world.events[-1]['properties']
+    assert result['treatment'] is False and result['lesson'] is None and result['outcome'] == 'sent'
 
 
-def test_morning_no_exposure_no_tip(world, morning_world):
+def test_morning_no_exposure_no_lesson(world, morning_world):
     morning_world.accept = False
-    world.run()
+    assert world.run()['morning_not_assigned'] == 1
     assert not world.sent and not world.claims and not morning_world.assigned
 
 
-@pytest.mark.parametrize('change', ['notifications', 'cancel', 'other_sub', 'device', 'delete', 'token'])
+@pytest.mark.parametrize('change', ['notifications', 'cancel', 'other_sub', 'delete', 'token'])
 def test_morning_rechecks_live_eligibility(world, morning_world, change):
     if change == 'notifications':
         world.fresh[UID] = _user(notifications_enabled=False)
@@ -1248,8 +1394,6 @@ def test_morning_rechecks_live_eligibility(world, morning_world, change):
         world.fresh[UID] = _user(subscription={'cancel_at_period_end': True})
     elif change == 'other_sub':
         world.fresh[UID] = _user(subscription={'stripe_subscription_id': 'sub_2'})
-    elif change == 'device':
-        world.last_from[UID] = ('phone', 'ios')
     elif change == 'token':
         world.tokens[UID] = []
     else:
@@ -1258,32 +1402,18 @@ def test_morning_rechecks_live_eligibility(world, morning_world, change):
     assert not world.sent and not morning_world.events
 
 
-def test_morning_after_trial_requires_full_missed_local_day_and_no_recent_audio(world, morning_world, monkeypatch):
-    morning_world.assigned = True
-    at = NOW + timedelta(days=3)
-    world.newest[UID] = at - timedelta(hours=25)
-    world.run(at)
-    assert not world.sent
-    world.newest[UID] = at - timedelta(hours=50)
-    monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: 'listen_session')
-    world.run(at)
-    assert not world.sent
-    monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: None)
-    world.run(at)
-    world.run(at)
-    assert [s.body for s in world.sent] == [push.morning.RETURN[1]]
-    assert morning_world.events[-1]['properties']['daily'] is False
+def test_lesson_is_not_sent_once_the_trial_ended_while_it_waited(world, morning_world, monkeypatch):
+    """The transport asks once more right before FCM: a trial that ended meanwhile gets no lesson."""
+    clock = {'at': 100.0}
+    monkeypatch.setattr(push, 'monotonic', lambda: clock['at'])
+    key = next(iter(morning_world.members))
+    morning_world.members[key] = [TRIAL_START, int(NOW.timestamp()) + 5]
+    world.on_dispatch_read = lambda: clock.update(at=clock['at'] + 10)
+    assert world.run()[push.PAST_CUTOFF] == 1
+    assert not world.sent and morning_world.events[-1]['properties']['outcome'] == push.PAST_CUTOFF
 
 
-def test_morning_no_new_enrollment_after_conversion(world, morning_world):
-    at = NOW + timedelta(days=3)
-    world.newest[UID] = at - timedelta(hours=50)
-    world.run(at)
-    assert [s.body for s in world.sent] == [push.PUSH_BODY]
-    assert not morning_world.events
-
-
-def test_morning_roster_stale_and_wrong_clock_never_activate(monkeypatch):
+def test_morning_roster_stale_and_wrong_clock_never_activate(monkeypatch, caplog):
     from unittest.mock import MagicMock
 
     from database import omi_flags as store
@@ -1292,15 +1422,21 @@ def test_morning_roster_stale_and_wrong_clock_never_activate(monkeypatch):
     monkeypatch.setattr(store, 'flags_client', lambda: client)
     snapshot = MagicMock()
     monkeypatch.setattr(push.morning.omi_flags, 'snapshot', lambda: snapshot)
+    fallbacks = []
+    monkeypatch.setattr(push.morning, 'record_fallback', lambda **fields: fallbacks.append(fields))
     row = client.collection.return_value.document.return_value.get.return_value
     for age in (0, 5399, 5400, -1):
         row.to_dict.return_value = {'as_of': NOW.timestamp() - age, 'members': {'hash': [1, 2]}}
         assert bool(push.morning.roster(NOW)) == (0 <= age < 5400)
+    # A publisher that stopped is said at error level and counted, every pass.
+    assert len(fallbacks) == 2 and fallbacks[0]['outcome'] == 'degraded'
+    assert 'wear_morning roster_stale age_seconds=5400' in caplog.text
     row.to_dict.side_effect = TimeoutError()
     assert not push.morning.roster(NOW)
+    assert len(fallbacks) == 3 and 'wear_morning roster_unavailable error_type=TimeoutError' in caplog.text
 
 
-def test_morning_transport_expires_and_replaces_yesterdays_tip_only(world, morning_world, monkeypatch):
+def test_morning_transport_expires_and_replaces_yesterdays_lesson_only(world, morning_world, monkeypatch):
     import json
     import utils.notifications as transport
 
@@ -1318,9 +1454,10 @@ def test_morning_transport_expires_and_replaces_yesterdays_tip_only(world, morni
     transport.send_notification_result(UID, 'Usual reminder', push.PUSH_BODY, push.PUSH_DATA, tokens=['token'])
     first, second, usual = payloads
     assert first['notification']['title'] != second['notification']['title']
+    assert first['data'] == {'type': 'wear_lesson', 'navigate_to': '/conversations'}
+    assert second['data'] == {'type': 'wear_lesson', 'navigate_to': '/chat'}
     tag = first['android']['collapse_key']
     for payload in (first, second):
-        assert payload['data'] == push.PUSH_DATA
         assert payload['android']['ttl'] == '3600s'
         assert payload['android']['collapse_key'] == payload['apns']['headers']['apns-collapse-id'] == tag
         assert payload['webpush']['headers']['Topic'] == tag

@@ -17765,4 +17765,31 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get beeAudioKeyCopyBody =>
       'Kuka tahansa, jolla on tämä avain, voi purkaa rannekkeesi äänen salauksen, ja muut sovellukset voivat lukea leikepöytää. Liitä se heti yksityiseen paikkaan. Omi tyhjentää leikepöydän 1 minuutin kuluttua.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktiivista pakettia ei löytynyt. Sisältikö ostuksesi Pro:n? Etsi linkki tai koodi tilauksen sähköpostista.';
+
+  @override
+  String get restoreEnterCode => 'Syötä koodi';
+
+  @override
+  String get shopifyClaimUsed => 'Tämä tarjous on jo lunastettu.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Sinulla on jo aktiivinen paketti.';
+
+  @override
+  String get shopifyClaimRevoked => 'Tämä tarjous ei ole enää saatavilla.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tämä linkki ei kelpaa. Etsi alkuperäinen linkki tilauksen sähköpostista.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro:n lunastus epäonnistui. Yritä uudelleen.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro on voimassa $date asti.';
+  }
 }
