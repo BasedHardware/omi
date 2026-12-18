@@ -1624,7 +1624,12 @@ runs:
         ${{ inputs.integration_only != 'true' && (success()) }}
       shell: bash
       run: |
+        routing_args=()
+        if [[ "${{ inputs.runtime_env }}" == dev && -f "$RUNNER_TEMP/sync-routing.env" ]]; then
+          routing_args=(--sync-routing-env-file "$RUNNER_TEMP/sync-routing.env")
+        fi
         python3 "$DEPLOY_CONTROL_SCRIPTS/check_cloud_run_env_drift.py" \
+          "${routing_args[@]}" \
           --env ${{ inputs.runtime_env }} \
           --project ${{ inputs.project_id }} \
           --region ${{ inputs.region }} \

@@ -4383,3 +4383,32 @@ def test_every_deployed_cloud_run_role_allows_only_its_live_release_stamp(checke
     for result in results:
         assert 'OMI_BACKEND_RELEASE_SHA' in result.allowlisted_live_only
         assert result.unallowlisted_live_only == ('UNEXPECTED_SYNTHETIC_KEY',)
+
+
+def test_dev_drift_requires_exact_sync_routing_overlay(checker, tmp_path: Path) -> None:
+    manifest = _two_service_manifest(tmp_path)
+    manifest.write_text(manifest.read_text().replace('prod:', 'dev:'))
+    url = 'https://worker.example.org/v2/sync-jobs/run'
+    routing = {
+        'SYNC_BACKFILL_TASKS_HANDLER_URL': url,
+        'SYNC_BACKFILL_TASKS_OIDC_AUDIENCE': url,
+        'SYNC_BACKFILL_TASKS_QUEUE': 'backfill',
+    }
+    overlay = tmp_path / 'sync-routing.env'
+    overlay.write_text(''.join(f'{key}={value}\n' for key, value in routing.items()))
+    entries = [{'name': key, 'value': value} for key, value in routing.items()]
+    entries.append({'name': 'SYNC_TASKS_HANDLER_URL', 'value': 'https://other/run'})
+    state = {'services': {'backend': {'env': []}, 'backend-sync': {'env': entries}}}
+    rendered = tmp_path / 'state.json'
+    rendered.write_text(json.dumps(state))
+    args = dict(env='dev', manifest_path=manifest, rendered_state_path=rendered)
+    with pytest.raises(ValueError, match='does not bind'):
+        checker.expected_cloud_run_env(**args)
+    _, _, expected = checker.expected_cloud_run_env(**args, sync_routing_env_file=overlay)
+    for entry in entries:
+        assert expected['backend-sync'][entry['name']] == checker.env_entry_hash(entry)
+
+    entries[0]['value'] = 'https://stale.example.org/v2/sync-jobs/run'
+    rendered.write_text(json.dumps(state))
+    with pytest.raises(ValueError, match='contradicts the manifest'):
+        checker.expected_cloud_run_env(**args, sync_routing_env_file=overlay)
