@@ -226,8 +226,8 @@ def test_held_sweep_rewakes_only_overdue_holds_whose_wake_was_lost(emulator):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('saved', [True, False])
-@pytest.mark.parametrize('released', [True, False])
-async def test_delayed_running_wake_settles_once(emulator, monkeypatch, saved, released):
+@pytest.mark.parametrize(('released', 'regular_first'), [(True, False), (False, False), (False, True)])
+async def test_delayed_running_wake_settles_once(emulator, monkeypatch, saved, released, regular_first):
     """A 24-minute queue delay spans two 10-minute repairs. Either delivery must be able to settle."""
     client, collection = emulator
     namespace = collection.removesuffix('_provider_stt_outbox')
@@ -270,9 +270,16 @@ async def test_delayed_running_wake_settles_once(emulator, monkeypatch, saved, r
     monkeypatch.setenv('PROVIDER_STT_TASKS_QUEUE', 'provider-stt')
     monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', lambda q, url, name, body, **kw: sent.append((name, body)))
     now = time.time()
-    assert outbox.sweep_running(now=now - 1440) == (1, 0)
-    assert outbox.sweep_running(now=now - 840) == (1, 0)
-    assert outbox.sweep(now=now - 240).rewoken == 1
+    if regular_first:
+        # Maintenance retries the existing open row before the job scan on every tick.
+        for tick in (now - 1440, now - 840, now - 240):
+            assert outbox.sweep(now=tick).rewoken == 1
+            assert outbox.sweep_running(now=tick) == (0, 0)
+    else:
+        assert outbox.sweep_running(now=now - 1440) == (1, 0)
+        assert outbox.sweep_running(now=now - 840) == (1, 0)
+        assert outbox.sweep(now=now - 240).rewoken == 1
+    assert len(sent) == 3
     assert len({name for name, _ in sent}) == 3
     assert len({body['wake_token'] for _, body in sent}) == 1
     assert (sent[0][1]['wake_token'] == admission[segment]) is released

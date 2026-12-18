@@ -585,6 +585,18 @@ class FirestoreProviderSttOutbox:
                 if row.get('owner_id') != owner or row.get('closed_reason') == 'privacy_blocked':
                     return None, False
                 if row.get('state') == OPEN and not _ready_to_rewake(row, now):
+                    # The regular sweep runs first and may reset the grace period every tick.
+                    # Adopt its queued wake without dispatching again or touching worker custody.
+                    if (
+                        job['state'] == 'provider_running'
+                        and row.get('running_wake_sequence') is None
+                        and not row.get('lease_token')
+                        and row.get('lease_until', 0) <= now
+                        and row.get('due_at', 0) <= now
+                        and _stable_running_wakes()
+                        and not self._blocked(row_id, owner, transaction=transaction)
+                    ):
+                        transaction.update(outbox_ref, {'running_wake_sequence': 0})
                     return None, False
             if self._blocked(row_id, owner, transaction=transaction):
                 return None, False
