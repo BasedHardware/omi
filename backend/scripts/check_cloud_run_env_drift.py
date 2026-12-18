@@ -68,6 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_backend_runtime_env  # noqa: E402
 from attach_cloud_run_gmp_sidecar import SIDECAR_NAME  # noqa: E402
 from runtime_env_validation.common import compute_project  # noqa: E402
+from sync_backfill_routing import compose_expected_routing, read_routing  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
@@ -658,6 +659,7 @@ def expected_cloud_run_env(
     *,
     env: str,
     manifest_path: Path = DEFAULT_MANIFEST,
+    sync_routing_env_file: Path | None = None,
     rendered_state_path: Path | None = None,
     environ: Mapping[str, str] | None = None,
     canonical_secret_hashes: dict[str, dict[str, str]] | None = None,
@@ -672,6 +674,8 @@ def expected_cloud_run_env(
     real name/version drift.
     """
     env_config = _manifest_env_config(env, manifest_path)
+    if sync_routing_env_file is not None:
+        env_config = compose_expected_routing(env_config, read_routing(sync_routing_env_file))
     project = compute_project(env_config)
     region = str(env_config.get('region') or DEFAULT_REGION)
     cloud_run = render_backend_runtime_env._as_config_dict(env_config.get('cloud_run')) or {}
@@ -1917,6 +1921,7 @@ def inspect_services_drift(
     project: str | None = None,
     region: str | None = None,
     manifest_path: Path = DEFAULT_MANIFEST,
+    sync_routing_env_file: Path | None = None,
     rendered_state_path: Path | None = None,
     cloud_run_state: Mapping[str, Any] | None = None,
     allowlist_map: Mapping[str, frozenset[str]] = LIVE_MANAGED_ENV_ALLOWLIST,
@@ -1932,6 +1937,7 @@ def inspect_services_drift(
     manifest_project, manifest_region, expected_by_service = expected_cloud_run_env(
         env=env,
         manifest_path=manifest_path,
+        sync_routing_env_file=sync_routing_env_file,
         rendered_state_path=rendered_state_path,
         environ=environ,
         canonical_secret_hashes=canonical_secret_hashes,
@@ -2281,6 +2287,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--project', help='GCP project ID (defaults to manifest compute_project for --env).')
     parser.add_argument('--region', help='Cloud Run region (defaults to manifest region for --env).')
     parser.add_argument('--manifest', type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument('--sync-routing-env-file', type=Path, help='Validated backend-sync routing overlay.')
     parser.add_argument(
         '--rendered-state',
         type=Path,
@@ -2398,6 +2405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             project=args.project,
             region=args.region,
             manifest_path=args.manifest,
+            sync_routing_env_file=args.sync_routing_env_file,
             rendered_state_path=args.rendered_state,
             cloud_run_state=offline_state,
             allowlist_map=allowlist_map,

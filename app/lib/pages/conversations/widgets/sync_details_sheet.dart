@@ -16,7 +16,8 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Opens [SyncDetailsSheet]. [onHowSyncingWorks] opens the explainer that used
 /// to sit behind the app bar's info button.
-Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback onHowSyncingWorks}) {
+Future<void> showSyncDetailsSheet(BuildContext context,
+    {required PendingRecordingBlocks pending, required VoidCallback onHowSyncingWorks}) {
   final sync = context.read<SyncProvider>();
   final device = context.read<DeviceProvider>();
   return showOmiSheet<void>(
@@ -26,7 +27,8 @@ Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback o
     // The page's providers, not a lookup from the sheet's own route.
     builder: (sheetContext) => ListenableBuilder(
       listenable: Listenable.merge([sync, device]),
-      builder: (_, __) => SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: onHowSyncingWorks),
+      builder: (_, __) =>
+          SyncDetailsSheet(sync: sync, pending: pending, device: device, onHowSyncingWorks: onHowSyncingWorks),
     ),
   );
 }
@@ -34,7 +36,15 @@ Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback o
 /// Where unsynced audio is right now. The copy button includes diagnostics
 /// for support: transfer speed, file counts, and the firmware version.
 class SyncDetailsSheet extends StatefulWidget {
-  const SyncDetailsSheet({super.key, required this.sync, required this.device, required this.onHowSyncingWorks});
+  SyncDetailsSheet(
+      {super.key,
+      required this.sync,
+      required this.device,
+      required this.onHowSyncingWorks,
+      PendingRecordingBlocks? pending})
+      : pending = pending ?? PendingRecordingBlocks();
+
+  final PendingRecordingBlocks pending;
 
   final SyncProvider sync;
   final DeviceProvider device;
@@ -91,8 +101,10 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
     final views = sync.derivedWals;
-    final stalledCount =
-        _stalledRecordings.of(views, (uid: SharedPreferencesUtil().uid, heldRevision: views.heldRevision));
+    final uid = SharedPreferencesUtil().uid;
+    final stalledCount = _stalledRecordings.of(views, (uid: uid, heldRevision: views.heldRevision));
+    widget.pending.update(views, () => sync.displaySortedWals, uid);
+    final attentionCount = widget.pending.retryableCount;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
@@ -123,6 +135,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
     // as one instead of reading as audio waiting to upload.
     final stalledLine =
         stalledCount > 0 ? (l.deviceUploadsWaitingOnServer, l.captureRecordingsCount(stalledCount)) : null;
+    final attentionLine =
+        attentionCount > 0 ? (l.activityNeedsAttention, l.captureRecordingsCount(attentionCount)) : null;
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
       (l.storageOnYourOmi, onDevice),
@@ -138,6 +152,7 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
       // Uploads past their confirmation window are out of every amount above; count them apart, as
       // the list's rows do. The file count stays in the support lines below.
       if (stalledLine != null) stalledLine,
+      if (attentionLine != null) attentionLine,
       if (sync.hasPhoneOnlyPending)
         (l.syncDetailsOnDeviceOnly, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
     ];
@@ -159,8 +174,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBinding
             header: l.syncDetailsRightNow,
             children: [
               for (final (k, v) in rightNow)
-                // The longer status stacks its count beneath it, so neither is cut off at large text sizes.
-                (k, v) == stalledLine
+                // Stack recording counts so both the label and the count fit at large text sizes.
+                (k, v) == stalledLine || (k, v) == attentionLine
                     ? OmiSettingsRow(title: k, subtitle: v, showChevron: false)
                     : OmiSettingsRow(title: k, value: v, showChevron: false),
             ],

@@ -1716,6 +1716,19 @@ enum OmiBluetoothLaunchDiagnostics {
     log("audio_dropped_before_flutter")
   }
 
+  /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
+  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
+  /// reports the count once its engine runs.
+  static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
+
+  static func recordButtonTapBeforeFlutter() {
+    let defaults = UserDefaults.standard
+    let count = defaults.integer(forKey: buttonTapsBeforeFlutterKey)
+    guard count < 50 else { return }
+    try? SafeDefaults.store(.int(count + 1), forKey: buttonTapsBeforeFlutterKey, in: defaults)
+    if count == 0 { log("button_tap_dropped_before_flutter") }
+  }
+
   static func record(_ event: String) {
     guard enabled else { return }
     if ["launch", "restore_launch", "background", "foreground", "terminate"].contains(event) {

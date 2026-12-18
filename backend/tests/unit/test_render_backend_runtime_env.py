@@ -998,6 +998,9 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'KEIKI_WHATSAPP_SIGNING_SECRET',
             # Google Play Billing account-id HMAC key (purchase binding; backend serves the Play routes).
             'PLAY_ACCOUNT_ID_HMAC_KEY',
+            # SCA-9589 Shopify prepaid grants: webhook HMAC secret and the shared Resend key for the claim email
+            # (David, 2026-12-17: backend-runtime secretAccessor on both).
+            'SHOPIFY_WEBHOOK_SECRET',
         },
         'backend-sync': common
         | plugin_transport
@@ -1069,6 +1072,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         ('services', 'backend'): memorystore
         | {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
+            # SCA-9589: the shared Resend key under a grant-only name (David, 2026-12-17).
+            ('SHOPIFY_GRANT_RESEND_API_KEY', 'RESEND_API_KEY', 'latest'),
             settle_older,
             locked_owners,
             recovery_dsn,

@@ -3,6 +3,9 @@ envStage: dev
 # Python's RATE_LIMIT_BOOST on the incumbent backend; apid multiplies its non-exempt limits by it.
 rateLimitBoost: 1
 trafficEnabled: false
+# SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+# zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+trafficDistribution: ""
 # A Managed Prometheus PodMonitoring for /metrics on the ops port; it binds the ops listener
 # (/healthz, /readyz, /metrics) to the pod address instead of loopback.
 podMonitoring:

@@ -54,12 +54,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.custody (list "off" "live")) -}}
 {{- fail "custody must be off or live" -}}
 {{- end -}}
+{{- if not (has .Values.recordProducerProofCoverage (list "pusher" "pusher,pushd")) -}}
+{{- fail "recordProducerProofCoverage must be \"pusher\" or \"pusher,pushd\"" -}}
+{{- end -}}
 {{- if eq .Values.custody "live" -}}
 {{- if or (ne .Values.mode "serve") (ne .Values.settings "live") -}}
 {{- fail "live custody needs mode=serve and settings=live" -}}
 {{- end -}}
 {{- if or (not .Values.redisSecret) (not .Values.custodyServiceAccount) -}}
 {{- fail "live custody needs redisSecret and custodyServiceAccount" -}}
+{{- end -}}
+{{- if or (not .Values.privateCloudBucket) (not .Values.encryptionSecret) -}}
+{{- fail "live custody needs privateCloudBucket and encryptionSecret" -}}
+{{- end -}}
+{{- if not (kindIs "bool" .Values.regionalRawLive) -}}
+{{- fail "regionalRawLive: expected a boolean" -}}
+{{- end -}}
+{{- if ne .Values.recordProducerProofCoverage "pusher,pushd" -}}
+{{- fail "live custody needs recordProducerProofCoverage=pusher,pushd, set only after record seal repair lists pushd pods" -}}
 {{- end -}}
 {{- /* cmd/pushd/adapters.go checkServeMemory: reserve 128 MiB, then 20 + 8 MiB per socket. */ -}}
 {{- $memory := toString .Values.resources.limits.memory -}}
@@ -75,12 +87,61 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- else if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
 {{- fail "live settings need redisSecret and firestoreServiceAccount" -}}
 {{- end -}}
+{{- if not (kindIs "bool" .Values.redisTLS) -}}
+{{- fail "redisTLS must be true or false" -}}
+{{- end -}}
+{{- $redisPort := toString .Values.redisPort -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $redisPort)) (gt (int $redisPort) 65535) -}}
+{{- fail "redisPort must be a TCP port" -}}
+{{- end -}}
+{{- $redisPasswordKey := .Values.redisPasswordKey -}}
+{{- if or (not (kindIs "string" $redisPasswordKey)) (not (regexMatch "^[-._a-zA-Z0-9]{1,253}$" $redisPasswordKey)) (eq $redisPasswordKey ".") (hasPrefix ".." $redisPasswordKey) -}}
+{{- fail "redisPasswordKey must be a valid Secret key" -}}
+{{- end -}}
+{{- $redisCACertKey := .Values.redisCACertKey -}}
+{{- if not (kindIs "string" $redisCACertKey) -}}
+{{- fail "redisCACertKey must be a string" -}}
+{{- end -}}
+{{- if $redisCACertKey -}}
+{{- if not .Values.redisTLS -}}
+{{- fail "redisCACertKey requires redisTLS" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[-._a-zA-Z0-9]{1,253}$" $redisCACertKey)) (eq $redisCACertKey ".") (hasPrefix ".." $redisCACertKey) -}}
+{{- fail "redisCACertKey must be a valid Secret key" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.firestoreDatabaseId (ne .Values.environment "prod") -}}
 {{- fail "firestoreDatabaseId selects a production database and is allowed only in prod" -}}
 {{- end -}}
 {{- if lt (int .Values.replicas) 0 -}}
 {{- fail "replicas must not be negative" -}}
 {{- end -}}
+{{- $learning := default dict .Values.speakerLearning -}}
+{{- range $key, $value := dict "devWebhooks" .Values.devWebhooks "fcm" .Values.fcm "speakerLearning.mode" $learning.mode -}}
+{{- if not (has $value (list "shadow" "live")) -}}
+{{- fail (printf "%s must be shadow or live" $key) -}}
+{{- end -}}
+{{- if and (eq $value "live") (ne $.Values.mode "serve") -}}
+{{- fail (printf "%s=live needs mode=serve" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $learning.mode "live") (or (ne $learning.readback "approved") (not $learning.handlerUrl) (not $learning.invokerServiceAccount)) -}}
+{{- fail "live speaker learning needs readback=approved, handlerUrl and invokerServiceAccount" -}}
+{{- end -}}
+{{- if include "pushd.autoscaling" . -}}
+{{- $min := int .Values.autoscaling.minReplicas -}}
+{{- if or (lt $min 1) (lt (int .Values.autoscaling.maxReplicas) $min) (lt (int .Values.autoscaling.targetCPUUtilizationPercentage) 1) -}}
+{{- fail "autoscaling needs 1 <= minReplicas <= maxReplicas and a positive targetCPUUtilizationPercentage" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "pushd.autoscaling" -}}
+{{- $autoscaling := default dict .Values.autoscaling -}}
+{{- if and (hasKey $autoscaling "enabled") (not (kindIs "bool" $autoscaling.enabled)) -}}
+{{- fail "autoscaling.enabled: expected a boolean" -}}
+{{- end -}}
+{{- if $autoscaling.enabled }}true{{ end -}}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}

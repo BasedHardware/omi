@@ -1,0 +1,4 @@
+{
+  "change": "A pendant question asked while Omi was closed in the background now gets its vibration right away and its answer in chat when the app reconnects",
+  "platforms": ["ios"]
+}

@@ -44,9 +44,10 @@ after those readbacks are recorded.
   The binary reserves 128 MiB and budgets 20 MiB for custody plus 8 MiB for optional
   audio per socket. At 512Mi set `maxSessions: 13` or lower. The shadow default of
   1000 fails live validation.
-- **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
-  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values, plus
-  `REDIS_DB_TLS` and `REDIS_DB_TLS_CA_CERT` for Memorystore; those two are optional) and,
+- **Live settings** (`settings: live`) need `redisSecret` (the Secret holding
+  `redisPasswordKey` and, when `redisTLS: true`, optional `redisCACertKey`, matching the Python
+  pusher; `values-prod.yaml` wires port `6378` with `REDIS_MEMORYSTORE_AUTH` and
+  `REDIS_MEMORYSTORE_CA_CERT`) and,
   with custody off, `firestoreServiceAccount` (a read-only Firestore identity). Each socket costs the
   reads listed in `internal/adapters/pushdsettings/README.md`; state the read budget on the
   issue before enabling it.
@@ -55,6 +56,20 @@ after those readbacks are recorded.
   the pod's Workload Identity instead of the settings reader. This selects an identity
   only. It grants no IAM permissions, mounts no audio key and leaves the binary's
   [serve gates](../../cmd/pushd/README.md) in place.
+
+**Serve overlay** (`values-prod-serve.yaml`, margin-50 row 22E): every adapter live, 4Gi
+pods at `maxSessions: 140` (140 × 28 MiB + 128 MiB fits 4 GiB; request equals limit), the
+ClusterIP Service and a CPU HPA at 10–12 pods (the 10 × 140 floor carries Python's ~1,033 peak sockets plus a reconnect burst).
+It refuses to render until the app-integration approvals, the speaker-learning readback and
+bindings, and `recordProducerProofCoverage: "pusher,pushd"` are set, and Listen sends pushd no
+traffic while `LISTEN_PUSHD_ROUTE_MODE=off`. Live settings read Redis as the Python pusher
+does: host from `<env>-omi-backend-config`, port from `redisPort` (`6378` in `values-prod.yaml`,
+`13151` default), password (`redisPasswordKey`) and optional TLS CA (`redisCACertKey`, with
+`redisTLS: true`) from `redisSecret`. Live
+custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
+`OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
+backend ConfigMap, and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED` (`regionalRawLive`). The overlay
+sets it true, matching Python, so live custody refuses to start until pushd ports regional raw-live.
 
 Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
 replicas, shadow mode, Service opt-in, live sizing, credential isolation, image pinning, drain and

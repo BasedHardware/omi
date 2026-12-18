@@ -70,6 +70,9 @@ service:
   type: ClusterIP
   # This sets the ports more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/#field-spec-ports
   port: 8080
+  # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+  # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+  trafficDistribution: ""
   annotations:
     cloud.google.com/neg: '{"exposed_ports": {"8080":{"name": "prod-backend-listen-neg"}}}'
 

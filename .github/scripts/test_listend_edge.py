@@ -33,7 +33,7 @@ def render(values, *args, env=None):
     )
 
 
-@unittest.skipUnless(shutil.which("helm"), "requires Helm 3")
+@unittest.skipUnless(shutil.which("helm"), "requires Helm")
 class Upgrade(unittest.TestCase):
     def test_both_directions_through_helm_post_renderer(self):
         for start, mode in enumerate(("listend-edge-one", "listend-edge-zero")):
@@ -52,11 +52,21 @@ class Upgrade(unittest.TestCase):
                     fake = Path(tmp) / "helm"
                     fake.write_text('#!/bin/sh\ntest "$1" = status || exit 1\necho \'{"version":7,"info":{"status":"deployed"}}\'\n')
                     fake.chmod(0o755)
-                    # Use the real Helm binary for template and a fake status read inside the renderer.
+                    renderer = argv[argv.index("--post-renderer") + 1]
+                    # Only the renderer's status read should see the fake Helm.
                     env["PATH"] = tmp + os.pathsep + env["PATH"]
-                    output = subprocess.check_output(
-                        [shutil.which("helm"), "template", edge.RELEASE, edge.CHART, "-n", edge.NS,
-                         "-f", argv[argv.index("-f") + 1], "--post-renderer", argv[-1]], env=env, cwd=ROOT, text=True)
+                    # Release Eligibility can have Helm 4, whose plugin protocol
+                    # injects filename annotations. Feed the final manifest to
+                    # the exact executable instead. Keep native flag coverage on
+                    # the pinned Helm 3 writer and both repo-checks jobs.
+                    if subprocess.check_output(["helm", "version", "--short"], text=True).startswith("v4."):
+                        output = subprocess.check_output(
+                            [renderer], input=render(candidate), env=env, cwd=ROOT, text=True,
+                        )
+                    else:
+                        output = subprocess.check_output(
+                            [shutil.which("helm"), "template", edge.RELEASE, edge.CHART, "-n", edge.NS,
+                             "-f", argv[argv.index("-f") + 1], "--post-renderer", renderer], env=env, cwd=ROOT, text=True)
                 live["Deployment"] = edge.resources(output)["Deployment"]
 
             with patch.object(edge, "revision") as status, patch.object(edge, "route", return_value="map"), \
@@ -98,6 +108,7 @@ class Guards(unittest.TestCase):
             return setup["with"]["version"]
 
         release = helm_pin("gcp_backend_listen_helm.yml", "apply-listend-dark")
+        self.assertTrue(release.startswith("v3."), release)
         for job in ("main-push-manifest", "hygiene"):
             self.assertEqual(helm_pin("repo-checks.yml", job), release, job)
 

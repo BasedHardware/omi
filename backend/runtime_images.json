@@ -879,6 +879,7 @@
       "workdir": "/app",
       "entrypoints": [
         "diarizer.batch_pipeline_runtime",
+        "diarizer.live_embedding_app",
         "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
@@ -887,6 +888,7 @@
       "image_import_smoke": false,
       "smoke_entrypoints": [
         "diarizer.batch_pipeline_runtime",
+        "diarizer.live_embedding_app",
         "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
