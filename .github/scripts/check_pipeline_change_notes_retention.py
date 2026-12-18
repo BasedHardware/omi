@@ -9,21 +9,25 @@ topic docs under backend/docs/listen_pusher_pipeline/ (index: listen_pusher_pipe
 
 The check is deterministic: it counts unreferenced notes against a fixed cap and
 never compares a note's date with the calendar, so it cannot start failing on its
-own. When the count exceeds the cap it fails and prints the exact `git rm` command
-for the oldest unreferenced notes, enough to bring the count down to PRUNE_TO.
+own. It is diff-scoped: only a change that adds an unreferenced note while the
+count exceeds the cap fails, so a change that adds no note never fails because
+its base is over the cap. A failure prints the exact `git rm` command for the
+oldest unreferenced notes, enough to bring the count down to PRUNE_TO.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
 CHANGES_DIR = "backend/docs/listen_pusher_pipeline/changes"
 NOTE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md$")
+# One PCRE for every note-shaped name is ~8x faster than a fixed-string pattern per note.
+NOTE_REFERENCE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9._-]+\.md"
 # 2026-12-09 prune left 136 unreferenced notes; about 12 new notes land a day.
 MAX_UNREFERENCED_NOTES = 200
 # Pruning in batches keeps every new-note PR from having to delete one old note.
@@ -40,35 +44,31 @@ def list_notes(root: Path) -> list[str]:
 
 def referenced_names(root: Path, notes: Iterable[str]) -> set[str]:
     """Return the note filenames that appear in tracked files outside CHANGES_DIR."""
-    names = list(notes)
+    names = set(notes)
     if not names:
         return set()
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as patterns:
-        patterns.write("\n".join(names) + "\n")
-        patterns.flush()
-        result = subprocess.run(
-            [
-                "git",
-                "grep",
-                "--no-color",
-                "-h",
-                "-o",
-                "-F",
-                "-f",
-                patterns.name,
-                "--",
-                ".",
-                f":(exclude){CHANGES_DIR}",
-            ],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+    result = subprocess.run(
+        ["git", "grep", "--no-color", "-I", "-h", "-o", "-P", NOTE_REFERENCE, "--", ".", f":(exclude){CHANGES_DIR}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode not in (0, 1):
         raise RuntimeError(f"git grep failed ({result.returncode}): {result.stderr.strip()}")
-    found = {line.strip() for line in result.stdout.splitlines() if line.strip()}
-    return found & set(names)
+    return {line.strip() for line in result.stdout.splitlines()} & names
+
+
+def added_notes(root: Path, base: str, head: str) -> list[str]:
+    """Note filenames the change adds under CHANGES_DIR (a rename counts as an add)."""
+    output = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "--diff-filter=A", f"{base}...{head}", "--", CHANGES_DIR],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return sorted(name for name in (Path(line).name for line in output.splitlines()) if NOTE_NAME.match(name))
 
 
 def unreferenced_notes(notes: Iterable[str], referenced: set[str]) -> list[str]:
@@ -89,27 +89,41 @@ def prune_command(names: list[str]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    del argv
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--base", required=True, help="diff base; only notes added since it are judged")
+    parser.add_argument("--head", default="HEAD")
+    args = parser.parse_args(argv)
     root = Path(
         subprocess.run(
             ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
         ).stdout.strip()
     )
-    if not (root / CHANGES_DIR).is_dir():
-        print(f"pipeline change notes: skipped; {CHANGES_DIR} is not in this checkout")
+    sparse = subprocess.run(
+        ["git", "config", "--bool", "core.sparseCheckout"], cwd=root, capture_output=True, text=True
+    ).stdout.strip()
+    if sparse == "true" or not (root / CHANGES_DIR).is_dir():
+        # A sparse tree (Stage 1 of the PR funnel) cannot see references; the dense Hygiene run counts them.
+        print("pipeline change notes: skipped in a sparse checkout")
+        return 0
+    added = added_notes(root, args.base, args.head)
+    if not added:
+        print("pipeline change notes: this change adds no note; nothing to judge")
         return 0
     notes = list_notes(root)
-    unreferenced = unreferenced_notes(notes, referenced_names(root, notes))
+    referenced = referenced_names(root, notes)
+    unreferenced = unreferenced_notes(notes, referenced)
     to_prune = notes_to_prune(unreferenced)
-    if not to_prune:
+    new_unreferenced = [name for name in added if name not in referenced]
+    if not to_prune or not new_unreferenced:
         print(
             f"pipeline change notes: {len(unreferenced)} unreferenced of {len(notes)} "
             f"(cap {MAX_UNREFERENCED_NOTES})"
         )
         return 0
     print(
-        f"pipeline change notes: {len(unreferenced)} unreferenced notes exceed the cap of "
-        f"{MAX_UNREFERENCED_NOTES}. Delete the {len(to_prune)} oldest (down to {PRUNE_TO}); "
+        f"pipeline change notes: this change adds {len(new_unreferenced)} unreferenced note(s) while "
+        f"{len(unreferenced)} unreferenced notes exceed the cap of {MAX_UNREFERENCED_NOTES}. "
+        f"Delete the {len(to_prune)} oldest (down to {PRUNE_TO}); "
         "fold any contract they still carry into the owning topic doc under "
         "backend/docs/listen_pusher_pipeline/ first:",
         file=sys.stderr,

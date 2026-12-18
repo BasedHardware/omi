@@ -199,7 +199,7 @@ checks:
     reason: "2026-10-18 policy-window incident: obligations admitted at first-summary percent zero were graded under another revision's policy; fail reads of snapshot-owned batch keys outside the immutable resolver; keep live switches behind their helper and warn on unowned E1b worker/process keys"
   - id: record-token-lease-promql
     command: ["bash", "scripts/dev-harness/run-python.sh", "backend/scripts/check_record_token_lease_promql.py"]
-    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/tests/promql/oldest_finalization_job.py", "backend/tests/promql/queue_flow.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/tests/promql/oldest_finalization_job.py", "backend/tests/promql/queue_flow.py", "backend/tests/promql/batch_gpu_stage_busy.py", "backend/scripts/diff_prod_adapter.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "#25018 pre-review: prove the actual lease backlog warning across CronJob replacement, invalid clocks and release gaps with real PromQL instead of uncaught manual-only backtests; include census snapshot missing/stale and 900/901 boundary fixtures"
@@ -806,6 +806,8 @@ checks:
     command: ["python3", ".github/scripts/check-mobile-changelog.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["app/**"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.05
     reason: "user-facing app changes require a durable mobile fragment on PR and main push"
   - id: android-gradle-r8-heap-contract
     command: ["python3", ".github/scripts/test_android_gradle_heap.py"]
@@ -995,12 +997,12 @@ checks:
     command: ["python3", ".github/scripts/test_check_mobile_ui_isolate.py"]
     triggers: [".github/scripts/check_mobile_ui_isolate.py", ".github/scripts/test_check_mobile_ui_isolate.py", ".github/scripts/check_mobile_ux_contract.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "INV-PERF-1: mutation/negative fixtures cover every no-increase rule, scoped build/list/listener detection, absolute semantics ownership (#23400), masking, baseline debt and provider-hook guards"
+    reason: "INV-PERF-1: mutation/negative fixtures cover every no-increase rule, scoped build/list/listener detection, absolute semantics ownership (#23400), masking, baseline debt, provider-hook guards and Swift main-thread I/O off-main-queue exemptions"
   - id: mobile-ui-isolate
     command: ["python3", ".github/scripts/check_mobile_ui_isolate.py", "--changed-files", "{changed_files}", "--base", "{base}"]
-    triggers: ["app/lib/**/*.dart", ".github/scripts/check_mobile_ui_isolate.py", ".github/scripts/test_check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
+    triggers: ["app/lib/**/*.dart", "app/ios/Runner/**/*.swift", ".github/scripts/check_mobile_ui_isolate.py", ".github/scripts/test_check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "INV-PERF-1: extend #21517's shared ratchet with scoped input/provider listeners, build-time JSON/sorts and list-item layers; #23400's forced semantics must fail even in an existing file. #21323/#23018/#23278 supply harness and rebuild/paint context (app/docs/performance.md), not proof that every lexical pattern caused their regressions"
+    reason: "INV-PERF-1: extend #21517's shared ratchet with scoped input/provider listeners, build-time JSON/sorts and list-item layers; #23400's forced semantics must fail even in an existing file. iOS Runner Swift gets the same no-increase ratchet for UserDefaults writes, sync JSON and volume-capacity queries outside an explicit background-queue closure. #21323/#23018/#23278 supply harness and rebuild/paint context (app/docs/performance.md), not proof that every lexical pattern caused their regressions"
   - id: mobile-battery-lint-tests
     command: ["python3", ".github/scripts/test_check_mobile_battery.py"]
     triggers: [".github/scripts/check_mobile_battery.py", ".github/scripts/test_check_mobile_battery.py", ".github/scripts/check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
@@ -1151,6 +1153,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "native pendant capture recovery must preserve its transaction trace across health, session, manager, and connection policy changes"
+  - id: ios-pending-voice-question
+    command: ["ruby", "app/ios/test/omi_pending_voice_question_test.rb"]
+    triggers: ["app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/test/omi_pending_voice_question_test.rb", "app/ios/test/omi_pending_voice_question_test.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "a pendant tap while iOS has no Flutter engine must keep the question audio in Dart's frame format instead of dropping it"
   - id: ios-capture-health
     command: ["ruby", "app/ios/test/omi_capture_health_test.rb"]
     triggers: ["app/ios/Runner/Ble/OmiCaptureHealth.swift", "app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift", "app/ios/test/omi_capture_health_test.rb", ".github/checks-manifest.yaml"]
@@ -1251,7 +1259,7 @@ checks:
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/merge_group_fast_lane.py", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "one plan per run: nightly and ci:full run everything, merge groups run the full suite unless they edit no Python, shell, lock or CI file (then they select from the group's diff against main), with queued PR labels deciding guardrails, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
+    reason: "one plan per run: nightly and ci:full run everything, merge groups select from the group's diff against main like a pull request (Python through the selector's import graph) unless they edit a shell, lock or CI file (then they run the full suite), with queued PR labels deciding guardrails, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
   - id: ci-tier-contract
     command: ["python3", ".github/actions/ci-tier/test_resolve.py"]
     triggers: [".github/actions/ci-tier/**", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/checks-manifest.yaml"]
@@ -1423,10 +1431,12 @@ checks:
     lanes: ["local", "ci"]
     reason: "rollout scaffolding may require lifecycle headers"
   - id: pipeline-change-notes-retention
-    command: ["python3", ".github/scripts/check_pipeline_change_notes_retention.py"]
+    command: ["python3", ".github/scripts/check_pipeline_change_notes_retention.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["backend/docs/listen_pusher_pipeline/changes/**", ".github/scripts/check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the changes/ README promised periodic folding that never ran: 476 notes in five weeks, 225 unreferenced pre-2026-11-25 notes pruned 2026-12-09; a fixed count cap (no calendar) keeps the pile bounded"
+    local: fast
+    ci_p90_s: 2.2
+    reason: "the changes/ README promised periodic folding that never ran: 476 notes in five weeks, 225 unreferenced pre-2026-11-25 notes pruned 2026-12-09; a fixed count cap (no calendar) keeps the pile bounded; only a change that adds an unreferenced note over the cap fails, so main over the cap never fails an unrelated PR"
   - id: pipeline-change-notes-retention-tests
     command: ["python3", ".github/scripts/test_check_pipeline_change_notes_retention.py"]
     triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
@@ -1565,7 +1575,7 @@ checks:
     command: ["python3", ".github/scripts/test_main_push_ci_economy.py"]
     triggers: [".github/workflows/backend-checks.yml", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-checks.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/web-checks.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/gcp_firestore_indexes.yml", ".github/workflows/main_nightly_full.yml", ".github/workflows/release-eligibility.yml", ".github/scripts/test_main_push_ci_economy.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "2026-12-02 merge-queue admission: Mobile App Checks now supplies exact-SHA release evidence from merge_group, keeps workflow_dispatch for manual re-minting, and removes its redundant main-push run; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
+    reason: "SCA-9202 (2026-12-18): Mobile App Checks no longer runs in the merge queue (no ruleset requires it) and supplies exact-SHA release evidence from a SHA-keyed, never-cancelled main push run, keeping workflow_dispatch for manual re-minting; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
     triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
@@ -1914,6 +1924,11 @@ checks:
     triggers: ["backend-go/cmd/workerd/**", "backend-go/deploy/workerd/**", "backend-go/internal/session/**", ".github/workflows/gcp_backend.yml", "backend/config/go_batch.py", "backend/services/users/go_queue_erase.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/ops/live_only.yaml", "backend/charts/batch-pipeline-worker/**", "backend/deploy/go_runtime_known_gaps.json", "backend/scripts/go_runtime_contract.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-3883 / SCA-4373 enforce cross-plane Go runtime wiring across backend-go and backend PRs so missing WI GSAs, optional vendor keys, or undeclared env vars fail before deploy"
+  - id: pushd-chart-render
+    command: ["bash", "backend-go/deploy/pushd/test-render.sh"]
+    triggers: ["backend-go/deploy/pushd/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Margin-50 row 22E keeps the pushd chart dark by default, its serve overlay refused until its approvals and proof coverage, and its serve sizing within the binary's memory budget"
   - id: batchshadowd-chart-render
     command: ["bash", "backend-go/deploy/batchshadowd/test-render.sh"]
     triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]

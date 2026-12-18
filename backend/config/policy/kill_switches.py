@@ -11,6 +11,7 @@ from threading import Lock
 
 KILL_SWITCHES = {
     'CLOUD_ADMISSION_GATE_ENABLED': False,
+    'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED': True,
     'BATCH_ALLOWANCE_PARK_ENABLED': True,
@@ -37,6 +38,7 @@ KILL_SWITCHES = {
     'BATCH_PIPELINE_RECOVERED_MERGE_RELEASE_ENABLED': True,
     'BATCH_PIPELINE_RECOVERY_OWNER_ONLY_ENABLED': True,
     'BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED': True,
+    'BATCH_PROVIDER_RUNNING_STABLE_WAKE_ENABLED': True,
     'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED': True,
     'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED': True,
     'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED': True,
@@ -135,6 +137,12 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
     if name not in KILL_SWITCHES:
         raise ValueError('unregistered live batch switch')
     env = os.environ if flags is None else flags
+    if name == 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED':
+        # This replay-only control must stay opt-in even in capture-coverage serve mode.
+        enabled = env.get(name, '').lower() in ('true', '1', 'on')
+        if log:
+            _log_switch(env, policy_id, name, enabled)
+        return enabled
     if name in TRUE_ONLY_SWITCHES:
         # Match the other true-only switches: trim and case-fold; unknown
         # values fail closed and unset uses the registered default.

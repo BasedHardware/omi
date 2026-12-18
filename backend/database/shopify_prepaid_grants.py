@@ -120,14 +120,16 @@ def grant_for_token_hash(token_hash: str, *, firestore_client: Any | None = None
 
 
 def claim_auto_check_slot(uid: str, *, seconds: int = AUTO_CHECK_SECONDS) -> bool:
-    """At most one automatic grant lookup per user per window. Redis errors admit the lookup (fail open)."""
+    """At most one automatic grant lookup per user per window: one Redis SET NX EX per basic user's
+    subscription read. Redis errors skip the lookup (fail closed), so an outage never turns into a
+    Firebase Auth and Firestore lookup on every subscription read; the link and code still claim."""
     try:
         return bool(
             redis_db.request_deadline_redis_client().set(f'shopify_grant_auto_check:{uid}', '1', ex=seconds, nx=True)
         )
     except Exception as error:
         logger.warning('shopify grant auto-check throttle unavailable uid=%s: %s', uid, type(error).__name__)
-        return True
+        return False
 
 
 def claim_grant(
