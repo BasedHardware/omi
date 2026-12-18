@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
-import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -331,14 +330,13 @@ class CompositeTranscriptionSocket implements IPureSocket {
     onError(err, trace);
   }
 
-  bool get _routesOmiControls => customLiveCaptureFixEnabled && sttProvider == SttProvider.customLive.name;
-
   @override
   void send(dynamic message) {
     if (_status != PureSocketStatus.connected) {
       return;
     }
-    if (!_routesOmiControls || message is List<int>) {
+    // Every custom STT primary takes audio only; text frames (client_state, speaker controls) are for Omi.
+    if (!customLiveCaptureFixEnabled || message is List<int>) {
       primarySocket.send(message);
     }
     if (_secondaryDegraded) {
