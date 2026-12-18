@@ -9,6 +9,9 @@ import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/http/api/memories.dart' as memories_api;
 import 'package:omi/backend/http/api/conversation_open.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/api/payment.dart' show claimShopifyGrant, PrepaidCodeRedemption;
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/app.dart';
@@ -89,6 +92,11 @@ class HomeDeepLink {
     final hosts = {'h.omi.me', Uri.tryParse(shareBaseUrl(shareBase))?.host};
     if (!hosts.contains(uri.host.toLowerCase())) return null;
     if (uri.scheme != 'https' && uri.scheme != 'omi') return null;
+    if (uri.host.toLowerCase() == 'h.omi.me' && uri.path == '/claim-pro') {
+      final token = uri.queryParameters['token']?.trim();
+      if (token == null || token.isEmpty) return null;
+      return Uri(path: '/claim-pro', queryParameters: {'token': token}).toString();
+    }
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     if (segments.length == 1 && segments[0] == 'items') {
       final items = parseItemList(uri.query);
@@ -168,10 +176,36 @@ Future<bool> openHomeDeepLink(
   bool Function()? canOpen,
   Future<ConversationOpen> Function(String)? conversationById,
   String? Function()? currentUid,
+  Future<ApiResult<PrepaidCodeRedemption>> Function(String) claimGrant = claimShopifyGrant,
 }) async {
   if (canOpen != null && !canOpen()) return false;
   final id = link.id;
   switch (link.alias) {
+    case 'claim-pro':
+      final token = link.query['token']?.trim();
+      if (token == null || token.isEmpty || id != null) return false;
+      final usage = context.read<UsageProvider>();
+      final session = usage.accountSessionGeneration;
+      final result = await claimGrant(token);
+      if (!context.mounted || session != usage.accountSessionGeneration || !(canOpen?.call() ?? true)) return false;
+      final l10n = context.l10n;
+      switch (result) {
+        case ApiSuccess<PrepaidCodeRedemption>(:final data):
+          unawaited(usage.fetchSubscription(fresh: true));
+          OmiFeedback.confirm(context, l10n.shopifyClaimSuccess(OmiDateFormat.of(context).date(data.endsAt)));
+          return true;
+        case ApiFailure<PrepaidCodeRedemption>(:final problem):
+          OmiFeedback.error(
+              context,
+              switch (problem.detail) {
+                'already_claimed' => l10n.shopifyClaimUsed,
+                'has_plan' => l10n.shopifyClaimHasPlan,
+                'grant_revoked' => l10n.shopifyClaimRevoked,
+                'invalid_token' => l10n.shopifyClaimInvalid,
+                _ => l10n.shopifyClaimFailed,
+              });
+          return false;
+      }
     case 'capture':
       final capture = context.read<CaptureProvider>();
       context.read<HomeProvider>().setIndex(HomeProvider.homeTab);

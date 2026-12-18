@@ -217,10 +217,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
           OmiFeedback.confirm(context, l10n.unlimitedPlan);
           _dismissed = true;
           Navigator.of(context).pop(true);
-        case RestoreOutcome.free when context.read<UsageProvider>().lastPlayRestoreRefusal != null:
-          OmiFeedback.error(context, playRefusalMessage(l10n, context.read<UsageProvider>().lastPlayRestoreRefusal));
         case RestoreOutcome.free:
-          OmiFeedback.info(context, l10n.freePlan);
+          showRestoreNoPlanFeedback(context);
         case RestoreOutcome.failed:
           OmiFeedback.error(context, l10n.restorePurchasesFailed, actionLabel: l10n.tryAgain, onAction: _restore);
       }

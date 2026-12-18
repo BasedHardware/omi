@@ -61,6 +61,8 @@ class SyncedHistoryPager {
   int _sourceRevision = -1;
   int _generation = 0;
   final List<Wal> _older = [];
+  // [_older]'s rows by identity, so [holds] is O(1) per row.
+  final Set<Wal> _olderSet = Set.identity();
   WalColdCursor? _next;
   bool _exhausted = false;
   bool _loading = false;
@@ -89,7 +91,7 @@ class SyncedHistoryPager {
   bool get hasRows => _older.isNotEmpty || (summary?.rows ?? (hasMore ? 1 : 0)) > 0;
 
   /// Whether [wal] is one of the loaded history rows (this object, not a copy).
-  bool holds(Wal wal) => _older.any((w) => identical(w, wal));
+  bool holds(Wal wal) => _olderSet.contains(wal);
 
   /// Totals over every cold row. Read lazily: the first read after a cold-set
   /// change starts one summary pass, so only a screen that shows totals pays for
@@ -111,6 +113,7 @@ class SyncedHistoryPager {
     _sourceRevision = sourceRevision;
     _generation++;
     _older.clear();
+    _olderSet.clear();
     _next = null;
     _exhausted = false;
     _loading = false;
@@ -148,6 +151,7 @@ class SyncedHistoryPager {
       final page = await source.coldHistoryPage(after: _next);
       if (generation != _generation) return;
       _older.addAll(page.rows);
+      _olderSet.addAll(page.rows);
       _pageFailures = 0;
       _next = page.next;
       _exhausted = page.next == null;
