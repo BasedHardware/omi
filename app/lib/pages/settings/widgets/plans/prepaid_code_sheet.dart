@@ -13,9 +13,20 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 typedef PrepaidCodeRedeem = Future<ApiResult<PrepaidCodeRedemption>> Function(String code);
 
+/// A Shopify order email's claim code (`OMS-XXXX-XXXX-XXXX`), typed instead of opening its link.
+bool isShopifyClaimCode(String code) => code.trim().toUpperCase().startsWith('OMS-');
+
+/// Shopify claim codes claim the order's free month; every other code is a prepaid code.
+Future<ApiResult<PrepaidCodeRedemption>> redeemOrClaimCode(
+  String code, {
+  PrepaidCodeRedeem redeem = redeemPrepaidCode,
+  PrepaidCodeRedeem claim = claimShopifyGrant,
+}) =>
+    isShopifyClaimCode(code) ? claim(code.trim()) : redeem(code);
+
 /// The redeem call the entry uses; tests replace it.
 @visibleForTesting
-PrepaidCodeRedeem prepaidCodeRedeemer = redeemPrepaidCode;
+PrepaidCodeRedeem prepaidCodeRedeemer = redeemOrClaimCode;
 
 /// The entry row. [style] lets a page with its own type (the trial paywall) keep its look.
 /// [onRedeemed] runs after the sheet closes on a redeemed code; [onDiscountCode] takes a valid code that is a
@@ -174,8 +185,8 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
   static String _reason(ApiProblem problem) {
     if (problem.statusCode == 429) return 'rateLimited';
     return switch (problem.detail) {
-      'invalid_code' => 'invalid',
-      'code_used' => 'used',
+      'invalid_code' || 'invalid_token' || 'grant_revoked' => 'invalid',
+      'code_used' || 'already_claimed' => 'used',
       'code_expired' => 'expired',
       'has_plan' => 'hasPlan',
       'not_prepaid' => 'notPrepaid',

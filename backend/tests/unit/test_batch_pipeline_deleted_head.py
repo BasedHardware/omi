@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 from prometheus_client import CollectorRegistry
 
-from database import batch_pipeline_purge, batch_pipeline_recovery as recovery
+from database import batch_pipeline_detach, batch_pipeline_recovery as recovery
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline import deleted_head
@@ -258,7 +258,7 @@ def firestore_world(monkeypatch):
     monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
     monkeypatch.setattr(recovery, 'mirror_refresh', lambda ns, keys: None)
     detach = Mock(return_value=[('queues', 'q')])
-    monkeypatch.setattr(batch_pipeline_purge, 'detach_job', detach)
+    monkeypatch.setattr(batch_pipeline_detach, 'detach_job', detach)
     monkeypatch.setattr(
         recovery, 'assert_batch_write_allowed', Mock(side_effect=BatchPrivacyBlocked('conversation_deleted'))
     )

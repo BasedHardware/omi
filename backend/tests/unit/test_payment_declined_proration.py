@@ -25,6 +25,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from models.users import PlanType as PlanTypeForDefinitions
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("subscription_locks")
 
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 _MISSING = object()

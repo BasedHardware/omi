@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/utils/isolate_parent_exit.dart';
+
 /// Answers one request message on the worker isolate. Must be a top-level or
 /// static function: it crosses to the worker once, at spawn.
 typedef PersistentIsolateHandler = Object? Function(Object? message);
@@ -21,7 +23,8 @@ typedef PersistentIsolateHandler = Object? Function(Object? message);
 /// The worker answers one request at a time, in the order they were sent. A
 /// request must not wait on another request of the same worker. An error
 /// thrown by [handler] is rethrown to the caller and never retried. If the
-/// isolate dies, pending calls fail and the next call spawns a new one.
+/// isolate dies, pending calls fail and the next call spawns a new one. The
+/// worker stops, as [dispose] would, once the isolate that spawned it exits.
 class PersistentIsolate {
   PersistentIsolate(this.debugName, this.handler);
 
@@ -108,7 +111,7 @@ class PersistentIsolate {
       try {
         isolate = await Isolate.spawn(
           _workerMain,
-          (control.sendPort, handler),
+          (control.sendPort, handler, Isolate.current),
           onExit: control.sendPort,
           errorsAreFatal: false,
           debugName: debugName,
@@ -156,14 +159,16 @@ class _Worker {
   bool dead = false;
 }
 
-void _workerMain((SendPort, PersistentIsolateHandler) start) {
-  final (control, handler) = start;
+void _workerMain((SendPort, PersistentIsolateHandler, Isolate) start) {
+  final (control, handler, parent) = start;
   final requests = RawReceivePort(null, 'PersistentIsolate.requests');
+  final stopWatching = sendWhenParentExits(parent, requests.sendPort);
   requests.handler = (Object? message) {
-    if (message == PersistentIsolate.stop) {
+    if (message == PersistentIsolate.stop || message == parentExitedMessage) {
       try {
         handler(PersistentIsolate.stop);
       } finally {
+        stopWatching();
         Isolate.exit();
       }
     }

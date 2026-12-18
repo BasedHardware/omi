@@ -88,3 +88,21 @@ func TestSettleWakesOnlyCommittedTerminalUploads(t *testing.T) {
 		t.Fatalf("note expiry: %v, %v", ttl, err)
 	}
 }
+
+func TestReceiptRedisTLSFollowsPythonEnv(t *testing.T) {
+	env := map[string]string{"REDIS_DB_HOST": "10.0.0.1", "REDIS_DB_PORT": "6379", "OMI_FLAGS_FIRESTORE_PROJECT": "demo"}
+	var off receiptConfig
+	if err := off.read(envLookup(env)); err != nil || off.tls || off.tlsCA != "" {
+		t.Fatalf("default receipts = %+v, %v", off, err)
+	}
+	env["REDIS_DB_TLS"], env["REDIS_DB_TLS_CA_CERT"] = "1", "/etc/redis/ca.pem"
+	var on receiptConfig
+	if err := on.read(envLookup(env)); err != nil || !on.tls || on.tlsCA != "/etc/redis/ca.pem" {
+		t.Fatalf("TLS receipts = %+v, %v", on, err)
+	}
+	env["REDIS_DB_TLS"] = "tls"
+	var bad receiptConfig
+	if err := bad.read(envLookup(env)); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
+	}
+}

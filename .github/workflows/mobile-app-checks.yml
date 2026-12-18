@@ -17,8 +17,21 @@ on:
         type: string
         required: false
         default: ''
-  merge_group:
-    types: [checks_requested]
+  # No merge_group trigger (SCA-9202): no active ruleset or branch protection
+  # requires a check from this workflow since Mobile Release Eligibility left
+  # classic protection on 2026-12-18, so queue runs gated nothing while
+  # holding hosted runners the required backend checks waited on. Mobile
+  # release admission (verify_mobile_release_admission.py) still needs a
+  # first-attempt Mobile Release Eligibility on the exact main SHA, so the
+  # main push run supplies it again, off the queue's critical path; the
+  # SHA-keyed concurrency group below never cancels one. Pull requests (via
+  # mobile-pr-checks.yml), nightly and schedule still run it.
+  # The *-merge-group jobs below stay inert; restoring the two trigger lines
+  #   merge_group:
+  #     types: [checks_requested]
+  # turns them back on unchanged.
+  push:
+    branches: main
   workflow_dispatch:
   schedule:
     - cron: '41 4 * * *'
@@ -28,9 +41,11 @@ permissions:
   issues: read
 
 concurrency:
-  # PRs cancel their own older runs. Merge-group, nightly, and manual runs use
-  # unique run groups so unrelated queue entries and re-mint attempts cannot
-  # cancel one another.
+  # PRs cancel their own older runs. Main pushes key on the exact SHA with
+  # cancel-in-progress false: release admission needs a first-attempt push
+  # success on the exact source SHA, and a cancelled run cannot be re-minted.
+  # Merge-group, nightly, and manual runs use unique run groups so unrelated
+  # queue entries and re-mint attempts cannot cancel one another.
   group: mobile-app-checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.sha) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
