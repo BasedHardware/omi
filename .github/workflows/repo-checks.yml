@@ -299,7 +299,7 @@ jobs:
           DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
         run: |
           if grep -Eq \
-            -e '^backend/deploy/runtime_env/prod\.overlay\.yaml$' \
+            -e '^backend/deploy/runtime_env/(_base|prod\.overlay)\.yaml$' \
             -e '^backend/charts/.*/prod_.*_values\.yaml$' \
             -e '^backend/utils/(batch_pipeline/|backfill_hours_cap\.py$)' \
             -e '^scripts/(test_)?(check_(firestore_lever_fanout|prod_activation_pin|admission_local_state)|prod_guard_diff)\.py$' \

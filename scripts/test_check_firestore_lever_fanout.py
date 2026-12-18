@@ -43,3 +43,29 @@ def test_historical_fanout():
         text=True,
     )
     assert result.returncode == 1 and 'changes 9 keys' in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    'before',
+    [
+        """worker:
+  firestoreReadLevers: '{"a":100,"b":100}'
+""",
+        """environment_shared:
+  cloud_run:
+    jobs:
+      notify:
+        env:
+          FIRESTORE_READ_LEVERS: {value: '{"a":100,"b":100}'}
+""",
+    ],
+)
+def test_worker_and_shared_levers(before):
+    assert check([('prod', before, before.replace('100', '0'))]) == 1
+
+
+def test_historical_single_key():
+    rev = '4bfd126b3d8ac4b9e1c29bab5720c41ddda51049'
+    subprocess.run(
+        [sys.executable, 'scripts/check_firestore_lever_fanout.py', '--base', rev + '^', '--head', rev], check=True
+    )

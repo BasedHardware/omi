@@ -7,21 +7,25 @@ import sys
 
 import yaml
 
-from prod_guard_diff import CHARTS, OVERLAY, changes, revisions
+from prod_guard_diff import CHARTS, RUNTIME, changes, revisions
 
 WITNESSES = (':(glob)**/test_*hpa*replay*.py', ':(glob)**/test_*chart*.py')
 
 
-def services(text):
-    overlay = (yaml.safe_load(text) or {}).get('overlay', {})
-    return overlay.get('cloud_run', {}).get('services', {})
+def environments(text):
+    doc = yaml.safe_load(text) or {}
+    cloud = doc.get('overlay', doc.get('environment_shared', {})).get('cloud_run', {})
+    return {
+        (kind, name): (config or {}).get('env') or {}
+        for kind in ('services', 'jobs')
+        for name, config in (cloud.get(kind) or {}).items()
+    }
 
 
 def deletions(before, after):
-    current = services(after)
-    for service, config in services(before).items():
-        env = config.get('env') or {}
-        for key in env.keys() - ((current.get(service) or {}).get('env') or {}).keys():
+    current = environments(after)
+    for (kind, service), env in environments(before).items():
+        for key in env.keys() - current.get((kind, service), {}).keys():
             value = env[key]
             if (
                 key.endswith(('_ENABLED', '_KILL_SWITCH'))
@@ -49,42 +53,42 @@ def assertions(text):
     for node in ast.walk(ast.parse(text)):
         if not isinstance(node, ast.Assert) or isinstance(node.test, ast.Constant):
             continue
+        # An equality against a computed limit is still a capacity pin.
         found = False
         for test in ast.walk(node.test):
             if not isinstance(test, ast.Compare) or not all(isinstance(op, ast.Eq) for op in test.ops):
                 continue
-            parts = [test.left, *test.comparators]
-            for literal in (parts[0], parts[-1]):
-                if not isinstance(literal, ast.Constant) or type(literal.value) is not int:
-                    continue
-                expr = ast.unparse(test)
-                for field in re.findall(
-                    r'\b(minReplicas|maxReplicas|min_replicas|max_replicas|workers|replicas|replicaCount)\b', expr
-                ):
-                    pins[field.replace('_', '').lower(), literal.value] += 1
-                    found = True
+            fields = re.findall(
+                r'\b(minReplicas|maxReplicas|min_replicas|max_replicas|workers|replicas|replicaCount)\b',
+                ast.unparse(test),
+            )
+            for field in fields:
+                found = True
+                for literal in [test.left, *test.comparators]:
+                    if isinstance(literal, ast.Constant) and type(literal.value) is int:
+                        pins[field.replace('_', '').lower(), literal.value] += 1
         if not found:
             # Changing an existing assertion's numeric expectation is still a pin rewrite.
             behaviors[re.sub(r'\b\d+(?:\.\d+)?\b', '#', ast.unparse(node.test))] += 1
     return pins, behaviors
 
 
-def rewritten(before, after, field, old, new):
+def rewritten(before, after, field, old):
     left, old_checks = assertions(before)
     right, new_checks = assertions(after)
     name = field.lower()
-    return not (new_checks - old_checks) and (name, old) in left - right and (name, new) in right - left
+    return not (new_checks - old_checks) and (name, old) in left - right
 
 
 def errors(configs, witnesses):
     for path, before, after in configs:
-        if path == OVERLAY:
+        if path in RUNTIME:
             yield from deletions(before, after)
             continue
         left, right = (dict(capacities(yaml.safe_load(text))) for text in (before, after))
-        for keys in left.keys() & right.keys():
-            old, new = left[keys], right[keys]
-            if old != new and any(rewritten(a, b, keys[-1], old, new) for _, a, b in witnesses):
+        for keys in left:
+            old, new = left[keys], right.get(keys, 'inherited default')
+            if old != new and any(rewritten(a, b, keys[-1], old) for _, a, b in witnesses):
                 field = 'recordSealRepair.workers' if keys[-1] == 'workers' else keys[-1]
                 yield (
                     f'capacity-witness-rewritten: {path} changes {field} from {old} to {new} '
@@ -94,7 +98,7 @@ def errors(configs, witnesses):
 
 if __name__ == '__main__':
     refs = revisions()
-    failures = list(errors(changes(*refs, OVERLAY, CHARTS), list(changes(*refs, *WITNESSES))))
+    failures = list(errors(changes(*refs, *RUNTIME, CHARTS), list(changes(*refs, *WITNESSES))))
     for failure in failures:
         print(failure)
     sys.exit(bool(failures))

@@ -3,7 +3,7 @@
 import argparse
 import subprocess
 
-OVERLAY = 'backend/deploy/runtime_env/prod.overlay.yaml'
+RUNTIME = ('backend/deploy/runtime_env/prod.overlay.yaml', 'backend/deploy/runtime_env/_base.yaml')
 CHARTS = ':(glob)backend/charts/**/prod_*_values.yaml'
 
 

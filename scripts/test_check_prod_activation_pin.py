@@ -52,3 +52,35 @@ def test_both_limits_rewritten():
     pin = "assert cfg['minReplicas'] == 6 and cfg['maxReplicas'] == 12"
     updated = pin.replace('6', '4').replace('12', '8')
     assert len(list(errors(configs, [('test_chart.py', pin, updated)]))) == 2
+
+
+@pytest.mark.parametrize('root', ['overlay', 'environment_shared'])
+def test_job_deletion(root):
+    before = f"""{root}:
+  cloud_run:
+    jobs:
+      email:
+        env:
+          MAIL_KILL_SWITCH: {{value: 'true'}}
+"""
+    assert 'MAIL_KILL_SWITCH removed from email' in next(deletions(before, before.replace('jobs:', 'services:')))
+
+
+@pytest.mark.parametrize('replacement', ['', "assert cfg['maxReplicas'] == default", "assert cfg['maxReplicas'] == 6"])
+def test_removed_limit_and_pin(replacement):
+    configs = [('values', 'autoscaling: {maxReplicas: 12}', 'autoscaling: {}')]
+    witnesses = [('test_chart.py', "assert cfg['maxReplicas'] == 12", replacement)]
+    assert 'from 12 to inherited default' in next(errors(configs, witnesses))
+
+
+def test_historical_cloud_run_deletion():
+    rev = '64a64ed95522a47d21dfb941711df874c0a70d9c'
+    result = subprocess.run(
+        [sys.executable, 'scripts/check_prod_activation_pin.py', '--base', rev + '^', '--head', rev],
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        result.returncode == 1
+        and 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED removed from backend-integration.' in result.stdout
+    ), (result.stdout + result.stderr)

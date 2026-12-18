@@ -9,7 +9,7 @@ import sys
 
 import yaml
 
-from prod_guard_diff import CHARTS, OVERLAY, changes, revisions
+from prod_guard_diff import CHARTS, RUNTIME, changes, revisions
 
 KEY = 'FIRESTORE_READ_LEVERS'
 
@@ -22,7 +22,7 @@ def levers(node, path=()):
         if node.get('name') == KEY:
             yield path, json.loads(node['value'])
         for key, value in node.items():
-            if key == KEY:
+            if key in (KEY, 'firestoreReadLevers'):
                 yield path, json.loads(value['value'] if isinstance(value, dict) else value)
             else:
                 yield from levers(value, (*path, key))
@@ -62,4 +62,4 @@ def check(files):
 
 
 if __name__ == '__main__':
-    sys.exit(check(changes(*revisions(), OVERLAY, CHARTS)))
+    sys.exit(check(changes(*revisions(), *RUNTIME, CHARTS)))
