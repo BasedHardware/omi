@@ -3328,10 +3328,10 @@ def get_home_hybrid_conversations(
     return [*recent_rows, *tail_rows]
 
 
-def prepare_mcp_card_for_read(data, uid):
+def prepare_mcp_card_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     if not data:
         return None
-    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid)
+    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid, read_budget=read_budget)
     if prepared is not None:
         # The card mask omits span bounds, so hydration can synthesize an
         # arrival or replace a stored clock with the legacy fallback.
@@ -3339,7 +3339,7 @@ def prepare_mcp_card_for_read(data, uid):
     return prepared
 
 
-def _prepare_mcp_conversation_for_read(data, uid):
+def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     deadline = data.pop('_mcp_multipart_read_deadline', None)
     fence = data.pop('_mcp_multipart_fence', None)
     raw = data.get('transcript_segments')
@@ -3358,7 +3358,7 @@ def _prepare_mcp_conversation_for_read(data, uid):
         ):
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
-    prepared = prepare_mcp_card_for_read(data, uid)
+    prepared = prepare_mcp_card_for_read(data, uid, read_budget=read_budget)
     if prepared is None:
         return None
     prepared.pop('transcript_correction_overlay', None)
@@ -3462,7 +3462,7 @@ def _mcp_multipart_revision(
     )
 
 
-@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read)
+@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read, read_budget_arg='budget')
 def get_mcp_conversations_by_id(
     uid: str,
     conversation_ids: List[str],
