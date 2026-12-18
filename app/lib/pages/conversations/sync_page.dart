@@ -22,6 +22,8 @@ import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/device_capture_clock.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -160,6 +162,10 @@ class WalListItem extends StatelessWidget {
     }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
+    // Held for the monthly allowance, as the server last said: it waits in any month.
+    if (wal.status == WalStatus.uploaded && wal.allowanceHeldByServer) {
+      return (OmiColors.textSecondary, l.heldAudioWaitingStatus);
+    }
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (
         OmiColors.textSecondary,
@@ -374,7 +380,7 @@ class WalListItem extends StatelessWidget {
   }
 }
 
-enum _UploadedHeading { transcribing, waiting, mixed }
+enum _UploadedHeading { transcribing, waiting, held, mixed }
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -383,22 +389,66 @@ class SyncPage extends StatefulWidget {
   State<SyncPage> createState() => _SyncPageState();
 }
 
+// Hidden chips count recording boundaries without building member lists or sections.
+// Keep the same stream key, clock and gap rules as groupOfflineRecordings.
+class _RecordingTab {
+  final cache = OfflineRecordingCache();
+  List<Wal>? _source;
+  int count = 0;
+  int phoneCount = 0;
+
+  void update(List<Wal> source, int now, {required bool visible, bool pending = false}) {
+    if (visible) {
+      cache.update(source, nowSeconds: now);
+      count = pending ? cache.pendingCount : cache.rows.length;
+      phoneCount = cache.section(RecordingSection.phone).length;
+    } else if (!identical(_source, source)) {
+      count = phoneCount = 0;
+      final last = <Object, int>{};
+      for (final w in source) {
+        if (pending && walIsConversationCopy(w)) continue;
+        final start = w.timerStart;
+        if (deviceCaptureTimePlausible(start, now)) {
+          final key = walRecordingKey(w);
+          final newer = last[key];
+          last[key] = start;
+          if (newer != null &&
+              newer >= start &&
+              newer - start - (w.seconds > 0 ? w.seconds : 0) <= recordingBlockGapSeconds) {
+            continue;
+          }
+        }
+        count++;
+        if (pending && !walIsOnDevice(w) && w.status != WalStatus.uploaded) phoneCount++;
+      }
+    }
+    _source = source;
+  }
+}
+
 class _SyncPageState extends State<SyncPage> {
   final SyncRunTracker _runTracker = SyncRunTracker();
   PendingAudio? _audio;
-  final _pending = OfflineRecordingCache();
+  Object? _stepKey;
+  SyncStepProgress? _step;
+  final _pending = _RecordingTab();
   // Recomputed only when the uploaded rows or the stalled snapshot change, not on progress.
   final _uploadedHeading = StalledSnapshotMemo<_UploadedHeading, List<OfflineRecording>>((stalled, list) {
-    if (stalled.isEmpty) return _UploadedHeading.transcribing;
-    final waiting = list.where(offlineRecordingAwaitsServer).length;
+    // Held for the monthly allowance reads "Waiting to process" on its row, ahead of any other label.
+    final held = list.where(offlineRecordingAllowanceHeld).length;
+    if (held == list.length) return _UploadedHeading.held;
+    final waiting = stalled.isEmpty
+        ? 0
+        : list.where((row) => !offlineRecordingAllowanceHeld(row) && offlineRecordingAwaitsServer(row)).length;
+    if (held > 0) return _UploadedHeading.mixed;
     return waiting == 0
         ? _UploadedHeading.transcribing
         : waiting == list.length
             ? _UploadedHeading.waiting
             : _UploadedHeading.mixed;
   });
-  final _synced = OfflineRecordingCache();
-  final _failed = OfflineRecordingCache();
+  final _synced = _RecordingTab();
+  final _failed = _RecordingTab();
   // Held recordings: confirmed on this phone, read only, before the page says so.
   final _held = HeldOnPhone();
   void _heldChanged() {
@@ -605,10 +655,23 @@ class _SyncPageState extends State<SyncPage> {
     }
 
     final isActive = syncProvider.isSyncing;
-    final pending = syncProvider.derivedWals.pendingWork;
+    final views = syncProvider.derivedWals;
+    final pending = views.pendingMembers;
     if (!identical(_audio?.source, pending)) _audio = PendingAudio(pending);
     final audio = _audio!;
-    final step = _runTracker.update(s, syncProvider.allWals, pendingWork: pending);
+    // Upload completion depends on rows that have left pending, not byte progress.
+    final key = (
+      pending,
+      views.recordingRevision,
+      s.status,
+      s.phase,
+      s.phase == SyncPhase.downloadingFromDevice ? s.progress : null
+    );
+    if (_stepKey != key) {
+      _step = _runTracker.update(s, syncProvider.allWals, pendingWork: pending);
+      _stepKey = key;
+    }
+    final step = _step;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
     final paused = syncProvider.isRateLimited && syncProvider.rateLimitReason != RateLimitReason.edgeThrottle;
@@ -617,13 +680,16 @@ class _SyncPageState extends State<SyncPage> {
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
     Widget? action;
-    final pipeline = syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
+    final pipeline =
+        syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true, rows: pending);
 
     final serverWait = uploadsWaitingOnServer &&
         audio.hasWaiting &&
         (!paused || syncProvider.rateLimitReason == RateLimitReason.backendBusy) &&
         (!isActive || s.phase == SyncPhase.uploadingToCloud);
-    final showSpinner = (isActive || audio.hasUploads) && !paused && !serverWait;
+    // Every upload is held for the monthly allowance: it waits, nothing is transcribing.
+    final heldOnly = audio.hasUploads && !audio.hasTranscribing;
+    final showSpinner = (isActive || (audio.hasUploads && !heldOnly)) && !paused && !serverWait;
     if (serverWait) {
       title = l.deviceUploadsWaitingOnServer;
       subtitle = syncCooldownHint(RateLimitReason.backendBusy, l, pending: pending);
@@ -665,19 +731,20 @@ class _SyncPageState extends State<SyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
       subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
-    } else if (audio.hasUploads) {
+    } else if (audio.hasUploads && !heldOnly) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
-      title = audio.processingSeconds > 0
-          ? '${l.syncDetailsTranscribing} · ${dur(audio.processingSeconds)}'
+      // Audio held for the monthly allowance is waiting, never counted as transcribing.
+      title = audio.transcribingSeconds > 0
+          ? '${l.syncDetailsTranscribing} · ${dur(audio.transcribingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       // Failed lists every grouped attention recording, so it is the one count (Pending lists them too).
-      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.rows.length)}';
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.count)}';
     } else if (audio.hasWaiting && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
-      subtitle = l.uploadsSafeOnPhone(_pending.section(RecordingSection.phone).length);
+      subtitle = l.uploadsSafeOnPhone(_pending.phoneCount);
       action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (audio.hasWaiting) {
       final seconds = audio.waitingSeconds;
@@ -694,6 +761,12 @@ class _SyncPageState extends State<SyncPage> {
           OmiFeedback.error(context, l.internetRequired);
         }
       });
+    } else if (heldOnly) {
+      // Only after every action the user can take: held audio needs nothing from them here.
+      title = audio.allowanceHeldSeconds > 0
+          ? '${l.heldAudioWaitingStatus} · ${dur(audio.allowanceHeldSeconds)}'
+          : l.heldAudioWaitingStatus;
+      subtitle = l.heldAudioKeptNotice;
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
@@ -796,9 +869,9 @@ class _SyncPageState extends State<SyncPage> {
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(10)),
       child: Row(
         children: [
-          chip(WalStatusFilter.pending, context.l10n.pending, _pending.pendingCount),
-          chip(WalStatusFilter.synced, context.l10n.synced, _synced.rows.length + unloadedSynced),
-          chip(WalStatusFilter.corrupted, context.l10n.failedStatus, _failed.rows.length + unloadedFailed),
+          chip(WalStatusFilter.pending, context.l10n.pending, _pending.count),
+          chip(WalStatusFilter.synced, context.l10n.synced, _synced.count + unloadedSynced),
+          chip(WalStatusFilter.corrupted, context.l10n.failedStatus, _failed.count + unloadedFailed),
         ],
       ),
     );
@@ -828,15 +901,17 @@ class _SyncPageState extends State<SyncPage> {
       // Backup copies of saved conversations are internal custody, not pending user work
       // (ruling David 2026-12-14). They stay on disk and still upload; Sync details exports them.
       if (section == RecordingSection.backups) continue;
-      final rows = _pending.section(section);
+      final rows = _pending.cache.section(section);
       if (rows.isEmpty) continue;
       final label = switch (section) {
         RecordingSection.phone => l.storageOnThisPhone,
         RecordingSection.device => l.syncStatusOnDevice,
-        // Agrees with its rows: all waiting on the server, all transcribing, or neutral for a mix.
+        // Agrees with its rows: all waiting on the server, all transcribing, all held for the
+        // allowance, or neutral for a mix.
         RecordingSection.processing => switch (_uploadedHeading.of(context.read<SyncProvider>().derivedWals, rows)) {
             _UploadedHeading.waiting => l.deviceUploadsWaitingOnServer,
             _UploadedHeading.transcribing => l.syncDetailsTranscribing,
+            _UploadedHeading.held => l.heldAudioWaitingStatus,
             _UploadedHeading.mixed => l.syncSectionUploaded,
           },
         RecordingSection.backups => l.syncDetailsBeingChecked,
@@ -870,13 +945,16 @@ class _SyncPageState extends State<SyncPage> {
         final views = syncProvider.derivedWals;
         _held.watch(views);
         final now = clock.now().millisecondsSinceEpoch ~/ 1000;
-        _pending.update(views.legacyPending, nowSeconds: now);
+        _pending.update(views.legacyPending, now,
+            visible: syncProvider.statusFilter == WalStatusFilter.pending, pending: true);
         // Older history lives in wal_index.sqlite; loaded pages join the lists in place.
         final history = syncProvider.syncedHistory;
-        _synced.update(history?.merge(views.synced, walListedSynced) ?? views.synced, nowSeconds: now);
+        _synced.update(history?.merge(views.synced, walListedSynced) ?? views.synced, now,
+            visible: syncProvider.statusFilter == WalStatusFilter.synced);
         // Exhausted uploads stay stored as missing; Failed reads the same attention view as the heading.
         // Cold rows are terminal, so their attention states are exactly walListedFailed.
-        _failed.update(history?.merge(views.attention, walListedFailed) ?? views.attention, nowSeconds: now);
+        _failed.update(history?.merge(views.attention, walListedFailed) ?? views.attention, now,
+            visible: syncProvider.statusFilter == WalStatusFilter.corrupted);
         return Scaffold(
           appBar: AppBar(
             leading: const OmiBackButton(),
@@ -905,7 +983,7 @@ class _SyncPageState extends State<SyncPage> {
                       const SizedBox(height: 16),
                       _buildProcessCard(syncProvider),
                       AutoUploadOffLine(
-                          wals: syncProvider.derivedWals.pendingWork,
+                          wals: views.pendingMembers,
                           off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                       PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
@@ -938,12 +1016,12 @@ class _SyncPageState extends State<SyncPage> {
 
   Widget _recordingList(WalStatusFilter filter) {
     final rows = switch (filter) {
-      WalStatusFilter.pending => _pending.rows,
-      WalStatusFilter.synced => _synced.rows,
-      WalStatusFilter.corrupted => _failed.rows,
+      WalStatusFilter.pending => _pending.cache.rows,
+      WalStatusFilter.synced => _synced.cache.rows,
+      WalStatusFilter.corrupted => _failed.cache.rows,
     };
     final empty = filter == WalStatusFilter.pending
-        ? _pending.pendingCount == 0
+        ? _pending.count == 0
         : rows.isEmpty && context.read<SyncProvider>().syncedHistory?.hasMore != true;
     if (empty) return SliverToBoxAdapter(child: _buildEmptyFilterState(context, filter));
     return filter == WalStatusFilter.pending ? _buildPendingList() : OptimizedWalsListWidget.recordings(rows: rows);

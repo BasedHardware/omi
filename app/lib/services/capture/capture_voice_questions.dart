@@ -2,10 +2,24 @@ part of 'capture_controller.dart';
 
 /// Terminal outcomes for a submitted pendant question. Capture and the tutorial
 /// share this path; chat-list projections never establish completion.
+/// Written by iOS `OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter`.
+const _buttonTapsBeforeEngineKey = 'pendantButtonTapsBeforeFlutter';
+
 extension _CaptureVoiceQuestions on CaptureController {
   void _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason reason) {
     Logger.warning('Pendant voice question dropped: ${reason.wireName}');
     const TypedEvents().emit(PendantVoiceQuestionDropped(reason: reason));
+  }
+
+  /// iOS native counts single taps that arrived while no Flutter engine ran (a Bluetooth background
+  /// relaunch has no scene). Report them as drops once this engine is up, then clear the count.
+  void _reportButtonTapsBeforeEngine() {
+    final count = _preferences.getInt(_buttonTapsBeforeEngineKey);
+    if (count <= 0) return;
+    unawaited(_preferences.remove(_buttonTapsBeforeEngineKey));
+    for (var i = 0; i < count && i < 50; i++) {
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.noFlutterEngine);
+    }
   }
 
   // Start a 15s timeout timer for voice commands - auto-ends if user forgets to tap again
@@ -89,6 +103,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       finish(result);
     } catch (error) {
       Logger.warning('Pendant voice question failed: ${error.runtimeType}');
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.sendFailed);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
     }
   }

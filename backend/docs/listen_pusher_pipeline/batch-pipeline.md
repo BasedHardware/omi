@@ -4,10 +4,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Dev GPU feed replay
 
-The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends
-one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
-The worker calls `process_batch` once per flight and returns dispositions in
-request order. The model window limit remains independent of the flight size.
+The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
+The worker calls `process_batch` once per flight and returns dispositions in request order. The model window limit remains independent of the flight size.
 This replay does not change production admission or serving configuration.
 
 ## Batch final pass binding
@@ -186,6 +184,8 @@ for the failure, read boundary and verification. No historical enrollment or
 runtime activation is implied by this contract.
 
 ### Dormant batch pull protocol
+
+`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
 
 [Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
 pull queue with 64 owner-hash scheduler shards and per-owner ordered result log.
@@ -605,7 +605,9 @@ transaction work; it does not limit positions searched within an owner. The
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
 head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
-names a parked owner. Unit ceilings compare at frame resolution: admitted record
+names a parked owner. Exception (SCA-9622): a head refused only because a cloud-sync-on owner deleted its conversation
+is retired as `privacy_blocked` after the pull commits (`omi_batch_pipeline_head_purged_total{reason="conversation_deleted"}`);
+its unit still passes its own privacy and pool checks before any lease (PL-322). Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
 Strict ordered merge remains authoritative; compute remains concurrent per owner.
@@ -618,19 +620,19 @@ frees the slot and retries the durable receipt on a later sweep. All siblings st
 ready receipts before atomic usage/content/client completion. Both controls
 are independent of new admission; rollback reuses the same queues and receipts.
 See [projection tail controls](../batch-pipeline-serving.md#dark-projection-tail-controls)
-for restart, privacy, ordering and p95 qualification limits. This changes no
-client wire fields or live STT ownership rules.
+for restart, privacy, ordering and p95 limits. Client fields and live STT ownership stay unchanged.
 
+### Provider STT recovery wakes
+
+Once the six-hour job sweep repairs a `provider_running` row, both sweeps retry with distinct task names and one token. Deferral or lease expiry rotates it. Set `BATCH_PROVIDER_RUNNING_STABLE_WAKE_ENABLED=false` to rotate on every repair.
 
 ### Paid quarantine recovery request lifetime
 
-Each serving sweep attempts up to `BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE`
-candidates across cohorts (default 16, supported range 1–64; malformed values
-use 16). Held rows and dispatch errors consume the same budget. The global
-query cursor and rotating allowlisted cohorts keep later work discoverable.
-Set the value to 1 to restore the former all-admitted dispatch rate. This only
-changes discovery throughput: `RecoveryStore.start` still fences paid intent,
-and ordered merge still owns per-owner result order.
+Each sweep attempts up to `BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE` candidates across cohorts
+(1–64, default 16 even for malformed input). Held rows and dispatch errors count against the budget.
+The global query cursor and rotating allowlisted cohorts keep later work discoverable.
+Set the batch size to 1 to restore the former all-admitted dispatch rate. `RecoveryStore.start` still fences paid intent
+and ordered merge controls per-owner result order.
 
 A quarantined unit with recovery state `held`, `prepared`, or `running` polls
 as `processing` with `poll_after_ms: 3000`, including during admission rollback.

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
@@ -91,7 +90,7 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
     final store = widget.store;
     final failedConversations = widget.failedConversations;
     final hasEligibleHeld = context.select<UsageProvider?, bool>(
-      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage, clock.now())),
+      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage)),
     );
     if (hasEligibleHeld) {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();
@@ -282,10 +281,8 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
   }
 }
 
-bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage, DateTime now) {
-  return usage?.hasAllowanceLeft != true &&
-      heldRecordingUpgradeLimitMinutes(conversation, usage) != null &&
-      !heldFreeProcessingStarted(conversation.startedAt ?? conversation.createdAt, now);
+bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage) {
+  return usage?.hasAllowanceLeft != true && heldRecordingUpgradeLimitMinutes(conversation, usage) != null;
 }
 
 /// Whether [c] failed in a way Try Again can change: not waiting on the plan's allowance, not
@@ -372,16 +369,14 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final admitted = c.isAdmittedForTranscription;
     final pending = TranscriptionPendingConversations.shows(c);
     final usage = held ? context.watch<UsageProvider?>() : null;
-    // SCA-6157 C: this month's minutes can process this conversation now.
-    // Contract v5: once its capture month has closed it processes free, so nothing is offered.
-    final now = clock.now();
-    final freeStarted = held && heldFreeProcessingStarted(at, now);
-    final canProcess = held && !freeStarted && (usage?.hasAllowanceLeft ?? false);
-    final canUpgrade = _offersHeldRecordingUpgrade(c, usage, now);
+    // SCA-6157 C: this month's minutes can process this conversation now. A held recording stays
+    // waiting until it is processed with minutes or a plan; a new month does not process it.
+    final canProcess = held && (usage?.hasAllowanceLeft ?? false);
+    final canUpgrade = _offersHeldRecordingUpgrade(c, usage);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => heldRecordingStatus(l, at, now),
+      (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,

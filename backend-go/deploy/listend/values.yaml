@@ -5,6 +5,9 @@ edgePercent: 0
 firebaseProject: ""
 podMonitoring: true
 negName: ""
+# SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+# zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+trafficDistribution: ""
 # Intent only. A separate, protected URL map writer owns external traffic.
 route:
   canaryPercent: 0

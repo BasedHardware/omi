@@ -42,6 +42,7 @@ def world(monkeypatch):
     assert project.startswith('demo-'), 'emulator proofs require a demo project'
     client = firestore.Client(project=project, credentials=AnonymousCredentials())
     uid, cid = 'synthetic-wal-' + uuid4().hex, 'record'
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     namespace = 'batch_pipeline_dev'
     user = client.collection('users').document(uid)
     conversation = user.collection('conversations').document(cid)
@@ -191,7 +192,6 @@ def test_privacy_generation_change_cannot_commit_and_erasure_finds_all_receipts(
 @pytest.mark.parametrize('erasure', ['account', 'conversation', 'resumable'])
 async def test_registered_handoff_status_restart_and_actual_original_erasure(world, monkeypatch, tmp_path, erasure):
     client, namespace, uid, cid, conversation, files, begin, originals = world
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-wal-combined-emulator-secret')
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'synthetic-wal-private')
     monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
@@ -388,7 +388,6 @@ def duplicate_world(world, monkeypatch):
     from config.record_wal_duplicate import SOURCE_FIELD
     from database import record_wal_duplicate as duplicate
 
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     client, namespace, uid, cid, conversation, files, _, _ = world
     store = FirestoreStore(namespace, firestore_client=client)
     conversation.update({'status': 'completed', 'finished_at': datetime.now(timezone.utc)})
@@ -606,6 +605,22 @@ def test_phase_one_and_duplicate_receipts_cannot_both_commit(duplicate_world, wo
         assert case.attempt(request).reply == saved.reply
 
 
+def test_repin_blocks_both_new_wal_receipts(duplicate_world, world):
+    client, namespace, uid, _, conversation, files, begin, originals = world
+    case = duplicate_world
+    request = case.request('repin')
+    candidate = case.attempt(request, files=files)
+    fence = begin()
+    client.collection(namespace + '_owners').document(privacy_owner_key(uid)).set(
+        {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True}
+    )
+    assert case.attempt(request, files=files, expected=candidate.scope, placements=['a', 'b'], commit=True) is None
+    with pytest.raises(handoff.HandoffConflict, match='sync owner changed'):
+        handoff.commit(client, namespace, fence, originals(fence))
+    assert not case.store.run(lambda tx: tx.get('content', f'{uid}/repin'))
+    assert conversation.get().get('record_upload_revision') == 7
+
+
 def test_duplicate_cas_and_replay_point_reads_are_bounded(duplicate_world):
     from database import record_wal_duplicate as duplicate
     from utils.batch_pipeline.record_wal_duplicate import _views
@@ -621,9 +636,9 @@ def test_duplicate_cas_and_replay_point_reads_are_bounded(duplicate_world):
     )
     assert saved is not None
     assert 0 < prepare.issued <= 52
-    assert finish.issued == prepare.issued + 1
-    assert 0 < finish.issued <= 53
-    assert prepare.issued + finish.issued <= 105
+    assert finish.issued == prepare.issued + 2  # terminal witness and the WAL writer fence
+    assert 0 < finish.issued <= 54
+    assert prepare.issued + finish.issued <= 106
 
     replay, _ = _views(budget, 'replay')
     assert duplicate.reconcile(case.store, replay, request).reply == saved.reply
@@ -1148,3 +1163,153 @@ def test_merge_preparation_wins_against_uncommitted_settlement(duplicate_world, 
     _prepare_retained_merge(case, 'other', monkeypatch)
     assert case.attempt(request, files=case.files, expected=old.scope, placements=['a', 'b'], commit=True) is None
     assert case.attempt(request) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['none', 'partial', 'deleted', 'revision', 'repin', 'byok', 'missing_file'])
+async def test_external_replay_checks_exact_receipt_without_admission(duplicate_world, monkeypatch, change):
+    from database.batch_engine_pin import EnginePin, owner_reference
+
+    case = duplicate_world
+    request = case.request('replay')
+    prepared = case.attempt(request, files=case.files)
+    saved = case.attempt(request, files=case.files, expected=prepared.scope, placements=['a', 'b'], commit=True)
+    owner = owner_reference(case.store, request.uid)
+    pin = {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True}
+    owner.set(pin)
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    unexpected = Mock(side_effect=AssertionError('replay attempted new custody'))
+    monkeypatch.setattr(live_upload.record_wal_duplicate, 'evaluate', unexpected)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', unexpected)
+    proof = live_upload.record_wal_duplicate.replay
+
+    async def race(*args):
+        result = await proof(*args)
+        if change == 'deleted':
+            case.conversation.update({'deleted': True})
+        if change == 'revision':
+            case.conversation.update({'record_upload_revision': 8})
+        if change == 'repin':
+            owner.update({'batch_engine_epoch': 4})
+        return result
+
+    monkeypatch.setattr(live_upload.record_wal_duplicate, 'replay', race)
+    if change == 'missing_file':
+        case.intake.parent.document('wal_duplicate_' + saved.file_ids[-1]).delete()
+    if change == 'byok':
+        case.user.update({'byok': {'active': True}})
+    args = dict(
+        uid=request.uid,
+        conversation_id=request.cid,
+        content_id=request.content_id,
+        paths=['one'] if change == 'partial' else ['one', 'two'],
+        source=request.source,
+        client_device_id=request.device,
+        loaded_conversation=case.conversation.get().to_dict(),
+        before_coverage=unexpected,
+        replay_pin=EnginePin('go', 3),
+    )
+    response = await live_upload.registered_record_response(**args)
+    if change == 'none':
+        assert response.status_code == 202
+        assert json.loads(response.body)['job_id'] == case.canonical
+        # A lost reply must converge on precisely the same handle, even after the gate rolls back.
+        assert (await live_upload.registered_record_response(**args)).body == response.body
+    else:
+        assert response.status_code == 503
+        assert json.loads(response.body)['code'] == 'record_capture_pending'
+        assert 'Retry-After' not in response.headers
+    unexpected.assert_not_called()
+    assert owner.get().to_dict() == {**pin, 'batch_engine_epoch': 4 if change == 'repin' else 3}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('partial', [False, True])
+async def test_external_replay_requires_every_accepted_original(world, monkeypatch, partial):
+    from database.batch_engine_pin import EnginePin, owner_reference
+
+    client, namespace, uid, cid, conversation, files, begin, originals = world
+    store = FirestoreStore(namespace, firestore_client=client)
+    fence = begin()
+    committed = handoff.commit(client, namespace, fence, originals(fence))
+    if partial:
+        handoff.intake_collection(client, namespace).document('wal_file_' + fence['files'][1]['file_id']).delete()
+    owner_reference(store, uid).set({'batch_engine': 'go', 'batch_engine_epoch': 2, 'go_batch_external': True})
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'inspect_files', lambda paths: files)
+    response = await live_upload.registered_record_response(
+        uid=uid,
+        conversation_id=cid,
+        content_id='held',
+        paths=['a', 'b'],
+        source='omi',
+        client_device_id='synthetic-device',
+        loaded_conversation=conversation.get().to_dict(),
+        replay_pin=EnginePin('go', 2),
+    )
+    if partial:
+        assert response.status_code == 503 and 'Retry-After' not in response.headers
+    else:
+        assert response.status_code == 202
+        assert json.loads(response.body)['job_id'] == committed['job_id']
+    assert conversation.get().to_dict()['record_upload_revision'] == 8
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['alias', 'missing', 'wrong_device', 'wrong_source', 'recovery', 'go', 'go_mismatch'])
+async def test_external_replay_respects_record_authority_and_recovery(duplicate_world, monkeypatch, kind):
+    from database.batch_engine_pin import EnginePin, owner_reference
+
+    case = duplicate_world
+    request = case.request('original')
+    uid, cid = request.uid, request.cid
+    owner_reference(case.store, uid).set({'batch_engine': 'go', 'batch_engine_epoch': 2, 'go_batch_external': True})
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    forbidden = Mock(side_effect=AssertionError('new admission or mutable poll'))
+    monkeypatch.setattr(live_upload, 'durable_status', forbidden)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', forbidden)
+    handle = 'bp_go_' + 'b' * 64
+    if kind.startswith('go'):
+        receipt = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle, 'engine_epoch': 1}
+        monkeypatch.setattr(
+            live_upload.go_session,
+            'status',
+            lambda *_: dict(
+                job_id=handle,
+                status='completed',
+                total_files=1 if kind == 'go' else 2,
+                total_segments=1,
+                poll_after_ms=0,
+                lane='fresh',
+            ),
+        )
+    else:
+        receipt = {'dispatch_protocol': 'batch_v1', 'record_content_id': case.canonical[3:], 'job_id': case.canonical}
+    key = f'{uid}/original'
+    if kind not in ('missing', 'recovery'):
+        case.store.run(lambda tx: tx.put('content', key, receipt))
+    grant = Mock(return_value=True)
+    monkeypatch.setattr(live_upload, 'verify_coverage_recovery_handle', grant)
+    response = await live_upload.registered_record_response(
+        uid=uid,
+        conversation_id=cid,
+        content_id='original',
+        paths=['one'],
+        source='other' if kind == 'wrong_source' else request.source,
+        client_device_id='other' if kind == 'wrong_device' else request.device,
+        loaded_conversation=case.conversation.get().to_dict(),
+        before_coverage=forbidden,
+        replay_pin=EnginePin('go', 2),
+        coverage_recovery_handle='grant' if kind == 'recovery' else None,
+    )
+    if kind in ('alias', 'go'):
+        assert response.status_code == 202
+        assert json.loads(response.body)['job_id'] == (handle if kind == 'go' else case.canonical)
+    else:
+        assert response.status_code == 503 and 'Retry-After' not in response.headers
+    if kind == 'recovery':
+        grant.assert_called_once_with('grant', uid, request.device, cid, 'original')
+        assert response.coverage_wait_conversation == cid
+        assert live_upload.RECOVERY_HEADER not in response.headers
+        assert not case.store.run(lambda tx: tx.get('content', key))
+    forbidden.assert_not_called()

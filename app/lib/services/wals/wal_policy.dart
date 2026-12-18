@@ -36,6 +36,20 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+@visibleForTesting
+Future<int?> freeDiskBytesForPath(String path, {required bool isIOS}) async {
+  if (isIOS) {
+    try {
+      return await const MethodChannel('com.omi/disk_space')
+          .invokeMethod<int>('getFreeDiskSpaceForPath', {'path': path});
+    } on MissingPluginException {
+      // Older iOS hosts only have the disk_space_2 plugin.
+    }
+  }
+  final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
+  return mb == null ? null : (mb * 1024 * 1024).round();
+}
+
 class _FreeDiskProbe {
   Future<int?>? inFlight;
   String? path;
@@ -58,9 +72,7 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
     if (override != null) return override();
     try {
       final path = probe.path ??= (await getApplicationDocumentsDirectory()).path;
-      final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
-      if (mb == null) return null;
-      return (mb * 1024 * 1024).round();
+      return await freeDiskBytesForPath(path, isIOS: Platform.isIOS);
     } catch (e) {
       Logger.debug('LocalWalSync: free disk probe failed: $e');
       return null;

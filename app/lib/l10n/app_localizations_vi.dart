@@ -14093,16 +14093,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Bạn đã đạt giới hạn tháng này. Bản ghi của bạn được lưu và sẽ được chuyển thành chữ sau khi giới hạn đặt lại vào $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Bản ghi mới sẽ được chuyển thành chữ trên điện thoại này. Bản ghi đang chờ sẽ được chuyển thành chữ sau khi giới hạn đặt lại vào $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Bản ghi, $time';
   }
@@ -14124,18 +14114,8 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Chuyển thành chữ sau khi giới hạn đặt lại vào $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration đang chờ';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Chuyển thành chữ sau khi giới hạn đặt lại vào $date';
   }
 
   @override
@@ -15712,19 +15692,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get batteryRestartToRefresh => 'Khởi động lại Omi để làm mới';
 
   @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Sẽ xử lý vào $date khi số phút của bạn được gia hạn';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Hoặc xử lý ngay bằng cách nâng cấp gói';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Xử lý vào $date';
-  }
-
-  @override
   String get transcriptHoldLineHint => 'Nhấn và giữ một dòng để đặt tên cho người đang nói.';
 
   @override
@@ -16510,21 +16477,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date. Dùng số phút của tháng này để xử lý ngay hoặc nâng cấp.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Được xử lý miễn phí sau $date, hoặc nâng cấp để xử lý ngay';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Chỉ tải xuống khi đang sạc';
@@ -17581,4 +17533,31 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get diagnosticsHistoryUnavailable => 'Lịch sử kết nối không khả dụng';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Không tìm thấy gói đang hoạt động. Lần mua của bạn có bao gồm Pro không? Hãy kiểm tra email đơn hàng để xem liên kết hoặc mã.';
+
+  @override
+  String get restoreEnterCode => 'Nhập mã';
+
+  @override
+  String get shopifyClaimUsed => 'Ưu đãi này đã được nhận rồi.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Bạn đã có gói đang hoạt động.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ưu đãi này không còn khả dụng.';
+
+  @override
+  String get shopifyClaimInvalid => 'Liên kết này không hợp lệ. Hãy kiểm tra email đơn hàng để xem liên kết gốc.';
+
+  @override
+  String get shopifyClaimFailed => 'Không thể nhận Omi Pro. Vui lòng thử lại.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro có hiệu lực đến $date.';
+  }
 }

@@ -260,3 +260,22 @@ def test_gateway_credit_refusal_during_stage2_preserves_the_existing_profile(mon
             past_profiles=['- user-edited fact'],
             latest_past_user_edited=True,
         )
+
+
+@pytest.mark.parametrize(
+    'past,edited,expected_calls',
+    [
+        (['- same fact'], False, 1),
+        (['- same fact'], True, 2),
+        (['- old fact', '- same fact'], False, 2),
+        (['- changed fact'], False, 2),
+    ],
+)
+def test_only_identical_unedited_profile_skips_merge(monkeypatch, past, edited, expected_calls):
+    captured = []
+    _patch(monkeypatch, ['- same fact', '- consolidated'], captured)
+    result = ai_user_profile.synthesize_ai_user_profile(
+        'uid', ai_user_profile.ProfileSources(memories=['fact']), past_profiles=past, latest_past_user_edited=edited
+    )
+    assert len(captured) == expected_calls
+    assert result.profile_text == ('- same fact' if expected_calls == 1 else '- consolidated')

@@ -237,6 +237,15 @@ final class QuickActionsIconPatcher: NSObject {
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/disk_space", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "getFreeDiskSpaceForPath" else { return result(FlutterMethodNotImplemented) }
+      guard let args = call.arguments as? [String: Any], let path = args["path"] as? String else { return result(nil) }
+      DispatchQueue.global(qos: .utility).async {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        let bytes = values?.volumeAvailableCapacityForImportantUsage
+        DispatchQueue.main.async { result(bytes) }
+      }
+    }
     FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
       do {
@@ -1705,6 +1714,18 @@ enum OmiBluetoothLaunchDiagnostics {
     guard enabled, !recordedAudioDrop else { return }
     recordedAudioDrop = true
     log("audio_dropped_before_flutter")
+  }
+
+  /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene, so
+  /// a pendant single tap cannot start a voice question; Dart reports the count once its engine runs.
+  static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
+
+  static func recordButtonTapBeforeFlutter() {
+    let defaults = UserDefaults.standard
+    let count = defaults.integer(forKey: buttonTapsBeforeFlutterKey)
+    guard count < 50 else { return }
+    try? SafeDefaults.store(.int(count + 1), forKey: buttonTapsBeforeFlutterKey, in: defaults)
+    if count == 0 { log("button_tap_dropped_before_flutter") }
   }
 
   static func record(_ event: String) {
