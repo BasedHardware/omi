@@ -77,12 +77,20 @@ void main() {
     await conversations.forceRefreshConversations();
     await tester.pump(const Duration(milliseconds: 151));
     expect(reads, settled, reason: 'an unchanged list read must not re-read task presence');
+    // Past the revalidation window an unchanged list read re-reads once (another client's task edits).
+    await tester.pump(ConversationTaskPresenceProvider.revalidateAfter);
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(reads, settled + 1);
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(reads, settled + 1);
     // A row whose pipeline moves on (where server-created tasks appear) re-reads on that list read.
     linked = true;
     rows = [_row('a', ConversationStatus.processing)];
     await conversations.forceRefreshConversations();
     await tester.pump(const Duration(milliseconds: 151));
-    expect(reads, settled + 1);
+    expect(reads, settled + 2);
     expect(presence.presence('a'), isTrue);
     linked = false;
     conversations.clearUserData();

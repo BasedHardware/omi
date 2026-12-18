@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/services/experiments/cost_kill_switches.dart';
 import 'package:uuid/uuid.dart';
 
 /// What the user can see of a live capture, reported to `/v4/listen` as
@@ -137,17 +137,11 @@ class ListenClientState extends ValueNotifier<ListenClientStateSnapshot> {
 
   static bool _initiallyForeground() => isForeground(WidgetsBinding.instance.lifecycleState);
 
-  /// Remote kill switch: `true` restores the old rule, where `inactive` and a lifecycle not yet
-  /// reported (an iOS background launch) count as foreground.
-  static const legacyForegroundFlag = 'listen_foreground_legacy';
-
+  /// Only `resumed`, unless the `listen_foreground_legacy` kill switch restores the old rule
+  /// (`inactive` and an unreported lifecycle also count).
   static bool isForeground(AppLifecycleState? state) {
     if (state == AppLifecycleState.resumed) return true;
-    try {
-      if (!AnalyticsManager().isBooleanFeatureEnabledCached(legacyForegroundFlag)) return false;
-    } catch (_) {
-      return false;
-    }
+    if (!CostKillSwitches.listenForegroundLegacy()) return false;
     return state == null || state == AppLifecycleState.inactive;
   }
 

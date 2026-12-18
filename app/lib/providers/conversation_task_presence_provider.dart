@@ -2,6 +2,7 @@
 // revoke old reads; failures remain unknown until refresh or a task mutation.
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/http/api/conversation_tasks.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -9,7 +10,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/services/experiments/cost_kill_switches.dart';
 
 typedef TaskPresenceFetcher = Future<ApiResult<Map<String, bool>>> Function(List<String> ids, bool Function() canSend);
 
@@ -47,8 +48,9 @@ class ConversationTaskPresenceProvider extends ChangeNotifier {
   void bind(ConversationProvider conversations, ActionItemsProvider tasks) {
     if (!identical(_conversations, conversations)) {
       _conversations?.removeListener(_conversationChanged);
+      // omi-perf-allow: unselected-provider-listener -- _conversationChanged returns on an unchanged badge key; at most one extra re-read per 5 min
       _conversations = conversations..addListener(_conversationChanged);
-      _conversationKey = conversations._taskPresenceInputs;
+      _conversationKey = (conversations._taskPresenceInputs, false);
     }
     if (!identical(_tasks, tasks)) {
       _tasks?.removeListener(_tasksChanged);
@@ -64,12 +66,19 @@ class ConversationTaskPresenceProvider extends ChangeNotifier {
         source.isFetching,
       );
 
+  /// A conversation change older than this re-reads the badges even when no row's badge inputs
+  /// changed, so a task created or deleted on another client shows within one list read after it.
+  static const revalidateAfter = Duration(minutes: 5);
+  DateTime _invalidatedAt = clock.now();
+
   void _conversationChanged() {
     final conversations = _conversations!;
-    final key = conversations._taskPresenceInputs;
+    final inputs = conversations._taskPresenceInputs;
+    // The due bit is part of the key: once the window passes, the next change re-reads once.
+    final key = (inputs, clock.now().difference(_invalidatedAt) >= revalidateAfter);
     if (key == _conversationKey) return;
-    _conversationKey = key;
     invalidate();
+    _conversationKey = (inputs, false);
   }
 
   void _tasksChanged() {
@@ -96,6 +105,7 @@ class ConversationTaskPresenceProvider extends ChangeNotifier {
 
   void invalidate() {
     if (_disposed) return;
+    _invalidatedAt = clock.now();
     _revision++;
     taskRevision++;
     _presence.clear();
@@ -165,18 +175,6 @@ class ConversationTaskPresenceProvider extends ChangeNotifier {
   }
 }
 
-/// Remote kill switch: `true` restores re-reading every badge whenever a list read renews the
-/// row objects or toggles its loading state (one `task-presence` POST per list read).
-const taskPresenceIdentityKeyFlag = 'task_presence_identity_key';
-
-bool _identityKey() {
-  try {
-    return AnalyticsManager().isBooleanFeatureEnabledCached(taskPresenceIdentityKeyFlag);
-  } catch (_) {
-    return false;
-  }
-}
-
 /// What a task badge can depend on in a row: membership, visibility and the pipeline state a
 /// server-created task follows. A list read that returns the same rows changes none of it.
 @visibleForTesting
@@ -185,7 +183,7 @@ int taskPresenceRowsKey(List<ServerConversation> rows) => Object.hashAll(rows.ma
 
 extension on ConversationProvider {
   Object get _taskPresenceInputs {
-    if (!_identityKey()) {
+    if (!CostKillSwitches.taskPresenceIdentityKey()) {
       return (
         taskPresenceRowsKey(conversations),
         taskPresenceRowsKey(searchedConversations),
