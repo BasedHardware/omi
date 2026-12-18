@@ -97,7 +97,7 @@ def test_search_timeout_covers_queue_and_required_work(monkeypatch, stage):
     entered, release, finished = Event(), Event(), Event()
     queued = Future()
     if stage == 'queue':
-        monkeypatch.setattr(mcp.conversation_list_executor, 'submit', Mock(return_value=queued))
+        monkeypatch.setattr(mcp.mcp_memory_search_executor, 'submit', Mock(return_value=queued))
 
     def stall():
         entered.set()
@@ -156,3 +156,29 @@ def test_search_timeout_covers_queue_and_required_work(monkeypatch, stage):
         if entered.is_set():
             assert finished.wait(5)
     service.history.search.assert_not_called()
+
+
+def test_search_saturation_returns_retryable_503_without_dispatch(monkeypatch):
+    import asyncio
+    from threading import Event
+
+    from routers import mcp
+    from utils.executors import MonitoredThreadPoolExecutor
+
+    assert mcp.mcp_memory_search_executor is not mcp.conversation_list_executor
+    assert mcp.mcp_memory_search_executor.max_queue_size is not None
+    assert not mcp.mcp_memory_search_executor.wait_on_saturation
+    grant = Mock()
+    monkeypatch.setattr(mcp, 'authorize_memory_external_default_memory_read', grant)
+    release = Event()
+    with MonitoredThreadPoolExecutor(name='test_search', max_workers=1, max_queue_size=0) as pool:
+        monkeypatch.setattr(mcp, 'mcp_memory_search_executor', pool)
+        pool.submit(release.wait, 5)
+        try:
+            with pytest.raises(HTTPException) as error:
+                asyncio.run(mcp.search_memories(query='tea', auth_context=SimpleNamespace(uid='owner')))
+            assert error.value.status_code == 503
+            assert error.value.headers['Retry-After'] == '1'
+            grant.assert_not_called()
+        finally:
+            release.set()

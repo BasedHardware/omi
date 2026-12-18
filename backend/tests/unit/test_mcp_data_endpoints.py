@@ -1292,7 +1292,8 @@ def _run_rest_list(result):
 
 
 def _run_rest_search(result):
-    async def _inline(read, budget):
+    async def _inline(read, budget, *, executor):
+        assert executor is rest.mcp_memory_search_executor
         return read()
 
     a, b, c, d = _rest_universal_patches(result)
