@@ -335,10 +335,10 @@ async def admit_session_upload(
                 return sync_unavailable_response('go_cohort_closed')
             journal['backfill'] = backfill
             if backfill.generation is not None:
-                journal['journal_claim'] = store.claim_token
-                journal['journal_bucket'], journal['claim_deadline'] = await run_blocking(
+                bucket, journal['claim_deadline'] = await run_blocking(
                     db_executor, store.prepare_go, uid, upload.keys()
                 )
+                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:

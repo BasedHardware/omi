@@ -556,3 +556,19 @@ async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_aft
     monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
     assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
     assert calls == ['debit', 'erase']
+
+
+@pytest.mark.asyncio
+async def test_go_all_failed_releases_capacity_but_keeps_original(held, monkeypatch):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'd' * 64
+    content = adapter.held_content_id(UID, held.snapshot.id)
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=False, failed=True, seconds=0)
+    released = []
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_failed', lambda *args: released.append(args))
+    monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: pytest.fail('erased failed hold'))
+    assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    assert released == [(UID, held.snapshot.id, handle)]

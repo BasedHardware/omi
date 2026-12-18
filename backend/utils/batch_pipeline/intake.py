@@ -881,6 +881,8 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
+        if backfill and pin.admits_go and admission_store is None:
+            backfill = replace(backfill, pinned_hold=True)
         routed = (
             backfill is not None
             and backfill.content_id == content_id

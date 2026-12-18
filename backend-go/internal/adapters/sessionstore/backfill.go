@@ -20,6 +20,7 @@ type BackfillReceipt struct {
 	Handle    string  `json:"job_id"`
 	Segments  int     `json:"segments"`
 	Projected bool    `json:"projected"`
+	Failed    bool    `json:"failed"`
 	Seconds   float64 `json:"seconds"`
 	Period    string  `json:"period"`
 }
@@ -37,11 +38,12 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
  SELECT r.handle,cardinality(r.keys),r.cancelled, NOT r.cancelled AND count(c.chunk_key)=cardinality(r.keys)
  AND bool_and(s.deleted_at IS NULL AND (c.state='silent' OR
  (c.state='complete' AND (c.result IS NULL OR (s.flushed=s.revision AND s.conversation_id IS NOT NULL))))),
+ count(c.chunk_key)=cardinality(r.keys) AND bool_and(c.state='failed'),
  COALESCE(sum(c.speech_seconds) FILTER(WHERE c.metadata->>'hold_content'=$2),0),
  COALESCE(max(c.metadata->>'hold_period') FILTER(WHERE c.metadata->>'hold_content'=$2),'')
  FROM r LEFT JOIN session_chunks c ON c.uid=r.uid AND c.chunk_key=ANY(r.keys) AND r.handle=ANY(c.upload_ids)
  LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
- GROUP BY r.handle,r.keys,r.cancelled`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Seconds, &out.Period)
+ GROUP BY r.handle,r.keys,r.cancelled`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}

@@ -15,10 +15,13 @@ class Backfill:
     period: str = ''
     release: str = ''
     generation: int | None = None
+    pinned_hold: bool = False
 
     def enabled(self, uid):
         return (
-            backfill_route_enabled()
+            # Already pinned owners have always sent held WAVs to Go. Preserve
+            # that route, including its period, even while enrollment is off.
+            (backfill_route_enabled() or (self.pinned_hold and self.generation is None))
             and external_session_cohort_contains(uid)
             and not step0_session_cohort_contains(uid)
         )
@@ -46,12 +49,12 @@ def receipt(uid, content_id):
     return row
 
 
-def projected_hold(uid, content_id, handle):
+def terminal_hold(uid, content_id, handle):
     row = receipt(uid, content_id)
     seconds = row.get('seconds')
     if (
         row.get('job_id') == handle
-        and row.get('projected') is True
+        and (row.get('projected') is True or (row.get('failed') is True and seconds == 0))
         and type(seconds) in (int, float)
         and math.isfinite(seconds)
         and 0 <= seconds <= 128 * 7200

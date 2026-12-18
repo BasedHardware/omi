@@ -142,6 +142,11 @@ def reserve(
             raise ReservationBoundExceeded(live=ledger.live, settled=ledger.settled)
 
 
+def release_failed(uid: str, hold_id: str, batch_job_id: str) -> None:
+    """All manifest chunks failed. Free capacity while retaining the original audio."""
+    _settle(uid, {hold_id: (batch_job_id, 'failed')}, {}, time.time(), get_firestore_client())
+
+
 def release_projected(uid: str, hold_id: str, batch_job_id: str) -> None:
     """Release the matching reservation after the hand-off's projection has been verified."""
     _settle(uid, {hold_id: (batch_job_id, 'projected')}, {}, time.time(), get_firestore_client())

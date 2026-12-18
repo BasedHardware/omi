@@ -68,6 +68,7 @@ class Upload:
         self.uid = uid
         self._owner = uid.encode()
         self._file = TemporaryFile()
+        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
 
     def add(self, audio, capture_at, route, metadata):
@@ -103,9 +104,10 @@ class Upload:
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
         return 'bp_go_' + digest
 
-    def submit(
-        self, total_files, lane, *, content_id=None, record=None, send_by=None, journal_bucket=None, journal_claim=None
-    ):
+    def bind_journal(self, bucket, claim):
+        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
+
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -123,9 +125,7 @@ class Upload:
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
-        if journal_bucket is not None:
-            wire['journal_bucket'] = journal_bucket
-            wire['journal_claim'] = journal_claim
+        wire.update(self._journal)
         if record is not None:
             wire['kind'] = 'native_record'
             wire['record_ranges'] = record['ranges']
