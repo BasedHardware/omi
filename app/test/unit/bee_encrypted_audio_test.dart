@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
@@ -40,7 +41,11 @@ class _NullTransport extends DeviceTransport {
 /// firmware's framing: status 0x8000, the command id, then the payload.
 class _FakeBeeTransport extends DeviceTransport {
   _FakeBeeTransport(
-      {required this.sealed, this.secureId = const [1, 2, 3, 4, 5, 6, 7, 8], this.dropOn, this.upOnConnect = false});
+      {required this.sealed,
+      this.secureId = const [1, 2, 3, 4, 5, 6, 7, 8],
+      this.dropOn,
+      this.upOnConnect = false,
+      this.slowWrites = const {}});
 
   final bool sealed;
   final List<int> secureId;
@@ -50,6 +55,9 @@ class _FakeBeeTransport extends DeviceTransport {
 
   /// [connect] reports the link up, as NativeBleTransport does.
   final bool upOnConnect;
+
+  /// Commands whose write takes this long to go through, as a stalled link can.
+  final Map<int, Duration> slowWrites;
 
   final _control = StreamController<List<int>>.broadcast();
   final _state = StreamController<DeviceTransportState>.broadcast(sync: true);
@@ -100,6 +108,8 @@ class _FakeBeeTransport extends DeviceTransport {
   Future<void> writeCharacteristic(String s, String c, List<int> d) async {
     final cmd = d[0] | (d[1] << 8);
     writes.add(cmd);
+    final slow = slowWrites[cmd];
+    if (slow != null) await Future<void>.delayed(slow);
     if (cmd == beeCmdSetEncryptionKey) installedToken = d.sublist(2);
     if (cmd == dropOn) {
       emit(DeviceTransportState.disconnected);
@@ -515,6 +525,28 @@ void main() {
       expect(transport.writes, [beeCmdGetSecureIds]);
       expect(transport.installedToken, isNull);
       expect(transport.audioSubscriptions, 0);
+    });
+
+    test('a handshake past the overall deadline is called failed, subscribes audio and stops', () {
+      fakeAsync((async) {
+        BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+        async.flushMicrotasks();
+        connectTo(_FakeBeeTransport(sealed: false, slowWrites: {beeCmdGetSecureIds: const Duration(seconds: 25)}));
+        bool? subscribed;
+        run('0.6.1').then((s) => subscribed = s);
+        async.elapse(BeeDeviceConnection.setupDeadline - const Duration(seconds: 1));
+        expect(subscribed, isNull, reason: 'gave up before the deadline');
+        async.elapse(const Duration(seconds: 2));
+        expect(subscribed, isTrue);
+        expect(status(), BeeEncryptionStatus.setupFailed);
+        expect(transport.audioSubscriptions, 1);
+        // The stalled write finally lands and its reply comes back: the abandoned run stops there.
+        async.elapse(const Duration(seconds: 30));
+        expect(transport.writes, [beeCmdGetSecureIds]);
+        expect(transport.installedToken, isNull);
+        expect(status(), BeeEncryptionStatus.setupFailed);
+        expect(conn.isEncryptedStream, isFalse);
+      });
     });
 
     test('a reconnect during the handshake stops the old run and starts a new one', () async {

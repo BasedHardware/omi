@@ -81,6 +81,11 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   static const Duration secureIdsRetryInterval = Duration(seconds: 3);
   static const int secureIdsAttempts = 4;
 
+  /// Limit for the whole encrypted-audio handshake. Its steps' own reply limits
+  /// could add up to about half a minute before audio is subscribed; past this,
+  /// setup is called failed and audio is subscribed anyway.
+  static const Duration setupDeadline = Duration(seconds: 15);
+
   // Encrypted firmware (0.6.1 and later).
   bool _encrypted = false;
   BeeAudioDecryptor? _decryptor;
@@ -104,6 +109,11 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// The handshake has run at least once on this connection object, so a link
   /// that comes back without a new [connect] needs it run again.
   bool _setupStarted = false;
+
+  /// Counts handshake runs. A run that hit [setupDeadline], or that a newer run
+  /// replaced, sees a different value and stops at its next step without
+  /// touching the status or the session.
+  int _setupRun = 0;
 
   /// [connect] is running. It runs the handshake itself once the link is up, so
   /// a link that comes up during it must not start a second one.
@@ -446,8 +456,16 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// whether audio was subscribed.
   Future<bool> _finishSetup(int epoch) async {
     _setupStarted = true;
+    final run = ++_setupRun;
     try {
-      await _setUpEncryptionIfNeeded(epoch);
+      await _setUpEncryptionIfNeeded(epoch, run).timeout(setupDeadline);
+    } on TimeoutException {
+      if (run == _setupRun) {
+        // The handshake still running stops at its next step.
+        _setupRun++;
+        _trace('setup_timed_out', {'limit_ms': setupDeadline.inMilliseconds});
+        _status(BeeEncryptionStatus.setupFailed);
+      }
     } catch (e) {
       _trace('setup_failed', {'error': e.runtimeType.toString()});
       _status(BeeEncryptionStatus.setupFailed);
@@ -476,28 +494,29 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// key a sealed bracelet already has, or install the Bee-signed token on an
   /// unsealed one (0xC018), then GetSessionNonce. Firmware older than 0.6.1
   /// skips all of this and keeps the plain AAC path.
-  Future<void> _setUpEncryptionIfNeeded(int epoch) async {
+  Future<void> _setUpEncryptionIfNeeded(int epoch, int run) async {
     final id = device.id;
     final usesEncryption = beeFirmwareUsesEncryption(_cachedFirmwareVersion);
     if (usesEncryption == false) {
       _clearStatus(id);
       return;
     }
-    if (!_stillConnected(epoch)) return;
+    if (!_setupLive(epoch, run)) return;
 
     // Ask again every 3 s, up to four asks in all, if the secure IDs don't come back (a bracelet
     // that just woke can miss the first request).
     BeeControlMessage? idsReply;
     for (var attempt = 0; attempt < secureIdsAttempts && idsReply == null; attempt++) {
-      if (!_stillConnected(epoch)) return;
+      if (!_setupLive(epoch, run)) return;
       idsReply = await _request(beeCmdGetSecureIds, const [], epoch: epoch, timeout: secureIdsRetryInterval);
     }
+    if (!_setupLive(epoch, run)) return;
     final ids =
         (idsReply != null && idsReply.answers == beeCmdGetSecureIds) ? BeeSecureIds.parse(idsReply.payload) : null;
     if (ids == null) {
       if (usesEncryption == true) {
         _encrypted = true;
-        _status(BeeEncryptionStatus.noSecureIds);
+        _setupStatus(run, BeeEncryptionStatus.noSecureIds);
       }
       return;
     }
@@ -510,25 +529,25 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       // A token only works on the bracelet it was issued for. Don't install it
       // or decrypt with it. A bare key names no bracelet, so it is tried, and
       // the first decrypted audio decides whether it is this one's.
-      _status(BeeEncryptionStatus.wrongDevice);
+      _setupStatus(run, BeeEncryptionStatus.wrongDevice);
       return;
     }
     if (ids.isSealed) {
       if (material == null) {
-        _status(BeeEncryptionStatus.sealedNoKey);
+        _setupStatus(run, BeeEncryptionStatus.sealedNoKey);
         return;
       }
     } else {
       // The firmware only takes Bee's full signed token on 0xC018. A bare 16-byte
       // key can decrypt a bracelet already sealed with it, but can't be installed.
       if (material == null || !material.isInstallable) {
-        _status(BeeEncryptionStatus.needsFullToken);
+        _setupStatus(run, BeeEncryptionStatus.needsFullToken);
         return;
       }
-      if (!_stillConnected(epoch)) return;
+      if (!_setupLive(epoch, run)) return;
       final reply = await _request(beeCmdSetEncryptionKey, material.bytes, epoch: epoch);
       if (reply == null) {
-        _status(BeeEncryptionStatus.installNoReply);
+        _setupStatus(run, BeeEncryptionStatus.installNoReply);
         return;
       }
       if (reply.isKeyAlreadySet) {
@@ -537,33 +556,44 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         _trace('key_already_set');
       } else if (reply.answers != beeCmdSetEncryptionKey) {
         _trace('key_install_refused', {'status': _hex(reply.status)});
-        _status(BeeEncryptionStatus.installRejected);
+        _setupStatus(run, BeeEncryptionStatus.installRejected);
         return;
       }
     }
 
-    if (!_stillConnected(epoch)) return;
+    if (!_setupLive(epoch, run)) return;
     final nonceReply = await _request(beeCmdGetSessionNonce, const [], epoch: epoch);
     final nonce = (nonceReply != null && nonceReply.answers == beeCmdGetSessionNonce)
         ? beeParseSessionNonce(nonceReply.payload)
         : null;
     if (nonce == null) {
-      _status(BeeEncryptionStatus.noSessionNonce);
+      _setupStatus(run, BeeEncryptionStatus.noSessionNonce);
       return;
     }
 
-    if (!_stillConnected(epoch)) return;
+    if (!_setupLive(epoch, run)) return;
     final stateReply = await _request(beeCmdGetDeviceState, const [], epoch: epoch);
     final codec = (stateReply != null && stateReply.answers == beeCmdGetDeviceState)
         ? beeParseDeviceStateCodec(stateReply.payload)
         : null;
 
+    if (!_setupLive(epoch, run)) return;
     _resetSession();
     _decryptor = BeeAudioDecryptor(material.ctrKey);
     _nonce = nonce;
     // Not ready yet: ready waits for the first decrypted audio to hold whole
     // AAC frames (see _checkKey).
-    _status(codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.awaitingAudio);
+    _setupStatus(
+        run, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.awaitingAudio);
+  }
+
+  /// Whether handshake [run] on link [epoch] may go on: the link is the same one
+  /// and no deadline or newer run has replaced it.
+  bool _setupLive(int epoch, int run) => run == _setupRun && _stillConnected(epoch);
+
+  /// Reports [status] only for the current handshake run.
+  void _setupStatus(int run, BeeEncryptionStatus status) {
+    if (run == _setupRun) _status(status);
   }
 
   /// The bracelet answers on the control characteristic, so the first command after a connect is

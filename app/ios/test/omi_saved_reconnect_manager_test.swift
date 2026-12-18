@@ -256,6 +256,18 @@ final class ManagerHarness {
             }
         }
         do {
+            // A failed setup's longer cooldown still holds for a Bee; the 2 s pause never shortens it.
+            let (manager, peripheral, uuid) = fixture()
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: beeAdvert, rssi: -50)
+            precondition(manager.isBeeLink(uuid), "16-bit Bee advertisement not recognized")
+            manager.savedSetupRetryAfter[uuid] = manager.queue.now + 30
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == 30, "Bee reconnect skipped the setup cooldown")
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == 30, "Bee retry skipped the setup cooldown")
+        }
+        do {
             // Name alone never makes a Bee; an Omi service always wins.
             let (manager, peripheral, uuid) = fixture()
             peripheral.name = "Omi BEEF"

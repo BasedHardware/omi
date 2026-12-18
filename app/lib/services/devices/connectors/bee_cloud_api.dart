@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
@@ -104,9 +106,65 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 /// Limit for one request to Bee's servers.
 const Duration beeRequestTimeout = Duration(seconds: 15);
 
-/// Limit for a whole key fetch, all hosts and steps included, so the key page's
-/// Fetch button can never stay disabled behind a stalled request.
+/// Limit for a whole key fetch's time on the network, all hosts and steps
+/// included, so the key page's Fetch button can never stay disabled behind a
+/// stalled request. The passphrase derivation runs on the phone and is not
+/// counted (see [BeeFetchLimit]), so a slow phone can't trip it.
 const Duration beeFetchTimeout = Duration(seconds: 60);
+
+/// Applies [beeFetchTimeout] to a fetch while pausing it for steps run through
+/// [uncounted], such as the PBKDF2 passphrase derivation.
+@visibleForTesting
+class BeeFetchLimit {
+  BeeFetchLimit([this.limit = beeFetchTimeout]);
+
+  final Duration limit;
+  final Stopwatch _counted = clock.stopwatch();
+  final Completer<Never> _expired = Completer<Never>();
+  Timer? _timer;
+  int _uncountedDepth = 0;
+
+  /// Time counted against [limit] so far.
+  Duration get counted => _counted.elapsed;
+
+  void _resume() {
+    _counted.start();
+    final left = limit - _counted.elapsed;
+    _timer = Timer(left.isNegative ? Duration.zero : left, _expire);
+  }
+
+  void _pause() {
+    _timer?.cancel();
+    _timer = null;
+    _counted.stop();
+  }
+
+  void _expire() {
+    if (!_expired.isCompleted) {
+      _expired.completeError(const BeeCloudException(BeeFetchFailure.network, 'fetch timed out'));
+    }
+  }
+
+  /// Runs [fetch] under the limit.
+  Future<T> run<T>(Future<T> Function() fetch) async {
+    _resume();
+    try {
+      return await Future.any<T>([fetch(), _expired.future]);
+    } finally {
+      _pause();
+    }
+  }
+
+  /// Runs [step] with the limit paused.
+  Future<T> uncounted<T>(Future<T> Function() step) async {
+    if (_uncountedDepth++ == 0) _pause();
+    try {
+      return await step();
+    } finally {
+      if (--_uncountedDepth == 0 && !_expired.isCompleted) _resume();
+    }
+  }
+}
 
 /// Why a key fetch failed. The key page turns each reason into a localized
 /// message; [BeeCloudException.detail] (an HTTP status, for example) is only for logs.
@@ -294,19 +352,24 @@ Future<Uint8List> _beeLegacyMnemonicAesKey(String normalized) async {
 /// blobs it is asked to open.
 class BeeRecoveryOpener {
   final String passphrase;
+
+  /// Runs each key derivation; a fetch passes [BeeFetchLimit.uncounted] so the
+  /// derivation doesn't count against the fetch's time limit.
+  final Future<Uint8List> Function(Future<Uint8List> Function() derive) _derive;
   Uint8List? _modern;
   Uint8List? _legacy;
 
-  BeeRecoveryOpener(this.passphrase);
+  BeeRecoveryOpener(this.passphrase, {Future<Uint8List> Function(Future<Uint8List> Function() derive)? derive})
+      : _derive = derive ?? ((step) => step());
 
   Future<({String proof, String secret})> open(List<int> recoveryBlob) async {
-    _modern ??= await beeMnemonicAesKey(passphrase);
+    _modern ??= await _derive(() => beeMnemonicAesKey(passphrase));
     try {
       return await beeOpenProofSecret(aesKey: _modern!, recoveryBlob: recoveryBlob);
     } on BeeCloudException catch (e) {
       if (e.reason != BeeFetchFailure.wrongPassphrase) rethrow;
     }
-    _legacy ??= await beeLegacyMnemonicAesKey(passphrase);
+    _legacy ??= await _derive(() => beeLegacyMnemonicAesKey(passphrase));
     return beeOpenProofSecret(aesKey: _legacy!, recoveryBlob: recoveryBlob);
   }
 }
@@ -521,11 +584,12 @@ class BeeAccountAuth {
     }
   }
 
-  /// Applies [beeFetchTimeout] to a whole fetch.
-  static Future<T> _withOverallLimit<T>(Future<T> fetch) => fetch.timeout(
-        beeFetchTimeout,
-        onTimeout: () => throw const BeeCloudException(BeeFetchFailure.network, 'fetch timed out'),
-      );
+  /// Applies [beeFetchTimeout] to a whole fetch's network time.
+  static Future<T> _withOverallLimit<T>(Future<T> Function(BeeFetchLimit limit) fetch) {
+    final limit = BeeFetchLimit();
+    return limit.run(() => fetch(limit));
+  }
+
   static const List<String> recoveryPaths = [
     '/encryption/recovery',
     '/encryption/recovery-blob',
@@ -541,13 +605,14 @@ class BeeAccountAuth {
     required String deviceIdHex,
     http.Client? client,
   }) =>
-      _withOverallLimit(_fetchWithPassphrase(sessionToken, passphrase, deviceIdHex, client));
+      _withOverallLimit((limit) => _fetchWithPassphrase(sessionToken, passphrase, deviceIdHex, client, limit));
 
   static Future<BeeKeyFetchResult> _fetchWithPassphrase(
     String sessionToken,
     String passphrase,
     String deviceIdHex,
     http.Client? client,
+    BeeFetchLimit limit,
   ) async {
     final c = client ?? beeHttpClient();
     try {
@@ -557,7 +622,7 @@ class BeeAccountAuth {
       // The recovery blob can live on a different host from the key endpoint, so
       // take proof and secret from the first host whose blob opens, then look for
       // the key on every host.
-      final opener = BeeRecoveryOpener(passphrase);
+      final opener = BeeRecoveryOpener(passphrase, derive: limit.uncounted);
       ({String proof, String secret})? ps;
       BeeCloudException? openError;
       BeeCloudException? otherError;
@@ -601,7 +666,7 @@ class BeeAccountAuth {
     required String deviceIdHex,
     http.Client? client,
   }) =>
-      _withOverallLimit(_fetchWithProofSecret(sessionToken, proof, secret, deviceIdHex, client));
+      _withOverallLimit((_) => _fetchWithProofSecret(sessionToken, proof, secret, deviceIdHex, client));
 
   static Future<BeeKeyFetchResult> _fetchWithProofSecret(
     String sessionToken,

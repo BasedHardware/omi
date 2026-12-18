@@ -266,6 +266,49 @@ void main() {
       }
     });
 
+    test('the passphrase derivation does not count against the fetch limit', () {
+      fakeAsync((async) {
+        final limit = BeeFetchLimit(const Duration(seconds: 60));
+        Object? error;
+        var done = false;
+        limit.run(() async {
+          await Future<void>.delayed(const Duration(seconds: 20));
+          await limit.uncounted(() => Future<void>.delayed(const Duration(seconds: 90)));
+          await Future<void>.delayed(const Duration(seconds: 20));
+        }).then((_) => done = true, onError: (Object e) => error = e);
+        async.elapse(const Duration(seconds: 131));
+        expect(error, isNull);
+        expect(done, isTrue);
+        expect(limit.counted, const Duration(seconds: 40));
+      });
+    });
+
+    test('network time on both sides of the derivation still adds up to the limit', () {
+      fakeAsync((async) {
+        final limit = BeeFetchLimit(const Duration(seconds: 60));
+        Object? error;
+        limit.run(() async {
+          await Future<void>.delayed(const Duration(seconds: 40));
+          await limit.uncounted(() => Future<void>.delayed(const Duration(seconds: 90)));
+          await Completer<void>().future;
+        }).then<void>((_) {}, onError: (Object e) => error = e);
+        async.elapse(const Duration(seconds: 149));
+        expect(error, isNull);
+        async.elapse(const Duration(seconds: 2));
+        expect(error, isA<BeeCloudException>().having((e) => e.reason, 'reason', BeeFetchFailure.network));
+      });
+    });
+
+    test('the opener runs both key derivations through its derive hook', () async {
+      var derived = 0;
+      final opener = BeeRecoveryOpener('abandon ability able able', derive: (step) {
+        derived++;
+        return step();
+      });
+      await expectLater(opener.open(List<int>.filled(64, 7)), throwsA(isA<BeeCloudException>()));
+      expect(derived, 2);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('a stalled request times out instead of hanging', () {
       fakeAsync((async) {
         final client = MockClient((_) => Completer<http.Response>().future);

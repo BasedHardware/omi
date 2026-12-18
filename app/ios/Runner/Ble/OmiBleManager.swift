@@ -147,6 +147,11 @@ final class OmiBleManager: NSObject {
         try? SafeDefaults.store(.array(beeLinks.sorted().map { PlistValue.string($0) }), forKey: Self.beeLinksKey)
         logBle(uuid: uuid, event: "bee_link_detected", detail: "")
     }
+    /// Bee links whose current service discovery asks only for the 128-bit Bee service.
+    private var beeNarrowDiscovery: Set<String> = []
+    /// Bee links whose narrow look found no Bee service; their discovery asks for every service until
+    /// the next connect.
+    private var beeWideDiscovery: Set<String> = []
     private var savedRetryTasks: [String: DispatchWorkItem] = [:]
     // Terminal setup failures must cool down across transport release, scans and foreground re-entry.
     private var savedSetupRetryAfter: [String: TimeInterval] = [:]
@@ -198,9 +203,10 @@ final class OmiBleManager: NSObject {
         guard savedReconnect.contains(uuid), shouldAutoReconnect(uuid: uuid, pairingLost: false),
               savedRetryTasks[uuid] == nil else { return }
         savedOutageStarted[uuid] = savedOutageStarted[uuid] ?? Date()
-        let delay = isBeeLink(uuid) ? OmiBeeLinkPolicy.reconnectDelay
-            : max(OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
-                  setupRetryRemaining(uuid))
+        // A Bee waits a flat 2 s instead of backing off, but never less than a failed setup's cooldown.
+        let delay = max(isBeeLink(uuid) ? OmiBeeLinkPolicy.reconnectDelay
+                            : OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
+                        setupRetryRemaining(uuid))
         let task = DispatchWorkItem { [weak self, weak peripheral] in
             guard let self, let peripheral else { return }
             self.savedRetryTasks.removeValue(forKey: uuid)
@@ -245,8 +251,8 @@ final class OmiBleManager: NSObject {
         // A failed GATT setup still retains its separate cooldown.
         let radioDelay = source == "scan_result" ? 0
             : max(0, (savedConnectRetryAfter[uuid] ?? 0) - ProcessInfo.processInfo.systemUptime)
-        let startDelay = isBeeLink(uuid) ? OmiBeeLinkPolicy.startDelay(source: source)
-            : max(setupRetryRemaining(uuid), radioDelay)
+        let startDelay = max(setupRetryRemaining(uuid),
+                             isBeeLink(uuid) ? OmiBeeLinkPolicy.startDelay(source: source) : radioDelay)
         logBle(uuid: uuid, event: "connect_requested", detail: "source=\(source),state=\(peripheral.state.rawValue),pending_since_ms=\(since),start_delay_s=\(startDelay)")
         // The OS owns this delay too: a suspended app timer cannot strand GATT
         // recovery, and repeated foreground/scan requests cannot skip its deadline.
@@ -763,7 +769,11 @@ final class OmiBleManager: NSObject {
     private func discoverServices(for peripheral: CBPeripheral, uuid: String) {
         notificationRoutes.invalidate(uuid)
         discoveryStartedAt[uuid] = ProcessInfo.processInfo.systemUptime
-        peripheral.discoverServices(isBeeLink(uuid) ? [OmiBeeLinkPolicy.serviceUuid] : nil)
+        // A Bee first looks for its 128-bit service alone. If its table doesn't show that service, the
+        // next look on this link asks for every service (see didDiscoverServices).
+        let narrowBeeLook = isBeeLink(uuid) && !beeWideDiscovery.contains(uuid)
+        if narrowBeeLook { beeNarrowDiscovery.insert(uuid) } else { beeNarrowDiscovery.remove(uuid) }
+        peripheral.discoverServices(narrowBeeLook ? [OmiBeeLinkPolicy.serviceUuid] : nil)
         scheduleDiscoveryRetry(for: peripheral, uuid: uuid)
     }
 
@@ -2183,6 +2193,8 @@ extension OmiBleManager: CBCentralManagerDelegate {
         logBle(uuid: uuid, event: "connected", detail: "")
 
         peripheral.delegate = self
+        // Each new link starts with the narrow Bee look again.
+        beeWideDiscovery.remove(uuid)
         discoverServices(for: peripheral, uuid: uuid)
     }
 
@@ -2326,6 +2338,16 @@ extension OmiBleManager: CBPeripheralDelegate {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
         guard !readyNotified.contains(uuid), !failedReadyRequests.contains(uuid) else { return }
+
+        // The narrow Bee look found no 128-bit Bee service: look at every service once, without using
+        // the discovery retry.
+        if beeNarrowDiscovery.remove(uuid) != nil, error == nil,
+           !(peripheral.services ?? []).contains(where: { $0.uuid == OmiBeeLinkPolicy.serviceUuid }) {
+            beeWideDiscovery.insert(uuid)
+            logBle(uuid: uuid, event: "bee_discovery_all_services", detail: "")
+            discoverServices(for: peripheral, uuid: uuid)
+            return
+        }
 
         guard error == nil, let services = peripheral.services, !services.isEmpty else {
             logBle(uuid: uuid, event: "service_discovery_failed", detail: error?.localizedDescription ?? "no_services")
