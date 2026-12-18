@@ -1577,6 +1577,36 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/check_conversation_lifecycle_writes.py"]
     lanes: ["local", "ci"]
     reason: "conversation lifecycle has one mutation owner"
+  - id: llm-timeout-classification
+    command: ["python3", "backend/scripts/check_llm_timeout_classification.py"]
+    triggers: ["backend/**/*.py", "backend/scripts/check_llm_timeout_classification.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27743 (SCA-7418) was the sixth user-waiting get_llm feature left on the 15s background gateway deadline because nobody classified it; every get_llm feature literal must be in _FOREGROUND_TIMEOUT_FEATURES or _BACKGROUND_TIMEOUT_FEATURES, or pass request_timeout"
+  - id: llm-timeout-classification-tests
+    command: ["python3", "backend/tests/unit/test_check_llm_timeout_classification.py"]
+    triggers: ["backend/scripts/check_llm_timeout_classification.py", "backend/tests/unit/test_check_llm_timeout_classification.py", "backend/utils/llm/model_config.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the classifier must fail the pre-#27743 external_structure shape, overlapping and stale set entries, and resolve import and cast aliases"
+  - id: conversation-visibility-contract
+    command: ["python3", "backend/scripts/check_conversation_visibility_contract.py"]
+    triggers: ["backend/database/conversations.py", "backend/database/home_visibility_index.py", "backend/database/home_feed.py", "backend/database/conversation_visibility_counts.py", "backend/database/mcp_read_queries.py", "backend/utils/conversations/shared_chat.py", "backend/routers/conversations.py", "backend/routers/screen_frames.py", "backend/utils/sync/held_local_replay.py", "backend/scripts/check_conversation_visibility_contract.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#28822, #29027 and #28716 each restored a dropped quarantine or deletion-tombstone check in a conversation visibility gate; the named gates must keep referencing their check and Home projections reading home_hidden must read pre_pairing_quarantined"
+  - id: conversation-visibility-contract-tests
+    command: ["python3", "backend/tests/unit/test_check_conversation_visibility_contract.py"]
+    triggers: ["backend/scripts/check_conversation_visibility_contract.py", "backend/tests/unit/test_check_conversation_visibility_contract.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the visibility contract must fail the pre-fix shapes of #28822, #29027 and #28716 and pass their fixed shapes"
+  - id: prometheus-gmp-keep
+    command: ["python3", "backend/scripts/check_prometheus_gmp_keep.py"]
+    triggers: ["backend/utils/batch_pipeline/**", "backend/utils/sync/**", "backend/deploy/cloud_run_gmp_*.yaml", "backend/scripts/check_prometheus_gmp_keep.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "677ea960cc6, #26329 and #25145 shipped batch/sync metrics that the Cloud Run GMP keep regex silently dropped; every metric in utils/batch_pipeline and utils/sync must be kept by a sync-family profile or sit in the shrinking baseline"
+  - id: prometheus-gmp-keep-tests
+    command: ["python3", "backend/tests/unit/test_check_prometheus_gmp_keep.py"]
+    triggers: ["backend/scripts/check_prometheus_gmp_keep.py", "backend/tests/unit/test_check_prometheus_gmp_keep.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the GMP keep check must fail the pre-677ea960cc6 vocabulary counter, apply drop rules after keep, fold dynamic metric names and reject stale baseline entries"
   - id: listen-epoch-writer-inventory
     command: ["python3", "backend/scripts/check_listen_epoch_writers.py"]
     triggers: ["backend/**/*.py", "backend/scripts/check_listen_epoch_writers.py"]
