@@ -267,8 +267,12 @@ def repo_root() -> Path:
 def main(argv: list[str] | None = None) -> int:
     del argv
     root = repo_root()
-    if not (root / TOPIC_DIR).is_dir():
-        print(f"pipeline docs: {TOPIC_DIR} is not checked out (sparse checkout); skipped")
+    sparse = subprocess.run(
+        ["git", "config", "--bool", "core.sparseCheckout"], cwd=root, capture_output=True, text=True
+    ).stdout.strip()
+    if sparse == "true" or not (root / TOPIC_DIR).is_dir():
+        # A sparse tree (Stage 1 of the PR funnel) holds only part of the docs; the dense Hygiene run checks them.
+        print("pipeline docs: skipped in a sparse checkout")
         return 0
     errors = check(root)
     if errors:

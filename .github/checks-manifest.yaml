@@ -1418,10 +1418,12 @@ checks:
     lanes: ["local", "ci"]
     reason: "rollout scaffolding may require lifecycle headers"
   - id: pipeline-change-notes-retention
-    command: ["python3", ".github/scripts/check_pipeline_change_notes_retention.py"]
+    command: ["python3", ".github/scripts/check_pipeline_change_notes_retention.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["backend/docs/listen_pusher_pipeline/changes/**", ".github/scripts/check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the changes/ README promised periodic folding that never ran: 476 notes in five weeks, 225 unreferenced pre-2026-11-25 notes pruned 2026-12-09; a fixed count cap (no calendar) keeps the pile bounded"
+    local: fast
+    ci_p90_s: 2.2
+    reason: "the changes/ README promised periodic folding that never ran: 476 notes in five weeks, 225 unreferenced pre-2026-11-25 notes pruned 2026-12-09; a fixed count cap (no calendar) keeps the pile bounded; only a change that adds an unreferenced note over the cap fails, so main over the cap never fails an unrelated PR"
   - id: pipeline-change-notes-retention-tests
     command: ["python3", ".github/scripts/test_check_pipeline_change_notes_retention.py"]
     triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
@@ -1431,6 +1433,8 @@ checks:
     command: ["python3", ".github/scripts/check_pipeline_docs.py"]
     triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 2.72
     reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
@@ -1540,6 +1544,8 @@ checks:
     command: ["python3", "backend/scripts/check_listen_epoch_writers.py"]
     triggers: ["backend/**/*.py", "backend/scripts/check_listen_epoch_writers.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 2.5
     reason: "SCA-6366: the live listen socket caches its row; every writer of status, deletion, closed flags or the producer token must bump the epoch or be classified not live"
   - id: desktop-swift-ci-contract
     command: ["python3", ".github/scripts/test_desktop_swift_ci_contract.py"]

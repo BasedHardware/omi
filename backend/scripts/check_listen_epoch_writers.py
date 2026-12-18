@@ -21,6 +21,8 @@ still escape this structural scan; production shadow
 from __future__ import annotations
 
 import ast
+import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +56,8 @@ CONVERSATION_MODULE_MARKERS = (
 WRITE_METHODS = frozenset({'update', 'set', 'create', 'update_conversation'})
 DELETE_METHODS = frozenset({'delete', 'recursive_delete'})
 BUMP_HELPERS = frozenset({'bump_conversation_epoch', 'bump_conversation_epochs'})
+# Text pre-filter: a unit without one of these attribute calls cannot be a candidate.
+WRITE_CALL = re.compile(r'\.\s*(?:' + '|'.join(sorted(WRITE_METHODS | DELETE_METHODS)) + r')\b')
 
 BUMP = 'bump'
 NOT_LIVE = 'not_live'
@@ -787,9 +791,18 @@ def _calls_bump(unit: ast.AST) -> bool:
 def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
     if relative_path == EPOCH_MODULE or not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
         return {}
-    tree = ast.parse(source, filename=relative_path)
+    return _tree_candidates(ast.parse(source, filename=relative_path), source, relative_path)
+
+
+def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
+    lines = source.splitlines()
     helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit, helpers)}
+    found = {}
+    for name, unit in _units(tree):
+        start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])
+        if WRITE_CALL.search('\n'.join(lines[start - 1 : unit.end_lineno])) and _candidate(unit, helpers):
+            found[f'{relative_path}::{name}'] = unit
+    return found
 
 
 def all_units(paths: list[Path]) -> dict[str, ast.AST]:
@@ -831,14 +844,36 @@ def source_files() -> list[Path]:
 
 
 def scan() -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
-    paths = source_files()
+    """Parse each source file once, and only a file that can hold a candidate (a
+    conversation marker and a write call) or a bump owner (a bump helper's name)."""
     found: dict[str, ast.AST] = {}
-    for path in paths:
-        found.update(candidates(path.read_text(encoding='utf-8'), path.relative_to(REPO_ROOT).as_posix()))
-    return found, all_units(paths)
+    units: dict[str, ast.AST] = {}
+    for path in source_files():
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        source = path.read_text(encoding='utf-8')
+        if not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
+            continue
+        if not WRITE_CALL.search(source) and not any(helper in source for helper in BUMP_HELPERS):
+            continue
+        tree = ast.parse(source, filename=relative)
+        units.update({f'{relative}::{name}': unit for name, unit in _units(tree)})
+        if relative != EPOCH_MODULE:
+            found.update(_tree_candidates(tree, source, relative))
+    return found, units
+
+
+def sparse_checkout() -> bool:
+    """A sparse tree (Stage 1 of the PR funnel) lacks most source files; the dense Hygiene run checks it."""
+    result = subprocess.run(
+        ['git', 'config', '--bool', 'core.sparseCheckout'], cwd=REPO_ROOT, capture_output=True, text=True
+    )
+    return result.stdout.strip() == 'true'
 
 
 def main() -> int:
+    if sparse_checkout():
+        print('Listen epoch writer inventory: skipped in a sparse checkout; the dense Hygiene run enforces it.')
+        return 0
     found, units = scan()
     errors = violations(found, units, INVENTORY)
     if errors:
