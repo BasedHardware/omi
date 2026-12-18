@@ -161,6 +161,43 @@ List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
           w
     ];
 
+/// The multi-file list and its details sheet share one set of Pending rows. Even a waiting
+/// file can join two failed pieces, so select the actions only after grouping the whole row.
+class PendingRecordingBlocks {
+  final _memo = RecordingBlocksMemo();
+  (WalDerivedViews, int, int, String)? _key;
+  List<RecordingBlock> rows = const [];
+  int attentionCount = 0;
+  int retryableCount = 0;
+
+  void update(WalDerivedViews views, List<Wal> Function() newestFirst, String uid) {
+    final key = (views, views.recordingRevision, views.sortRevision, uid);
+    if (_key == key) return;
+    final pending = offlineSyncListWals(newestFirst());
+    rows = _memo.of(pending);
+
+    // The card groups only attention files. A waiting file can join them in the list and sheet,
+    // but must not merge two failures on the card. Reuse the rows when every file needs attention.
+    final attention = views.attention;
+    attentionCount = attention.isEmpty
+        ? 0
+        : attention.length == pending.length
+            ? rows.length
+            : groupRecordingBlocks(attention).length;
+
+    // The sheet discloses only failures the owner can retry, never a hold or a backup.
+    bool canRetry(Wal w) {
+      final owner = w.ownerUid;
+      if (owner != null && owner != 'legacy' && owner != uid) return false;
+      if (w.holdForUser || w.serverHeld || w.allowanceHeldByServer) return false;
+      return walRetryCanHelp(w) && !w.playbackCopy && !walIsConversationCopy(w);
+    }
+
+    retryableCount = rows.where((row) => row.wals.any(canRetry)).length;
+    _key = key;
+  }
+}
+
 /// Group before selecting status. A manual hold can join two pieces of audio but
 /// only the other pieces can determine the automatic upload status.
 List<Wal> automaticRecordingMembers(List<Wal> members, String uid) {
