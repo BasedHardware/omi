@@ -675,6 +675,42 @@ def modulate_prerecorded_from_bytes(
     *,
     language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
+    from utils.stt.prerecorded_vad import prepare_modulate_audio
+
+    prepared = prepare_modulate_audio(audio_bytes)
+    if prepared is None:
+        return _modulate_prerecorded_from_bytes(
+            audio_bytes,
+            sample_rate,
+            diarize,
+            attempts,
+            return_language,
+            language,
+            language_hint=language_hint,
+        )
+    return prepared.restore(
+        _modulate_prerecorded_from_bytes(
+            prepared.audio,
+            sample_rate,
+            diarize,
+            attempts,
+            return_language,
+            language,
+            language_hint=language_hint,
+        )
+    )
+
+
+def _modulate_prerecorded_from_bytes(
+    audio_bytes: bytes,
+    sample_rate: int = 16000,
+    diarize: bool = True,
+    attempts: int = 0,
+    return_language: bool = False,
+    language: Optional[str] = None,
+    *,
+    language_hint: Optional[str] = None,
+) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
     require_provider_environment(PrerecordedSTTService.MODULATE)
@@ -769,7 +805,7 @@ def modulate_prerecorded_from_bytes(
             # most one retry — 2 paid POSTs total — behind a short jittered backoff.
             if attempts < 1 and _verification_deadline.get() is None and not _held_single_attempt.get():
                 _fail_fast_retry_sleep()
-                return modulate_prerecorded_from_bytes(
+                return _modulate_prerecorded_from_bytes(
                     audio_bytes,
                     sample_rate,
                     diarize,
@@ -780,7 +816,7 @@ def modulate_prerecorded_from_bytes(
                 )
             raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
         if attempts < 2 and _verification_deadline.get() is None and not _held_single_attempt.get():
-            return modulate_prerecorded_from_bytes(
+            return _modulate_prerecorded_from_bytes(
                 audio_bytes,
                 sample_rate,
                 diarize,

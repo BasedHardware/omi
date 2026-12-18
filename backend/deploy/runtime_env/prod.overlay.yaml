@@ -196,6 +196,9 @@ overlay:
           value: 'true'
         SONIOX_WIRE_LEDGER:
           value: 'true'
+        SONIOX_IDLE_CLOSE_SECONDS:
+          value: '20'
+          category: rollout
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
         LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
@@ -1403,16 +1406,16 @@ overlay:
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
-          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (cjk-soniox-1214), pinned
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
-          # zh, ja, ko, yue, vi, th) starts on Soniox; other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
           # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
           # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
           # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
           # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
           # serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: &cjk_soniox_1214 {value: '{"schema_version":1,"table_version":"cjk-soniox-1214","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ja","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_VENDOR_ROUTE_TABLE: &ja_modulate_1218 {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: &soniox_unsupported_1127 {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: &batch_vendor_language_split {value: 'true', category: ops_kill}
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -1969,16 +1972,16 @@ overlay:
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
-          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (cjk-soniox-1214), pinned
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
-          # zh, ja, ko, yue, vi, th) starts on Soniox; other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
           # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
           # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
           # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
           # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
           # serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: *cjk_soniox_1214
+          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -2488,10 +2491,10 @@ overlay:
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # SCA-4917: the shipped table (vendor_route_table.prod.json, cjk-soniox-1214), the one it replaced and
+          # SCA-4917: the shipped table (vendor_route_table.prod.json, ja-modulate-1218), the one it replaced and
           # its kill switch. Vendor attempts run here, so this table sets the failover list and caps: Soniox has
           # no cap (page omi-batch-soniox-daily-hours).
-          BATCH_VENDOR_ROUTE_TABLE: *cjk_soniox_1214
+          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
