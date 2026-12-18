@@ -5434,7 +5434,7 @@ environments:
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
-            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
@@ -6152,7 +6152,7 @@ environments:
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_MANUAL_RUNS_PER_DAY: {value: '3', category: rollout}
             DREAM_AGENT_HUNT_INTERVAL_HOURS: {value: '2', category: rollout}
-            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
