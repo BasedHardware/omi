@@ -26,6 +26,7 @@ import ast
 from dataclasses import replace
 import inspect
 import json
+import os
 import re
 import socket
 import sys
@@ -532,19 +533,30 @@ def test_no_source_queries_an_exempted_conversation_payload_field():
     # Drivers cover serving code; this also catches scripts, migrations and Go that no driver runs.
     paths = [path for _, path in _CONVERSATION_PAYLOAD_EXEMPTIONS]
     assert 'transcript_segments' in paths and 'structured.overview' in paths
+    # Every exact, child, or dotted-prefix match contains the exempted path's leading segment.
+    root_tokens = tuple({path.split('.', 1)[0].encode('ascii') for path in paths})
     offenders = []
-    sources = [*(_REPO_ROOT / 'backend').rglob('*.py'), *(_REPO_ROOT / 'backend-go').rglob('*.go')]
-    for source in sources:
-        if 'tests' in source.parts or '.venv' in source.parts or source.name.endswith('_test.go'):
-            continue
-        text = source.read_text(encoding='utf-8', errors='ignore')
-        matches = [*_QUERY_CALL.finditer(text)]
-        if source.suffix == '.go':
-            matches.extend(_GO_FIELD_LITERAL.finditer(text))
-        for match in matches:
-            field = match.group(1)
-            if any(field == path or field.startswith(path + '.') or path.startswith(field + '.') for path in paths):
-                offenders.append(f'{source.relative_to(_REPO_ROOT)}: {match.group(0)}')
+    for base, suffix in ((_REPO_ROOT / 'backend', '.py'), (_REPO_ROOT / 'backend-go', '.go')):
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d not in ('tests', '__pycache__') and not d.startswith('.')]
+            for name in filenames:
+                if not name.endswith(suffix) or name.endswith('_test.go'):
+                    continue
+                full = os.path.join(dirpath, name)
+                with open(full, 'rb') as fh:
+                    raw = fh.read()
+                if not any(tok in raw for tok in root_tokens):
+                    continue
+                text = raw.decode('utf-8', errors='ignore')
+                matches = [*_QUERY_CALL.finditer(text)]
+                if suffix == '.go':
+                    matches.extend(_GO_FIELD_LITERAL.finditer(text))
+                for match in matches:
+                    field = match.group(1)
+                    if any(
+                        field == path or field.startswith(path + '.') or path.startswith(field + '.') for path in paths
+                    ):
+                        offenders.append(f'{Path(full).relative_to(_REPO_ROOT)}: {match.group(0)}')
     assert not offenders, 'query on an exempted conversations field (SCA-6847):\n' + '\n'.join(offenders)
 
 
