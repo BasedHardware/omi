@@ -209,11 +209,11 @@ const savePurgeReceiptSQL = `WITH part AS (
  FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.chunk_key=$2)
  UPDATE session_external_receipts r SET cancelled=true,
- purged_count=purged_count+1,
- purged_unprojected=purged_unprojected OR NOT part.projected,
- purged_journal_seconds=purged_journal_seconds+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ purged_count=COALESCE(purged_count,0)+1,
+ purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
+ purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
  AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
- purged_hold_seconds=purged_hold_seconds+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
  AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
  FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
 

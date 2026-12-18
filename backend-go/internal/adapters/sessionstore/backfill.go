@@ -35,7 +35,10 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
 		return out, err
 	}
 	err := s.pool.QueryRow(ctx, `WITH r AS (
- SELECT uid,handle,keys,cancelled,purged_count,purged_unprojected,purged_hold_seconds,purged_journal_seconds FROM session_external_receipts
+ SELECT uid,handle,keys,cancelled,COALESCE(purged_count,0) AS purged_count,
+ COALESCE(purged_unprojected,false) AS purged_unprojected,
+ COALESCE(purged_hold_seconds,0) AS purged_hold_seconds,
+ COALESCE(purged_journal_seconds,0) AS purged_journal_seconds FROM session_external_receipts
  WHERE uid=$1 AND content_id=$2 AND committed ORDER BY epoch DESC LIMIT 1), manifest AS (
  SELECT r.handle,r.keys,r.cancelled,r.purged_count,r.purged_unprojected,r.purged_hold_seconds,r.purged_journal_seconds,
  c.chunk_key,c.state,c.metadata,c.speech_seconds,
