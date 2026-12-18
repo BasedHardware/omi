@@ -1252,7 +1252,9 @@ class OmiBleManager private constructor(private val application: Application) {
                 completion?.invoke(Result.failure(Exception("Read failed with status $status")))
             }
 
-            completeCommand()
+            // A callback with no pending completion (one that arrived after its timeout)
+            // must not release whichever command owns the queue now.
+            if (completion != null) completeCommand()
         }
 
         // Deprecated overload called on Android < 13 (API < 33)
@@ -1274,7 +1276,8 @@ class OmiBleManager private constructor(private val application: Application) {
                 completion?.invoke(Result.failure(Exception("Write failed with status $status")))
             }
 
-            completeCommand()
+            // No-response writes and writes that already timed out own no queue slot here.
+            if (completion != null) completeCommand()
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = dispatchGattCallback(gatt) {
