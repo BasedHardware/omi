@@ -94,6 +94,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   bool _isFindingDevice = false;
 
   bool _autoSyncOfflineRecordings = SharedPreferencesUtil().autoSyncOfflineRecordings;
+  bool _savedToCustomStt = SharedPreferencesUtil().savedRecordingsToCustomStt;
+  bool _savedTranscriptsToOmi = SharedPreferencesUtil().savedRecordingsTranscriptsToOmi;
   bool _syncAlertsEnabled = SharedPreferencesUtil().syncAlertsEnabled;
   bool _omiButtonActionsEnabled = SharedPreferencesUtil().omiButtonActionsEnabled;
 
@@ -598,6 +600,38 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               SharedPreferencesUtil().autoSyncOfflineRecordings = value;
             },
           ),
+        // Fork feature: saved recordings go to the user's own live STT server, never Omi's cloud.
+        // Shown only with a live custom provider selected. Strings are not localized yet.
+        if (paired?.type == DeviceType.omi &&
+            SharedPreferencesUtil().useCustomStt &&
+            !SharedPreferencesUtil().onDeviceSttSelected &&
+            SharedPreferencesUtil().customSttConfig.isLive) ...[
+          OmiSettingsRow.toggle(
+            key: const Key('saved_recordings_to_custom_stt_toggle'),
+            leading: const FaIcon(FontAwesomeIcons.server),
+            title: 'Send saved recordings to my STT server',
+            subtitle: 'Recordings made away from the phone sync automatically and go to your own '
+                'transcription server instead of Omi. Needs Auto-Sync.',
+            value: _savedToCustomStt,
+            onChanged: (value) {
+              setState(() => _savedToCustomStt = value);
+              SharedPreferencesUtil().savedRecordingsToCustomStt = value;
+            },
+          ),
+          if (_savedToCustomStt)
+            OmiSettingsRow.toggle(
+              key: const Key('saved_recordings_transcripts_to_omi_toggle'),
+              leading: const FaIcon(FontAwesomeIcons.cloudArrowUp),
+              title: 'Also send their transcripts to Omi',
+              subtitle: 'Off: nothing about these recordings reaches Omi. On: the transcript (not the '
+                  'audio) is added to your Omi conversations.',
+              value: _savedTranscriptsToOmi,
+              onChanged: (value) {
+                setState(() => _savedTranscriptsToOmi = value);
+                SharedPreferencesUtil().savedRecordingsTranscriptsToOmi = value;
+              },
+            ),
+        ],
         // Pendant stall alerts (#15501): the kill switch for the watchdog's
         // out-of-app notification. On by default — silent multi-day loss is
         // the failure it exists for. While stalled, the subtitle says so.

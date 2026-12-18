@@ -784,6 +784,23 @@ class SharedPreferencesUtil {
 
   set autoSyncOfflineRecordings(bool value) => saveBool('autoSyncOfflineRecordings', value);
 
+  // Saved recordings to the user's own live STT server (fork feature, see
+  // services/custom_stt_backlog/README.md). Off by default. While it applies, drained pendant audio
+  // stays on the phone (never Omi's cloud) and is streamed to the custom provider instead.
+  bool get savedRecordingsToCustomStt => getBool('savedRecordingsToCustomStt', defaultValue: false);
+
+  set savedRecordingsToCustomStt(bool value) => saveBool('savedRecordingsToCustomStt', value);
+
+  // With [savedRecordingsToCustomStt]: also post the returned transcript to Omi (from-segments).
+  // Off by default: nothing about these recordings reaches Omi.
+  bool get savedRecordingsTranscriptsToOmi => getBool('savedRecordingsTranscriptsToOmi', defaultValue: false);
+
+  set savedRecordingsTranscriptsToOmi(bool value) => saveBool('savedRecordingsTranscriptsToOmi', value);
+
+  /// The saved-recordings route is on and has somewhere to go: a live (WebSocket) custom provider.
+  bool get customSttBacklogActive =>
+      savedRecordingsToCustomStt && useCustomStt && !onDeviceSttSelected && customSttConfig.isLive;
+
   // Whether the sync health watchdog may raise stall alerts (#15501).
   // Defaults to true (kill switch): silent multi-day loss is the failure it exists for.
   bool get syncAlertsEnabled => getBool('syncAlertsEnabled', defaultValue: true);

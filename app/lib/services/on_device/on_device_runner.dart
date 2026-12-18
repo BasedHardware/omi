@@ -229,8 +229,12 @@ class OnDeviceRunner with WidgetsBindingObserver {
       }
       // Count only work this runner may actually take. Offline Sync reports
       // the remaining phone inventory independently of model readiness.
+      // Drained pendant audio belongs to CustomSttBacklogRunner while saved recordings go to the
+      // user's own STT server; this runner leaves it alone.
+      final backlogToCustomStt = SharedPreferencesUtil().customSttBacklogActive;
       final pending = all.where((w) {
         final state = w.processing;
+        if (backlogToCustomStt && state == WalProcessing.phoneDrain) return false;
         return state.canRunLocally(overflowEnabled: controller.settings.enabled) ||
             state == WalProcessing.phonePrepared;
       }).toList();
