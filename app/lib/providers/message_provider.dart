@@ -935,9 +935,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       // A failed TTS stop must never abort the send or leave the composer locked.
       try {
         await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
-      } catch (e) {
-        Logger.debug('Failed to interrupt voice playback before send: $e');
-      }
+      } catch (_) {} // omi-ux-allow: silent-catch -- best-effort TTS interrupt stop before starting new utterance
     }
     setShowTypingIndicator(true);
     var currentAppId = appProvider?.selectedChatAppId;
