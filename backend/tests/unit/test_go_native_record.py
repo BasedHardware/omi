@@ -1221,6 +1221,7 @@ def external_record(cohort, monkeypatch):
     store = store_with(pending_row(record_snapshot={'language': 'en'}))
     store.rows[PIN]['go_batch_external'] = True
     store.rows[TARGET]['private_cloud_sync_enabled'] = True
+    store.rows['users', OWNER] = {'byok': {'active': False}}
     return store
 
 
@@ -1245,7 +1246,7 @@ def test_external_record_replays_after_rollback_without_another_post(external_re
         MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get
     ) as reads, patch.object(MemoryTransaction, 'put', autospec=True, side_effect=MemoryTransaction.put) as writes:
         result = external_submit(store)
-        assert (reads.call_count, writes.call_count) == (6, 3)
+        assert (reads.call_count, writes.call_count) == (7, 3)
     assert result and result['outcome'] == 'go'
     assert posts[0]['kind'] == 'native_record' and 'content_id' not in posts[0]
     assert store.rows[PIN]['batch_engine'] == engine
@@ -1341,3 +1342,22 @@ def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record
     else:
         assert result and result['outcome'] == 'go_pending'
         assert external_record.rows[FENCE]['submit_state'] == 'ambiguous'
+
+
+@pytest.mark.parametrize('updated', [{}, {'byok': {'active': True}}, {'byok': None}])
+def test_external_record_funding_changes_while_building_audio(external_record, monkeypatch, updated):
+    store = external_record
+    read = reader()
+
+    def activate_during_read(ref):
+        store.rows['users', OWNER] = updated
+        return read(ref)
+
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('platform-funded submit'))
+    result = asyncio.run(
+        go_native_record.route(
+            store, store.rows[JOB], conversation(), units(), activate_during_read, now=SEALED.timestamp() + 1
+        )
+    )
+    assert result is None
+    assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]

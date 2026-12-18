@@ -248,6 +248,7 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
     _, posts, sync_handle = await _sync_upload(monkeypatch, uid, store, owner)
     content, segment, pending, staged, _ = _reserve_record(monkeypatch, store, uid)
     store.client.rows['users', uid]['byok'] = {'active': byok}
+    store.rows['users', uid] = store.client.rows['users', uid]
     monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setattr(live.go_native_record, 'session_log_configured', lambda: True)
     pcm = bytes(4 * RATE)

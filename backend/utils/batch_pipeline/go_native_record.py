@@ -344,6 +344,9 @@ def _claim(
         if EXTERNAL_PIN in owner:
             if owner[EXTERNAL_PIN] is not True or not external or external_evidence is None:
                 return 'stale'
+            # Account funding can change while the worker prepares the WAV.
+            if not _external_account_allowed(tx.get('users', uid)):
+                return 'stale'
             generation, language = external_evidence
             snapshot = latest.get('record_snapshot') or {}
             if (
@@ -719,11 +722,17 @@ async def route(
     return {'outcome': 'go', 'job_id': handle}
 
 
+def _external_account_allowed(user) -> bool:
+    from database.batch_account_authority_schema import account_recording_policy_denies, data_protection_denies
+
+    return bool(user) and not (
+        requires_python_byok(user) or account_recording_policy_denies(user) or data_protection_denies(user)
+    )
+
+
 def _recording_allowed(store, uid, *, external: bool) -> bool:
     from database.batch_account_authority_schema import account_recording_policy_denies
 
     snapshot = store.client.collection('users').document(uid).get(timeout=2, retry=None)
     user = snapshot.to_dict() or {}
-    if external and (requires_python_byok(user) or not user):
-        return False
-    return not account_recording_policy_denies(user)
+    return _external_account_allowed(user) if external else not account_recording_policy_denies(user)
