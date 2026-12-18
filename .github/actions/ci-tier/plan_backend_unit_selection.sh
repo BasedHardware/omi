@@ -91,17 +91,25 @@ payload = json.load(sys.stdin)
 entries = payload["data"]["repository"]["mergeQueue"]["entries"]["nodes"]
 if payload["data"]["repository"]["mergeQueue"]["entries"]["pageInfo"].get("hasNextPage"):
     raise SystemExit("merge-group queue entries exceed the inspected page")
-matches = [entry for entry in entries if entry["headCommit"]["oid"] == head]
+
+
+def head_oid(entry):
+    # QUEUED and UNMERGEABLE entries carry headCommit: null; they never match.
+    return ((entry or {}).get("headCommit") or {}).get("oid")
+
+
+matches = [entry for entry in entries if head_oid(entry) == head]
 if len(matches) != 1:
     raise SystemExit("merge-group head did not match one queue entry")
 by_head = {}
 for entry in entries:
-    by_head.setdefault(entry["headCommit"]["oid"], []).append(entry)
+    if head_oid(entry):
+        by_head.setdefault(head_oid(entry), []).append(entry)
 group_entries = []
 current = matches[0]
 seen = set()
 while True:
-    oid = current["headCommit"]["oid"]
+    oid = head_oid(current)
     if oid in seen:
         raise SystemExit("merge-group queue entry chain contains a cycle")
     seen.add(oid)
