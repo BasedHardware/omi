@@ -68,6 +68,30 @@ def healthy_flex_gate(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_gate_closes_during_429_backoff(monkeypatch, healthy_flex_gate):
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': 'omi:auto:conv-structure', 'messages': [{'role': 'user', 'content': 'Synthetic'}]}
+    )
+    provider = FakeChatCompletionProvider(
+        [
+            ProviderFailure(FailureClass.PROVIDER_429_OMI_PAID, retry_after_seconds=2, upstream_http_status=429),
+            fake_success_response(resolved.active_route.primary),
+        ]
+    )
+
+    async def trip(seconds):
+        healthy_flex_gate.healthy_since = None
+
+    monkeypatch.setattr(executor, 'sleep_for_provider_retry', trip)
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
+    assert (healthy_flex_gate.attempts, healthy_flex_gate.fallbacks) == (1, 1)
+    assert provider.calls[-1].timeout_ms >= 40_000
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'lane,tier', [('conv-structure', None), ('memory-l1', 'flex'), ('conversation-v3-summary', 'flex')]
 )
@@ -1780,27 +1804,3 @@ async def test_outline_and_summary_flex_switch_independently(monkeypatch, outlin
         )
         tiers[name] = provider.calls[0].request.get('service_tier')
     assert tiers == expected
-
-
-@pytest.mark.asyncio
-async def test_gate_closes_during_429_backoff(monkeypatch, healthy_flex_gate):
-    resolved = resolve_chat_completion_route(
-        gateway_config(), {'model': 'omi:auto:conv-structure', 'messages': [{'role': 'user', 'content': 'Synthetic'}]}
-    )
-    provider = FakeChatCompletionProvider(
-        [
-            ProviderFailure(FailureClass.PROVIDER_429_OMI_PAID, retry_after_seconds=2, upstream_http_status=429),
-            fake_success_response(resolved.active_route.primary),
-        ]
-    )
-
-    async def trip(seconds):
-        healthy_flex_gate.healthy_since = None
-
-    monkeypatch.setattr(executor, 'sleep_for_provider_retry', trip)
-    await execute_chat_completion(
-        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
-    )
-    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
-    assert (healthy_flex_gate.attempts, healthy_flex_gate.fallbacks) == (1, 1)
-    assert provider.calls[-1].timeout_ms >= 40_000
