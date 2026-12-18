@@ -79,4 +79,4 @@ def test_leading_empty_frame_does_not_shift_a_later_first_audio_anchor():
 
 
 def test_empty_frame_without_a_capture_timeline_keeps_arrival_time():
-    assert _empty_time(SimpleNamespace(capture_timeline=None), 1234.5) == 1234.5
+    assert _empty_time(None, 1234.5) == 1234.5
