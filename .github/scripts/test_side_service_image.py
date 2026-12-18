@@ -117,6 +117,26 @@ class Contract(Fixture):
             with self.assertRaisesRegex(ValueError, "Untrusted"):
                 gate.admit(roll)
 
+        action = yaml.safe_load((ROOT / ".github/actions/side-service-image/action.yml").read_text())
+        readiness = next(
+            step for step in action["runs"]["steps"] if step.get("uses", "").endswith("/firestore-readiness")
+        )
+        self.assertEqual(readiness["with"]["source_sha"], "${{ steps.admission.outputs.destination_sha }}")
+        forward = dict(
+            path=roll.workflow, run_attempt=1, event="workflow_dispatch", head_branch="main",
+            head_repository={"full_name": gate.REPO}, status="completed",
+        )
+        for run_id, expected in (("0", NEW), ("123", OLD)):
+            output = Path(os.environ["RUNNER_TEMP"]) / f"output-{run_id}"
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
+                patch.object(gate, "command"),
+                patch.object(gate, "api", side_effect=[proof(OLD), proof(NEW), forward]),
+                patch.object(gate, "artifact", return_value={}),
+            ):
+                gate.admit(replace(roll, run_id=run_id))
+            self.assertIn(f"destination_sha={expected}", output.read_text().splitlines())
+
     def test_batch_provenance_and_role_qualification(self):
         with patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": OLD}]):
             with self.assertRaisesRegex(ValueError, "revision"):

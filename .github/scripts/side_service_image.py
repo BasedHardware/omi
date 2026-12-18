@@ -141,7 +141,7 @@ def admit(roll):
         receipt = artifact(roll.run_id, "side-service-inverse", "side-service.json")
         receipt_path().write_text(json.dumps(receipt))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"destination={roll.prior_sha if roll.inverse else roll.target_sha}", file=output)
+        print(f"destination_sha={roll.prior_sha if roll.inverse else roll.target_sha}", file=output)
         print(f"seal={str(roll.seal).lower()}", file=output)
         print(f"inverse={str(roll.inverse).lower()}", file=output)
 

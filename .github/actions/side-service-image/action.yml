@@ -15,11 +15,24 @@ runs:
         ENABLED: ${{ inputs.enabled }}
       run: python3 .github/scripts/side_service_image.py admit
 
-    - name: Verify serving Firestore indexes
-      uses: ./.github/actions/firestore-readiness
+    - name: Checkout immutable Firestore gate controls
+      uses: actions/checkout@v7
       with:
-        source_sha: ${{ steps.admission.outputs.destination }}
-        project_id: based-hardware
+        ref: ${{ github.workflow_sha }}
+        path: .github/firestore-workflow
+        persist-credentials: false
+        fetch-depth: 1
+        sparse-checkout: |
+          .github/actions/firestore-readiness
+          backend/scripts
+          backend/database
+          backend/deploy
+
+    - name: Verify serving Firestore indexes
+      uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
+      with:
+        source_sha: ${{ steps.admission.outputs.destination_sha }}
+        project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
         database: omi-uc1
         workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
         service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
