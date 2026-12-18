@@ -25,6 +25,7 @@ from config.batch_pipeline import (
     RECOVERY_WINDOW_DISPATCH_WORKERS,
     projection_hold_recovery_enabled,
     projection_outbox_enabled,
+    python_intake_refused,
     serving_metrics_min_refresh_seconds,
     serving_projection_sweep_enabled,
     serving_tick_seconds,
@@ -840,8 +841,10 @@ async def _supervise_allowance_holds(stop):
     while not stop.is_set():
         started = time.monotonic()
         try:
-            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-            await run_blocking(sync_executor, service.tick_allowance_holds)
+            # Refusing Python intake leaves allowance-held units parked: no release, no rollback write.
+            if not python_intake_refused():
+                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                await run_blocking(sync_executor, service.tick_allowance_holds)
         except Exception as error:
             logging.getLogger(__name__).warning(
                 'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__

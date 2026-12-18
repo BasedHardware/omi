@@ -41,6 +41,19 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.scheduler import owner_key
 
+
+def python_intake_errors():
+    """Python admission errors across every reason label."""
+    return sum(
+        sample.value
+        for metric in batch_rollout.INTAKE.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+        and sample.labels['engine'] == 'python'
+        and sample.labels['outcome'] == 'error'
+    )
+
+
 NAMESPACE = 'batch_pipeline_test_intake'
 
 
@@ -1123,10 +1136,10 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     decode = Mock(side_effect=one_unit)
     stage = Mock(wraps=artifacts.stage_audio)
     monkeypatch.setattr(artifacts, 'stage_audio', stage)
-    errors = batch_rollout.python_intake_error._value.get()
+    errors = python_intake_errors()
     response = await intake.accept_upload(**args, decode=decode)
     assert response is not None
-    assert batch_rollout.python_intake_error._value.get() == errors + int(response.status_code == 503)
+    assert python_intake_errors() == errors + int(response.status_code == 503)
     decode.assert_called_once()
     stage.assert_called_once()
     classify.assert_called_once()

@@ -49,6 +49,13 @@ def parked_job_sweeper_enabled() -> bool:
     return kill_switch('BATCH_PARKED_JOB_SWEEPER_ENABLED', log=False)
 
 
+def python_intake_refused() -> bool:
+    """Default off. On, the Python paths Go cannot take stop admitting: repair and
+    prior-content uploads answer the retryable 503, new coalescing holds and
+    allowance unparks stop. Accepted holds and parked units stay as they are."""
+    return os.getenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', '').strip().lower() == 'true'
+
+
 def projection_source_deleted_enabled() -> bool:
     """Ship-on no-text settlement for a deleted source without a tombstone or redirect."""
     return rollout_default_on(

@@ -787,6 +787,7 @@ overlay:
           # Rollback: delete these two lines.
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'false', category: rollout}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -1346,6 +1347,7 @@ overlay:
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'false', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -1919,6 +1921,7 @@ overlay:
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'false', category: rollout}
           PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
           PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
           PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -2394,6 +2397,7 @@ overlay:
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'false', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url

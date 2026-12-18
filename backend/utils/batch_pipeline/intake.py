@@ -15,7 +15,13 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
+from config.batch_pipeline import (
+    Priority,
+    known_unsupported_batch_language,
+    language_inheritance_enabled,
+    priority_for,
+    python_intake_refused,
+)
 from config.batch_pipeline_language import (
     MULTILINGUAL_PROFILE,
     admission_language_exclusion_enabled,
@@ -33,7 +39,7 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled, decode_failure_terminal_refusal_enabled
 from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
-from config.go_batch import session_log_configured
+from config.go_batch import external_session_cohort_contains, session_log_configured, step0_session_cohort_contains
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
 from config.policy.kill_switches import cloud_admission_enabled
@@ -803,6 +809,29 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
+def python_intake_reason(uid, pin, mode, policy, **exclusions: bool) -> str:
+    """Why an upload stays on Python: the first ``enroll_external_owner`` exclusion that holds.
+
+    Keyword order is the precedence. Bounded label values for ``omi_batch_rollout_intake_total``.
+    """
+    for reason, excluded in exclusions.items():
+        if excluded:
+            return reason
+    if pin.engine != 'python':
+        return 'handback'
+    if mode is not LegacySyncMode.DARK:
+        return 'legacy_mode'
+    if not policy.batch_enabled:
+        return 'batch_disabled'
+    if not session_log_configured():
+        return 'session_closed'
+    if step0_session_cohort_contains(uid):
+        return 'step0'
+    if not external_session_cohort_contains(uid):
+        return 'cohort'
+    return 'other'
+
+
 async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligible, replay, policy):
     if (
         not previous
@@ -1071,6 +1100,23 @@ async def accept_upload(
                 evidence=evidence,
             )
         phase = 'route_selection'
+        python_reason = python_intake_reason(
+            uid,
+            pin,
+            mode,
+            policy,
+            journal=admission_store is not None,
+            byok=byok_enabled,
+            repair=repair_job_id is not None,
+            release=bool(release),
+            held_decode=decode is not None,
+            coalesced=_coalescing_group is not None,
+            record_target=bool(target.get('record_lane_owner')),
+            prior_content=bool(previous),
+        )
+        if python_reason == 'prior_content' and python_intake_refused():
+            # Go never adopts content a prior owner holds; the client keeps its audio and retries.
+            return sync_unavailable_response('python_intake_refused')
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
             return None
@@ -1516,7 +1562,7 @@ async def accept_upload(
             return await run_blocking(
                 db_executor,
                 fresh_class.admit_served,
-                partial(go_engine.attempt_python_admission, admit),
+                partial(go_engine.attempt_python_admission, admit, reason=python_reason),
                 store,
                 items,
                 binding,
@@ -1589,10 +1635,10 @@ async def accept_upload(
             try:
                 await go_session_intake.resume_external_handback(uid, store, outcome)
             except go_session_intake.GoAdmissionUnavailable as error:
-                batch_rollout.python_intake_error.inc()
+                batch_rollout.python_intake('error', python_reason).inc()
                 return go_session_intake.pin_unavailable_response(error, handback=True)
             except Exception:
-                batch_rollout.python_intake_error.inc()
+                batch_rollout.python_intake('error', python_reason).inc()
                 raise
             # Handback can have restored this very upload since the receipt read.
             restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
@@ -1605,7 +1651,7 @@ async def accept_upload(
             phase = 'admission_retry'
             outcome = await admit_prepared()
             if isinstance(outcome, EnginePin):
-                batch_rollout.python_intake_error.inc()
+                batch_rollout.python_intake('error', python_reason).inc()
                 return sync_unavailable_response('go_pin_changed')
         phase = 'wake'
         await _wake_provider_rows(outbox, wakes)
@@ -1979,6 +2025,9 @@ async def _repair_prior_upload(
             },
         )
     if previous.get('dispatch_protocol') == 'batch_v1' and previous.get('artifact_missing_units'):
+        if python_intake_refused():
+            # Go cannot repair a Python job; the client keeps its audio and retries.
+            return sync_unavailable_response('python_intake_refused')
         # A fresh owner would lose batch checkpoint identities. Repair
         # only missing spans under the original content/job binding.
         from utils.batch_pipeline.artifact_reupload import restore_upload

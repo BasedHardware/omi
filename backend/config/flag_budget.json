@@ -575,6 +575,11 @@
     "BATCH_PIPELINE_UNIT_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_PYTHON_INTAKE_REFUSE": {
+      "owner": "Golang Rewrite lead",
+      "review_by": "2026-12-20",
+      "reason": "Go cutover: stops the Python batch intake paths that have no Go route so BATCH_PIPELINE_SERVING_ENABLED can be turned off; retire with the Python batch pipeline."
+    },
     "BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED": {
       "owner": "margin / SCA-1800",
       "review_by": "2026-12-03",
