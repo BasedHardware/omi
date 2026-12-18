@@ -1070,7 +1070,7 @@ jobs:
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
 
   record-seal-image-only:
-    if: inputs.mode == 'record-seal-image-only'
+    if: inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true
     environment: prod
     runs-on: ubuntu-latest
     timeout-minutes: 75
