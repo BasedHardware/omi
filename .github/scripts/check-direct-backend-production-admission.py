@@ -375,7 +375,7 @@ def listend_dark_checkouts_are_bound(text: str) -> bool:
         or apply.get("environment") != "prod"
         or apply.get("if")
         != "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
-        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero') }}"
+        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback' || inputs.mode == 'listend-edge-one' || inputs.mode == 'listend-edge-zero' || inputs.mode == 'listend-image') }}"
     ):
         return False
     steps = workflow_steps(text)
