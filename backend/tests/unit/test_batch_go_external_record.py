@@ -29,8 +29,12 @@ from utils.batch_pipeline.source_audio import MAGIC
 from utils.observability import batch_rollout
 
 
-async def _sync_upload(monkeypatch, uid, store, owner):
+async def _sync_upload(monkeypatch, uid, store, owner, *, lookup, receipt_result='miss'):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if lookup is None:
+        monkeypatch.delenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', raising=False)
+    else:
+        monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', lookup)
     monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
@@ -49,6 +53,11 @@ async def _sync_upload(monkeypatch, uid, store, owner):
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
     sync_content = 'a' * 64
     posts = []
+    events = []
+
+    def decode(_):
+        events.append('decode')
+        return iter([audio_unit(10, bytes(2 * RATE))])
 
     def workerd(method, path, owner_id, body=None, **kwargs):
         assert owner_id == uid
@@ -56,9 +65,17 @@ async def _sync_upload(monkeypatch, uid, store, owner):
             assert path.endswith('/' + posts[0])
             return {'job_id': posts[0], 'status': 'completed'}
         if path == '/internal/batch/session-receipt':
+            events.append('lookup')
             assert json.loads(body) == {'epoch': 7, 'content_id': sync_content}
+            if receipt_result == 'old_workerd':
+                return None  # _call maps a missing route (404) to None.
+            if receipt_result == 'unavailable':
+                raise go_session.GoAdmissionUnavailable('session workerd request unavailable')
+            if receipt_result == 'malformed':
+                return {'version': 1, **json.loads(body)}  # Missing receipt is not an explicit miss.
             return {'version': 1, **json.loads(body), 'receipt': None}
         assert path == go_session.ADMISSION_PATH
+        events.append('admit')
         wire = json.loads(body)
         assert wire['content_id'] == sync_content and 'kind' not in wire
         assert wire['chunks'][0]['meta']['engine_epoch'] == 7
@@ -79,12 +96,36 @@ async def _sync_upload(monkeypatch, uid, store, owner):
         client_device_id=None,
         client_platform='ios',
         policy=BatchUnitPolicy(batch_enabled=True),
-        decode=lambda _: iter([audio_unit(10, bytes(2 * RATE))]),
+        decode=decode,
     )
-    assert response is not None and response.status_code == 202
-    handle = json.loads(response.body)['job_id']
-    assert posts == [handle]
-    return sync_content, posts, handle
+    assert response is not None
+    return sync_content, posts, response, events
+
+
+@pytest.mark.parametrize(
+    'lookup,receipt_result,status,expected',
+    [
+        (None, 'old_workerd', 202, ['decode', 'admit']),
+        ('off', 'old_workerd', 202, ['decode', 'admit']),
+        ('invalid', 'old_workerd', 202, ['decode', 'admit']),
+        ('on', 'old_workerd', 503, ['lookup']),
+        ('on', 'unavailable', 503, ['lookup']),
+        ('on', 'malformed', 503, ['lookup']),
+        ('on', 'miss', 202, ['lookup', 'decode', 'admit']),
+    ],
+)
+async def test_targetless_upload_receipt_lookup(monkeypatch, lookup, receipt_result, status, expected):
+    uid = 'synthetic'
+    store: Any = MemoryStore()
+    store.namespace = 'batch_pipeline_test_live'
+    owner = ('owners', owner_key(uid))
+    store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
+    _, posts, response, events = await _sync_upload(
+        monkeypatch, uid, store, owner, lookup=lookup, receipt_result=receipt_result
+    )
+    assert response.status_code == status
+    assert events == expected
+    assert posts == ([json.loads(response.body)['job_id']] if status == 202 else [])
 
 
 def _project_twice(monkeypatch, store, uid, content, segment, staged, target, now):
@@ -162,7 +203,10 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     store.rows[owner] = dict(pin)
     failures = (batch_rollout.go_admission_required, batch_rollout.custody_conflict)
     before = [counter._value.get() for counter in failures]
-    sync_content, posts, handle = await _sync_upload(monkeypatch, uid, store, owner)
+    sync_content, posts, response, _ = await _sync_upload(monkeypatch, uid, store, owner, lookup='on')
+    assert response.status_code == 202
+    handle = json.loads(response.body)['job_id']
+    assert posts == [handle]
     if rollback != 'open':
         # No further sync upload to finish handback.
         monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)

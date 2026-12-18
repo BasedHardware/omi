@@ -853,6 +853,7 @@ def test_session_410_submit_accounting(monkeypatch, caplog, tag):
 
 
 def test_lost_apid_response_replays_before_python_decode(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)

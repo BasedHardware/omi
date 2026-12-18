@@ -671,14 +671,24 @@ targetless requests up to 64 MiB from established external owners. An unlinked s
 file preserves the wire for a single handoff before staging. No retry to Python follows
 a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
 
-Install workerd's authenticated receipt lookup before the backend-sync caller. Verify
-direct origin reachability, SQL admission rights, the staging bucket lifecycle and
+Keep the upload weight at zero and leave `GO_BATCH_SESSION_RECEIPT_LOOKUP` unset
+or `off` on backend-sync while workerd rolls. This preserves the existing admission
+path even if Cloud Run deploys first. Require `SERVING: prod-omi-workerd` with
+#28956 and verify the authenticated `POST /internal/batch/session-receipt` route
+before merging #28480 (manual migration 014) or enabling the lookup. In a follow-up
+PR, set `GO_BATCH_SESSION_RECEIPT_LOOKUP` to `'on'` for backend-sync in
+`backend/deploy/runtime_env/prod.overlay.yaml` and regenerate the manifest.
+Verify the setting on every serving revision and confirm receipt replay at zero
+before any upload ramp.
+
+Verify direct origin reachability, SQL admission rights, the staging bucket lifecycle and
 permissions, matching protected-owner and encryption references, and backend-sync
 drift before loading the opt-in `wave_plan.py values --wave sync-upload` overlay.
 The existing reader privileges alone are insufficient. No grants are part of this wave.
 At rollout compare accepted bytes, generic errors, duplicate work, end-to-end reads per
-202 including retries, latency, restarts and memory by arm. Invert to zero before
-dropping the manifest or reverting the caller, then remove the worker endpoint last.
+202 including retries, latency, restarts and memory by arm. Return to zero first.
+Keep lookup enabled for retries of admitted uploads. Before removing the worker
+endpoint, drain those retries and verify all backend-sync callers have disabled lookup.
 The operator must leave the wave at zero until those prerequisites are verified.
 
 ### Activating a wave
