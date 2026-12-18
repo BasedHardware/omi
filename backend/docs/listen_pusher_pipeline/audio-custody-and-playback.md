@@ -279,15 +279,6 @@ language, owner evidence, prompt/schema implementation, resolved route and
 config train as a remote gateway model/prompt change. A failed output never stamps.
 Task identity and export preservation remain owned by `action_item_refresh.py`.
 
-`MEMORY_MODEL_CALL_REUSE_ENABLED` defaults on. L1 may match the same successful
-checkpoint from before display translations arrived. It compares every other input,
-including the rendered prompt, segment identities, timing, owner evidence and rejected
-examples. The profile writer can omit a merge with an identical unedited predecessor.
-Observation intake can reuse a fully validated half of a failed batch during its
-existing split retry. Set the switch to false to restore those calls. The switch changes
-no stored keys, publication deadlines or service tiers. Track
-`omi_memory_model_calls_skipped_total{lane,reason}` alongside gateway usage.
-
 `omi_repeat_work_features_total` counts invoked/reused/durable feature outcomes;
 `omi_repeat_work_llm_calls_total` counts observed LangChain completions/errors within
 the conversation processing scope. Content-free `event=repeat_work` logs join these
