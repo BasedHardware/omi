@@ -397,8 +397,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     if (deviceId.isNotEmpty) {
       await ServiceManager.instance().device.forgetDevice(deviceId);
       try {
-        BleHostApi().unmanageDevice(deviceId);
-      } catch (_) {}
+        // Bounded: a native side that never answers must not strand Forget Device.
+        await BleHostApi().unmanageDevice(deviceId).timeout(const Duration(seconds: 5));
+      } catch (error) {
+        Logger.debug('unmanageDevice failed: ${error.runtimeType}');
+      }
     }
     provider.setIsConnected(false);
     await provider.setConnectedDevice(null);
