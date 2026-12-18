@@ -924,7 +924,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
 
     tweets = None
-    if "twitter" in persona['connected_accounts']:
+    if "twitter" in (persona.get('connected_accounts') or []):
         logger.info("twitter is in connected accounts")
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
@@ -1070,7 +1070,7 @@ async def update_persona_prompt(persona: Dict[str, Any]):
 
     condensed_tweets = None
     # Condense tweets
-    if "twitter" in persona['connected_accounts'] and 'twitter' in persona:
+    if "twitter" in (persona.get('connected_accounts') or []) and 'twitter' in persona:
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
         tweets = [tweet.text for tweet in timeline.timeline]
