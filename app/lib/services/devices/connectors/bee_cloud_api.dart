@@ -264,6 +264,24 @@ Uint8List? beeRecoveryBlobFromResponse(List<int> data) {
 
     void walk(Object? value) {
       if (value is String) {
+        // Bee wraps the real ciphertext in a base64'd JSON envelope
+        // ({"cipherText": "<base64>", "version": n}). If this string decodes to
+        // JSON, descend into it so we reach cipherText instead of handing the
+        // envelope's own bytes to AES-GCM. Raw ciphertext is not valid UTF-8
+        // JSON, so it still falls through to consider() unchanged.
+        final decoded = _base64Bytes(value);
+        if (decoded != null) {
+          Object? inner;
+          try {
+            inner = jsonDecode(utf8.decode(decoded));
+          } catch (_) {
+            inner = null;
+          }
+          if (inner is Map || inner is List) {
+            walk(inner);
+            return;
+          }
+        }
         consider(value);
       } else if (value is Map) {
         value.values.forEach(walk);

@@ -351,6 +351,22 @@ void main() {
       final blob = base64.decode(vBlobB64);
       expect(beeRecoveryBlobFromResponse(blob), blob);
     });
+
+    test('unwraps Bee\'s base64 JSON envelope: {ok, blob:b64({cipherText, version})}', () {
+      final blob = base64.decode(vBlobB64);
+      // Bee /encryption/recovery returns {"ok":true,"blob":"<base64>"} where the
+      // blob decodes to {"cipherText":"<base64>","version":n}. The real
+      // ciphertext is cipherText, nested one level inside that base64 string.
+      final envelope = base64.encode(utf8.encode(jsonEncode({'cipherText': vBlobB64, 'version': 1})));
+      final body = utf8.encode(jsonEncode({'ok': true, 'blob': envelope}));
+      expect(beeRecoveryBlobFromResponse(body), blob);
+    });
+
+    test('still reads a flat cipherText field with no outer wrapper', () {
+      final blob = base64.decode(vBlobB64);
+      final body = utf8.encode(jsonEncode({'cipherText': vBlobB64, 'version': 1}));
+      expect(beeRecoveryBlobFromResponse(body), blob);
+    });
   });
 }
 
