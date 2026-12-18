@@ -12,9 +12,18 @@ mixin RingCustodyProgress {
 
   void removeProgressListener(void Function(String deviceId) listener) => _progressListeners.remove(listener);
 
-  void notifyCustodyProgress(String deviceId) {
-    if (_progressListeners.isEmpty) return;
-    for (final listener in List.of(_progressListeners)) {
+  // Live persistence being enabled is enough to change the WAL deadline,
+  // but only an actual mark or durable write can retry a blocked handoff.
+  final List<void Function(String)> _liveListeners = [];
+
+  void addLiveListener(void Function(String) listener) => _liveListeners.add(listener);
+  void removeLiveListener(void Function(String) listener) => _liveListeners.remove(listener);
+  void notifyLiveChanged(String deviceId) => _notify(_liveListeners, deviceId);
+  void notifyCustodyProgress(String deviceId) => _notify(_progressListeners, deviceId);
+
+  void _notify(List<void Function(String)> listeners, String deviceId) {
+    if (listeners.isEmpty) return;
+    for (final listener in List.of(listeners)) {
       try {
         listener(deviceId);
       } catch (e) {

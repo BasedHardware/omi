@@ -8,6 +8,7 @@
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'dart:async';
@@ -123,6 +124,7 @@ part 'wal_orphan_reclaim.dart';
 part 'wal_server_cancel.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
+part 'pendant_tail_schedule.dart';
 part 'wal_phone_first_custody.dart';
 part 'phone_recording_review.dart';
 part 'phone_recording_handoff.dart';
@@ -230,6 +232,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Timer? _chunkingTimer;
   Timer? _flushingTimer;
   Timer? _pendantTimer;
+  DateTime? _protectedSince;
+  late final void Function(String) _tailCustodyListener = _tailCustodyChanged;
 
   /// The pendant/phone-mic drain timer's period.
   static const pendantDrainInterval = Duration(seconds: 10);
@@ -716,6 +720,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   // periodic timers, and the shared HTTP job-status endpoint.
   final DateTime Function()? _nowOverride;
   final Timer Function(Duration, void Function(Timer))? _periodicOverride;
+  final Timer Function(Duration, void Function()) _once;
   final Future<SyncJobFetch> Function(String jobId)? _jobStatusFetcherOverride;
   final Future<SyncJobCancelResult> Function(String jobId)? _serverCancelOverride;
   final WalServerCancelStore _serverCancelStore;
@@ -910,6 +915,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     WalBacklogTelemetry? backlogTelemetry,
     DateTime Function()? now,
     Timer Function(Duration, void Function(Timer))? periodic,
+    Timer Function(Duration, void Function())? once,
     Future<SyncJobFetch> Function(String jobId)? jobStatusFetcher,
     Future<SyncJobCancelResult> Function(String jobId)? serverCancel,
     WalServerCancelStore? serverCancelStore,
@@ -944,6 +950,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         _uploadGateOverride = uploadGate,
         _nowOverride = now,
         _periodicOverride = periodic,
+        _once = once ?? Timer.new,
         _jobStatusFetcherOverride = jobStatusFetcher,
         _serverCancelOverride = serverCancel,
         _serverCancelStore = serverCancelStore ?? PreferencesWalServerCancelStore(),
@@ -1156,15 +1163,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         );
       },
     );
-    _pendantTimer = _periodic(pendantDrainInterval, (t) async {
-      final generation = _sessionGeneration;
-      if (_walReady.isCompleted && !_initialIndexAdmissionPending) {
-        _heldWalSignal.hourly(_wals, _now());
-      }
-      if (_pendantTailDrainDue()) await _logTickFailure('pendant drain', _drainPendantTail(generation));
-      await _logTickFailure('phone-mic drain', _drainPhoneTail(generation));
-      _maybeRecoverOrphanAudio();
-    });
+    _custody.addLiveListener(_tailCustodyListener);
+    _syncTailSchedule();
     try {
       WidgetsBinding.instance.addObserver(this);
       if (!_touchRouteAdded) {
@@ -1190,6 +1190,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
       _appBackground = true;
     }
+    _syncTailSchedule();
     if (state == AppLifecycleState.resumed) {
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
@@ -1482,7 +1483,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _chunkingTimer?.cancel();
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
+    _custody.removeLiveListener(_tailCustodyListener);
     _pendantTimer?.cancel();
+    _pendantTimer = null;
+    _protectedSince = null;
     _cancelOrphanCensuses();
     try {
       WidgetsBinding.instance.removeObserver(this);
@@ -1645,6 +1649,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _bufferDeviceType = sourceDeviceType;
     _deviceId = deviceId;
     _deviceModel = deviceModel;
+    _syncTailSchedule();
   }
 
   @override
@@ -4194,8 +4199,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     _pendingPhoneOnly = phoneOnly;
     _frames.add(positioned);
+    if (_protectedSince != null && _pendantTimer == null) _armProtectedTail();
     _frameSynced.add(false);
+    final recovered = !_lastFrameAccepted;
     _lastFrameAccepted = true;
+    if (recovered && _deviceId != null && LockedParkV2.enabled) _custody.notifyCustodyProgress(_deviceId!);
     _lastLiveFrameAt = _now();
     if (_isPendantFrame(frame) && _deviceId != null) {
       RingCustodyDiagnostics.shared.route(

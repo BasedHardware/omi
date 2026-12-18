@@ -64,6 +64,50 @@ void main() {
         },
       );
 
+  test('battery-RC4 delayed background dispatch rechecks auto-sync and resumes each pending WAL once', () async {
+    final pacing = Completer<bool>();
+    final waiting = Completer<void>();
+    final sent = <String>[];
+    var allowed = true;
+    final gate = gateSending(sent, Completer<UploadFilesResult>()..complete(UploadFilesResult.queued('job-1')));
+    final pending = [File('a.bin'), File('b.bin')];
+    Future<RecordingTransferDrainResult> drain() async {
+      while (pending.isNotEmpty) {
+        await gate.upload([pending.first]);
+        pending.removeAt(0);
+      }
+      return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+    }
+
+    coordinator = RecordingTransferCoordinator(
+      reconcile: () async {},
+      discover: () async {},
+      refreshPending: () async {},
+      drain: drain,
+      drainParkedBurst: drain,
+      autoUploadEnabled: () => allowed,
+      backlogPaced: () {
+        if (!waiting.isCompleted) waiting.complete();
+        return pacing.future;
+      },
+      scheduleCooldown: (_, __) => fail('a policy hold should not retry'),
+    );
+    addTearDown(coordinator.dispose);
+    coordinator.setForeground(false);
+    final burst = coordinator.wake(WakeTrigger.parkedUplinkBurst);
+    await waiting.future;
+    allowed = false;
+    pacing.complete(false);
+    await burst;
+    expect(sent, isEmpty);
+    expect(pending, hasLength(2));
+    allowed = true;
+    coordinator.setForeground(true);
+    await Future.wait([coordinator.wake(WakeTrigger.foregrounded), coordinator.wake(WakeTrigger.parkedUplinkUnparked)]);
+    expect(sent, ['a.bin', 'b.bin']);
+    expect(pending, isEmpty);
+  });
+
   test('a pass queued on the upload mutex when the park begins sends nothing; the request in flight finishes',
       () async {
     final sent = <String>[];
@@ -185,7 +229,7 @@ void main() {
   });
 
   // Astra pre-release review of #28889, finding 3: the windows left after the mutex check.
-  test('a park that begins while the gate sizes the request sends nothing', () async {
+  test('battery-RC4 a park that begins while the gate sizes the request sends nothing', () async {
     final sent = <String>[];
     var parked = false;
     final gate = SyncUploadGate(
