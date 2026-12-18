@@ -12,7 +12,7 @@ from prometheus_client import REGISTRY
 import pytest
 from starlette.requests import Request
 
-from llm_gateway.gateway import executor
+from llm_gateway.gateway import executor, flex_admission
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
@@ -76,7 +76,13 @@ def test_promotion_waiter_and_publication_deadline(clock, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_tool_turns_share_one_window_then_use_standard_with_identical_payload(clock):
+@pytest.mark.parametrize('healthy', [False, True])
+async def test_tool_turns_share_one_window_then_use_standard_with_identical_payload(clock, healthy, monkeypatch):
+    gate = flex_admission.Gate()
+    if healthy:
+        now = flex_admission.time.monotonic()
+        gate.updated, gate.healthy_since = now, now - 61
+    monkeypatch.setattr(flex_admission, 'gate', gate)
     config = load_gateway_config(prod_mode=True)
     credentials = build_omi_managed_credential_context(ServiceCaller(name='backend'))
     provider = FakeChatCompletionProvider([])
@@ -131,8 +137,10 @@ async def test_tool_turns_share_one_window_then_use_standard_with_identical_payl
     assert [after - start for after, start in zip(counts(), before)] == [2, 2, 1]
     assert budgets == [70_000, 60_000, None, None, None]
     assert timeouts == [75, 65, 60, 60, 60]
-    assert [call.timeout_ms for call in provider.calls[:2]] == [30_000, 20_000]
-    assert [call.request.get('service_tier') for call in provider.calls] == ['flex', 'flex', None, None, None]
+    expected = [30_000, 20_000] if healthy else [70_000, 60_000]
+    assert [call.timeout_ms for call in provider.calls[:2]] == expected
+    tier = 'flex' if healthy else None
+    assert [call.request.get('service_tier') for call in provider.calls] == [tier, tier, None, None, None]
     baseline = provider.calls[-1].request
     assert baseline['tools'] and baseline['tool_choice'] == 'required'
     assert all({k: v for k, v in c.request.items() if k != 'service_tier'} == baseline for c in provider.calls)
