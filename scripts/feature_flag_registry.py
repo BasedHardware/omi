@@ -142,11 +142,12 @@ SAMPLE_QUERY = re.compile(
     r"(?:(?P<agg>sum|max|min|avg)\s*\(\s*)?"
     r"(?:(?P<fn>increase|rate|irate|delta|count_over_time)\s*\(\s*)?"
     r"omi_flag_evaluations_total\s*\{(?P<labels>[^}]+)\}"
-    r"(?P<window>\s*\[\s*\d+[smhd]\s*\])?"
+    r"(?P<window>\s*\[\s*[1-9]\d*[smhd]\s*\])?"
     r"(?P<closes>(?:\s*\))*)"
-    r"(?:\s*>=?\s*[0-9]+(?:\.[0-9]+)?)?"
+    r"(?:\s*(?P<cmp_op>>=?)\s*(?P<cmp_val>[0-9]+(?:\.[0-9]+)?))?"
     r"\s*$"
 )
+LABEL_MATCHER = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"([^"]*)"\s*$')
 INTENT_HELP = (
     "human intent: intent: cohort_feature|experiment|human_dark with approval_ref (event:ev-..., anx:..., "
     "a GitHub PR or issue URL, or R-YYYYMMDD-NN) and review_by or expires_at"
@@ -321,23 +322,28 @@ def _names(entry: dict[str, Any], key: str) -> tuple[str, ...]:
 
 
 def _valid_samples(value: object, names: tuple[str, ...]) -> bool:
-    """Strict single-selector PromQL binding `flag="<key>"` and `outcome="on"` directly on
-    `omi_flag_evaluations_total{...}`. Rejects arithmetic (`* 0`, `+`), `or`, and any second metric."""
+    """Strict single-selector PromQL whose label set is EXACTLY {flag="<key>", outcome="on"}
+    (no extra matchers, no arithmetic/or/second metric, positive window, positive threshold)."""
     if not isinstance(value, str):
         return False
     match = SAMPLE_QUERY.fullmatch(value)
     if not match:
         return False
     opens = int(bool(match.group("agg"))) + int(bool(match.group("fn")))
-    if match.group("closes").count(")") != opens:
+    if match.group("closes").count(")") != opens or bool(match.group("fn")) != bool(match.group("window")):
         return False
-    if bool(match.group("fn")) != bool(match.group("window")):
+    if match.group("cmp_op") == ">=" and float(match.group("cmp_val")) <= 0:
         return False
-    labels = match.group("labels")
-    return bool(
-        re.search(r'\boutcome\s*=\s*"on"', labels)
-        and any(re.search(r'\bflag\s*=\s*"' + re.escape(name) + r'"', labels) for name in names)
-    )
+    parts = match.group("labels").split(",")
+    if len(parts) != 2:
+        return False
+    pairs: dict[str, str] = {}
+    for part in parts:
+        lm = LABEL_MATCHER.fullmatch(part)
+        if not lm or lm.group(1) in pairs:
+            return False
+        pairs[lm.group(1)] = lm.group(2)
+    return pairs.get("outcome") == "on" and pairs.get("flag") in names
 
 
 def _iso_date(value: object) -> date | None:

@@ -2074,6 +2074,9 @@ class AdmissionGate(unittest.TestCase):
             'sum(up) + (sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) * 0)',
             'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) * 0',
             'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="off"}[1h]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on",nonexistent="x"}[1h]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[0s]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) >= 0',
             'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED"}[1h]))',
             'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) or vector(1)',
         ):
