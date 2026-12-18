@@ -1,5 +1,6 @@
 """Declare Flex budget only at a durable background caller, before model dispatch."""
 
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,9 @@ from config.llm_spend import background_flex_retry_enabled
 
 BUDGET_HEADER = 'X-Omi-Background-Flex-Budget-Ms'
 SUMMARY_BUDGET_HEADER = 'X-Omi-Background-Summary-Flex-Budget-Ms'
+# Kill switch for Flex on async jobs with no conversation deadline (desktop extraction and
+# maintenance, the daily recap cron). off/false/0/no sends those calls Standard again.
+ASYNC_JOB_FLEX_SWITCH = 'OMI_ASYNC_JOB_FLEX'
 
 # These sync call sites borrow a shared worker. Stay inside its existing 60s
 # limit, leave 3s for gateway transport, and share one deadline across calls.
@@ -37,6 +41,26 @@ def background_flex(
         if remaining > 0 or not after_deadline:
             seconds = min(seconds, remaining - _PUBLICATION_RESERVE_SECONDS)
         deadline = (monotonic() + seconds, features)
+    token = _deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def async_job_flex_enabled() -> bool:
+    return background_flex_retry_enabled() and os.getenv(ASYNC_JOB_FLEX_SWITCH, 'on').strip().lower() not in {
+        'off',
+        'false',
+        '0',
+        'no',
+    }
+
+
+@contextmanager
+def job_flex(*, features: frozenset[str], max_seconds: float):
+    """Scope a Flex budget of ``max_seconds`` for a durable job call with no publication deadline."""
+    deadline = (monotonic() + max_seconds, features) if async_job_flex_enabled() else None
     token = _deadline.set(deadline)
     try:
         yield
