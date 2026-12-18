@@ -70,7 +70,18 @@ NOT_READY = 'retained capture tail not durable yet'
 )
 def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, enqueued_ago, delay, reason):
     run, _ = drained
+    if enqueued_ago == 1800 and reason in ('retained capture not durable yet', NOT_READY):
+        delay = 900
     assert run(100000.0 - enqueued_ago, ValueError(reason)) == delay
+
+
+def test_missing_tail_cut_rollback(drained, monkeypatch):
+    run, _ = drained
+    assert run(99401, ValueError(NOT_READY)) == 60
+    assert run(99400, ValueError(NOT_READY)) == 900
+    assert run(99400, ValueError(NOT_READY), failure_env='off') == 60
+    monkeypatch.setenv('RECORD_READ_CUT_ENABLED', 'off')
+    assert run(99400, ValueError(NOT_READY)) == 300
 
 
 @pytest.mark.parametrize(

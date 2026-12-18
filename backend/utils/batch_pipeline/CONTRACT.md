@@ -538,8 +538,12 @@ message is defined once in `config/record_audio.py`; bool, nonfinite or missing
 Not-ready and deterministic refusals (2026-12-03, SCA-6215; exact `ValueError`
 texts in `config/record_drain.py:FAILURE_BACKOFF_REASONS`, such as a tail or finish
 not durable yet, or a budget/size/checksum refusal) back off by the same age:
-60 s under 10 min, 300 s to 1 h, then at most 900 s, because each attempt re-lists
-the conversation and re-downloads every pack manifest. Transient store, staging,
+60 s under 10 min, 300 s to 1 h, then 900 s. With RECORD_READ_CUT_ENABLED
+(default on), empty and short-tail refusals go directly to 900 s at ten minutes
+because each attempt re-lists both buckets and can re-read Coldline media.
+For fixed raw slices the maximum listed end plus rounding slack may prove a
+short tail before download. It never proves admission. Set the switch off to
+restore the full walk, the 300 s step and empty-teardown inventory logging. Transient store, staging,
 attest and partial failures, and any other text, keep the flat 60 s. A due-now
 seal wake still wins; a late tail without one waits at most 15 min. Kill switch:
 `RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;
