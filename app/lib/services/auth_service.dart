@@ -142,6 +142,8 @@ class AuthService {
         _localDevProfileBuild = kLocalDevProfileBuild,
         _localDevCustomTokenOverride = null,
         _localDevTokenSignInOverride = null,
+        _signInWithGoogle = (() => GoogleSignIn(scopes: ['profile', 'email']).signIn()),
+        _signOutOfGoogle = _productionGoogleSignOut,
         _clock = DateTime.now;
 
   @visibleForTesting
@@ -158,6 +160,8 @@ class AuthService {
     bool localDevProfileBuild = false,
     LocalDevCustomTokenFetcher? localDevCustomToken,
     LocalDevTokenSignIn? localDevTokenSignIn,
+    Future<GoogleSignInAccount?> Function()? signInWithGoogle,
+    Future<void> Function()? signOutOfGoogle,
     DateTime Function()? clock,
   })  : _tokenGateway = tokenGateway,
         _refreshAttemptTimeout = refreshAttemptTimeout ?? _defaultRefreshAttemptTimeout,
@@ -171,6 +175,8 @@ class AuthService {
         _localDevProfileBuild = localDevProfileBuild,
         _localDevCustomTokenOverride = localDevCustomToken,
         _localDevTokenSignInOverride = localDevTokenSignIn,
+        _signInWithGoogle = signInWithGoogle ?? (() async => null),
+        _signOutOfGoogle = signOutOfGoogle ?? (() async {}),
         _clock = clock ?? DateTime.now;
 
   /// Replaces the production Firebase token gateway on the **singleton** for
@@ -232,6 +238,34 @@ class AuthService {
   final LocalDevCustomTokenFetcher? _localDevCustomTokenOverride;
   final LocalDevTokenSignIn? _localDevTokenSignInOverride;
   final DateTime Function() _clock;
+
+  /// Native Google Sign-In: account selection and clearing its cached default account.
+  final Future<GoogleSignInAccount?> Function() _signInWithGoogle;
+  final Future<void> Function() _signOutOfGoogle;
+
+  /// Sign-out only. Sign-in uses a fresh instance: a timed-out sign-out stays
+  /// queued on its instance and must never hold the next sign-in behind it.
+  static final GoogleSignIn _productionGoogleSignIn = GoogleSignIn(scopes: ['profile', 'email']);
+
+  static Future<void> _productionGoogleSignOut() async {
+    if (kIsWeb || (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+    await _productionGoogleSignIn.signOut();
+  }
+
+  /// Clears the native Google Sign-In session so the next sign-in shows the
+  /// account picker instead of silently reusing the cached account. Never
+  /// `disconnect()`: that revokes the grant and forces re-consent. A Play
+  /// Services failure must never block Firebase sign-out or sign-in.
+  Future<void> _clearGoogleSignInBestEffort() async {
+    try {
+      await _signOutOfGoogle().timeout(const Duration(seconds: 2));
+    } catch (error) {
+      Logger.debug('Google Sign-In session clear skipped: ${error.runtimeType}');
+    }
+  }
+
   FirebaseAuth get _firebaseAuth => _firebaseAuthOverride ?? FirebaseAuth.instance;
 
   Future<void> _prepareSiriBestEffort() async {
@@ -308,7 +342,10 @@ class AuthService {
   }
 
   Future<AuthCredential?> _requestGoogleMobileCredential() async {
-    final googleUser = await GoogleSignIn(scopes: ['profile', 'email']).signIn();
+    // Users who signed out on an older build, whose session expired, or who are
+    // linking Google still hold a cached account; clear it so the picker shows.
+    await _clearGoogleSignInBestEffort();
+    final googleUser = await _signInWithGoogle();
     final googleAuth = await googleUser?.authentication;
     if (googleAuth == null || (googleAuth.accessToken == null && googleAuth.idToken == null)) return null;
     return GoogleAuthProvider.credential(accessToken: googleAuth.accessToken, idToken: googleAuth.idToken);
@@ -412,6 +449,7 @@ class AuthService {
         _invalidateRefreshes();
         _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
 
   /// Credential collision and provider switching preserve their existing
@@ -420,6 +458,7 @@ class AuthService {
         await _prepareSiriBestEffort();
         handleAuthUserChanged(null);
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
 
   void _invalidateRefreshes({bool clearPhoneFirstAllowance = true}) {
@@ -728,6 +767,7 @@ class AuthService {
           return;
         }
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
     } catch (e) {
       // Local session state is already terminal and cleared. A platform sign-
@@ -744,7 +784,11 @@ class AuthService {
 
   Future<UserCredential?> authenticateWithProvider(String provider) async {
     try {
-      final oauthCredentials = await _requestOAuthCredentials(provider, useCustomToken: Env.useAuthCustomToken);
+      final oauthCredentials = await _requestOAuthCredentials(
+        provider,
+        useCustomToken: Env.useAuthCustomToken,
+        selectAccount: provider == 'google',
+      );
       if (oauthCredentials == null) return null;
       final credential = await _signInWithOAuthCredentials(oauthCredentials);
       await _updateUserPreferences(credential, provider);

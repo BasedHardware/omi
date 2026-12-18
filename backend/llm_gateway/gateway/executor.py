@@ -582,14 +582,28 @@ def _flex_first_applies(
 V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
 V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
-# Each reserve stays above the lane's 7d Standard p99 (prod 2026-12-17: memory-l1 17.9s, memories 12.6s,
-# memory-l2 10.0s); backend utils/llm/background_flex._MIN_BUDGET_MS mirrors the memories/memory-l2 values.
+# Async desktop and daily-recap lanes: Standard p95 was 4-9s (desktop) and 16s (daily-summary)
+# on 2026-12-18 (ro-prod GMP, 24h), and their callers send a 55s budget under a 60s client timeout.
+ASYNC_JOB_FLEX_LANES = frozenset(
+    {
+        'omi:auto:daily-summary',
+        'omi:auto:desktop-vertex-flash',
+        'omi:auto:desktop-vertex-flash-38',
+        'omi:auto:desktop-vertex-flash-lite',
+    }
+)
+# Each memory reserve stays above the lane's 7d Standard p99 (prod 2026-12-17: memory-l1 17.9s, memories 12.6s,
+# memory-l2 10.0s). Backend utils/llm/background_flex._MIN_BUDGET_MS mirrors the reserves.
 BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
     'omi:auto:conv-structure': 40_000,
     'omi:auto:memory-l1': 24_000,
     'omi:auto:memories': 20_000,
     'omi:auto:memory-l2': 20_000,
     V3_SUMMARY_LANE: 42_000,
+    'omi:auto:daily-summary': 30_000,
+    'omi:auto:desktop-vertex-flash': 20_000,
+    'omi:auto:desktop-vertex-flash-38': 20_000,
+    'omi:auto:desktop-vertex-flash-lite': 20_000,
 }
 BACKGROUND_FLEX_MIN_ATTEMPT_MS = 12_000
 BACKGROUND_FLEX_MAX_ATTEMPTS = 2
@@ -598,11 +612,10 @@ BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
-# A timed-out scoped Flex attempt on these lanes spends the Standard reserve instead of stopping, so a
-# background summary or memory extraction still completes. The timed-out Flex call may also bill (at Flex
-# rates); that is cheaper than dropping the work to a later retry, which pays Standard anyway.
+# Spend the Standard reserve on a scoped Flex timeout so a summary, memory extraction or async job
+# can finish. The timed-out Flex call may also bill, but a later retry would pay Standard anyway.
 MEMORY_FLEX_LANES = frozenset({'omi:auto:memory-l1', 'omi:auto:memories', 'omi:auto:memory-l2'})
-FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE}) | MEMORY_FLEX_LANES
+FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE}) | MEMORY_FLEX_LANES | ASYNC_JOB_FLEX_LANES
 
 
 def _enabled(name: str) -> bool:
@@ -624,14 +637,25 @@ def _background_flex_applies(resolved, route, credentials, max_attempts):
         return False
     params = resolved.validated_request.forwarded_params
     return (
-        route.primary.provider == 'openai'
-        and route.primary.model == LUNA_MODEL
+        _flex_ref_index(route) is not None
         and credentials.mode != CredentialMode.BYOK
         and max_attempts is None
         and not params.get('stream')
         and not params.get('tools')
         and 'service_tier' not in params
     )
+
+
+def _route_refs(route) -> list[ProviderRef]:
+    return [route.primary] if route.lane_id in DREAM_LANES else [route.primary, *route.fallbacks]
+
+
+def _flex_ref_index(route) -> int | None:
+    """The ref that may take scoped Flex: the primary when it is Luna, else a reserved route's Luna fallback."""
+    for index, ref in enumerate(_route_refs(route)):
+        if ref.provider == 'openai' and ref.model == LUNA_MODEL:
+            return index
+    return None
 
 
 async def _call_with_deadline(provider, request, provider_ref, credentials, timeout_ms):
@@ -711,7 +735,8 @@ async def _execute_route(
     enforce_deadline: bool = False,
     single_dispatch_flex: bool = False,
 ) -> ExecutorResult:
-    refs = [route.primary] if route.lane_id in DREAM_LANES else [route.primary, *route.fallbacks]
+    refs = _route_refs(route)
+    flex_index = _flex_ref_index(route) if flex_deadline is not None else None
     last_error: GatewayError | None = None
     current_fallback_reason = fallback_reason
     failed_provider_refs: list[ProviderRef] = []
@@ -740,7 +765,7 @@ async def _execute_route(
                     max_provider_attempts=max_provider_attempts,
                     fallback_reason=current_fallback_reason,
                     deadline_monotonic=deadline_monotonic,
-                    flex_deadline=flex_deadline if index == 0 else None,
+                    flex_deadline=flex_deadline if index == flex_index else None,
                     allow_legacy_flex=allow_legacy_flex,
                     enforce_deadline=enforce_deadline,
                     single_dispatch_flex=single_dispatch_flex,

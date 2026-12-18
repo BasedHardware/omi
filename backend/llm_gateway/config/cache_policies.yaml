@@ -102,12 +102,12 @@ service_tiers:
   omi:auto:conversation-v3-outline: flex
   omi:auto:conversation-v3-summary: flex
   omi:auto:conversation-v3-summary-open: standard
-  omi:auto:daily-summary: standard
+  omi:auto:daily-summary: flex
   omi:auto:daily-summary-simple: standard
   omi:auto:desktop-luna: standard
-  omi:auto:desktop-vertex-flash: standard
-  omi:auto:desktop-vertex-flash-38: standard
-  omi:auto:desktop-vertex-flash-lite: standard
+  omi:auto:desktop-vertex-flash: flex
+  omi:auto:desktop-vertex-flash-38: flex
+  omi:auto:desktop-vertex-flash-lite: flex
   omi:auto:desktop-vertex-pro: standard
   omi:auto:desktop-vertex-target: standard
   omi:auto:dream-reasoning: standard
