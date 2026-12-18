@@ -219,9 +219,10 @@ def build_digest(
                 duration_str = "1 day"
             else:
                 duration_str = f"{delta.days} days"
+            safe_id = clean_markdown_cell(item_id)
             lines.append(
                 f"- **{desc}** · Due: {due_local.strftime('%Y-%m-%d')} "
-                f"(_overdue by {duration_str}_) · `{item_id}`"
+                f"(_overdue by {duration_str}_) · {safe_id}"
             )
 
     if upcoming:
@@ -234,8 +235,9 @@ def build_digest(
         ]
         for due_dt, desc, item_id in upcoming:
             due_local = due_dt + offset
+            safe_id = clean_markdown_cell(item_id)
             lines.append(
-                f"- **{desc}** · Due: {due_local.strftime('%Y-%m-%d (%a)')} · `{item_id}`"
+                f"- **{desc}** · Due: {due_local.strftime('%Y-%m-%d (%a)')} · {safe_id}"
             )
 
     if per_day:
