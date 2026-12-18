@@ -197,7 +197,7 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         return pin
 
 
-def python_intake_reason(uid, pin, mode, policy, **exclusions: bool) -> str:
+def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> str:
     """Why an upload stays on Python: the first ``enroll_external_owner`` exclusion that holds.
 
     Keyword order is the precedence. Bounded label values for ``omi_batch_rollout_intake_total``.
@@ -209,7 +209,7 @@ def python_intake_reason(uid, pin, mode, policy, **exclusions: bool) -> str:
         return 'handback'
     if mode is not LegacySyncMode.DARK:
         return 'legacy_mode'
-    if not policy.batch_enabled:
+    if not batch_enabled:
         return 'batch_disabled'
     if not session_log_configured():
         return 'session_closed'

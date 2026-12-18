@@ -105,7 +105,7 @@ from utils.batch_pipeline import (
 )
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
-from utils.sync import lanes, legacy_dark
+from utils.sync import designed_refusal, lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
@@ -958,7 +958,8 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 return legacy_dark.fence_response(decision, total_files=len(paths), lane=lane)
             adopt = stranded_adopter(previous, owner_job_present=owner_job_present)
-        if not policy.batch_enabled and not pin.admits_go:
+        batch_enabled = policy.batch_enabled
+        if not batch_enabled and not pin.admits_go:
             # Main's owner-load filter (ramp narrowing) applies only after durable
             # dispatch ownership checks; accepted batch receipts above always drain.
             if mode is LegacySyncMode.ON:
@@ -1076,7 +1077,7 @@ async def accept_upload(
             uid,
             pin,
             mode,
-            policy,
+            batch_enabled,
             journal=admission_store is not None,
             byok=byok_enabled,
             repair=repair_job_id is not None,
@@ -1086,9 +1087,9 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        if python_reason == 'prior_content' and python_intake_refused():
+        if previous and python_intake_refused():
             # Go never adopts content a prior owner holds; the client keeps its audio and retries.
-            return sync_unavailable_response('python_intake_refused')
+            return _python_intake_refusal()
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
             return None
@@ -1999,7 +2000,7 @@ async def _repair_prior_upload(
     if previous.get('dispatch_protocol') == 'batch_v1' and previous.get('artifact_missing_units'):
         if python_intake_refused():
             # Go cannot repair a Python job; the client keeps its audio and retries.
-            return sync_unavailable_response('python_intake_refused')
+            return _python_intake_refusal()
         # A fresh owner would lose batch checkpoint identities. Repair
         # only missing spans under the original content/job binding.
         from utils.batch_pipeline.artifact_reupload import restore_upload
@@ -2007,6 +2008,12 @@ async def _repair_prior_upload(
         repair_artifacts = await run_blocking(storage_executor, artifacts_for, store)
         await restore_upload(store, uid, content_id, paths, artifacts=repair_artifacts, decode=decode, **binding)
     return None
+
+
+def _python_intake_refusal() -> JSONResponse:
+    # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
+    designed_refusal.mark_designed_refusal('python_intake_refused')
+    return sync_unavailable_response('python_intake_refused')
 
 
 def _repair_owner_matches(ledger: dict, job_id: object) -> bool:

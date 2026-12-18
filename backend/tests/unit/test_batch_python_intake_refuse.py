@@ -1,6 +1,5 @@
 """BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: the Python paths Go cannot take stop admitting."""
 
-import asyncio
 import json
 from types import SimpleNamespace
 
@@ -13,7 +12,6 @@ from utils.sync.legacy_dark import LegacySyncMode
 
 FLAG = 'BATCH_PIPELINE_PYTHON_INTAKE_REFUSE'
 PYTHON = SimpleNamespace(engine='python')
-POLICY = SimpleNamespace(batch_enabled=True)
 EXCLUSIONS = dict(
     journal=False,
     byok=False,
@@ -26,8 +24,10 @@ EXCLUSIONS = dict(
 )
 
 
-def reason(pin=PYTHON, mode=LegacySyncMode.DARK, **excluded):
-    return go_session_intake.python_intake_reason('synthetic-owner', pin, mode, POLICY, **{**EXCLUSIONS, **excluded})
+def reason(pin=PYTHON, mode=LegacySyncMode.DARK, batch_enabled=True, **excluded):
+    return go_session_intake.python_intake_reason(
+        'synthetic-owner', pin, mode, batch_enabled, **{**EXCLUSIONS, **excluded}
+    )
 
 
 def test_reason_is_the_first_enroll_exclusion_in_order():
@@ -44,6 +44,7 @@ def test_reason_without_an_exclusion_names_the_owner_gate(monkeypatch):
     monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: False)
     assert reason(pin=SimpleNamespace(engine='to_python')) == 'handback'
     assert reason(mode=LegacySyncMode.ON) == 'legacy_mode'
+    assert reason(batch_enabled=False) == 'batch_disabled'
     assert reason() == 'cohort'
     monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
     assert reason() == 'other'
@@ -70,25 +71,19 @@ async def test_refused_repair_keeps_the_original_job_and_answers_retryable_503(m
 
     monkeypatch.setattr(artifact_reupload, 'restore_upload', restore)
     previous = {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_original', 'artifact_missing_units': ['segment']}
+    marks = []
+    monkeypatch.setattr(intake.designed_refusal, 'mark_designed_refusal', marks.append)
     response = await intake._repair_prior_upload(None, previous, 'synthetic-owner', 'content', [], None, None, {})
+    assert marks == ['python_intake_refused']
     assert response.status_code == 503
     assert response.headers['retry-after'] == '30'
     assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
 
 
-@pytest.mark.asyncio
-async def test_refusing_python_intake_leaves_allowance_holds_parked(monkeypatch):
-    stop = asyncio.Event()
-    service = []
-
-    def refused():
-        stop.set()
-        return True
-
-    monkeypatch.setattr(serving, 'python_intake_refused', refused)
-    monkeypatch.setattr(serving, 'serving_for_stage', lambda stage: service.append(stage))
-    await serving._supervise_allowance_holds(stop)
-    assert service == []
+def test_refusing_python_intake_leaves_allowance_holds_parked(monkeypatch):
+    # Both the dedicated loop and the maintenance pass call this tick; it must not touch the store.
+    monkeypatch.setenv(FLAG, 'true')
+    assert serving.Serving.tick_allowance_holds(SimpleNamespace()) == 0
 
 
 @pytest.mark.parametrize('receipt,outcome', [({'outcome': 'batch'}, 'ok'), ({'outcome': 'refused'}, 'error')])

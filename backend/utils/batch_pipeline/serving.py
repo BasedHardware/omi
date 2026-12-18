@@ -288,6 +288,9 @@ class Serving:
     @with_batch_privacy_attempt
     def tick_allowance_holds(self) -> int:
         """Check one bounded due-owner batch on the shared maintenance lease."""
+        if python_intake_refused():
+            # Refusing Python intake leaves allowance-held units parked: no release, no rollback write.
+            return 0
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
         leads = self._leads(True, leader=maintenance_leader)
         self._note_recent_lead(leads, maintenance_leader)
@@ -841,10 +844,8 @@ async def _supervise_allowance_holds(stop):
     while not stop.is_set():
         started = time.monotonic()
         try:
-            # Refusing Python intake leaves allowance-held units parked: no release, no rollback write.
-            if not python_intake_refused():
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                await run_blocking(sync_executor, service.tick_allowance_holds)
+            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+            await run_blocking(sync_executor, service.tick_allowance_holds)
         except Exception as error:
             logging.getLogger(__name__).warning(
                 'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
