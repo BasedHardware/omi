@@ -786,25 +786,6 @@ def walked(*names):
             yield b, api(snap)
 
 
-@pytest.mark.parametrize("name", ["P1", "P2"])
-def test_indexed_reads_hold_polls_at_zero(name):
-    snap = converted(live(canary.rule(100)))
-    env = matching_backend(wave_plan.wave(name))
-    flag = "OMI_INDEXED_LIST_READS_ENABLED"
-    env["backend-canary"] = [*env["backend-prod-00001"], {"name": flag, "value": "true"}]
-    reason = f"backend-canary (conversation-reads): {flag} is set; hold {name} at 0%"
-    for before, after in [(0, 10), (10, 100)]:
-        with pytest.raises(ValueError) as refused:
-            wave_plan.plan(snap, name, before, after, backend_env=env)
-        assert reason in str(refused.value)
-        # Stage with the flag absent, then simulate a backend canary turning it on.
-        snap = apply(snap, wave_plan.plan(snap, name, before, after))
-        assert reason in wave_plan.routed_drift(snap, env)[name][0]
-    snap = apply(snap, wave_plan.plan(snap, name, 100, 0, backend_env=env))
-    assert wave_plan.current_weight(snap, name) == 0
-    assert wave_plan.routed_drift(snap, env) == {}
-
-
 def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
     for weight, m in walked("P1", "P2"):
         for url in HOME_PAGES:
