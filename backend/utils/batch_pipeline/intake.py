@@ -15,13 +15,8 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from config.batch_pipeline import (
-    Priority,
-    known_unsupported_batch_language,
-    language_inheritance_enabled,
-    priority_for,
-    python_intake_refused,
-)
+from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
+from config.batch_pipeline import python_intake_refused
 from config.batch_pipeline_language import (
     MULTILINGUAL_PROFILE,
     admission_language_exclusion_enabled,
@@ -39,7 +34,7 @@ from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled, decode_failure_terminal_refusal_enabled
 from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
-from config.go_batch import external_session_cohort_contains, session_log_configured, step0_session_cohort_contains
+from config.go_batch import session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
 from config.policy.kill_switches import cloud_admission_enabled
@@ -809,29 +804,6 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
-def python_intake_reason(uid, pin, mode, policy, **exclusions: bool) -> str:
-    """Why an upload stays on Python: the first ``enroll_external_owner`` exclusion that holds.
-
-    Keyword order is the precedence. Bounded label values for ``omi_batch_rollout_intake_total``.
-    """
-    for reason, excluded in exclusions.items():
-        if excluded:
-            return reason
-    if pin.engine != 'python':
-        return 'handback'
-    if mode is not LegacySyncMode.DARK:
-        return 'legacy_mode'
-    if not policy.batch_enabled:
-        return 'batch_disabled'
-    if not session_log_configured():
-        return 'session_closed'
-    if step0_session_cohort_contains(uid):
-        return 'step0'
-    if not external_session_cohort_contains(uid):
-        return 'cohort'
-    return 'other'
-
-
 async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligible, replay, policy):
     if (
         not previous
@@ -1100,7 +1072,7 @@ async def accept_upload(
                 evidence=evidence,
             )
         phase = 'route_selection'
-        python_reason = python_intake_reason(
+        python_reason = go_session_intake.python_intake_reason(
             uid,
             pin,
             mode,

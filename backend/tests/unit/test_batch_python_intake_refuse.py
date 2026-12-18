@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from config import batch_pipeline_coalescing
-from utils.batch_pipeline import go_engine, intake, serving
+from utils.batch_pipeline import go_engine, go_session_intake, intake, serving
 from utils.observability import batch_rollout
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -27,7 +27,7 @@ EXCLUSIONS = dict(
 
 
 def reason(pin=PYTHON, mode=LegacySyncMode.DARK, **excluded):
-    return intake.python_intake_reason('synthetic-owner', pin, mode, POLICY, **{**EXCLUSIONS, **excluded})
+    return go_session_intake.python_intake_reason('synthetic-owner', pin, mode, POLICY, **{**EXCLUSIONS, **excluded})
 
 
 def test_reason_is_the_first_enroll_exclusion_in_order():
@@ -39,13 +39,13 @@ def test_reason_is_the_first_enroll_exclusion_in_order():
 
 
 def test_reason_without_an_exclusion_names_the_owner_gate(monkeypatch):
-    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(intake, 'step0_session_cohort_contains', lambda uid: False)
-    monkeypatch.setattr(intake, 'external_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: False)
     assert reason(pin=SimpleNamespace(engine='to_python')) == 'handback'
     assert reason(mode=LegacySyncMode.ON) == 'legacy_mode'
     assert reason() == 'cohort'
-    monkeypatch.setattr(intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
     assert reason() == 'other'
 
 
