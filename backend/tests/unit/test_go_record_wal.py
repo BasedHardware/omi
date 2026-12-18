@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 import pytest
 
+from config import go_batch
 from config.go_batch import record_wal_route_enabled
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
@@ -35,6 +36,12 @@ TARGET = dict(
 OWNER = dict(batch_engine='go', batch_engine_epoch=3, go_batch_external=True)
 
 
+class SyntheticStore(FirestoreStore):
+    def run_read_only(self, body, *, deadline=None):
+        # StrictFirestore supports transactional reads but not the gRPC snapshot transport.
+        return self.run(body)
+
+
 @pytest.fixture
 def reads(monkeypatch):
     seen = []
@@ -52,11 +59,12 @@ def reads(monkeypatch):
 def enabled(monkeypatch):
     monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
-    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic')
+    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
+    monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
 
 
@@ -84,8 +92,7 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
             ('users', UID, 'conversations', CID): target,
         }
     )
-    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
-    monkeypatch.setattr(store, 'run_read_only', store.run)
+    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
     content = 'a' * 64
     calls = []
 
@@ -108,10 +115,8 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
         return PIN
 
     monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
-    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', enroll)
-    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *a, **kw: (None, False, None))
     monkeypatch.setattr(batch_coverage, 'decode_for_intake', lambda *a, **kw: iter([UNIT]))
     monkeypatch.setattr(go_session, '_call', submit)
     if kind == 'repair':
@@ -195,8 +200,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
             ),
         }
     )
-    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
-    monkeypatch.setattr(store, 'run_read_only', store.run)
+    store = SyntheticStore('batch_pipeline_dev', firestore_client=client)
     monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
     if fault == 'off':
         monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE')
@@ -268,8 +272,6 @@ def test_group_cannot_claim_after_pin(enabled):
 
 def test_pin_cannot_strand_held_group(monkeypatch, enabled):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    monkeypatch.setattr(pins, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(pins, 'session_cohort_contains', lambda uid: True)
     monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
     client = StrictFirestore({('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}})
     with pytest.raises(pins.GoCohortRefused, match='coalescing'):
