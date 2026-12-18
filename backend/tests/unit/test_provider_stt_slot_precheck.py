@@ -1,0 +1,129 @@
+"""Margin 50 row #20: a provider-STT unit that waited for a vendor slot looks again before its fenced read.
+
+Slot waits were ~1.62M/day of 1.70M provider-STT deferrals; each re-ran the privacy walk and the funding
+check (~15 Firestore reads) only to find every vendor still full.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests.unit.test_batch_vendor_overflow_pump import (  # noqa: F401  # fixtures and helpers
+    NOW,
+    ENTER,
+    OWNERS,
+    Clock,
+    NoAudio,
+    Outbox,
+    _env,
+    gpu_unit,
+    health,
+    run,
+    store,
+)
+from database.outbox_provider_stt import _claim
+from utils.batch_pipeline import provider_stt as stt
+from utils.batch_pipeline import vendor_health as vh
+from utils.batch_pipeline.provider_stt import SLOT_RETRY_SECONDS, SLOT_WAIT_CAUSE, ProviderSttStage
+
+
+def waiting_unit(store, h):
+    """A moved unit whose pump reservation lapsed, with both vendor slots held by other work."""
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1
+    h.clock.now += vh.SLOT_LEASE_SECONDS
+    assert h.reserve_slot('modulate', 'other') and h.reserve_slot('soniox', 'other')
+
+
+def stage(store, h, *, waited):
+    s = ProviderSttStage(store, NoAudio(), allowed=lambda *_: True, health=h, clock=Clock(NOW + 5), armed=lambda: True)
+    s.slot_waited = waited
+    return s
+
+
+def fenced_reads(s, monkeypatch):
+    calls = []
+    original = s.protocol.read
+    monkeypatch.setattr(s.protocol, 'read', lambda segment_id: calls.append(segment_id) or original(segment_id))
+    return calls
+
+
+def test_a_slot_wait_records_its_cause(store):
+    h = health(limits={'modulate': 1, 'soniox': 1})
+    waiting_unit(store, h)
+    outcome = stage(store, h, waited=False).run('u')
+    assert (outcome.outcome, outcome.reason, outcome.defer_cause) == ('deferred', 'not_due', SLOT_WAIT_CAUSE)
+
+
+def test_a_repeat_wait_skips_the_fenced_read(store, monkeypatch):
+    monkeypatch.delenv(stt.SLOT_PRECHECK_ENV, raising=False)
+    h = health(limits={'modulate': 1, 'soniox': 1})
+    waiting_unit(store, h)
+    s = stage(store, h, waited=True)
+    reads = fenced_reads(s, monkeypatch)
+    outcome = s.run('u')
+    assert (outcome.outcome, outcome.defer_cause) == ('deferred', SLOT_WAIT_CAUSE)
+    assert NOW + 5 + SLOT_RETRY_SECONDS <= outcome.available_at <= NOW + 5 + 2 * SLOT_RETRY_SECONDS
+    assert reads == []
+
+
+def test_a_free_slot_takes_the_full_path(store, monkeypatch):
+    monkeypatch.delenv(stt.SLOT_PRECHECK_ENV, raising=False)
+    h = health(limits={'modulate': 2, 'soniox': 1})
+    waiting_unit(store, h)
+    s = stage(store, h, waited=True)
+    reads = fenced_reads(s, monkeypatch)
+    with pytest.raises(AssertionError, match='must not read its audio'):
+        s.run('u')  # the precheck found a free slot: fenced read, funding, slot taken, then the audio
+    assert reads == ['u']
+
+
+def test_kill_switch_restores_the_fenced_read(store, monkeypatch):
+    monkeypatch.setenv(stt.SLOT_PRECHECK_ENV, 'off')
+    h = health(limits={'modulate': 1, 'soniox': 1})
+    waiting_unit(store, h)
+    s = stage(store, h, waited=True)
+    reads = fenced_reads(s, monkeypatch)
+    assert s.run('u').defer_cause == SLOT_WAIT_CAUSE
+    assert reads == ['u']
+
+
+def test_a_first_delivery_keeps_the_fenced_read(store, monkeypatch):
+    monkeypatch.delenv(stt.SLOT_PRECHECK_ENV, raising=False)
+    h = health(limits={'modulate': 1, 'soniox': 1})
+    waiting_unit(store, h)
+    s = stage(store, h, waited=False)
+    reads = fenced_reads(s, monkeypatch)
+    s.run('u')
+    assert reads == ['u']
+
+
+def test_slots_full_answers_false_on_any_doubt():
+    h = health(limits={'modulate': 1})
+    assert not h.slots_full('modulate', 'u')  # free
+    assert h.reserve_slot('modulate', 'other')
+    assert h.slots_full('modulate', 'u')
+    assert not h.slots_full('modulate', 'other')  # the holder may adopt its own slot
+    assert not health(limits={'modulate': 1}, enabled=False).slots_full('modulate', 'u')
+
+    class Broken(vh.MemoryStore):
+        def slots_in_use(self, service, now):
+            raise RuntimeError('store down')
+
+    assert not health(shared=Broken(), limits={'modulate': 1}).slots_full('modulate', 'u')
+
+
+def test_the_claim_carries_the_previous_defer_cause():
+    row = {
+        'segment_id': 's',
+        'lease_token': 't',
+        'task_token': 'w',
+        'attempts': 1,
+        'lease_until': 0.0,
+        'owner_id': 'synthetic-owner',
+        'deferred_reason': SLOT_WAIT_CAUSE,
+    }
+    claim = _claim(row)
+    assert stt._slot_waited(claim)
+    assert not stt._slot_waited(_claim({**row, 'deferred_reason': 'not_due'}))
+    assert not stt._slot_waited(SimpleNamespace(payload={'segment_id': 's'}))
