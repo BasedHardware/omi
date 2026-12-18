@@ -113,6 +113,29 @@ final class ShellListeningModeMenuTests: XCTestCase {
     XCTAssertEqual(recorder.permissionRequests, 1)
   }
 
+  func testSelectingOffRemembersAnExistingAlwaysBeforeUpdatingAppStorage() {
+    let suite = "ShellListeningModeMenuTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("always", forKey: AudioRecordingModePreference.modeKey)
+    let preference = AudioRecordingModePreference(defaults: defaults)
+    let appState = AppState()
+    let outcome = CaptureListeningLogic.selectListeningMode(
+      .off, appState: appState,
+      audioRecordingModeRaw: Binding(
+        get: { defaults.string(forKey: AudioRecordingModePreference.modeKey) ?? "" },
+        set: { defaults.set($0, forKey: AudioRecordingModePreference.modeKey) }),
+      isTogglingListening: .constant(false),
+      effects: .init(
+        requestMicrophonePermission: { _ in XCTFail("Turning off must not request permission") },
+        persist: { preference.mode = $0 },
+        track: { _ in }))
+    XCTAssertEqual(outcome, .apply(.off))
+    XCTAssertEqual(preference.mode, .off)
+    preference.setEnabled(true)
+    XCTAssertEqual(preference.mode, .always)
+  }
+
   // MARK: The menu's rows
 
   /// The menu lists every declared mode, in order, then the settings link last. A mode the menu does

@@ -95,12 +95,11 @@ enum SystemCaptureControls {
     }
 
     let current = AssistantSettings.shared.audioRecordingMode
-    let requested: AssistantSettings.AudioRecordingMode = enabled ? (current == .off ? .onlyMeetings : current) : .off
     let shouldRequestPermission = AudioRecordingPermissionTransitionPolicy.shouldRequestPermission(
       currentMode: current,
-      requestedMode: requested,
+      requestedMode: enabled ? AssistantSettings.shared.resumedAudioRecordingMode : .off,
       permissionGranted: AudioCaptureService.checkPermission())
-    AssistantSettings.shared.audioRecordingMode = requested
+    AssistantSettings.shared.setAudioRecordingEnabled(enabled)
     if shouldRequestPermission {
       AppState.current?.requestMicrophonePermission()
     }
