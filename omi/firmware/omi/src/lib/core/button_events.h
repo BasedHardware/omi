@@ -97,16 +97,17 @@ static bool button_event_can_retry(int err)
     return err == -ENOMEM || err == -EAGAIN || err == -ENOBUFS || err == -EBUSY;
 }
 
-/* Returns 0 when queued, -ENOTCONN with no connection, -EACCES when the client
+/* Sends `event` stamped with `uptime_ms` (the GPIO sample time for edges).
+ * Returns 0 when queued, -ENOTCONN with no connection, -EACCES when the client
  * has not subscribed or the link is not admitted (OMI_LINK_ADMITTED), -ECANCELED
- * after 6, or the last bt_gatt_notify() error. */
-static int button_event_send(uint8_t event, uint32_t budget_ms)
+ * after 6, or the last bt_gatt_notify() error. Retries sleep, so callers must
+ * not read the clock after this for gesture timing. */
+static int button_event_send_at(uint8_t event, uint32_t budget_ms, uint32_t uptime_ms)
 {
     if (button_power_off_announced) {
         return -ECANCELED;
     }
     uint16_t seq = ++button_event_seq;
-    uint32_t uptime_ms = k_uptime_get_32();
     uint8_t payload[BUTTON_EVENT_LEN] = {
         event,
         0,
@@ -138,13 +139,18 @@ static int button_event_send(uint8_t event, uint32_t budget_ms)
     return err;
 }
 
-/*
- * Call once per poll, before omi_button_fsm_step(), with the same sampled level.
- * Latches the power-off hold for the press, emits raw edges and the hold tick.
- */
-static void button_events_sample(struct omi_button_fsm *fsm, bool pressed)
+static int button_event_send(uint8_t event, uint32_t budget_ms)
 {
-    int64_t now = k_uptime_get();
+    return button_event_send_at(event, budget_ms, k_uptime_get_32());
+}
+
+/*
+ * Call once per poll, before omi_button_fsm_step(), with the same sampled level
+ * and the same now_ms the state machine gets. Latches the power-off hold for the
+ * press, emits raw edges and the hold tick.
+ */
+static void button_events_sample(struct omi_button_fsm *fsm, bool pressed, int64_t now)
+{
     bool edge = pressed != button_events_last_level;
 
     /* The hold is read while the button is up and on the press edge itself,
@@ -163,7 +169,8 @@ static void button_events_sample(struct omi_button_fsm *fsm, bool pressed)
             button_events_hold_ticked = false;
         }
         LOG_INF("button event %d", pressed ? BUTTON_EVENT_PRESS : BUTTON_EVENT_RELEASE);
-        (void) button_event_send(pressed ? BUTTON_EVENT_PRESS : BUTTON_EVENT_RELEASE, BUTTON_EDGE_EVENT_BUDGET_MS);
+        (void) button_event_send_at(
+            pressed ? BUTTON_EVENT_PRESS : BUTTON_EVENT_RELEASE, BUTTON_EDGE_EVENT_BUDGET_MS, (uint32_t) now);
     }
 
     /* The hold setting is invisible on the device: one tick at the default 3 s

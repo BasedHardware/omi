@@ -302,8 +302,11 @@ void check_button_level(struct k_work *work_item)
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
 
-    button_events_sample(&button_gesture_fsm, pressed);
-    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, k_uptime_get());
+    /* One timestamp per GPIO sample: a notify retry in button_events_sample()
+     * must not shift gesture timing (a tap must not become a hold). */
+    int64_t now_ms = k_uptime_get();
+    button_events_sample(&button_gesture_fsm, pressed, now_ms);
+    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, now_ms);
 
     switch (ev) {
     case OMI_BTN_EV_SINGLE_TAP:

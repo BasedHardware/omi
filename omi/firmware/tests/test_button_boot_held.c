@@ -625,6 +625,44 @@ static void test_legacy_characteristic_unchanged_with_events(void)
     CHECK(test_conn.refs == 0);
 }
 
+/* Review (Dec 18): gesture timing comes from the GPIO sample, not from after the
+ * event notify. A 298 ms tap whose release notify needs two retries (4 ms of
+ * sleeps) must still be a single tap on 23BA7925, exactly like the same tap with
+ * no retries, and the release event carries the sample time. */
+static void run_tap_near_threshold(bool release_retries, uint32_t *release_uptime, int64_t *release_sample)
+{
+    start_released();
+    subscribe_events();
+    sim_btn_pin = 1;
+    step_poll(BUTTON_CHECK_INTERVAL);
+    if (release_retries) {
+        event_notify_errs[0] = -ENOMEM;
+        event_notify_errs[1] = -ENOMEM;
+        event_notify_err_count = 2;
+    }
+    sim_btn_pin = 0;
+    *release_sample = z_stub_now_ms + TAP_THRESHOLD - 2;
+    step_poll(TAP_THRESHOLD - 2);
+    poll_ms(800);
+    CHECK(notify_count == 1);
+    CHECK(last_notify_code == SINGLE_TAP);
+    CHECK_EVENTS(BUTTON_EVENT_PRESS, BUTTON_EVENT_RELEASE);
+    *release_uptime = event_log[1].uptime_ms;
+    CHECK(test_conn.refs == 0);
+}
+
+static void test_notify_retry_does_not_shift_gesture_timing(void)
+{
+    uint32_t uptime_clean, uptime_retry;
+    int64_t sample_clean, sample_retry;
+    run_tap_near_threshold(false, &uptime_clean, &sample_clean);
+    CHECK(event_notify_calls == 2);
+    run_tap_near_threshold(true, &uptime_retry, &sample_retry);
+    CHECK(event_notify_calls == 4);
+    CHECK(uptime_clean == (uint32_t) sample_clean);
+    CHECK(uptime_retry == (uint32_t) sample_retry);
+}
+
 /* 6 is queued before the power-off request, only on the events service, and
  * nothing follows it. */
 static void test_power_off_pending_precedes_request(void)
@@ -901,6 +939,7 @@ int main(void)
     test_jammed_boot_hold_then_release_and_gestures(true);
     test_released_at_boot_long_press_works_immediately();
     test_legacy_characteristic_unchanged_with_events();
+    test_notify_retry_does_not_shift_gesture_timing();
     test_power_off_pending_precedes_request();
     test_power_off_hold_boundaries();
     test_hold_latched_per_press();
