@@ -247,6 +247,24 @@ void main() {
     expect(listener.messages, ['probe_ack']);
   });
 
+  test('counts every server frame and heartbeat per connection', () async {
+    expect(await socket.connect(), isTrue);
+    echoPeerMessages = false;
+    listener.messageReceived = Completer<void>();
+    peers.single.add('ping');
+    peers.single.add('{"type":"probe"}');
+    await listener.messageReceived!.future.timeout(const Duration(seconds: 5));
+    expect(socket.serverFrames, 2);
+    expect(socket.serverHeartbeats, 1);
+
+    listener.connectionClosed = Completer<void>();
+    unawaited(peers.last.close(WebSocketStatus.goingAway));
+    await listener.connectionClosed!.future;
+    expect(await socket.connect(), isTrue);
+    expect(socket.serverFrames, 0);
+    expect(socket.serverHeartbeats, 0);
+  });
+
   test('synchronous stop from onConnected closes once and does not retain a channel', () async {
     listener.onConnect = () => unawaited(socket.stop());
     expect(await socket.connect(), isFalse);

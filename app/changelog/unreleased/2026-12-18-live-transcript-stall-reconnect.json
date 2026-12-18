@@ -1,0 +1,3 @@
+{
+  "change": "Live transcription now reconnects on its own when it stops responding while your Omi is recording, instead of staying silent until you pause and resume."
+}
