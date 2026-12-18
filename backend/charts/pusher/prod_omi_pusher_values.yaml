@@ -241,7 +241,7 @@ env:
   - name: BATCH_LIVE_STT_RETIRE_PERCENT
     value: "0"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: "false"
+    value: "true"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED

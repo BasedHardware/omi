@@ -3436,7 +3436,7 @@ environments:
             value: '100'
           REVIEW_SURFACE_MODE: {value: 'on', category: rollout}
           BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED: {value: 'false', category: rollout}
-          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED: {value: 'false', category: rollout}
@@ -3451,6 +3451,7 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
           FIRESTORE_DATABASE_ID:
             value: omi-uc1
             category: service_discovery
@@ -3747,7 +3748,7 @@ environments:
           BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_PROJECTION_TIMING_ENABLED: {value: 'false', category: rollout}
           BATCH_LIVE_STT_RETIRE_PERCENT: {value: '0', category: rollout}
-          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
+          BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
@@ -4641,7 +4642,7 @@ environments:
               category: ops_kill
               value: '100'
             BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED: {value: 'false', category: rollout}
-            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED: {value: 'true', category: rollout}
@@ -5378,7 +5379,7 @@ environments:
               category: ops_kill
               value: '100'
             BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED: {value: 'false', category: rollout}
-            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED: {value: 'true', category: rollout}
@@ -6082,7 +6083,7 @@ environments:
             PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
             PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
             BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED: {value: 'false', category: rollout}
-            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED: {value: 'true', category: rollout}
@@ -6754,7 +6755,7 @@ environments:
             PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
             PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
             BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED: {value: 'true', category: rollout}
-            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED: {value: 'true', category: rollout}

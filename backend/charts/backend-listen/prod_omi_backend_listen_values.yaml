@@ -323,7 +323,9 @@ env:
   - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: 'false'
+    value: "true"
+  - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
+    value: "true"
   - name: BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED
