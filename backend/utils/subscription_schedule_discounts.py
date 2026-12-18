@@ -123,19 +123,6 @@ def active_subscription_discounts(stripe_sub: Mapping, *, stripe_module=stripe) 
     return ordered
 
 
-def active_subscription_discount_refs(stripe_sub: Mapping, *, stripe_module=stripe) -> list[dict]:
-    """Build Stripe ``discounts`` modify entries that preserve currently active subscription discounts."""
-    refs: list[dict] = []
-    for discount in active_subscription_discounts(stripe_sub, stripe_module=stripe_module):
-        discount_id = _id_or_str(discount)
-        coupon_id = discount_coupon_id(discount)
-        if discount_id:
-            refs.append({'discount': discount_id})
-        elif coupon_id:
-            refs.append({'coupon': coupon_id})
-    return refs
-
-
 def phase_has_discount(phase: Mapping) -> bool:
     """Return True if a schedule phase has any phase-level or item-level discount."""
     if phase.get('coupon'):
@@ -846,3 +833,23 @@ def release_attached_schedules(stripe_sub: Mapping, *, stripe_module=stripe) -> 
             except Exception as e:
                 logger.error(f"Error releasing subscription schedule {schedule.id}: {sanitize(str(e))}")
     return released
+
+
+def has_existing_discount(stripe_sub: Mapping, *, stripe_module=stripe) -> bool:
+    """Return True if ``stripe_sub`` or a schedule attached to it already carries a discount.
+
+    Mirrors the redemption endpoint's one-discount rule. Reads only; a failed schedule list raises
+    so a caller adding a new promotion code fails closed.
+    """
+    if stripe_sub.get('discounts') or stripe_sub.get('discount'):
+        return True
+    customer_id = stripe_sub.get('customer')
+    sub_id = stripe_sub.get('id')
+    if not customer_id or not sub_id:
+        return False
+    schedules = stripe_module.SubscriptionSchedule.list(customer=customer_id, limit=10)
+    for schedule in schedules.data:
+        if schedule.status in ACTIVE_SCHEDULE_STATUSES and getattr(schedule, 'subscription', None) == sub_id:
+            if any(phase_has_discount(p) for p in active_schedule_phases(schedule_to_dict(schedule))):
+                return True
+    return False

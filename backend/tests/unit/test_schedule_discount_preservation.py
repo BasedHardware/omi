@@ -240,7 +240,14 @@ def test_unconsumed_once_or_forever_discount_with_no_end_carries_to_phase_1(monk
     assert phases[1]['discounts'] == [{'discount': 'di_once_unconsumed'}]
 
 
-def test_existing_discount_combines_with_new_promotion_code_on_phase_1(monkeypatch):
+def _assert_no_stripe_writes(env):
+    env.sub_modify.assert_not_called()
+    env.schedule_create.assert_not_called()
+    env.schedule_modify.assert_not_called()
+    env.schedule_release.assert_not_called()
+
+
+def test_new_promotion_code_with_existing_discount_is_refused_on_interval_schedule(monkeypatch):
     now = int(time.time())
     existing = {
         'id': 'di_existing',
@@ -259,10 +266,9 @@ def test_existing_discount_combines_with_new_promotion_code_on_phase_1(monkeypat
         json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
     )
 
-    assert response.status_code == 200, response.text
-    phases = env.schedule_modify.call_args.kwargs['phases']
-    assert phases[0]['discounts'] == [{'discount': 'di_existing'}]
-    assert phases[1]['discounts'] == [{'discount': 'di_existing'}, {'promotion_code': 'promo_extra_10'}]
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == 'A discount is already applied to your plan.'
+    _assert_no_stripe_writes(env)
 
 
 def test_schedule_modify_failure_releases_newly_created_schedule(monkeypatch):
@@ -568,7 +574,7 @@ def test_annual_to_monthly_downgrade_does_not_carry_prior_phase1_coupon(monkeypa
     assert 'discounts' not in phases[1]
 
 
-def test_trial_and_cross_plan_modify_preserve_active_discount_when_adding_promo_code(monkeypatch):
+def test_new_promotion_code_with_existing_discount_is_refused_on_trial_interval_swap(monkeypatch):
     now = int(time.time())
     trial_end = now + 5 * 86400
     active_disc = {
@@ -594,14 +600,11 @@ def test_trial_and_cross_plan_modify_preserve_active_discount_when_adding_promo_
         json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
     )
 
-    assert response.status_code == 200, response.text
-    assert env.sub_modify.call_args.kwargs['discounts'] == [
-        {'discount': 'di_active_1'},
-        {'promotion_code': 'promo_extra_10'},
-    ]
+    assert response.status_code == 409, response.text
+    _assert_no_stripe_writes(env)
 
 
-def test_cross_plan_modify_preserves_active_discount_when_adding_promo_code(monkeypatch):
+def test_new_promotion_code_with_existing_discount_is_refused_on_cross_plan_change(monkeypatch):
     now = int(time.time())
     active_disc = {
         'id': 'di_active_plus',
@@ -622,11 +625,69 @@ def test_cross_plan_modify_preserves_active_discount_when_adding_promo_code(monk
         json={'price_id': PRO_MONTH, 'promotion_code': 'EXTRA10'},
     )
 
+    assert response.status_code == 409, response.text
+    _assert_no_stripe_writes(env)
+
+
+def test_new_promotion_code_with_discount_only_on_attached_schedule_is_refused(monkeypatch):
+    now = int(time.time())
+    period_start = now - 5 * 86400
+    period_end = now + 25 * 86400
+    prior_schedule = SimpleNamespace(
+        id='sched_old',
+        status='active',
+        subscription='sub_fixture',
+        current_phase={'start_date': period_start, 'end_date': period_end},
+        phases=[
+            {'start_date': period_start, 'end_date': period_end, 'discounts': [], 'items': []},
+            {
+                'start_date': period_end,
+                'end_date': period_end + 365 * 86400,
+                'discounts': [{'coupon': PREPAID_COUPON, 'discount': None, 'promotion_code': None}],
+                'items': [],
+            },
+        ],
+    )
+    env = _build_env(monkeypatch, existing_schedules=[prior_schedule], promos={'EXTRA10': 'promo_extra_10'})
+
+    response = env.client.post(
+        '/v1/payments/upgrade-subscription',
+        json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
+    )
+
+    assert response.status_code == 409, response.text
+    _assert_no_stripe_writes(env)
+
+
+def test_new_promotion_code_without_existing_discount_is_applied(monkeypatch):
+    env = _build_env(
+        monkeypatch,
+        plan=PlanType.plus,
+        current_price_id=PLUS_MONTH,
+        promos={'EXTRA10': 'promo_extra_10'},
+    )
+
+    response = env.client.post(
+        '/v1/payments/upgrade-subscription',
+        json={'price_id': PRO_MONTH, 'promotion_code': 'EXTRA10'},
+    )
+
     assert response.status_code == 200, response.text
-    assert env.sub_modify.call_args.kwargs['discounts'] == [
-        {'discount': 'di_active_plus'},
-        {'promotion_code': 'promo_extra_10'},
-    ]
+    assert env.sub_modify.call_args.kwargs['discounts'] == [{'promotion_code': 'promo_extra_10'}]
+
+
+def test_new_promotion_code_without_existing_discount_lands_on_schedule_phase_1(monkeypatch):
+    env = _build_env(monkeypatch, promos={'EXTRA10': 'promo_extra_10'})
+
+    response = env.client.post(
+        '/v1/payments/upgrade-subscription',
+        json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
+    )
+
+    assert response.status_code == 200, response.text
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    assert 'discounts' not in phases[0]
+    assert phases[1]['discounts'] == [{'promotion_code': 'promo_extra_10'}]
 
 
 def test_schedule_create_failure_restores_prior_schedule_and_preserves_end_behavior(monkeypatch):
@@ -705,7 +766,7 @@ def test_restore_released_schedule_releases_orphan_when_restore_modify_fails(mon
     assert released_ids == ['sched_old', 'sched_orphan_restore']
 
 
-def test_verify_schedule_phase1_discounts_catches_partial_drop_of_stacked_discounts(monkeypatch):
+def test_verify_schedule_phase1_discounts_catches_dropped_phase_1_discount(monkeypatch):
     now = int(time.time())
     existing = {
         'id': 'di_existing',
@@ -713,24 +774,14 @@ def test_verify_schedule_phase1_discounts_catches_partial_drop_of_stacked_discou
         'start': now - 60,
         'end': now + 365 * 86400,
     }
-    env = _build_env(
-        monkeypatch,
-        sub_extra={'discount': existing, 'discounts': ['di_existing']},
-        promos={'EXTRA10': 'promo_extra_10'},
-    )
-    # 2 discounts expected on Phase 1, Stripe returns only 1 -> fail closed & rollback.
+    env = _build_env(monkeypatch, sub_extra={'discount': existing, 'discounts': ['di_existing']})
+    # 1 discount expected on Phase 1, Stripe returns none -> fail closed & rollback.
     env.schedule_modify.return_value = SimpleNamespace(
         id='sched_new',
-        phases=[
-            {'discounts': [{'discount': 'di_existing'}]},
-            {'discounts': [{'promotion_code': 'promo_extra_10'}]},
-        ],
+        phases=[{'discounts': [{'discount': 'di_existing'}]}, {'discounts': []}],
     )
 
-    response = env.client.post(
-        '/v1/payments/upgrade-subscription',
-        json={'price_id': PRO_YEAR, 'promotion_code': 'EXTRA10'},
-    )
+    response = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_YEAR})
 
     assert response.status_code == 500
     env.schedule_release.assert_called_once_with('sched_new')

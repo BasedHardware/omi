@@ -1300,6 +1300,9 @@ def upgrade_subscription_endpoint(
             if not promo_list.data:
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
             resolved_promo_id = promo_list.data[0].id
+            # One discount per plan, as on the redemption endpoint: never stack or replace one.
+            if schedule_discounts.has_existing_discount(stripe_sub, stripe_module=stripe):
+                raise HTTPException(status_code=409, detail="A discount is already applied to your plan.")
 
         # Check before releasing a schedule or swapping plans. A cross-plan change also preserves a running trial.
         trialing = stripe_sub.get('status') == 'trialing'
@@ -1337,9 +1340,8 @@ def upgrade_subscription_endpoint(
                 modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date, coupon_id))
 
             try:
-                if resolved_promo_id:
-                    active_refs = schedule_discounts.active_subscription_discount_refs(stripe_sub, stripe_module=stripe)
-                    modify_params['discounts'] = [*active_refs, {'promotion_code': resolved_promo_id}]
+                if resolved_promo_id:  # has_existing_discount refused any existing discount above
+                    modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
                 updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
             except Exception:
                 schedule_discounts.restore_if_needed(stripe_sub['id'], ctx, stripe_module=stripe)
