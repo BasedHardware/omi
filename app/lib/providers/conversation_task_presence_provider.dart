@@ -5,15 +5,18 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/http/api/conversation_tasks.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 typedef TaskPresenceFetcher = Future<ApiResult<Map<String, bool>>> Function(List<String> ids, bool Function() canSend);
 
 /// One bounded, account-owned presence reader shared by all visible Home rows.
-/// Canonical task mutations and conversation refreshes invalidate it; summary
-/// suggestions never authorize a badge. Failures stay unknown and retryable.
+/// Canonical task mutations and a list read that changes a row's badge inputs
+/// ([taskPresenceRowsKey]) invalidate it; summary suggestions never authorize a
+/// badge. Failures stay unknown and retryable.
 class ConversationTaskPresenceProvider extends ChangeNotifier {
   ConversationTaskPresenceProvider({AuthService? auth, TaskPresenceFetcher? fetch})
       : _auth = auth ?? AuthService.instance,
@@ -162,15 +165,42 @@ class ConversationTaskPresenceProvider extends ChangeNotifier {
   }
 }
 
+/// Remote kill switch: `true` restores re-reading every badge whenever a list read renews the
+/// row objects or toggles its loading state (one `task-presence` POST per list read).
+const taskPresenceIdentityKeyFlag = 'task_presence_identity_key';
+
+bool _identityKey() {
+  try {
+    return AnalyticsManager().isBooleanFeatureEnabledCached(taskPresenceIdentityKeyFlag);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// What a task badge can depend on in a row: membership, visibility and the pipeline state a
+/// server-created task follows. A list read that returns the same rows changes none of it.
+@visibleForTesting
+int taskPresenceRowsKey(List<ServerConversation> rows) => Object.hashAll(rows.map((c) =>
+    Object.hash(c.id, c.status, c.v3?.tileState, c.deleted, c.discarded, c.isLocked, c.structured.actionItems.length)));
+
 extension on ConversationProvider {
-  Object get _taskPresenceInputs => (
-        conversations,
-        conversations.length,
-        searchedConversations,
-        searchedConversations.length,
-        processingConversations,
-        processingConversations.length,
-        isFetchingConversations,
-        isLoadingConversations,
+  Object get _taskPresenceInputs {
+    if (!_identityKey()) {
+      return (
+        taskPresenceRowsKey(conversations),
+        taskPresenceRowsKey(searchedConversations),
+        taskPresenceRowsKey(processingConversations),
       );
+    }
+    return (
+      conversations,
+      conversations.length,
+      searchedConversations,
+      searchedConversations.length,
+      processingConversations,
+      processingConversations.length,
+      isFetchingConversations,
+      isLoadingConversations,
+    );
+  }
 }
