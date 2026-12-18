@@ -4,14 +4,14 @@ DESIGN: SCA-6215. After a committed empty teardown, log retention without
 enumerating object versions. For complete admission only, refuse a provably
 short inventory before decoding when every reference selects a fixed sample
 slice. Keep full discovery and validation on all potential successes. Empty
-and short captures aged at least ten minutes use the existing 15-minute
-ceiling. Leave seal wakes, overflow handling, partial polls, sweeps, staging
+and short captures keep the 300-second retry at ages 10–60 minutes even
+without a seal wake. Leave seal wakes, overflow handling, partial polls, sweeps, staging
 retention and cleanup authority unchanged.
 
 Release backend-integration and lifecycle callers. Compare matched intake
 hours and a full serving day. Expect fewer LIST and Coldline payload attempts
 without lower admissions, higher pending age or playback regressions.
-Rollback with RECORD_READ_CUT_ENABLED=off. Existing delays expire within 15 minutes.
+Rollback with RECORD_READ_CUT_ENABLED=off.
 
 ```promql
 sum by(caller,kind,storage_class)(increase(omi_private_sync_call_total[1h]))
