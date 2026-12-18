@@ -167,13 +167,12 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 	}
 	if err == nil && purgeStaging {
 		// E2EE and sync-off forbid publishing text the session has not flushed.
-		// A flush clears dirty_since under the session lock, so a chunk settled
-		// at or after it was never published. Published chunks stay, so a later
-		// flush cannot truncate the conversation. A deletion grace keeps its
-		// unpublished text for a restore; the account purge erases it.
+		// Settlement stamps the result with the session revision, even for
+		// the first chunk written before dirty_since. Keep flushed results
+		// for rebuild and leave deletion-grace results available for restore.
 		_, err = tx.Exec(ctx, `UPDATE session_chunks c SET result=NULL FROM sessions s
 			WHERE c.uid=$1 AND s.uid=c.uid AND s.session_id=c.session_id AND c.state='complete'
-			  AND c.result IS NOT NULL AND s.dirty_since IS NOT NULL AND c.settled_at>=s.dirty_since`, uid)
+			  AND c.result IS NOT NULL AND c.result_revision>s.flushed`, uid)
 	}
 	return err
 }

@@ -7,3 +7,6 @@ CREATE TABLE soniox_staging (
     retry_at timestamptz NOT NULL
 );
 CREATE INDEX soniox_staging_due ON soniox_staging(retry_at);
+
+-- A result's session revision is assigned under the same lock as flush.
+ALTER TABLE session_chunks ADD COLUMN result_revision bigint;

@@ -90,13 +90,13 @@ func TestRefusalErasesUnpublishedVendorText(t *testing.T) {
 				       ('other','fenced','s1',3,4,'failed','soniox',NULL,NULL,'4',statement_timestamp(),
 					statement_timestamp(),NULL,'{"text":"other"}',true);
 				INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,
-					reservation,reserved_at,authorized_at,result,paid,settled_at)
+					reservation,reserved_at,authorized_at,result,paid,settled_at,result_revision)
 				VALUES ('owner','flushed','s2',1,2,'complete','soniox','5',statement_timestamp(),statement_timestamp(),
-					'{"text":"kept"}',true,statement_timestamp()-interval '2 minutes'),
+					'{"text":"kept"}',true,statement_timestamp()-interval '2 minutes',1),
 				       ('owner','unflushed','s2',3,4,'complete','soniox','6',statement_timestamp(),statement_timestamp(),
-					'{"text":"secret"}',true,statement_timestamp()-interval '1 minute'),
+					'{"text":"secret"}',true,statement_timestamp()-interval '61 seconds',2),
 				       ('other','unflushed','s2',3,4,'complete','soniox','7',statement_timestamp(),statement_timestamp(),
-					'{"text":"other"}',true,statement_timestamp())`); err != nil {
+					'{"text":"other"}',true,statement_timestamp(),2)`); err != nil {
 				t.Fatal(err)
 			}
 			notice.UID, notice.Revision = "owner", time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
