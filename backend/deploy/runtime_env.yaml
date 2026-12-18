@@ -5512,7 +5512,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
             LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
@@ -6913,7 +6913,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:

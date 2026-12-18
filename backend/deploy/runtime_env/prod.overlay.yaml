@@ -1403,8 +1403,8 @@ overlay:
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
           RECORD_FOLLOWUP_WAKE_ENABLED: {value: 'true', category: ops_kill}
           RECORD_SEAL_WAKE_PRESERVED_ENABLED: {value: 'true', category: ops_kill}
-          # Kill switch: set BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED=false.
-          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'true', category: ops_kill}
+          # CR-2 (David 2026-12-18): no new coalescing holds; accepted holds still drain. Rollback: 'true'.
+          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'false', category: ops_kill}
           # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           # SCA-4019: the quiet-check reconciler and finalization jobs read the same reconnect
@@ -2484,8 +2484,8 @@ overlay:
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
           RECORD_FOLLOWUP_WAKE_ENABLED: {value: 'true', category: ops_kill}
           RECORD_SEAL_WAKE_PRESERVED_ENABLED: {value: 'true', category: ops_kill}
-          # Kill switch: set BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED=false.
-          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'true', category: ops_kill}
+          # CR-2 (David 2026-12-18): no new coalescing holds; accepted holds still drain. Rollback: 'true'.
+          BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED: {value: 'false', category: ops_kill}
           # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
