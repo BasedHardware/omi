@@ -2775,11 +2775,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 2 24h soak after clean 10/10 Stage 1b proof (#28891): bounded all-owners scan at 50/hr on backend-integration only (300-min monthly cap untouched); rollback: set ENABLED='false', OWNERS='', UNITS='', MAX_PER_HOUR='0'.
+          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
           # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
           # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
           BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
