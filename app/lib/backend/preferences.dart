@@ -784,8 +784,8 @@ class SharedPreferencesUtil {
 
   set autoSyncOfflineRecordings(bool value) => saveBool('autoSyncOfflineRecordings', value);
 
-  // Saved recordings to the user's own live STT server (fork feature, see
-  // services/custom_stt_backlog/README.md). Off by default. While it applies, drained pendant audio
+  // Saved recordings to the user's own live STT server (services/custom_stt_backlog, contract in
+  // services/wals/CUSTODY.md). Off by default. While it applies, drained pendant audio
   // stays on the phone (never Omi's cloud) and is streamed to the custom provider instead.
   bool get savedRecordingsToCustomStt => getBool('savedRecordingsToCustomStt', defaultValue: false);
 

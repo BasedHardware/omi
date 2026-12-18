@@ -18,6 +18,7 @@ There are exactly three audio paths:
 | Live | frames streamed to `/v4/listen` | `services/sockets`, `services/capture` |
 | Custody | audio the server has not confirmed, uploaded to `/v2/sync-local-files` | `services/wals` (this folder) |
 | On-device | transcripts made on the phone from custody audio, posted to `from-segments` | `services/on_device` (a consumer of custody WALs marked `onDeviceOnly`) |
+| Own STT server | drained pendant audio streamed to the user's live custom provider, committed on its `Done` | `services/custom_stt_backlog` (a consumer of `phoneDrain` custody WALs, see below) |
 
 ## Producers (who may add audio to custody)
 
@@ -52,12 +53,30 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchlimitless` | Limitless flash drained in batch mode | auto (it may be the only copy) |
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
-| pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
+| pendant ring drain (on-device STT, or saved recordings to the user's STT server) | drained device audio while the user chose on-device transcription, or a live custom provider with **Send saved recordings to my STT server** on (`customSttBacklogActive`) | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
 | server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
 provider's scan: keeping that dependency would strand overflow once Home becomes a ledger view.
+
+## Saved recordings to the user's own STT server
+
+`CustomSttBacklogRunner` (`services/custom_stt_backlog/`) consumes the same `phoneDrain` lane as
+the on-device runner, which skips that lane while `customSttBacklogActive` holds. With the route on,
+`SyncProvider._configureRingDrain` drains the pendant automatically under a custom provider (it did
+not before, so the ring could fill and overwrite its oldest audio: INV-CAP-1), and
+`DrainedAudioCustody.phoneOnlyAtPersist` stamps the chunks phone-only.
+
+- It never calls `SyncUploadGate`, never uploads audio to Omi and never deletes custody bytes.
+- It streams one group (`groupOnDeviceWork`) per WebSocket, with silence for the gaps, and commits
+  through `persistOnDeviceConversation` only after the provider's `Done` for that `recording_id`
+  (protocol: `docs/doc/developer/custom-stt.mdx`, "Saved recordings"). No `Done` leaves the WALs
+  pending. The bytes then follow the on-device retention rules.
+- `savedRecordingsTranscriptsToOmi` (off by default) also posts the transcript, never the audio,
+  to `from-segments`; only then does the commit pass `serverConfirmed`.
+- It polls every 30 s in the foreground only; in the background each durable ring chunk wakes it
+  after the drain has been quiet for 20 s.
 
 ## Invariants (each has a test)
 

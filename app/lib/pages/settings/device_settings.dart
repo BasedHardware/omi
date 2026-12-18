@@ -600,7 +600,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               SharedPreferencesUtil().autoSyncOfflineRecordings = value;
             },
           ),
-        // Fork feature: saved recordings go to the user's own live STT server, never Omi's cloud.
+        // Saved recordings go to the user's own live STT server, never Omi's cloud.
         // Shown only with a live custom provider selected. Strings are not localized yet.
         if (paired?.type == DeviceType.omi &&
             SharedPreferencesUtil().useCustomStt &&

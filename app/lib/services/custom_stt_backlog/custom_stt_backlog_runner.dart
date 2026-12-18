@@ -1,7 +1,7 @@
 // Owns the saved-recordings route to the user's own live STT server: drained pendant audio in the
 // phone-drain custody lane is streamed one recording per WebSocket and committed through the WAL
 // ledger only after the server's Done. It never uploads audio to Omi and never deletes custody bytes
-// (INV-CAP-1: the ledger stays the only owner; see README.md beside this file).
+// (INV-CAP-1: the ledger stays the only owner; contract in services/wals/CUSTODY.md).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -62,7 +62,7 @@ class BacklogNotConfirmed implements Exception {
 }
 
 /// The stream URL for one saved recording: the live provider's URL and params plus the
-/// offline-recording parameters (see services/custom_stt_backlog/README.md).
+/// offline-recording parameters (see services/wals/CUSTODY.md).
 Uri backlogStreamUrl(CustomSttConfig config, {required String recordingId, required int timerStart}) {
   final request = config.requestConfig;
   final base = Uri.parse((request['url'] as String?) ?? config.effectiveUrl);
