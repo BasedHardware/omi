@@ -1292,9 +1292,12 @@ def _run_rest_list(result):
 
 
 def _run_rest_search(result):
+    async def _inline(read, budget):
+        return read()
+
     a, b, c, d = _rest_universal_patches(result)
-    with a, b, c, d:
-        return rest.search_memories(query='espresso', auth_context=SimpleNamespace(uid=UID))
+    with a, b, c, d, patch.object(rest, '_read_within_budget', _inline):
+        return asyncio.run(rest.search_memories(query='espresso', auth_context=SimpleNamespace(uid=UID)))
 
 
 def _sse_auth_context():

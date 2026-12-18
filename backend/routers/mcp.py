@@ -11,6 +11,7 @@ from utils.other.list_budget import (
     ListReadBudgetExhausted,
     finish_list_budget,
     list_read_budget_for_request,
+    resolve_list_read_budget_seconds,
 )
 from utils.executors import conversation_list_executor, postprocess_executor
 
@@ -411,28 +412,49 @@ class SearchedMemory(CleanerMemory):
 
 
 @router.get("/v1/mcp/memories/search", tags=["mcp"], response_model=List[SearchedMemory])
-def search_memories(
+async def search_memories(
     query: str,
     limit: int = 10,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_read_context),
     request: Request = None,
 ):
-    app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
-    if not app_key_grant.allowed:
-        raise HTTPException(
-            status_code=app_key_grant.status_code,
-            detail=app_key_grant.observability,
-        )
-
     uid = auth_context.uid
-    logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
     budget = list_read_budget_for_request(request, route='historical-search', owner_uid=uid, context=auth_context)
-    token = mcp_keyword_budget.set(budget)
+    # A keyword RPC can consume its entire budget. Allow time to return the
+    # canonical hits in that case, keeping four seconds for the GET response.
+    outer = list_read_budget_for_request(
+        request,
+        route='mcp_memory_search',
+        seconds=resolve_list_read_budget_seconds() + 2,
+        owner_uid=uid,
+        context=auth_context,
+    )
+
+    def read_search():
+        outer.check()
+        app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
+        if not app_key_grant.allowed:
+            raise HTTPException(
+                status_code=app_key_grant.status_code,
+                detail=app_key_grant.observability,
+            )
+
+        logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
+        token = mcp_keyword_budget.set(budget)
+        try:
+            result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
+            return result["memories"]
+        finally:
+            mcp_keyword_budget.reset(token)
+
     try:
-        result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
-        return result["memories"]
-    finally:
-        mcp_keyword_budget.reset(token)
+        return await _read_within_budget(read_search, outer)
+    except ListReadBudgetExhausted:
+        raise HTTPException(
+            status_code=503,
+            detail="Memory search temporarily unavailable. Try again shortly.",
+            headers={"Retry-After": "1"},
+        ) from None
 
 
 @router.get("/v1/mcp/memories", tags=["mcp"], response_model=List[CleanerMemory])
