@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import asdict
 from datetime import datetime
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
@@ -599,10 +600,13 @@ def verify_held_write(receipt, run_id, expected_image):
 
 def read_back_candidate(live, held, run_id, result):
     """SCA-8262 added a kill switch after forward verification but before the request guard finished."""
+    guard = held.get("request_guard", {})
     require(
         held.get("reason") == "PRODUCTION_REQUEST_GUARD_UNPROVEN"
         and held.get("post_write_failure") == "production_request_guard_deployment_changed"
-        and held.get("request_guard") == {"verdict": "UNPROVEN"}
+        and guard.get("verdict") == "UNPROVEN"
+        and guard.get("incumbent_image") == held["prior_image"]
+        and isinstance(guard.get("incumbent"), dict)
         and held.get("forward_server_dry_run") == "PASS"
         and held.get("live_inverse_server_dry_run") == "PASS"
         and held.get("reverse_patch") == "rejected_on_preconditions"
@@ -656,9 +660,9 @@ def read_back_hold(live, held, baseline, result, *, status):
     require_unchanged(live, before, image)
     recovery = {}
     if status == "SERVING":
-        # The interrupted run saved no traffic samples. Compare a settled window on
-        # the held digest with a fresh, drained candidate window before accepting it.
-        incumbent = incumbent_requests(held, identity)
+        # Live traffic is already on the candidate. Only the pre-write sample
+        # bound to the prior image can establish the relative latency baseline.
+        incumbent = request_guard.Observation(**held["request_guard"]["incumbent"])
         verify_candidate_requests(live, before, changed, image, incumbent, recovery)
     result["hold_recovery"] = {
         **recovery,
@@ -1406,7 +1410,9 @@ def execute(mode, packet, live, result, *, writer=None):
         except Exception as error:
             failure = categorical(error)
             result["post_write_failure"] = failure
-            result.setdefault("request_guard", {"verdict": "UNPROVEN"})
+            result.setdefault("request_guard", {
+                "verdict": "UNPROVEN", "incumbent_image": before["image"], "incumbent": asdict(incumbent),
+            })
             trigger = "PRODUCTION_REQUEST_GUARD_TRIP" if failure == "production_request_guard_trip" else "PRODUCTION_REQUEST_GUARD_UNPROVEN"
             recover(live, writer, before, candidate, result, trigger=trigger)
     result.update(

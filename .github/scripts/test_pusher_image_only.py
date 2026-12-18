@@ -921,6 +921,8 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
         self.assertEqual(receipt["reason"], "PRODUCTION_REQUEST_GUARD_UNPROVEN_REVERSED")
         self.assertEqual(receipt["post_write_failure"], "production_request_guard_no_rows")
+        self.assertEqual(receipt["request_guard"]["incumbent_image"], BASELINE)
+        self.assertGreater(receipt["request_guard"]["incumbent"]["requests"], 0)
         self.assertEqual(receipt["serving_image"], BASELINE)
 
     def test_baseline_comparison_cannot_include_a_previous_deployment(self):
@@ -1906,7 +1908,11 @@ class ServingReceiptTest(unittest.TestCase):
         self.receipt.update(
             reason="PRODUCTION_REQUEST_GUARD_UNPROVEN",
             post_write_failure="production_request_guard_deployment_changed",
-            request_guard={"verdict": "UNPROVEN"}, forward_server_dry_run="PASS", live_inverse_server_dry_run="PASS",
+            request_guard={
+                "verdict": "UNPROVEN", "incumbent_image": BASELINE,
+                "incumbent": vars(control.request_guard.Observation(1, 2, 100000, 1, 0, 100000, 20)),
+            },
+            forward_server_dry_run="PASS", live_inverse_server_dry_run="PASS",
             hold_stage="reverse_preconditions_unproven", reverse_patch="rejected_on_preconditions",
             reverse_refusal="reverse_preconditions_changed", requested_image=CANDIDATE,
             serving_image_observed=CANDIDATE,
@@ -1920,6 +1926,25 @@ class ServingReceiptTest(unittest.TestCase):
         container["env"].append({"name": "PINECONE_NEW_OWNER_PARTITION_FAMILIES", "value": "off"})
         return live
 
+    def test_equal_slow_windows_on_held_digest_cannot_establish_prior_baseline(self):
+        live = self.held_candidate()
+        slow = control.request_guard.Observation(1, 2, 100000, 1, 0, 100000, 5000)
+        candidate = control.request_guard.CandidateObservation(3, 4, 100000, 1, 0, 100000, 5000, "hash", 1)
+        for evidence in ({}, {"incumbent_image": CANDIDATE, "incumbent": vars(slow)}):
+            result = {}
+            with (
+                self.subTest(evidence=evidence),
+                patch.dict(self.receipt, request_guard={"verdict": "UNPROVEN", **evidence}),
+                patch.object(control.time, "time", return_value=1800000000),
+                patch.object(control.time, "sleep"),
+                patch.object(control, "candidate_survivors", return_value={"pod"}),
+                patch.object(control, "observe_requests", side_effect=[slow, candidate]) as observations,
+                self.assertRaisesRegex(helper.Refused, "serving_receipt_unresolved_write"),
+            ):
+                control.latest_serving_receipt(102, recovery_live=live, result=result)
+            self.assertNotIn("hold_recovery", result)
+            observations.assert_not_called()
+
     def test_guard_interrupted_by_env_roll_reads_back_candidate_before_qualification(self):
         live = self.held_candidate()
         result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
@@ -1931,7 +1956,6 @@ class ServingReceiptTest(unittest.TestCase):
             patch.object(control.time, "sleep"),
             patch.object(control, "candidate_survivors", return_value={"pod"}),
             patch.object(control, "observe_requests", side_effect=[
-                control.request_guard.Observation(1, 2, 100000, 1, 0, 100000, 20),
                 control.request_guard.CandidateObservation(3, 4, 100000, 1, 0, 100000, 20, "hash", 1),
             ]) as observations,
             patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
@@ -1940,7 +1964,9 @@ class ServingReceiptTest(unittest.TestCase):
             control.execute("auto-promote", packet, live, result, writer=object())
         self.assertEqual(result["hold_recovery"]["request_guard"]["verdict"], "PASS")
         self.assertEqual(self.receipt["request_guard"]["verdict"], "UNPROVEN")
-        self.assertEqual(observations.call_args_list[1].args[0], 1800000060)
+        self.assertEqual(result["hold_recovery"]["request_guard"]["incumbent"], self.receipt["request_guard"]["incumbent"])
+        observations.assert_called_once()
+        self.assertEqual(observations.call_args.args[0], 1800000060)
         self.assertEqual(result["hold_recovery"]["status"], "SERVING")
         self.assertEqual(result["hold_recovery"]["serving_image"], CANDIDATE)
         self.assertEqual(result["incumbent_receipt"], {"run_id": 99, "artifact_id": 199})
@@ -1953,7 +1979,6 @@ class ServingReceiptTest(unittest.TestCase):
             result = {}
             with (
                 self.subTest(failure=failure),
-                patch.object(control, "incumbent_requests"),
                 patch.object(control, "verify_candidate_requests", side_effect=helper.Refused(failure)),
                 self.assertRaisesRegex(helper.Refused, failure),
             ):
