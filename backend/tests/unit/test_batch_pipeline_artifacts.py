@@ -703,3 +703,32 @@ def test_changed_protection_context_cannot_reuse_upload_observation(verified_upl
     with pytest.raises(InvalidTag):
         store.fetch_audio(staged)
     assert len(client.reloads) == 1 and client.downloads == 1
+
+
+def test_disabled_unattached_upload_and_authenticated_recovery(monkeypatch):
+    from prometheus_client import REGISTRY
+
+    def candidates(stage):
+        value = REGISTRY.get_sample_value('omi_batch_pipeline_result_reservation_candidates_total', {'stage': stage})
+        assert value is not None
+        return value
+
+    monkeypatch.setattr(artifacts, 'result_attach_retirement_enabled', lambda: False)
+    store, client, state = setup()
+    store.bind_result_generation = lambda *args: pytest.fail('disabled bind')
+    work, token, payload = item(), '2' * 32, {'words': []}
+    upload = candidates('upload')
+    recover = candidates('recover')
+    store.stage_audio(work, b'audio')
+    store.persist_result(work, payload)
+    uri = store.persist_recovery_result(work, payload, token)
+    assert len(state.registered) == 3
+    assert candidates('upload') == upload + 2
+    assert store.recover_result(work, '3' * 32) is None
+    assert store.recover_result(work, token) == (uri, payload)
+    assert client.downloads == 2
+    assert candidates('recover') == recover + 1
+    monkeypatch.setattr(artifacts, 'result_attach_retirement_enabled', lambda: True)
+    # Enabled recovery of legacy metadata has neither a bind nor a disabled candidate.
+    assert store.recover_result(work, token) == (uri, payload)
+    assert candidates('recover') == recover + 1

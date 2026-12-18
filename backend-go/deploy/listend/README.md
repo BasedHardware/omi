@@ -61,3 +61,49 @@ and up to 30s session jitter overlap the 8s HTTP shutdown after removal, leaving
 From the repository root run `helm lint backend-go/deploy/listend` and
 `helm template listend backend-go/deploy/listend`. Route fixtures live in
 `backend/tests/unit/test_listend_routes.py`.
+
+## Live LEP1 sample and kill switch (SCA-9616)
+
+Only Omi Control Release operates this after separate pre-live approval and
+under SCA-2225 production writer custody. Keep the existing 100% external
+route. The 1% cohort hashes a token subject across eligible users and has
+no staff restriction. Never use a dark rollback (uninstall), route inverse,
+or historical Helm rollback for this switch.
+
+1. Record the reviewed main SHA, deployed revision from `helm status
+   prod-omi-listend -n prod-omi-backend`, computed values, Deployment image
+   digest, its full OCI source revision, serving pod UIDs, and the URL map
+   fingerprint. Verify capacity, private upstream, Service/NEG and the
+   dedicated unweighted `/v4/listen` rule. Stop on drift. Margin owns receiver
+   configuration. Require explicit enabled trust and shadow env on all serving
+   receiver pods, matching relay pod CIDRs, and fresh GMP bulk scrapes before
+   promotion. Pod-range trust does not authenticate an individual relay.
+2. In **Upgrade Backend Listen Helm Chart**, use a new main dispatch with
+   `environment=prod`, `branch=main`, `expected_sha` equal to that workflow
+   SHA, `listend_source_sha` and `listend_image` from the running relay,
+   `helm_revision` equal to the current revision and all other overrides
+   at defaults. Leave break glass off. Select **listend-edge-one** for 0→1.
+   **Kill switch** uses **listend-edge-zero** for 1→0 with a fresh revision
+   read and the same pinned image and live values. Receiver and telemetry
+   failures do not gate the inverse. On a failed run inspect Helm status
+   and actual pods first, since atomic recovery can advance the revision.
+3. Confirm the next deployed revision, ready and updated replicas equal to
+   desired, every serving pod at the target percent, previous UIDs drained
+   and gone, and unchanged route, NEG, image and capacity settings. Compare
+   socket counts, reconnects, failed handshakes, first-text latency and
+   `increase(omi_listend_socket_close_errors_total[10m])` with baseline.
+   Watch `omi_listend_active_sessions` by pod and admission during the drain.
+   Do not expect the live relay's total session count to go to zero.
+4. For prod-omi-gke / prod-omi-backend, check
+   `sum(increase(omi_listen_edge_batches_total[10m]))` over complete post-drain
+   scrape windows. Require positive batches after promotion. Healthy sockets
+   can mask passthrough. Revert for socket degradation, lost trust or missing
+   evidence. After rollback verify zero active edge sessions and no further
+   batch increases with healthy scrapes. Missing series alone prove nothing.
+   Margin owns shadow mismatch below 0.1% with nonzero compared windows,
+   rotations per session-hour within ±2% of direct eligible sessions, and
+   the subsequent 24h equal-session CPU, pod and cost readback. No expansion
+   is authorized here.
+
+Offline from the repository root with Helm 3, Python 3, PyYAML and jq, run
+`omi-heavy run -- python3 -m unittest discover -s .github/scripts -p 'test_listend*.py'`.

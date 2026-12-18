@@ -9,7 +9,8 @@ dashboard files and alert sources it selects.
 
 Fail-closed rules, all enforced offline before any Grafana call:
 
-* a scope must name at least one existing dashboard file and alert source;
+* a scope must name an existing alert source and at least one dashboard,
+  except for the alert-only device-signals scope;
 * dashboard files are bare filenames resolved under the dashboards tree, and
   alert sources are paths under ``alerts/``; nothing is globbed or guessed;
 * two scopes may not select the same dashboard file or alert source, so no
@@ -35,6 +36,7 @@ DASHBOARDS = MONITORING / 'dashboards'
 ALERTS = MONITORING / 'alerts'
 NAME = re.compile(r'[a-z][a-z0-9-]*\Z')
 FIELDS = ('description', 'dashboard_files', 'alert_sources')
+DEVICE_SIGNAL_SHADOWS = ('omi-device-wal-backlog-over-cap-prom', 'omi-device-wedge-count-cap-prom')
 
 
 @dataclass(frozen=True)
@@ -88,9 +90,14 @@ def load(path: Path = SCOPES, *, dashboards: Path = DASHBOARDS, monitoring: Path
             raise ValueError(f'{name}: scope must declare exactly {",".join(FIELDS)}')
         if not isinstance(entry['description'], str) or not entry['description'].strip():
             raise ValueError(f'{name}: description must be a nonempty string')
-        dashboards_in_scope = tuple(
-            _dashboard(item, name, paths[1]) for item in _names(entry['dashboard_files'], 'dashboard_files', name)
-        )
+        if name == 'device-signals':
+            if entry['dashboard_files'] != [] or entry['alert_sources'] != ['alerts/device-signals-prometheus.json']:
+                raise ValueError('device-signals must select only the Prometheus shadow source')
+            dashboards_in_scope = ()
+        else:
+            dashboards_in_scope = tuple(
+                _dashboard(item, name, paths[1]) for item in _names(entry['dashboard_files'], 'dashboard_files', name)
+            )
         sources = tuple(
             _alert_source(item, name, paths[2]) for item in _names(entry['alert_sources'], 'alert_sources', name)
         )
@@ -136,6 +143,10 @@ def select_uids(scope: Scope) -> list[str]:
             if uid in uids:
                 raise ValueError(f'{scope.name}: rule {uid} is selected by two sources')
             uids.append(uid)
+    if scope.name == 'device-signals':
+        if not set(DEVICE_SIGNAL_SHADOWS).issubset(uids):
+            raise ValueError('device-signals source is missing a reviewed shadow')
+        return list(DEVICE_SIGNAL_SHADOWS)
     if not uids:
         raise ValueError(f'{scope.name}: scope selects no alert rules')
     return uids

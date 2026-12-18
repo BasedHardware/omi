@@ -444,6 +444,11 @@
     "BATCH_PIPELINE_PUBLISH_CONCURRENCY": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-31",
+      "reason": "Restart-only switch that stops the local Python scheduler so GPU workers run only Go flights; Release activates it after Python intake and ready reach 0, then the switch retires with the Python scheduler."
+    },
     "BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED": {
       "owner": "provider-stt-drain",
       "review_by": "2026-12-14",
@@ -474,6 +479,11 @@
     },
     "BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-23",
+      "reason": "SCA-7495: reversible removal of the duplicate periodic quarantine scan"
     },
     "BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS": {
       "owner": "Goal: Pipeline",
@@ -569,6 +579,11 @@
       "owner": "margin / SCA-1800",
       "review_by": "2026-12-03",
       "reason": "SCA-1800: retain the rollback switch for upload coalescing on backend-integration and backend-sync. Margin to review Release's effective-setting and safe-drain evidence and identify a permanent budget slot by 2026-12-03."
+    },
+    "BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED": {
+      "owner": "Goal: Margin / SCA-5987",
+      "review_by": "2027-01-31",
+      "reason": "Ship-on kill switch for the dev-L4 Bench A kernel fast path (TDT graph reservation, WeSpeaker-only TF32, two-anchor single-speaker bypass); retire after the prod omi_batch_pipeline audio-h/L4-h readback"
     },
     "BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED": {
       "owner": "planscost / gpu efficiency sprint",
@@ -819,6 +834,12 @@
     },
     "FIRESTORE_EMULATOR_HOST": {
       "seeded": "2026-10-25"
+    },
+    "GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-24",
+      "reason": "SCA-9468 independent control for verified Record replay across engine pins",
+      "registry": "config/feature-flags.yaml"
     },
     "HOME_EMPTY_OUTPUT_NOISE": {
       "owner": "refactor-lead",
@@ -1418,6 +1439,16 @@
       "owner": "Goal: Pipeline / GPU efficiency",
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
+    },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_PORT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Chart-set port of the live /v2/embedding MPS client in batch L4 pods; unset serves none; SCA-5987"
+    },
+    "BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT": {
+      "owner": "Goal: Margin / GPU efficiency",
+      "review_by": "2027-01-31",
+      "reason": "Required device cap of the live embedding MPS client (2560M per the dev L4 Bench B); SCA-5987"
     },
     "BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED": {
       "owner": "batch-pipeline",

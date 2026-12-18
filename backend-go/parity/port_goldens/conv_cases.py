@@ -18,6 +18,7 @@ import argparse
 import base64
 import copy
 import gzip
+import hashlib
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -80,8 +81,6 @@ def _setup_python():
     # Encryption draws its nonces from os.urandom: a seeded stream instead, so a regenerated case
     # has the same ciphertext and its recorded `then` stays valid. Set before any backend import,
     # because transcript_multipart binds `urandom` at import.
-    import hashlib
-
     drawn = {'n': 0}
 
     def seeded_urandom(size: int) -> bytes:
@@ -228,8 +227,12 @@ def detail(name: str, owner: Owner, ident: str, query=None, **kw) -> dict:
     return case(name, owner, query or [], path=f'/v1/conversations/{ident}', **kw)
 
 
-def capture_owners() -> list[dict]:
-    """Slice 1's capture-poll owners (backend-go/scripts/parity/seed.py on lane/apid-conv-capture-poll)."""
+def capture_owners(*, certified: bool = False) -> list[dict]:
+    """Slice 1's capture-poll owners (backend-go/scripts/parity/seed.py on lane/apid-conv-capture-poll).
+
+    `certified` writes only the compact cases with the owner certified: written last, so their
+    seeded nonces do not shift the bytes (and recordings) of every case after them.
+    """
     from models.conversation import ConversationStatus
 
     live = dict(
@@ -268,7 +271,7 @@ def capture_owners() -> list[dict]:
         'batch-stale': [('live', batch_wait(3), None)],
     }
     cases = []
-    for name, rows in owners.items():
+    for name, rows in ({} if certified else owners).items():
         owner = Owner(f'uid-test-conv-capture-{name}')
         level = 'enhanced' if name == 'enhanced' else 'standard'
         for ident, over, at in rows:
@@ -276,6 +279,23 @@ def capture_owners() -> list[dict]:
         if name == 'deleting':
             owner.put(f'account_deletions/{owner.uid}', {'wipe_status': 'pending'})
         cases.append(case(f'capture-{name}', owner, CAPTURE, headers=[['X-Omi-Home-Ownership', '1']]))
+    # The app's poll with the compact capability under indexed list reads (SCA-7207 step 2a). With
+    # the owner certified (2b: OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS holds its digest) Python
+    # reads field-masked rows; in_progress rows carry no list evidence, so it re-reads them in full,
+    # charging the budget one more document per row, for the same body.
+    tag = '-certified' if certified else ''
+    for name in ('none', 'one', 'empty', 'locked', 'unloaded'):
+        owner = Owner(f'uid-test-conv-capture-compact{tag}-{name}')
+        for ident, over, at in owners.get(name, owners['one']):
+            _, stored = owner.row(ident, at, **{**live, **over})
+            if name == 'unloaded':  # a legacy row stored without a transcript
+                drop = ('transcript_segments', 'transcript_segments_compressed')
+                owner.put(f'users/{owner.uid}/conversations/{ident}', {k: v for k, v in stored.items() if k not in drop})
+        headers = [['X-Omi-Home-Ownership', '1'], ['X-Omi-Home-List-Transcript', '1']]
+        compact = {'OMI_INDEXED_LIST_READS_ENABLED': 'true'}
+        if certified:
+            compact['OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS'] = hashlib.sha256(owner.uid.encode()).hexdigest()
+        cases.append(case(f'capture-compact{tag}-{name}', owner, CAPTURE, headers=headers, env=compact))
     return cases
 
 
@@ -1205,6 +1225,7 @@ def main(argv: list[str]) -> int:
         + voice_cases()
     )
     cases += [open_variant(item) for item in cases if item['id'].startswith(f'{UNIT}-detail-poll-')]
+    cases += capture_owners(certified=True)
     seen = set()
     written = 0
     for item in cases:

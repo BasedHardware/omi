@@ -80,6 +80,7 @@ from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from config import batch_pipeline_ambient as ambient
+from utils.batch_pipeline import slot_precheck
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -137,6 +138,7 @@ FUNDING_RETRY_SECONDS = 60.0
 # A unit whose vendors are all at their in-flight bound looks again after 5-10 s (jittered): about
 # one vendor call's wall time, so it takes the next free slot without polling hot.
 SLOT_RETRY_SECONDS = 5.0
+
 
 # Services this stage can actually call: Velma batch and Soniox async (the route table decides which
 # starts a unit and which is failover). Deepgram is retired.
@@ -279,6 +281,10 @@ class ProviderSttStore:
 
     def read(self, segment_id: str) -> dict:
         return self.store.run(lambda tx: self.fence.checked(tx, segment_id)[0])
+
+    def peek(self, segment_id: str) -> dict:
+        """The job row without the privacy fence: a hint for slot_precheck only."""
+        return self.store.run(lambda tx: tx.get('jobs', segment_id))
 
     def start(
         self,
@@ -937,6 +943,7 @@ class ProviderSttStage:
         self.health = health if health is not None else _default_health()
         self.failover_routes = failover_routes
         self.armed = armed
+        self.slot_streak: int | None = None  # the consumer sets it: slot_precheck.unfenced_streak of the claim
 
     # -- drivers ----------------------------------------------------------------------------------
 
@@ -1108,6 +1115,11 @@ class ProviderSttStage:
                 self._release_slot(segment_id, service, lease)
 
     def _prepare_call(self, segment_id: str, slots: dict[str, float]) -> UnitOutcome | _Call:
+        streak = self.slot_streak
+        if streak is not None and slot_precheck.may_skip_fence(streak):
+            waiting = self._still_full(segment_id, streak)
+            if waiting is not None:
+                return waiting
         job = self.protocol.read(segment_id)
         if job.get('state') not in STAGE_STATES:
             return UnitOutcome('done', 'superseded')
@@ -1429,11 +1441,33 @@ class ProviderSttStage:
         self._log('redriven', hold.reason.value if hold else 'malformed_hold')
         return None
 
-    def _slot_wait(self, service: str) -> UnitOutcome:
+    def _still_full(self, segment_id: str, streak: int) -> UnitOutcome | None:
+        """slot_precheck: wait again while every vendor this pending unit may use is full, else None."""
+        full = getattr(self.health, 'slots_full', None)
+        if full is None:
+            return None
+        try:
+            job = self.protocol.peek(segment_id)
+            if job.get('state') != PENDING:
+                return None
+            attempts = attempts_of(job)
+            services = [s for s in self._candidates(SttRoute(**job['stt_route'])) if _can_attempt(attempts, s)]
+        except Exception:
+            return None
+        if services and all(full(service, segment_id) for service in services):
+            return self._slot_wait(services[0], slot_precheck.unfenced_cause(streak))
+        return None
+
+    def _slot_wait(self, service: str, cause: str = slot_precheck.SLOT_WAIT_CAUSE) -> UnitOutcome:
         """Every vendor with capacity for this unit is busy: keep it pending (not held, not failed)
         and look again shortly; the overflow pump only moves units into free slots."""
         vendor_metrics.slot_wait(service)
-        return UnitOutcome('deferred', 'not_due', self.clock() + SLOT_RETRY_SECONDS * (1 + random.random()))
+        return UnitOutcome(
+            'deferred',
+            'not_due',
+            self.clock() + SLOT_RETRY_SECONDS * (1 + random.random()),
+            defer_cause=cause,
+        )
 
     def _armed(self) -> bool:
         try:
@@ -1667,7 +1701,9 @@ class ProviderSttConsumer:
         if segment_id is None:
             # A malformed row can never succeed; close it rather than re-wake it forever.
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
-        return self._result(self.stage_factory().run(segment_id))
+        stage = self.stage_factory()
+        stage.slot_streak = slot_precheck.unfenced_streak(claim)
+        return self._result(stage.run(segment_id))
 
     async def process_async(
         self, claim: Claim, heartbeat: Callable[[], bool], run_sync: Callable[..., Awaitable[Any]]
@@ -1676,6 +1712,7 @@ class ProviderSttConsumer:
         if segment_id is None:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = await run_sync(self.stage_factory)
+        stage.slot_streak = slot_precheck.unfenced_streak(claim)
         unit = await stage.run_async(segment_id, run_sync)
         self._wake_merge(claim.owner_id, unit)
         if self.pump is not None:
