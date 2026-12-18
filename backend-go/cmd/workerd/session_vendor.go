@@ -112,6 +112,9 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		if err != nil || speechSeconds <= 0 || m.VendorSkip {
 			return session.ErrInvalid
 		}
+		if err = s.store.JournalOpen(call, a, m.JournalGeneration); err != nil {
+			return err
+		}
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
 		if err != nil {
 			return err

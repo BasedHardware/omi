@@ -215,6 +215,9 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	if (plan == nil || !plan.paid()) && details.Lane == "backfill" && requiresPaidBackfill(chunks) {
+		return out, queue.ErrState
+	}
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
@@ -405,11 +408,11 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND
+		WHERE uid=$1 AND empty_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
          OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind)
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration)
 	if err != nil {
 		return err
 	}
@@ -438,13 +441,13 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
-	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind)
-		VALUES ($1,$2,$3,$4,$5,$6)
+	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		ON CONFLICT (uid,session_id) DO UPDATE SET
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind).Scan(&deleted)
+		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

@@ -831,6 +831,7 @@ async def accept_upload(
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
     admission_store: FirestoreStore | None = None,
+    backfill=None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -880,9 +881,22 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
-        if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
-            # A journal claim completes only on its own fenced batch receipt, which Go
-            # cannot issue: keep the original in journal custody and retry later.
+        routed = (
+            backfill is not None
+            and backfill.content_id == content_id
+            and lane == 'backfill'
+            and decode is not None
+            and backfill.generation == getattr(admission_store, 'generation', None)
+            and not previous
+            and not byok_enabled
+            and not repair_job_id
+            and _coalescing_group is None
+            and session_log_configured()
+            and backfill.enabled(uid)
+        )
+        if pin.admits_go and (
+            byok_enabled or not session_log_configured() or (admission_store is not None and not routed)
+        ):
             return sync_unavailable_response('go_intake_ineligible')
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
@@ -936,8 +950,36 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        if admission_store is None:
-            # A journal claim never starts a Go handoff; its pin stays as read above.
+        if (
+            routed
+            and not target.get('record_lane_owner')
+            and not (conversation_id and (not target or target.get('deleted')))
+        ):
+            from utils.batch_pipeline.go_backfill import receipt
+
+            # Replay before coverage can change the decoded manifest. An old worker
+            # without generation and receipt support cannot take the first pin.
+            if not await run_blocking(db_executor, requires_python_byok, user):
+                prior = await run_blocking(sync_executor, receipt, uid, content_id)
+                if prior['found']:
+                    return start_response(
+                        dict(
+                            job_id=prior['job_id'],
+                            status='queued',
+                            total_files=1,
+                            total_segments=prior['segments'],
+                            poll_after_ms=3000,
+                            lane=lane,
+                        )
+                    )
+                from utils import backfill_hours_cap
+
+                if await run_blocking(db_executor, partial(backfill_hours_cap.refuses, uid, plane='batch')):
+                    return sync_unavailable_response('backfill_capacity')
+                pin = await go_session_intake.enroll_external_owner(
+                    uid, store, content_id, pin, previous, mode, policy, exclusions=()
+                )
+        elif admission_store is None:
             pin = await go_session_intake.enroll_external_owner(
                 uid,
                 store,
@@ -956,6 +998,9 @@ async def accept_upload(
                 ),
             )
         if pin.admits_go and not previous:
+            if backfill is not None and go_session_intake.step0_session_cohort_contains(uid):
+                # Protected Step 0 sends no content manifest, so it cannot own this acknowledgement.
+                return sync_unavailable_response('go_intake_ineligible')
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response('go_byok')
             if (
@@ -989,6 +1034,7 @@ async def accept_upload(
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,
+                **({'backfill': backfill} if routed else {}),
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark

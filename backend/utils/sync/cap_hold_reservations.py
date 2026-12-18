@@ -186,10 +186,15 @@ def _open_ledger(
     for hold_id, entry in entries.items():
         age = stamp - float(entry.get('reserved_at') or 0)
         batch_job_id = str(entry.get('batch_job_id') or '')
-        if entry.get('period') != period and age >= PRUNE_SECONDS:
+        # A Go reservation settles with its funded-period debit in finish_handoff.
+        # Never abandon it on a Python ledger miss or poll up to MAX_OPEN remote jobs here.
+        if batch_job_id.startswith('bp_go_'):
+            outcome = 'pending'
+        elif entry.get('period') != period and age >= PRUNE_SECONDS:
             settled[hold_id] = (batch_job_id, 'pruned')
             continue
-        outcome = status_reader(uid, batch_job_id)
+        else:
+            outcome = status_reader(uid, batch_job_id)
         if outcome in ('projected', 'failed', 'abandoned'):
             settled[hold_id] = (batch_job_id, outcome)
         elif age >= STALE_SECONDS and not entry.get('stale_at'):
@@ -239,6 +244,8 @@ def batch_status(uid: str, batch_job_id: str) -> str:
     """Read-only batch outcome for a handed-off hold. Unreadable state is 'pending' (keeps the reservation)."""
     if not batch_job_id:
         return 'abandoned'
+    if batch_job_id.startswith('bp_go_'):
+        return 'pending'
     store = FirestoreStore(f'batch_pipeline_{current_stage()}')
 
     def read(tx: Any) -> str:
@@ -261,3 +268,48 @@ def batch_status(uid: str, batch_job_id: str) -> str:
     except Exception as error:
         logger.warning('event=cap_hold_reservation outcome=status_unavailable exception_type=%s', type(error).__name__)
         return 'pending'
+
+
+def settle_go(uid, snapshot, handle, receipt):
+    """Commit the funded-period debit and drop the reservation together, once per hold."""
+    from datetime import datetime, timezone
+    from database.batch_pipeline_projection_usage import usage_stamp
+    from database.hourly_usage_updates import prepare_hourly_usage_updates
+    from database.llm_usage import resolve_usage_plan_id
+    from database.monthly_usage_totals import queue_increment
+
+    client = get_firestore_client()
+    ref = _ref(uid, client)
+    owner = client.collection('users').document(uid)
+    seconds = int(receipt['seconds'])
+    plan = resolve_usage_plan_id(uid, firestore_client=client) if seconds else None
+    now = datetime.now(timezone.utc)
+
+    @firestore.transactional
+    def commit(tx):
+        row = snapshot.reference.get(transaction=tx).to_dict() or {}
+        if row.get('state') != 'batch_admitted' or row.get('batch_job_id') != handle:
+            return False
+        if row.get('go_usage_job') == handle:
+            return True
+        entries = _entries(ref.get(transaction=tx).to_dict())
+        entry = entries.get(snapshot.id) or {}
+        if entry.get('batch_job_id') != handle:
+            return False
+        if seconds:
+            hour = usage_stamp(now, receipt.get('period') or entry['period'])
+            updates = prepare_hourly_usage_updates(
+                hour,
+                {'transcription_seconds': seconds, 'speech_seconds': seconds},
+                plan,
+                usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
+            )
+            tx.set(owner.collection('hourly_usage').document(hour.strftime('%Y-%m-%d-%H')), updates, merge=True)
+            queue_increment(tx, owner, hour, updates)
+        del entries[snapshot.id]
+        tx.set(ref, {'entries': entries})
+        tx.update(snapshot.reference, {'go_usage_job': handle})
+        return True
+
+    with external_write_fence(uid, firestore_client=client):
+        return commit(client.transaction())

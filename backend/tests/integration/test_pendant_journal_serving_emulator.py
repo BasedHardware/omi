@@ -287,3 +287,56 @@ def test_owner_who_enters_the_go_cohort_after_enrolling_is_held_over_http_and_we
     with web.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as ws:
         ws.send_bytes(data)
         assert ws.receive_json() == {'version': 1, 'status': 'held'}
+
+
+@pytest.mark.asyncio
+async def test_go_staging_registers_erasure_before_send_and_acknowledges_original(serving, monkeypatch):
+    from database import pendant_journal_erasure
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from utils.batch_pipeline import intake
+    from starlette.responses import JSONResponse
+
+    uid, source, client, bucket = serving
+    gen = service.capability(uid, source)['generation']
+    service.dispatch(uid, json.dumps(message(source, gen)).encode(), 'upload')
+    [pending] = [d for d in client.collection('pendant_journal_dispatch_dev').stream() if d.get('uid') == uid]
+    root = client.collection('pendant_journal_dev').document(privacy_owner_key(uid))
+    handle = 'bp_go_' + '1' * 64
+    monkeypatch.setattr(pendant_journal_erasure, 'persisted_bucket', lambda name: bucket)
+
+    async def accept(**kwargs):
+        assert kwargs['content_id'] == pending.id and kwargs['backfill'].generation == gen
+        name, deadline = kwargs['admission_store'].prepare_go(uid, ['1' * 64])
+        assert name == 'demo-batch' and time.time() < deadline
+        [locator] = root.collection('batch_inputs').stream()
+        _, path = pendant_journal_erasure._input_locator(uid, locator.get('uri'), 'dev')
+        assert path.endswith('/' + '1' * 64 + '/audio')
+        with pytest.raises(ValueError):
+            pendant_journal_erasure._input_locator('other', locator.get('uri'), 'dev')
+        return JSONResponse({'job_id': handle}, status_code=202)
+
+    monkeypatch.setattr(intake, 'accept_upload', accept)
+    await worker.process(client, 'dev', pending, bucket=bucket)
+    assert not pending.reference.get().exists
+    assert root.collection('pendant_journal_work').document(pending.id).get().get('batch_job') == handle
+
+
+def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkeypatch):
+    from contextlib import nullcontext
+    from database import llm_usage
+    from utils.sync import cap_hold_reservations as reservations
+
+    uid, _, client, _ = serving
+    monkeypatch.setattr(reservations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(reservations, 'external_write_fence', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'plan')
+    handle = 'bp_go_' + 'c' * 64
+    owner = client.collection('users').document(uid)
+    ref = owner.collection('holds').document('one')
+    ref.set({'state': 'batch_admitted', 'batch_job_id': handle})
+    reservations.reserve(uid, 'one', units=2, period='2025-10', batch_job_id=handle)
+    for _ in range(2):
+        assert reservations.settle_go(uid, ref.get(), handle, {'seconds': 2, 'period': '2025-10'})
+    assert not owner.collection(reservations.COLLECTION).document('current').get().get('entries')
+    assert owner.collection('hourly_usage').document('2025-10-31-23').get().get('transcription_seconds') == 2
+    assert owner.collection('monthly_usage_totals').document('2025-10').get().get('totals.transcription_seconds') == 2

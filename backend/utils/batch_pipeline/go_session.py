@@ -95,15 +95,17 @@ class Upload:
     def close(self):
         self._file.close()
 
-    def _keys(self):
+    def keys(self):
         return sorted({key for key, _ in self._chunks})
 
     def handle(self):
-        keys = self._keys()
+        keys = self.keys()
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
         return 'bp_go_' + digest
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
+    def submit(
+        self, total_files, lane, *, content_id=None, record=None, send_by=None, journal_bucket=None, journal_claim=None
+    ):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -116,11 +118,14 @@ class Upload:
         refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
         every request of the upload, and no owner proof outlives it.
         """
-        keys = self._keys()
+        keys = self.keys()
         handle = self.handle()
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
+        if journal_bucket is not None:
+            wire['journal_bucket'] = journal_bucket
+            wire['journal_claim'] = journal_claim
         if record is not None:
             wire['kind'] = 'native_record'
             wire['record_ranges'] = record['ranges']

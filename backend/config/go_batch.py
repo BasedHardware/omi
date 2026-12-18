@@ -109,3 +109,8 @@ def compute_endpoint() -> tuple[str, str] | None:
         logger.warning('Go batch compute disabled: URL and OIDC audience are required')
         return None
     return url, audience
+
+
+def backfill_route_enabled() -> bool:
+    """Only explicit opt-in may enroll a new held or journal upload."""
+    return os.getenv('GO_BATCH_BACKFILL_ROUTE') == 'on'

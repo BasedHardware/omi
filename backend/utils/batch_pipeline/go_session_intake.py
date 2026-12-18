@@ -201,6 +201,11 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
     if not session_cohort_contains(uid):
         return None
+    backfill = journal.pop('backfill', None)
+    if backfill and not backfill.enabled(uid):
+        return None
+    if 'claim_deadline' in journal:
+        admit_by = min(admit_by, journal.pop('claim_deadline'))
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
         batch_rollout.go_external_submit_attempted.inc()
@@ -243,6 +248,7 @@ async def admit_session_upload(
     record_owned,
     user,
     content_id=None,
+    backfill=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -313,6 +319,7 @@ async def admit_session_upload(
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
                         **evidence_fields,
+                        **(backfill.metadata() if backfill else {}),
                     },
                 )
         finally:
@@ -323,6 +330,15 @@ async def admit_session_upload(
         if not session_cohort_contains(uid):
             return sync_unavailable_response('go_cohort_closed')
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}
+        if backfill:
+            if not journal or not backfill.enabled(uid):
+                return sync_unavailable_response('go_cohort_closed')
+            journal['backfill'] = backfill
+            if backfill.generation is not None:
+                journal['journal_claim'] = store.claim_token
+                journal['journal_bucket'], journal['claim_deadline'] = await run_blocking(
+                    db_executor, store.prepare_go, uid, upload.keys()
+                )
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:

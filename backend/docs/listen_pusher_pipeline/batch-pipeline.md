@@ -1096,3 +1096,29 @@ Admission writes a unit's due time from the enter seconds, so a unit stamped und
 keeps it. See the
 [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
 See the [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
+
+### Server-held backfill custody
+
+`GO_BATCH_BACKFILL_ROUTE=on` opts eligible dark external owners into Go enrollment
+for sealed cap holds and already stored pendant work. All other values are off.
+The protected Step 0 path has no content journal. Existing external Go pins
+already route cap holds. The switch does not grant journal transport access.
+
+Use workerd migration 014 and compatible workers before enabling. Journal
+admissions require the production namespace and the same immediately erasable
+batch bucket. The edge registers each possible audio object before sending,
+bounds the owner proof by the reader and work leases, and submits
+`journal_bucket`, `journal_claim` and per-chunk `journal_generation`. The claim
+token is transient. Session binding separates generations. Dispatch and publication
+check the original generation even after rollback.
+
+The owner-authenticated `GET /internal/batch/session-backfill/{content}` reads
+only committed external manifests. The content is the original work ID or the
+hold-derived hash. A lost response can be recovered without decoding a new
+manifest. Cap chunks carry `hold_content`, `hold_period` and optional
+`hold_release` (trial or conversion). Only the inserting hold owns the usage.
+A complete projection for the matching handle permits one transaction to
+debit the funded period, retire the reservation and mark the hold. Erasure
+follows commit. Missing, cancelled, partial or unreadable results retain audio.
+Turn off the edge flag to stop enrollment. Keep the receipt reader and generation
+checks available until every accepted obligation has settled.

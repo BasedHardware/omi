@@ -121,6 +121,8 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     from utils.sync import cap_hold
     from utils import backlog_release, funded_processing
     from utils.batch_pipeline.held_coverage import HeldDecoder
+    from utils.batch_pipeline.go_backfill import Backfill
+    from utils.batch_pipeline import go_session
 
     if not eligible(row):
         raise ValueError('hold already has legacy spend or an unsealed source')
@@ -133,7 +135,9 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         await run_blocking(storage_executor, cap_hold.read_audio, uid, dict(row), path)
         capture_at = float(meta['timestamp'])
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
+        period = funded_processing.period_id()
         response = await intake.accept_upload(
+            backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
             uid=uid,
             job_id=content_id[:32],
             content_id=content_id,
@@ -152,7 +156,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             client_platform=meta.get('client_platform'),
             intake_context={'origin': 'cap_hold', 'recording_session_id': meta.get('recording_session_id')},
             decode=decoder,
-            usage_period=funded_processing.period_id(),
+            usage_period=period,
         )
     finally:
         await run_blocking(storage_executor, directory.cleanup)
@@ -161,6 +165,11 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     job_id = intake.JOB_PREFIX + content_id[:32]
     code = _code(response)
     if response is not None and response.status_code == 202:
+        actual = _body(response).get('job_id', job_id)
+        if isinstance(actual, str) and go_session.is_handle(actual):
+            return HeldAdmission('admitted', actual)
+        if actual != job_id:
+            return HeldAdmission('retry')
         return HeldAdmission('admitted', job_id)
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
