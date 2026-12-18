@@ -101,6 +101,9 @@ class _FixtureService implements IWalService, IWalSyncListener {
 }
 
 class _FixtureDevice extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   final initialPageDiscoveryCompleted = Completer<void>();
   bool _startupBarrierScheduled = false;
 

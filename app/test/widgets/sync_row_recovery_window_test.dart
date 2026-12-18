@@ -42,6 +42,12 @@ class _LocalSyncs {
   final LocalWalSyncImpl phone;
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
+
+  final deleted = <Wal>[];
+  Future<void> deleteWal(Wal wal) async {
+    deleted.add(wal);
+    phone.testWals = (await phone.getAllWals()).where((w) => !identical(w, wal)).toList();
+  }
 }
 
 class _WalService implements IWalService {
@@ -163,6 +169,44 @@ void main() {
         filePath: 'too_old_audio.bin',
       );
 
+  for (final racing in [false, true]) {
+    testWidgets('group swipe confirms the whole selection and preserves newly syncing audio (race: $racing)',
+        (tester) async {
+      final a = makeWal(WalStatus.miss)..timerStart = 1790730000;
+      final b = makeWal(WalStatus.miss)
+        ..timerStart = 1790730060
+        ..filePath = 'second.bin';
+      final other = makeWal(WalStatus.miss)
+        ..timerStart = 1790720000
+        ..filePath = 'unrelated.bin';
+      localSync.testWals = [a, b, other];
+      final syncs = _LocalSyncs(localSync);
+      final sync = provider =
+          SyncProvider(walService: _WalService(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
+      await sync.initialized;
+      await tester.pumpWidget(_app(
+          CustomScrollView(slivers: [
+            AnimatedBuilder(
+                animation: sync, builder: (_, __) => OptimizedWalsListWidget(wals: sync.derivedWals.legacyPending)),
+          ]),
+          sync));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsNWidgets(2));
+      await tester.drag(find.byType(Dismissible).first, const Offset(-700, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('This deletes all 2 audio files'), findsOneWidget);
+      if (racing) a.isSyncing = true;
+      await tester.tap(find.text('Delete').last);
+      // The racing member keeps spinning after the dialog closes.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(syncs.deleted, racing ? [b] : [b, a]);
+      expect(sync.allWals, racing ? [a, other] : [other]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('legacy inventory groups untrusted dates without losing duration or source', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
@@ -198,10 +242,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a server-held upload reads Transcription unavailable, not Processed or Transcribing', (tester) async {
+    await pumpRow(
+        tester,
+        makeWal(WalStatus.uploaded)
+          ..jobId = 'job-held'
+          ..serverHeld = true);
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('Transcribing'), findsNothing);
+  });
+
   testWidgets('a processed recording without a conversation does not claim one was created', (tester) async {
     await pumpRow(tester, makeWal(WalStatus.synced));
     expect(find.text('Processed'), findsOneWidget);
     expect(find.text('Conversation created'), findsNothing);
+  });
+
+  testWidgets('a backup copy the server keeps answering with the record wait reads On this phone', (tester) async {
+    await pumpRow(tester, makeWal(WalStatus.miss)..noteRecordWait(nowSeconds: 1700000100, longestServerHint: false));
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+
+    await pumpRow(tester, makeWal(WalStatus.miss));
+    expect(find.text('Waiting to sync'), findsOneWidget);
+    expect(find.text('On this phone'), findsNothing);
   });
 
   testWidgets('the row explains the rejection and offers no Retry', (tester) async {

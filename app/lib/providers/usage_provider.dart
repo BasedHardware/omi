@@ -58,6 +58,7 @@ class UsageProvider with ChangeNotifier {
     Future<String?> Function()? deviceTimeZone,
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
+    Future<Map<String, dynamic>?> Function()? availablePlansRequest,
     ProcessingBacklogRequest? processBacklogRequest,
     CloudHeldProcessRequest? cloudHeldProcessRequest,
     SubscriptionCodeRequest? redeemCodeRequest,
@@ -69,6 +70,7 @@ class UsageProvider with ChangeNotifier {
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
+        _availablePlansRequest = availablePlansRequest ?? getAvailablePlans,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
         _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
         _redeemCodeRequest = redeemCodeRequest ?? redeemSubscriptionCode,
@@ -77,6 +79,7 @@ class UsageProvider with ChangeNotifier {
   final Future<String?> Function() _deviceTimeZone;
   final UsageRequest _usageRequest;
   final Future<UserSubscriptionResponse?> Function() _subscriptionRequest;
+  final Future<Map<String, dynamic>?> Function() _availablePlansRequest;
   final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
   final ProcessingBacklogRequest _processBacklogRequest;
@@ -87,7 +90,7 @@ class UsageProvider with ChangeNotifier {
   bool _playPendingSent = false;
   String? _backlogIdempotencyKey;
   bool _isProcessingBacklog = false;
-  int _backlogMutationGeneration = 0;
+  int _subscriptionMutationGeneration = 0;
   Timer? _backlogRefreshTimer;
 
   void _scheduleBacklogRefresh() {
@@ -193,6 +196,8 @@ class UsageProvider with ChangeNotifier {
   /// Changes when the account is cleared, independently of ordinary plan refreshes.
   int get accountSession => _sessionGeneration;
 
+  int get accountSessionGeneration => _sessionGeneration;
+
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
   void cancelBacklogDecision() {
@@ -206,12 +211,12 @@ class UsageProvider with ChangeNotifier {
     final generation = _sessionGeneration;
     final idempotencyKey = _backlogIdempotencyKey ??= const Uuid().v4();
     _isProcessingBacklog = true;
-    _backlogMutationGeneration++;
+    _subscriptionMutationGeneration++;
     notifyListeners();
     try {
       final snapshot = await _processBacklogRequest(idempotencyKey: idempotencyKey);
       if (generation != _sessionGeneration || snapshot == null || _subscription == null) return false;
-      _backlogMutationGeneration++;
+      _subscriptionMutationGeneration++;
       _subscription = UserSubscriptionResponse.fromJson({
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
@@ -445,8 +450,8 @@ class UsageProvider with ChangeNotifier {
   // Payment-related state
   Map<String, dynamic>? _availablePlans;
   Map<String, dynamic>? get availablePlans => _availablePlans;
-  bool _isLoadingPlans = false;
-  bool get isLoadingPlans => _isLoadingPlans;
+  Object? _plansRequest;
+  bool get isLoadingPlans => _plansRequest != null;
 
   bool get isOutOfCredits {
     final allowance = _subscription?.transcriptionAllowance;
@@ -655,7 +660,7 @@ class UsageProvider with ChangeNotifier {
     _isSubscriptionLoading = false;
     _isUsageLoading = false;
     _isPaymentLoading = false;
-    _isLoadingPlans = false;
+    _plansRequest = null;
     notifyListeners();
   }
 
@@ -755,7 +760,8 @@ class UsageProvider with ChangeNotifier {
     if (_isSubscriptionLoading) return;
 
     final generation = _sessionGeneration;
-    final backlogGeneration = _backlogMutationGeneration;
+    final mutationGeneration = _subscriptionMutationGeneration;
+    final allowanceOwner = PhoneFirst.captureAllowanceOwner();
     final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
@@ -766,7 +772,7 @@ class UsageProvider with ChangeNotifier {
       final sentAt = clock.now();
       final sinceSent = _newStopwatch()..start();
       final subscription = await _subscriptionRequest();
-      if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
+      if (generation != _sessionGeneration || mutationGeneration != _subscriptionMutationGeneration) return;
       if (subscription == null) {
         _subscriptionReadFailed = true;
         _subscriptionStale = true;
@@ -779,7 +785,13 @@ class UsageProvider with ChangeNotifier {
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
-      unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
+      if (allowanceOwner != null) {
+        unawaited(PhoneFirst.recordAllowance(
+          owner: allowanceOwner,
+          freeOutOfMinutes: freeOutOfCloudMinutes(subscription),
+          at: _now(),
+        ));
+      }
       unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
       PlatformManager.instance.analytics.setSubscriptionTier(subscription.subscription.plan.name);
     } catch (e) {
@@ -1027,29 +1039,40 @@ class UsageProvider with ChangeNotifier {
   }
 
   // Payment-related methods
-  Future<void> loadAvailablePlans() async {
-    if (_isLoadingPlans) return;
-
+  Future<void> refreshAfterCancelOffer({required bool priceChanged}) async {
     final session = _sessionGeneration;
-    _isLoadingPlans = true;
+    await fetchSubscription(fresh: true);
+    if (!priceChanged || session != _sessionGeneration) return;
+
+    // Active badges come from the price catalog. Discard any read started before the switch.
+    _plansRequest = null;
+    _availablePlans = null;
+    await loadAvailablePlans();
+  }
+
+  Future<void> loadAvailablePlans() async {
+    if (isLoadingPlans) return;
+
+    final request = Object();
+    _plansRequest = request;
     _error = null;
     notifyListeners();
 
     try {
-      final response = await getAvailablePlans();
-      if (session != _sessionGeneration) return;
+      final response = await _availablePlansRequest();
+      if (_plansRequest != request) return;
       if (response != null) {
         _availablePlans = response;
       } else {
         _error = 'Failed to load available plans. Please try again later.';
       }
     } catch (e) {
-      if (session != _sessionGeneration) return;
+      if (_plansRequest != request) return;
       _error = 'Failed to load available plans. Please try again later.';
       Logger.debug('Error loading available plans: $e');
     } finally {
-      if (session == _sessionGeneration) {
-        _isLoadingPlans = false;
+      if (_plansRequest == request) {
+        _plansRequest = null;
         notifyListeners();
       }
     }
@@ -1058,14 +1081,23 @@ class UsageProvider with ChangeNotifier {
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     if (_isPaymentLoading) return false;
 
+    final generation = _sessionGeneration;
+    final canceledId = _subscription?.subscription.stripeSubscriptionId;
     _isPaymentLoading = true;
     _error = null;
     notifyListeners();
 
     try {
       final success = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
+      if (generation != _sessionGeneration) return false;
+      final current = _subscription;
+      if (success && current != null && canceledId != null && current.subscription.stripeSubscriptionId == canceledId) {
+        _subscriptionMutationGeneration++;
+        _subscription = current.withCancellationConfirmed();
+        notifyListeners();
+      }
+      await fetchSubscription(fresh: true);
       if (success) {
-        await fetchSubscription(fresh: true);
         await loadAvailablePlans();
       }
       return success;
@@ -1108,6 +1140,7 @@ class UsageProvider with ChangeNotifier {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     if (_isPaymentLoading) return null;
 
@@ -1117,7 +1150,11 @@ class UsageProvider with ChangeNotifier {
 
     try {
       final sessionData = await createCheckoutSession(
-          priceId: priceId, promotionCode: promotionCode, trialDays: trialDays, currency: currency);
+          priceId: priceId,
+          promotionCode: promotionCode,
+          trialDays: trialDays,
+          currency: currency,
+          superwallPaywall: superwallPaywall);
       return sessionData;
     } catch (e) {
       _error = 'Failed to create checkout session. Please try again later.';

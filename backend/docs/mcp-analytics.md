@@ -78,6 +78,7 @@ dashboards; do not rename its properties without a dashboard migration.
 | `tool` | Allowlisted MCP tool name from the registry, otherwise `unknown`. |
 | `operation` | Closed operation grouping from the registry: `memory_get` (also `get_user_profile`), `memory_list`, `memory_search`, `memories_batch` (`create_memories`), `conversation_get` (singular and `get_conversations_by_ids`), `conversation_list`, `conversation_search`, `action_item_list`, `action_item_search`, `x_post_list`, `x_post_search`, `goal_list`, `chat_message_list`, `screen_activity_get`, `people_list`, `daily_summary_list`, or `other` (the remaining write tools). |
 | `client` | `chatgpt`, `claude`, `other_registered`, `api_key`, or `unknown`; never the raw OAuth client ID. |
+| `agent` | Which agent made the call, from the closed set in `config/mcp_agents.py`: for API keys, the agent named by a mobile Connect an Agent key (`grok_bot`, `instinct`, `codex`, ...), `custom` for a person's own agent, or `manual_key` for a key named anywhere else; for OAuth, the registered client (`chatgpt`, `claude`, `muse`) or metadata document (`claude_code`, `codex`, `chatgpt`), else `other_oauth`. Never the raw key name or client ID. |
 | `transport` | `hosted_oauth`, `api_key`, or `unknown`. |
 | `outcome` | `success` or `error`. |
 | `authorization_outcome` | `allowed`, `denied`, or `not_applicable`. |
@@ -181,3 +182,32 @@ the `updated_since` feed on action-items, the explicit
 deletion/tombstone semantics — is documented in
 [`mcp-rest-sync.md`](./mcp-rest-sync.md). Incremental sync stays permanently
 unsupported on those surfaces until first-class revisions exist.
+
+## Agent labels and key lifecycle
+
+`config/mcp_agents.py` maps every credential to one bounded `agent` label (see
+the `MCP Tool Call` table). The mobile app names each Connect an Agent key
+`"<Agent> (Omi app)"`; a known name maps to its label and any other name is
+`custom`, so a name a person typed never reaches analytics. The label is cached
+with the key's auth context in Redis and carried on `MCP Tool Call` and the
+`MCP Daily Activity` rollup (`agent`, the label with the most calls that day,
+and `agent_count`; schema stays 1 because both fields are additive).
+
+Two events (`utils/mcp_key_telemetry.py`, PostHog family `mcp`) measure keys
+that are made but never used:
+
+| Event | When | Properties |
+| --- | --- | --- |
+| `MCP Key Created` | `POST /v1/mcp/keys` made a key | `agent`, `source_platform` |
+| `MCP Key First Used` | The key authenticated for the first time (its `last_used_at` was empty), on the REST or hosted MCP path | `agent`, `hours_since_created` (whole hours, capped at one year; `-1` when unknown), `source_platform` |
+
+Never-used keys per agent = `MCP Key Created` minus `MCP Key First Used`, by
+`agent`, over a window that ends at least a day before the read. The mobile
+prompt makes its key before the agent picks a way in, and an agent that signs
+in with OAuth (option 1) leaves that key unused on purpose, so the difference
+counts OAuth handoffs as well as failed or abandoned key setups. Read it next to
+the OAuth grants (`MCP Tool Call` with `transport` `hosted_oauth`, by `agent`)
+before calling a key path broken. A first use
+read from a cached auth context is not reported again, so the event fires once
+per key in practice; a Redis cache miss after the first use sees `last_used_at`
+set and stays quiet.

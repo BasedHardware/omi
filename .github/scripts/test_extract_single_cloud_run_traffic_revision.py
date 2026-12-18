@@ -34,3 +34,7 @@ class ExtractSingleCloudRunTrafficRevisionTests(unittest.TestCase):
             with self.subTest(traffic=traffic):
                 with self.assertRaisesRegex(ValueError, "exactly one"):
                     MODULE.extract_single_serving_revision({"status": {"traffic": traffic}})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,7 @@ import { syncLocalConversation } from '../lib/sync/conversationSync'
 import { captureLiveStore } from './liveStore'
 import {
   MAX_RECONNECT_ATTEMPTS,
+  connectionWasStable,
   reconnectDelayJitteredMs,
   isRetryableDropError,
   isRateLimitedDropError,
@@ -145,6 +146,9 @@ export function startLiveMicSession(): LiveMicController {
   let clientConversationId = crypto.randomUUID()
   let conversationStartedAt = Date.now()
   let reconnectAttempt = 0
+  // When the current socket reached OPEN (null until it does). A drop resets the
+  // reconnect budget only if this socket stayed up long enough to count as healthy.
+  let connectedAt: number | null = null
   let retainer = createSegmentRetainer()
 
   const clearSilence = (): void => {
@@ -232,6 +236,7 @@ export function startLiveMicSession(): LiveMicController {
   // Open (or reconnect) the socket for the CURRENT conversation, re-sending the
   // same clientConversationId so a reconnect resumes it.
   const connect = (): void => {
+    connectedAt = null
     setControllerHealth(controllerId, 'connecting')
     captureLiveStore.setStatus('connecting')
     void startTranscription(
@@ -249,7 +254,9 @@ export function startLiveMicSession(): LiveMicController {
         onInterim: () => {},
         onBackend: () => {
           if (cancelled) return
-          reconnectAttempt = 0
+          // Opening is not proof of health; don't reset the backoff here. A drop
+          // resets it only after a stable connection (or a delivered line).
+          connectedAt = Date.now()
           setControllerHealth(controllerId, 'ready')
           captureLiveStore.setStatus('live')
         },
@@ -289,6 +296,8 @@ export function startLiveMicSession(): LiveMicController {
             captureLiveStore.setStatus('error', (e as Error).message)
             return
           }
+          if (connectionWasStable(connectedAt, Date.now())) reconnectAttempt = 0
+          connectedAt = null
           if (reconnectAttempt < MAX_RECONNECT_ATTEMPTS) {
             // Transient drop (or connect failure) — reconnect and RESUME the same
             // conversation. The retainer + live store are preserved across this. A

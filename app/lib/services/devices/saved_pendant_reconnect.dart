@@ -76,6 +76,8 @@ class SavedPendantReconnect {
   String? _ownedTarget;
   int? _runningGeneration;
   bool get _running => _runningGeneration == _generation;
+  // Completes when the running attempt ends, so a second request waits for its outcome.
+  Future<void>? _runningAttempt;
   bool _active = false;
   bool _killActive = false;
   bool get killed => _active ? _killActive : _cachedKilled();
@@ -219,7 +221,7 @@ class SavedPendantReconnect {
     _delaySeconds = (_delaySeconds * 2).clamp(5, 300);
   }
 
-  Future<void> ensure(String trigger) async {
+  Future<void> ensure(String trigger, {bool userInitiated = false}) async {
     if (!_active) return;
     try {
       final handoff = _syncTarget();
@@ -230,7 +232,13 @@ class SavedPendantReconnect {
       return;
     }
     final id = _ownedTarget;
-    if (!_active || id == null || id != target() || _running) return;
+    if (!_active || id == null || id != target()) return;
+    // A request while an attempt runs (the reader's Connect during a launch or resume reconnect)
+    // joins that attempt instead of returning as if it had ended.
+    if (_running) {
+      await _runningAttempt;
+      return;
+    }
     // Kill mode ignores the new persisted user block, but preserves main's stale-bond guard.
     if (blocked(id)) {
       _emit(trigger, _attempt, 'skipped:user_or_pairing_block', _elapsed);
@@ -238,6 +246,8 @@ class SavedPendantReconnect {
     }
     final generation = _generation;
     _runningGeneration = generation;
+    final attempt = Completer<void>();
+    _runningAttempt = attempt.future;
     _timer?.cancel();
     bool current() => _active && generation == _generation && target() == id && !blocked(id);
     try {
@@ -245,7 +255,7 @@ class SavedPendantReconnect {
         await configure(id, false);
         if (!current()) return;
         _emit(trigger, _attempt, 'skipped:kill_switch', _elapsed);
-        if (trigger == 'launch' && !connected(id)) await connect(id, true);
+        if ((trigger == 'launch' || userInitiated) && !connected(id)) await connect(id, true);
         return;
       }
       await configure(id, true);
@@ -269,6 +279,8 @@ class SavedPendantReconnect {
       if (current()) _emit(_trigger, _attempt, 'failed:$reason', _elapsed);
     } finally {
       if (_runningGeneration == generation) _runningGeneration = null;
+      if (identical(_runningAttempt, attempt.future)) _runningAttempt = null;
+      attempt.complete();
       if (current()) _schedule();
     }
   }

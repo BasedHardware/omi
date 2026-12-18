@@ -392,7 +392,7 @@ def run_pipeline(
     tree = worktree.backend_tree if worktree is not None else str(backend_tree)
     pipeline = run_pipeline_kind(store, request.overlay, day.day_id)
 
-    run_id = request.run_id or new_run_id(day.day_id, request.ref)
+    run_id = new_run_id(day.day_id, request.ref) if request.run_id is None else request.run_id
     run = RunRecord(
         run_id=run_id,
         day_id=day.day_id,

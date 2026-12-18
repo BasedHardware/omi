@@ -294,6 +294,7 @@ def get_import_jobs(
                     job_id=job['id'],
                     status=ImportJobStatus(job['status']),
                     source_type=_job_source_type(job),
+                    cancellation_pending=job.get('cancellation_pending', False),
                     total_files=job.get('total_files'),
                     processed_files=job.get('processed_files'),
                     conversations_created=job.get('conversations_created'),
@@ -345,6 +346,7 @@ def get_import_job_status(
         job_id=job['id'],
         status=status_val,
         source_type=_job_source_type(job),
+        cancellation_pending=job.get('cancellation_pending', False),
         total_files=job.get('total_files'),
         processed_files=job.get('processed_files'),
         conversations_created=job.get('conversations_created'),
@@ -366,17 +368,8 @@ def cancel_import_job(job_id: str, uid: str = Depends(auth.get_current_user_uid)
         if import_jobs_db.get_import_job(job_id) is None:
             raise HTTPException(status_code=404, detail='Import job not found')
         raise HTTPException(status_code=409, detail='Only a pending or processing import can be cancelled')
-    return ImportJobResponse(
-        job_id=job['id'],
-        status=ImportJobStatus.cancelled,
-        source_type=_job_source_type(job),
-        total_files=job.get('total_files'),
-        processed_files=job.get('processed_files'),
-        conversations_created=job.get('conversations_created'),
-        conversations_skipped=job.get('conversations_skipped'),
-        created_at=job.get('created_at'),
-        error='Cancelled by user',
-    )
+    # Re-read the transaction's result: the worker may already have settled its counters.
+    return get_import_job_status(job_id, uid)
 
 
 class DeleteImportJobResponse(BaseModel):

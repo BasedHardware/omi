@@ -10,6 +10,7 @@ from utils.capture import shared_receipts as receipts
 from utils.capture.coverage_endpoint import limit_capture_query
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.other import endpoints as auth
+from utils.sync import capture_receipt_telemetry
 
 router = APIRouter()
 
@@ -61,7 +62,15 @@ async def expand_upload(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     # A separate route prevents a mixed-version server from admitting sparse bytes as audio.
-    await run_blocking(db_executor, limit_capture_query, uid)
+    try:
+        await run_blocking(db_executor, limit_capture_query, uid)
+    except HTTPException as error:
+        if getattr(error, 'status_code', None) == 503:
+            # The pre-handler limiter exits before the endpoint and its 503 is
+            # otherwise unmarked. Name it for SCA-7276 attribution; the raised
+            # response itself is unchanged.
+            capture_receipt_telemetry.mark(error, reason='coverage_limiter_unavailable', branch='limiter', memo='-')
+        raise
     try:
         await run_blocking(storage_executor, expand, uid, conversation_id, descriptor, files)
     except BatchPrivacyBlocked:

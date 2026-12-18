@@ -20,6 +20,10 @@ import sys
 import time
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from database.operator_firestore import operator_firestore_database
+
 PROJECT = 'based-hardware'
 PRODUCER = 'PYTHONPATH=backend backend/.venv/bin/python -m scripts.stuck_sync_watchlist'
 BASIS_PATH = Path(__file__).resolve().parents[1] / 'docs/metrics/stuck-sync/basis.json'
@@ -725,7 +729,7 @@ def main() -> int:
 
         from google.cloud import firestore
 
-        client = firestore.Client(project=PROJECT)
+        client = firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT))
         if getattr(client, 'project', None) != PROJECT:
             raise SafeStop('firestore_project_mismatch')
         start = time.monotonic()

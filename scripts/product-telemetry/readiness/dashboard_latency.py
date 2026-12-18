@@ -36,18 +36,22 @@ def periods(finish):
         yield "last7d"
 
 
+def checkpoint_elapsed(conv, pieces):
+    """Seconds from last speech until enough of its speech passed each batch checkpoint, and when its text was saved."""
+    spans, target, tolerance = report.speech_coverage(conv, pieces)
+    elapsed, stamp = [], None
+    for attr in ATTRS:
+        timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
+        stamp = report.first_cover(timed, spans, target, tolerance)[0]
+        elapsed.append(None if stamp is None else max(0.0, stamp - conv.finished_at))
+    return elapsed, stamp
+
+
 def latency_samples(counts, conv, record_seconds, outcome, local):
     pieces = report.conversation_pieces(conv, local)
     saved_at = conv.text_landed_at
     if pieces:
-        spans, target, tolerance = report.speech_coverage(conv, pieces)
-        elapsed = []
-        for attr in ATTRS:
-            timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
-            stamp = report.first_cover(timed, spans, target, tolerance)[0]
-            elapsed.append(None if stamp is None else max(0.0, stamp - conv.finished_at))
-            if attr == "written_at":
-                saved_at = stamp
+        elapsed, saved_at = checkpoint_elapsed(conv, pieces)
         text_seconds = elapsed[-1]
     else:
         elapsed = []
@@ -134,7 +138,10 @@ if __name__ == "__main__":
     connection_args(p)
     args = p.parse_args()
     ref = json.loads(args.reference.read_text())
+    if ref.get("merged"):
+        p.error("the reference must be the series.json this run wrote, not the stored history")
     read_at, cutoff = ref["snapshot"], ref["cutoff"]
+    scan_end = ref.get("scan_end", read_at)
     receipts = card_trace.read_receipts(args.card_pass_log, read_at)
     selected = [r for r in ref["rows"] if r["period"] in ("day", "last7d") and r["group"] == r["audio"] == "all"]
     expected = {
@@ -147,9 +154,9 @@ if __name__ == "__main__":
         (r["period"], r["start"]): r for r in ref["rows"]
         if r["period"] in ("week", "month") and r["group"] == r["audio"] == "all"
     })
-    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
+    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration, database=args.database)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
-    bounds = [(t, min(t + 600, read_at)) for t in range(first, read_at, 600)]
+    bounds = [(t, min(t + 600, scan_end)) for t in range(first, scan_end, 600)]
     legacy, accounts = defaultdict(list), defaultdict(list)
     with ThreadPoolExecutor(16) as pool:
         for i, (old, listed) in enumerate(pool.map(partial(store.scan_slice, buckets=periods, latencies=True), bounds)):

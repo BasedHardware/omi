@@ -20,6 +20,7 @@ import time
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
+from database.operator_firestore import operator_firestore_database
 from database.batch_pipeline_projection_finish import projection_finish_state_fields
 
 NAMESPACE_RE = re.compile(r'batch_pipeline_(prod|dev|test_[a-z0-9_]{1,40})\Z')
@@ -111,7 +112,7 @@ def main(argv=None):
         parser.error('invalid deadline')
     try:
         counts = reconcile(
-            firestore.Client(project=args.project),
+            firestore.Client(project=args.project, database=operator_firestore_database(args.project)),
             args.namespace,
             apply=args.apply,
             batch_size=args.batch_size,

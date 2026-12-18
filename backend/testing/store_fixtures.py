@@ -46,6 +46,7 @@ _BATCH_TABLES = (
     'gpus',
     'intakes',
     'artifacts',
+    'projections',
     'pull_claims',
     'merge_holds',
     'allowance_holds',
@@ -133,6 +134,23 @@ class StoreHarness:
         uid = self.uid(label)
         self.customer.add_user(uid, **kwargs)
         return uid
+
+    def seed_admission_conversation(self, uid: str, conversation_id: str, row: dict) -> None:
+        """Seed a native reservation's conversation before entering batch admission."""
+        key = f'{uid}/{conversation_id}'
+        # Firestore uses the same document for both admission and the privacy
+        # fence. The other harnesses keep a separate admission-table fixture.
+        if self.name == 'emulator':
+            ref = self.customer._doc('users', uid, 'conversations', conversation_id)
+            ref.set(row)
+            self.cleanup_steps.append(ref.delete)
+            return
+        self.customer.add_conversation(uid, conversation_id)
+        if self.name == 'sim':
+            self.store.rows['conversations', key] = row.copy()
+        elif self.name == 'postgres':
+            with self.store.pool.connection() as conn:
+                self.store.write_doc(conn, 'conversations', key, row)
 
     def close(self) -> None:
         for step in reversed(self.cleanup_steps):
@@ -389,6 +407,11 @@ def build_backend(name: str) -> StoreHarness:
 
 @pytest.fixture(params=BACKENDS)
 def store_backend(request) -> Iterator[StoreHarness]:
+    # Guarded-scan cursors are process-local (SCA-7909): a fresh store starts every scan at the head, so
+    # one backend's (due, id) cursor never carries into the next parametrized store.
+    from database import guarded_scan
+
+    guarded_scan.reset_all_cursors()
     harness = build_backend(request.param)
     try:
         yield harness

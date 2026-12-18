@@ -38,6 +38,7 @@ _database_stubs = [
     "database.apps",
     "database.llm_usage",
     "database.chat",
+    "database.pushd_app_integration_claims",
     "database.goals",
     "database.webhook_health",
 ]
@@ -47,6 +48,7 @@ _utils_stubs = [
     "utils.conversations",
     "utils.conversations.factory",
     "utils.conversations.render",
+    "utils.conversations.search",
     "utils.llm",
     "utils.llm.clients",
     "utils.llm.proactive_notification",
@@ -137,6 +139,7 @@ for submod in [
     "apps",
     "llm_usage",
     "chat",
+    "pushd_app_integration_claims",
     "goals",
     "webhook_health",
 ]:
@@ -162,6 +165,9 @@ sys.modules["database.apps"].get_app_by_id_db = MagicMock(return_value=None)
 sys.modules["database.llm_usage"].record_llm_usage = MagicMock()
 sys.modules["database.chat"].add_app_message = MagicMock(return_value={"id": "msg-1"})
 sys.modules["database.chat"].get_app_messages = MagicMock(return_value=[])
+sys.modules["database.pushd_app_integration_claims"].guarded_incr = MagicMock()
+sys.modules["database.pushd_app_integration_claims"].guarded_set = MagicMock()
+sys.modules["database.pushd_app_integration_claims"].publish_proactive_message = MagicMock()
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
 sys.modules["database.notifications"].get_mentor_notification_frequency = MagicMock(return_value=0)
 sys.modules["database.conversations"].get_conversations_by_id = MagicMock(return_value=[])
@@ -203,6 +209,7 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
 
@@ -265,6 +272,7 @@ _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     # Stub module — safe to add mock attributes for import resolution
     _http_mod.get_webhook_client = MagicMock()
+    _http_mod.get_pinned_delivery_client = MagicMock()
     _http_mod.get_maps_client = MagicMock()
     _http_mod.get_maps_semaphore = MagicMock(return_value=_asyncio.Semaphore(8))
     _mock_cb = MagicMock()
@@ -425,8 +433,7 @@ class TestDurableExternalIntegrationFanout:
 
     @pytest.mark.asyncio
     async def test_invalid_plugin_transport_config_is_not_retryable_delivery_failure(self, monkeypatch):
-        from config.conversation_processing_retry import RetryableDependencyFailure
-
+        # Invalid transport config is a local setup error: the app is skipped, never retried.
         monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', '{')
         app = _make_app('app-1', 'https://app.test/hook')
         app.triggers_on_conversation_creation.return_value = True
@@ -441,14 +448,11 @@ class TestDurableExternalIntegrationFanout:
             app_integrations, 'get_webhook_circuit_breaker', return_value=circuit_breaker
         ), patch.object(
             app_integrations, 'record_app_webhook_failure'
-        ) as record_failure, pytest.raises(
-            RuntimeError, match='JSONDecodeError'
-        ) as raised:
+        ) as record_failure:
             await app_integrations.trigger_external_integrations(
                 'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
             )
 
-        assert not isinstance(raised.value, RetryableDependencyFailure)
         client.post.assert_not_awaited()
         circuit_breaker.record_failure.assert_not_called()
         record_failure.assert_not_called()

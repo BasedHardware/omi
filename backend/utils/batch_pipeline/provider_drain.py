@@ -17,11 +17,11 @@ starts when a task ends, so an owner's only settle still gets its drain.
 The wake is a hint held in memory. A lost task (instance stop) delays that owner until its next
 settle or the maintenance page, as before this module existed; the job rows stay the only state.
 
-``retry_delays`` (empty for the provider route) lets a drain ask for another try: when it returns
+``retry_delays`` lets a drain ask for another try: when it returns
 ``True`` the round sleeps the next delay and drains again, at most once per delay. The sleep is
 taken outside the drain gate, so a retrying owner holds no drain slot while it waits, and a request
 that arrives before a retry starts is served by that retry. ``fold_settle`` does the same for a
-request that arrives during the settle delay. Both are off for the provider route.
+request that arrives during the settle delay. The provider route interrupts the long head wait when another result settles.
 """
 
 import asyncio
@@ -56,7 +56,10 @@ class OwnerDrainCoalescer:
         retry_delays: tuple[float, ...] = (),
         task_name: str = TASK_NAME,
         fold_settle: bool = False,
+        wake_on_settle: bool = False,
     ):
+        self._wake_on_settle = wake_on_settle
+        self._sleeping: dict[str, asyncio.Event] = {}
         self._drain = drain
         self._head_wait = head_wait
         self._delay = delay
@@ -83,6 +86,8 @@ class OwnerDrainCoalescer:
         when the owner had to queue behind the task bound (it still drains, later)."""
         if owner_id in self._tasks:
             self._again.add(owner_id)
+            if owner_id in self._sleeping:
+                self._sleeping[owner_id].set()
             return True
         if len(self._tasks) >= self._max_owners:
             if owner_id not in self._waiting:
@@ -125,7 +130,22 @@ class OwnerDrainCoalescer:
                     again = await self._once(owner_id)
                 wait = self._head_wait()
                 if wait > 0:
-                    await self._sleep(wait + HEAD_WAIT_MARGIN_SECONDS)
+                    if self._wake_on_settle:
+                        # A new result arriving during a legacy head wait needs
+                        # its own short round. The next round retains the long
+                        # retry for any outstanding unbound work.
+                        if owner_id in self._again:
+                            continue
+                        event = self._sleeping[owner_id] = asyncio.Event()
+                        try:
+                            await asyncio.wait_for(event.wait(), wait + HEAD_WAIT_MARGIN_SECONDS)
+                            continue
+                        except asyncio.TimeoutError:
+                            pass
+                        finally:
+                            self._sleeping.pop(owner_id, None)
+                    else:
+                        await self._sleep(wait + HEAD_WAIT_MARGIN_SECONDS)
                     await self._once(owner_id)
                 if owner_id not in self._again:
                     return

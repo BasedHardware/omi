@@ -52,6 +52,8 @@ class GeneratedSubscription {
   final String? provider;
   final String status;
   final String? stripeSubscriptionId;
+  final int? trialEnd;
+  final int? trialStart;
 
   GeneratedSubscription({
     this.cancelAtPeriodEnd = false,
@@ -67,6 +69,8 @@ class GeneratedSubscription {
     this.provider,
     this.status = "active",
     this.stripeSubscriptionId,
+    this.trialEnd,
+    this.trialStart,
   }) :
        limits = limits ?? GeneratedPlanLimits.fromJson(const {});
 
@@ -85,6 +89,8 @@ class GeneratedSubscription {
       provider: _readFieldValue<String>(_readField(json, const ["provider"]), "provider", _readString, requiredField: false, nullable: true),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: false, nullable: false, defaultValue: "active"), "status"),
       stripeSubscriptionId: _readFieldValue<String>(_readField(json, const ["stripe_subscription_id"]), "stripe_subscription_id", _readString, requiredField: false, nullable: true),
+      trialEnd: _readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: false, nullable: true),
+      trialStart: _readFieldValue<int>(_readField(json, const ["trial_start"]), "trial_start", _readInt, requiredField: false, nullable: true),
     );
   }
 
@@ -103,6 +109,8 @@ class GeneratedSubscription {
       'provider': provider,
       'status': status,
       'stripe_subscription_id': stripeSubscriptionId,
+      'trial_end': trialEnd,
+      'trial_start': trialStart,
     };
   }
 }
@@ -423,12 +431,80 @@ class GeneratedPaymentIssueMonthlySwitch {
   }
 }
 
+class GeneratedPaymentIssueAutoMonthly {
+  final String arm;
+  final String? currency;
+  final int? monthlyAmount;
+  final int? moveNotBefore;
+  final int? yearlyAmount;
+
+  const GeneratedPaymentIssueAutoMonthly({
+    required this.arm,
+    this.currency,
+    this.monthlyAmount,
+    this.moveNotBefore,
+    this.yearlyAmount,
+  });
+
+  factory GeneratedPaymentIssueAutoMonthly.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaymentIssueAutoMonthly(
+      arm: _required(_readFieldValue<String>(_readField(json, const ["arm"]), "arm", _readString, requiredField: true, nullable: false), "arm"),
+      currency: _readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: false, nullable: true),
+      monthlyAmount: _readFieldValue<int>(_readField(json, const ["monthly_amount"]), "monthly_amount", _readInt, requiredField: false, nullable: true),
+      moveNotBefore: _readFieldValue<int>(_readField(json, const ["move_not_before"]), "move_not_before", _readInt, requiredField: false, nullable: true),
+      yearlyAmount: _readFieldValue<int>(_readField(json, const ["yearly_amount"]), "yearly_amount", _readInt, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'arm': arm,
+      'currency': currency,
+      'monthly_amount': monthlyAmount,
+      'move_not_before': moveNotBefore,
+      'yearly_amount': yearlyAmount,
+    };
+  }
+}
+
+class GeneratedMonthlyMove {
+  final int amount;
+  final String currency;
+  final int movedAt;
+
+  const GeneratedMonthlyMove({
+    required this.amount,
+    required this.currency,
+    required this.movedAt,
+  });
+
+  factory GeneratedMonthlyMove.fromJson(Map<String, dynamic> json) {
+    return GeneratedMonthlyMove(
+      amount: _required(_readFieldValue<int>(_readField(json, const ["amount"]), "amount", _readInt, requiredField: true, nullable: false), "amount"),
+      currency: _required(_readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: true, nullable: false), "currency"),
+      movedAt: _required(_readFieldValue<int>(_readField(json, const ["moved_at"]), "moved_at", _readInt, requiredField: true, nullable: false), "moved_at"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'amount': amount,
+      'currency': currency,
+      'moved_at': movedAt,
+    };
+  }
+}
+
 class GeneratedPaymentIssue {
+  final GeneratedPaymentIssueAutoMonthly? autoMonthly;
+  final String kind;
   final GeneratedPaymentIssueMonthlySwitch? monthlySwitch;
   final String plan;
   final String status;
 
   const GeneratedPaymentIssue({
+    this.autoMonthly,
+    this.kind = "renewal_declined",
     this.monthlySwitch,
     required this.plan,
     required this.status,
@@ -436,6 +512,8 @@ class GeneratedPaymentIssue {
 
   factory GeneratedPaymentIssue.fromJson(Map<String, dynamic> json) {
     return GeneratedPaymentIssue(
+      autoMonthly: _readFieldValue<GeneratedPaymentIssueAutoMonthly>(_readField(json, const ["auto_monthly"]), "auto_monthly", (value) => _readObject(value, GeneratedPaymentIssueAutoMonthly.fromJson), requiredField: false, nullable: true),
+      kind: _required(_readFieldValue<String>(_readField(json, const ["kind"]), "kind", _readString, requiredField: false, nullable: false, defaultValue: "renewal_declined"), "kind"),
       monthlySwitch: _readFieldValue<GeneratedPaymentIssueMonthlySwitch>(_readField(json, const ["monthly_switch"]), "monthly_switch", (value) => _readObject(value, GeneratedPaymentIssueMonthlySwitch.fromJson), requiredField: false, nullable: true),
       plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
@@ -444,6 +522,8 @@ class GeneratedPaymentIssue {
 
   Map<String, dynamic> toJson() {
     return {
+      'auto_monthly': autoMonthly?.toJson(),
+      'kind': kind,
       'monthly_switch': monthlySwitch?.toJson(),
       'plan': plan,
       'status': status,
@@ -552,6 +632,7 @@ class GeneratedUserSubscriptionResponse {
   final GeneratedHeldAudioSummary? heldAudio;
   final int insightsGainedLimit;
   final int insightsGainedUsed;
+  final GeneratedMonthlyMove? monthlyMove;
   final GeneratedPaymentIssue? paymentIssue;
   final GeneratedPhoneCallQuota? phoneCallQuota;
   final GeneratedPlayBillingConfig? playBilling;
@@ -579,6 +660,7 @@ class GeneratedUserSubscriptionResponse {
     this.heldAudio,
     required this.insightsGainedLimit,
     required this.insightsGainedUsed,
+    this.monthlyMove,
     this.paymentIssue,
     this.phoneCallQuota,
     this.playBilling,
@@ -608,6 +690,7 @@ class GeneratedUserSubscriptionResponse {
       heldAudio: _readFieldValue<GeneratedHeldAudioSummary>(_readField(json, const ["held_audio"]), "held_audio", (value) => _readObject(value, GeneratedHeldAudioSummary.fromJson), requiredField: false, nullable: true),
       insightsGainedLimit: _required(_readFieldValue<int>(_readField(json, const ["insights_gained_limit"]), "insights_gained_limit", _readInt, requiredField: true, nullable: false), "insights_gained_limit"),
       insightsGainedUsed: _required(_readFieldValue<int>(_readField(json, const ["insights_gained_used"]), "insights_gained_used", _readInt, requiredField: true, nullable: false), "insights_gained_used"),
+      monthlyMove: _readFieldValue<GeneratedMonthlyMove>(_readField(json, const ["monthly_move"]), "monthly_move", (value) => _readObject(value, GeneratedMonthlyMove.fromJson), requiredField: false, nullable: true),
       paymentIssue: _readFieldValue<GeneratedPaymentIssue>(_readField(json, const ["payment_issue"]), "payment_issue", (value) => _readObject(value, GeneratedPaymentIssue.fromJson), requiredField: false, nullable: true),
       phoneCallQuota: _readFieldValue<GeneratedPhoneCallQuota>(_readField(json, const ["phone_call_quota"]), "phone_call_quota", (value) => _readObject(value, GeneratedPhoneCallQuota.fromJson), requiredField: false, nullable: true),
       playBilling: _readFieldValue<GeneratedPlayBillingConfig>(_readField(json, const ["play_billing"]), "play_billing", (value) => _readObject(value, GeneratedPlayBillingConfig.fromJson), requiredField: false, nullable: true),
@@ -638,6 +721,7 @@ class GeneratedUserSubscriptionResponse {
       'held_audio': heldAudio?.toJson(),
       'insights_gained_limit': insightsGainedLimit,
       'insights_gained_used': insightsGainedUsed,
+      'monthly_move': monthlyMove?.toJson(),
       'payment_issue': paymentIssue?.toJson(),
       'phone_call_quota': phoneCallQuota?.toJson(),
       'play_billing': playBilling?.toJson(),

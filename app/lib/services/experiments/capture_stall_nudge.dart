@@ -1,7 +1,8 @@
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// The two states of the `capture-stall-nudge-v1` flag: `shadow` detects and records the day on
-/// Mobile Device Health Daily, `off` is today's behaviour. There is no state that shows anything:
+/// The two states of the `capture-stall-nudge-v1` flag: `shadow` detects, records the day on
+/// Mobile Device Health Daily and sends each episode's entry and clear as `Capture Stall Episode`,
+/// `off` is today's behaviour. There is no state that shows anything:
 /// David's 2026-12-04 ruling on SCA-6567 (15, 16) keeps capture stalls off Home, and any future
 /// notice must first measure at most 5% of user-days in shadow.
 enum CaptureStallNudgeMode { shadow, off }

@@ -177,7 +177,7 @@ Future<String> getAuthHeader({
         if (expiry.isBefore(DateTime.now())) {
           // Preserve a still-valid token during transient refresh trouble, but
           // never reuse one whose expiration has already passed.
-          SharedPreferencesUtil().authToken = '';
+          SharedPreferencesUtil().dropExpiredAuthToken();
         }
         break;
       case AuthTokenMissingUser():
@@ -534,6 +534,7 @@ Future<void> _expireSessionIfAccountDeleted(int statusCode, String body,
 Future<void> _handleAuthUnavailable(
   AuthTokenUnavailableException exception, {
   required bool expireTerminalSession,
+  AuthService? authService,
 }) async {
   if (!expireTerminalSession) return;
   final event = switch (exception.result) {
@@ -545,7 +546,7 @@ Future<void> _handleAuthUnavailable(
       ),
     _ => null,
   };
-  if (event != null) await AuthService.instance.expireSession(event);
+  if (event != null) await (authService ?? AuthService.instance).expireSession(event);
 }
 
 @visibleForTesting
@@ -746,6 +747,7 @@ Future<http.Response?> makeApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  ApiExecutionSeams? execution,
   bool Function()? canSend,
 }) async {
   try {
@@ -758,10 +760,12 @@ Future<http.Response?> makeApiCall({
       retries: retries,
       retryServerErrors: retryServerErrors,
       signOutOn401: signOutOn401,
+      execution: execution,
       canSend: canSend,
     );
   } on AuthTokenUnavailableException catch (e) {
-    await _handleAuthUnavailable(e, expireTerminalSession: signOutOn401 && (canSend?.call() ?? true));
+    await _handleAuthUnavailable(e,
+        expireTerminalSession: signOutOn401 && (canSend?.call() ?? true), authService: execution?.auth);
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {
@@ -822,7 +826,10 @@ Future<http.StreamedResponse> _sendMultipartWithProgress(
     ),
   );
 
-  final streamedRequest = http.StreamedRequest(request.method, request.url);
+  final abortTrigger = request is http.Abortable ? (request as http.Abortable).abortTrigger : null;
+  final streamedRequest = abortTrigger == null
+      ? http.StreamedRequest(request.method, request.url)
+      : http.AbortableStreamedRequest(request.method, request.url, abortTrigger: abortTrigger);
   streamedRequest.headers.addAll(request.headers);
   streamedRequest.contentLength = totalBytes;
 
@@ -904,6 +911,7 @@ Future<http.Response> makeMultipartApiCall({
   String fileFieldName = 'files',
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
+  Future<void>? abortTrigger,
   Map<String, File> namedFiles = const {},
   Map<String, List<int>> wireBytes = const {},
   void Function() Function(int bytes)? onAttemptBody,
@@ -934,6 +942,7 @@ Future<http.Response> makeMultipartApiCall({
       fields: fields,
       fileFieldName: fileFieldName,
       method: method,
+      abortTrigger: abortTrigger,
       namedFiles: namedFiles,
       wireBytes: wireBytes,
     );
@@ -954,6 +963,7 @@ Future<http.Response> makeMultipartApiCall({
             fields: fields,
             fileFieldName: fileFieldName,
             method: method,
+            abortTrigger: abortTrigger,
             namedFiles: namedFiles,
             wireBytes: wireBytes,
           );

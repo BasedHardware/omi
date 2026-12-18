@@ -182,7 +182,7 @@ def _selected_database(name: str) -> str | None:
 
 
 def _firestore_database_id(project: str | None = None) -> str | None:
-    """Reject named database overrides outside the emulator, except the listed ones.
+    """Require a listed named database for production and constrain other overrides.
 
     The staging deployment (contract (i)) reads and writes the named database
     ``staging`` in ``based-hardware-dev``. That is allowed only when
@@ -225,6 +225,11 @@ def _firestore_database_id(project: str | None = None) -> str | None:
         if project == PROD_FIRESTORE_PROJECT:
             return data_plane_database
     if not database:
+        if project == PROD_FIRESTORE_PROJECT and not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+            raise RuntimeError(
+                f"{PROD_FIRESTORE_PROJECT} requires FIRESTORE_DATABASE_ID or {DATA_PLANE_DATABASE_ENV} "
+                f"set to one of {sorted(PROD_NAMED_DATABASES)}"
+            )
         return None
     if database == STAGING_DATABASE and is_staging() and project == STAGING_PROJECT:
         return database
@@ -270,10 +275,18 @@ def _build_firestore_client() -> Any:
         return firestore.Client(**customer_kwargs)
 
     prepare_google_credentials()
-    database = _firestore_database_id("based-hardware-dev")
+    # Resolve the same project as the SDK's bare-ADC client before choosing its database.
+    project = os.getenv("GOOGLE_CLOUD_PROJECT", os.getenv("GCLOUD_PROJECT"))
+    if project is None:
+        import google.auth
+
+        _, project = google.auth.default()
+        if project is None:
+            raise RuntimeError("Firestore project could not be determined from application default credentials")
+    database = _firestore_database_id(project)
     if database:
-        return firestore.Client(project="based-hardware-dev", database=database)
-    return firestore.Client()
+        return firestore.Client(project=project, database=database)
+    return firestore.Client(project=project)
 
 
 def get_firestore_client() -> Any:

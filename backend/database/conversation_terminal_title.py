@@ -470,7 +470,10 @@ def user_time_zone(client: Any, uid: str) -> str | None:
 
 
 def recover_deferred_processing_failure_txn(
-    transaction: Any, conversation_ref: Any, expected_admitted_at: datetime | None = None
+    transaction: Any,
+    conversation_ref: Any,
+    expected_admitted_at: datetime | None = None,
+    expected_idle_open_at: datetime | None = None,
 ) -> bool:
     """Atomically publish a retryable terminal after deferred enrichment fails."""
     snapshot = conversation_ref.get(transaction=transaction)
@@ -490,18 +493,25 @@ def recover_deferred_processing_failure_txn(
         data.get('status') != 'processing' or data.get('processing_admitted_at') != expected_admitted_at
     ):
         return False
+    marker = data.get('idle_backlog') or {}
+    if expected_idle_open_at is not None and not (
+        data.get('status') == 'processing'
+        and marker.get('conversation_id') == conversation_ref.id
+        and marker.get('opened_at') == expected_idle_open_at
+    ):
+        return False
     terminal = {**data, 'status': 'completed', 'deferred': True}
     stamp_terminal_decision(terminal, path='deferred_retry')
     uid = uid_from_conversation_path(str(getattr(conversation_ref, 'path', '') or '')) or ''
-    transaction.update(
-        conversation_ref,
-        terminal_settled.stamp(
-            data,
-            {key: terminal[key] for key in ('status', 'deferred', 'relevance_decision')},
-            now=datetime.now(timezone.utc),
-            enabled=terminal_settled.serving(uid),
-        ),
+    updates = terminal_settled.stamp(
+        data,
+        {key: terminal[key] for key in ('status', 'deferred', 'relevance_decision')},
+        now=datetime.now(timezone.utc),
+        enabled=terminal_settled.serving(uid),
     )
+    if expected_idle_open_at is not None:
+        updates['idle_backlog.opened_at'] = None
+    transaction.update(conversation_ref, updates)
     return True
 
 

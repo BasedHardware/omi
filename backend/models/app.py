@@ -123,6 +123,8 @@ class ExternalIntegration(BaseModel):
     chat_messages_notify: bool = False
     # The MCP endpoint is display data. Its OAuth credentials stay on the stored document.
     mcp_server_url: Optional[str] = None
+    # The stored sign-in was refused; the owner has to authorize the connection again.
+    mcp_sign_in_required: bool = False
 
 
 class ProactiveNotification(BaseModel):

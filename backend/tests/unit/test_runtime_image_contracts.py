@@ -440,7 +440,7 @@ def test_pusher_dependency_probe_includes_jsonschema(contracts_module, checkout_
     )
     assert 'utils.conversations.transcription_shadow' in closure
     assert 'utils.sync.speaker_identity' in closure
-    assert 'utils.sync.pipeline' not in closure
+    assert 'utils.sync.legacy_segment_core' not in closure
     assert not {dependency.split('.', 1)[0] for dependency in dependencies} & {
         'imageio_ffmpeg',
         'onnxruntime',
@@ -740,6 +740,7 @@ def test_pusher_lock_covers_mentor_v2_lazy_imports(pusher_lock_packages):
         'google.protobuf': 'protobuf',
         'google.cloud.exceptions': 'google-cloud-core',
         'google.cloud.firestore': 'google-cloud-firestore',
+        'google.cloud.firestore_admin_v1': 'google-cloud-firestore',
         'google.cloud.firestore_v1': 'google-cloud-firestore',
         'google.cloud.storage': 'google-cloud-storage',
         'google.cloud.tasks_v2': 'google-cloud-tasks',

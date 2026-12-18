@@ -1,16 +1,87 @@
 // Copyright (c) 2023 Larry Aasen. All rights reserved.
 
+import 'dart:async';
+
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upgrader/upgrader.dart';
+import 'package:version/version.dart';
 
+import 'package:omi/env/env.dart';
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+/// How loudly to point at an update that is not required (a required one always gets the sheet).
+enum UpdateNudge {
+  /// Nothing to install, or a TestFlight build, which updates through TestFlight.
+  none,
+
+  /// The dot on the Settings gear and the Update Omi row in Settings.
+  quiet,
+
+  /// The quiet surfaces plus a one-off toast with Update: the reader has been behind for a while.
+  toast,
+}
+
 class MyUpgrader extends Upgrader {
-  MyUpgrader({super.debugLogging, super.debugDisplayOnce});
+  MyUpgrader({
+    super.debugLogging,
+    super.debugDisplayOnce,
+    super.storeController,
+    super.upgraderOS,
+    bool Function()? isTestFlight,
+  }) : _isTestFlight = isTestFlight ?? (() => Env.isTestFlight);
+
+  final bool Function() _isTestFlight;
+
+  /// How long the reader can be behind before the toast: the store ships often, and an update a
+  /// day old is still rolling out in phases.
+  static const staleAfter = Duration(days: 2);
+
+  /// When this install first saw a newer store version; cleared once it is up to date.
+  static const behindSinceKey = 'omiUpdateBehindSince';
+
+  /// The sheet is only for a required update (upgrader "blocked"), TestFlight included. Anything
+  /// else goes through [nudge]: no update modal at launch.
+  @override
+  bool shouldDisplayUpgrade() => blocked() && super.shouldDisplayUpgrade();
+
+  /// How to surface the store version, given how long this install has been behind.
+  ///
+  /// A TestFlight install gets nothing: upgrader compares marketing versions only (it can't see
+  /// build numbers), and the store would move a tester off the beta. Otherwise any update is
+  /// [UpdateNudge.quiet]; it becomes [UpdateNudge.toast] after [staleAfter] or two versions
+  /// behind, at most once per upgrader's durationUntilAlertAgain (the toast stamps it).
+  Future<UpdateNudge> nudge({DateTime? now}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!isUpdateAvailable()) {
+      await prefs.remove(behindSinceKey);
+      return UpdateNudge.none;
+    }
+    if (_isTestFlight()) return UpdateNudge.none;
+    if (blocked()) return UpdateNudge.quiet;
+    now ??= DateTime.now();
+    var since = DateTime.tryParse(prefs.getString(behindSinceKey) ?? '');
+    if (since == null) {
+      since = now;
+      await prefs.setString(behindSinceKey, now.toIso8601String());
+    }
+    final stale = now.difference(since) >= staleAfter || _versionsBehind() >= 2;
+    return stale && !isTooSoon() ? UpdateNudge.toast : UpdateNudge.quiet;
+  }
+
+  /// Store patch releases ahead of the installed version; a newer major or minor counts as many.
+  int _versionsBehind() {
+    final store = versionInfo?.appStoreVersion;
+    final installed = Version.parse(state.packageInfo!.version);
+    if (store == null) return 0;
+    if (store.major != installed.major || store.minor != installed.minor) return 99;
+    return store.patch - installed.patch;
+  }
 }
 
 class MyUpgradeAlert extends UpgradeAlert {
@@ -23,6 +94,70 @@ class MyUpgradeAlert extends UpgradeAlert {
 }
 
 class MyUpgradeAlertState extends UpgradeAlertState {
+  static const _toastId = 'update-toast';
+  static const _sheetId = 'upgrade-alert';
+
+  UpgraderVersionInfo? _nudged;
+
+  /// One stable instance, so [dispose] can withdraw exactly the offer this alert made.
+  late final VoidCallback _openStoreAction = _storeOpener(widget.upgrader);
+
+  @override
+  void dispose() {
+    // Queued prompts and the Settings row close over this alert; a later Home makes its own.
+    PromptQueue.instance.remove(_toastId);
+    PromptQueue.instance.remove(_sheetId);
+    AppUpdateNotice.instance.withdraw(_openStoreAction);
+    super.dispose();
+  }
+
+  /// Runs on every Home build once a store check has landed; [nudge] runs once per store check.
+  @override
+  void checkVersion({required BuildContext context}) {
+    super.checkVersion(context: context);
+    final upgrader = widget.upgrader;
+    final versionInfo = upgrader.versionInfo;
+    if (upgrader is! MyUpgrader || versionInfo == null || identical(versionInfo, _nudged)) return;
+    _nudged = versionInfo;
+    unawaited(_nudge(upgrader));
+  }
+
+  Future<void> _nudge(MyUpgrader upgrader) async {
+    final nudge = await upgrader.nudge();
+    final version = upgrader.currentAppStoreVersion;
+    if (!mounted) return;
+    if (nudge == UpdateNudge.none || version == null) {
+      AppUpdateNotice.instance.clear();
+      return;
+    }
+    AppUpdateNotice.instance.offer(version, openStore: _openStoreAction);
+    if (nudge != UpdateNudge.toast) return;
+    // Queued like the other startup prompts, so it never lands over a recording or a sheet.
+    PromptQueue.instance.enqueue(
+      _toastId,
+      PromptPriority.low,
+      show: (promptContext) async {
+        await upgrader.saveLastAlerted();
+        if (!promptContext.mounted) return;
+        await OmiFeedback.offer(
+          promptContext,
+          promptContext.l10n.updateReadyToast(version),
+          icon: Icons.system_update_rounded,
+          actionLabel: promptContext.l10n.update,
+          onAction: _openStoreAction,
+        );
+      },
+    );
+  }
+
+  /// Opens the store through [upgrader] itself, never through `widget`, so a toast still on
+  /// screen after this alert is disposed (signing out) still works when tapped.
+  static VoidCallback _storeOpener(Upgrader upgrader) => () {
+        // App-version update prompt, not the subscription paywall.
+        PlatformManager.instance.analytics.upgradeModalClicked();
+        upgrader.sendUserToAppStore();
+      };
+
   @override
   void showTheDialog({
     Key? key,
@@ -33,29 +168,32 @@ class MyUpgradeAlertState extends UpgradeAlertState {
     required bool barrierDismissible,
     required UpgraderMessages messages,
   }) {
-    // "Not Now" postpones (onUserLater); it never silences this version forever (onUserIgnored).
-    // Queued with the other startup prompts: one at a time, never over a recording or a call. A
-    // required update (upgrader "blocked") goes first.
+    // Only a required update reaches here ([MyUpgrader.shouldDisplayUpgrade]); it goes first in
+    // the queue of startup prompts, but still never over a recording or a call.
     PromptQueue.instance.enqueue(
-      'upgrade-alert',
+      _sheetId,
       widget.upgrader.blocked() ? PromptPriority.critical : PromptPriority.normal,
-      show: (promptContext) => showUpdatePrompt(
-        promptContext,
-        key: key,
-        required: widget.upgrader.blocked(),
-        releaseNotes: releaseNotes,
-        // The sheet closes itself, so neither answer asks the upgrader to pop anything.
-        onLater: () {
-          onUserLater(promptContext, false);
-          // App-version update prompt, not the subscription paywall.
-          PlatformManager.instance.analytics.upgradeModalDismissed();
-        },
-        onUpdate: () {
-          onUserUpdated(promptContext, false);
-          // App-version update prompt, not the subscription paywall.
-          PlatformManager.instance.analytics.upgradeModalClicked();
-        },
-      ),
+      show: (promptContext) {
+        // Stamp the alert time the way upgrader's own dialog does.
+        widget.upgrader.saveLastAlerted();
+        return showUpdatePrompt(
+          promptContext,
+          key: key,
+          required: widget.upgrader.blocked(),
+          releaseNotes: releaseNotes,
+          // The sheet closes itself, so neither answer asks the upgrader to pop anything.
+          onLater: () {
+            onUserLater(promptContext, false);
+            // App-version update prompt, not the subscription paywall.
+            PlatformManager.instance.analytics.upgradeModalDismissed();
+          },
+          onUpdate: () {
+            onUserUpdated(promptContext, false);
+            // App-version update prompt, not the subscription paywall.
+            PlatformManager.instance.analytics.upgradeModalClicked();
+          },
+        );
+      },
     );
   }
 }

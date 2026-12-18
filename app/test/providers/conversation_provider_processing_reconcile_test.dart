@@ -14,7 +14,7 @@ import 'package:omi/pages/conversations/home_rows.dart';
 
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init();
   });
 
@@ -151,6 +151,7 @@ void main() {
   for (final ok in [true, false]) {
     test('cache restore keeps known failure when initial fetch ok=$ok', () async {
       final cached = _conversation('c1', status: ConversationStatus.processing);
+      await SharedPreferencesUtil().cacheConversations([cached]);
       final provider = ConversationProvider(
         conversationListFetcher: () async => (items: <ServerConversation>[], ok: ok),
         conversationCacheLoader: () async => [cached],
@@ -170,10 +171,11 @@ void main() {
   }
 
   test('cache restore respects its own failed projection without a remembered id', () async {
+    final cached = _conversation('cached', status: ConversationStatus.processing, homeStep: 'failed');
+    await SharedPreferencesUtil().cacheConversations([cached]);
     final provider = ConversationProvider(
       conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
-      conversationCacheLoader: () async =>
-          [_conversation('cached', status: ConversationStatus.processing, homeStep: 'failed')],
+      conversationCacheLoader: () async => [cached],
       isSignedIn: () => true,
     );
     addTearDown(provider.dispose);
@@ -1293,7 +1295,7 @@ void main() {
     expect(provider.isLoadingConversations, isFalse);
   });
 
-  test('load-more filter key changes when short or discarded filters change', () {
+  test('load-more filter key changes when the discarded filter changes', () {
     final base = conversationLoadMoreFilterKey(
       query: '',
       folderId: null,
@@ -1302,8 +1304,6 @@ void main() {
       endDate: null,
       starredOnly: false,
       discarded: false,
-      shortOnly: false,
-      shortThreshold: 0,
     );
     expect(
       conversationLoadMoreFilterKey(
@@ -1314,22 +1314,6 @@ void main() {
         endDate: null,
         starredOnly: false,
         discarded: true,
-        shortOnly: false,
-        shortThreshold: 0,
-      ),
-      isNot(base),
-    );
-    expect(
-      conversationLoadMoreFilterKey(
-        query: '',
-        folderId: null,
-        speakerId: null,
-        startDate: null,
-        endDate: null,
-        starredOnly: false,
-        discarded: false,
-        shortOnly: true,
-        shortThreshold: 30,
       ),
       isNot(base),
     );

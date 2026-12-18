@@ -1,0 +1,21 @@
+{
+  "id": "ios-accessory-setup",
+  "kind": "question",
+  "owner": "Mobile reliability",
+  "question": "On ASK builds, how often does saved-device migration finish, how many saved BLE devices are missing authorization on Connect, and how do listed-device connect attempts end?",
+  "query": "contracts/analytics/consumers/ios-accessory-setup.sql",
+  "outcomes_query": "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql",
+  "events": [
+    "accessorySetupMigration",
+    "connectAccessorySavedDevice",
+    "connectAccessoryListedDevice"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "build_number",
+    "reason",
+    "saved_device_authorized",
+    "outcome"
+  ],
+  "zero_policy": "These are separate populations. No sampled events means no observation. Report migration per launch, saved authorization per Connect visit with a valid ASK snapshot, and connect outcomes per listed-device attempt."
+}

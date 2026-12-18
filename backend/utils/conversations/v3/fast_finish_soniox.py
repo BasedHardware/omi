@@ -23,7 +23,7 @@ import wave
 from prometheus_client import Counter
 
 from config.policy.batch import cohort_bucket
-from utils.stt import pre_recorded
+from utils.stt import long_finish_metrics, pre_recorded
 
 PERCENT_ENV = 'CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT'
 SALT = 'v3-fast-finish-soniox'
@@ -113,6 +113,9 @@ def first_then(default, route, deadline: float, sample_rate: int):
             result = words(pcm, language, route, deadline, failed, sample_rate)
             if result is not None:
                 return result
+        if failed.is_set():
+            with long_finish_metrics.fallback_scope():
+                return default(pcm, language)
         return default(pcm, language)
 
     return call

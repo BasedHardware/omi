@@ -141,7 +141,7 @@ PATCH_CONTRACTS = {
         (
             (
                 Writer('utils/conversations/recorded_time.py', 'write_span'),
-                'e99a6a16ddaafe76a22695da366d2d74a35afe08adb316ed2421fcfbc2fbad5a',
+                '113fd206bc87c6717e2922516069b1205d48a61516dc16aefb85a7a11673b095',
             ),
             (
                 Writer('utils/conversations/recorded_time.py', 'span_fields'),
@@ -358,9 +358,18 @@ STATES = (
             exit=Exit('sweeper', 'utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick'),
             metric='omi_batch_allowance_held_units',
             alert_required=False,
-            deadline_exemption='SCA-2195: allowance policy parking has no recording expiry; owner generation releases it.',
+            deadline_exemption=(
+                'SCA-2195/SCA-6157: an authority change (plan, grant, paid coverage, support credit) releases it; '
+                'a plain usage-month rollover does not. The staged input is kept at any age (#27930): the bucket '
+                'moves it to Coldline at day 60 and no age ends the hold. The phone retains its local copy.'
+            ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
-            note='Current held/allowance_exhausted only; custody retained, outside retry and pending-work sweeps.',
+            note=(
+                'Current held/allowance_exhausted only. A usage-month rollover does not release; authority '
+                'changes do. No age ends it (#27930). '
+                'When enabled, idle release uses closed capture months and day-45 promotion. '
+                'Outside retry and pending-work sweeps.'
+            ),
         ),
     )
     + tuple(
@@ -546,6 +555,8 @@ STATES = (
             stamped=True,
             metric='listen_finalization_oldest_nonterminal_age_seconds',
             alert=Alert('omi-capture-oldest-nonterminal', 'agent'),
+            note='Missing-audio waits with an on-time recheck are left out of the alerted age; '
+            'omi-finalization-archive-waits covers those',
         ),
         row(
             'finalization',

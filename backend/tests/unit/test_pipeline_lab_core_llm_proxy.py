@@ -189,6 +189,8 @@ def test_miss_forwards_records_and_logs_then_hit_serves_from_cache(lab, upstream
     # 500 fresh + 500 cached at 1/10 on the default 0.10/0.60 table
     assert miss.usd == pytest.approx((500 * 0.10 + 500 * 0.01 + 100 * 0.60) / 1e6)
     assert hit.usd == 0.0
+    assert miss.upstream_ms == miss.ttft_ms and miss.upstream_ms is not None
+    assert hit.upstream_ms == miss.upstream_ms and hit.ttft_ms == miss.ttft_ms
     ledger = SpendLedger(lab.ledger_path('run-1'), budget_usd=1.0).snapshot()
     assert ledger['settled_usd'] == pytest.approx(miss.usd) and ledger['in_flight_usd'] == 0
 
@@ -212,7 +214,9 @@ def test_openai_stream_is_relayed_recorded_and_replayed(lab, upstream):
         status, headers, second = _post(proxy.url + '/v1/chat/completions', body)
         assert second == first and headers['X-Pipeline-Lab-Cache'] == 'hit'
     assert len(upstream.requests) == 1
-    call = lab.read_llm_calls('run-1')[0]
+    call, hit = lab.read_llm_calls('run-1')
+    assert 0 <= call.ttft_ms <= call.upstream_ms
+    assert hit.ttft_ms == call.ttft_ms and hit.upstream_ms == call.upstream_ms
     assert call.output == 'Hello' and (call.tokens_in, call.tokens_out) == (10, 2)
     assert call.extra['stream'] is True
 

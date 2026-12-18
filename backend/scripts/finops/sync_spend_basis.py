@@ -25,6 +25,7 @@ TAXONOMY = {
     'gcp_gemini_api': (True, True, 'Other GCP: Vertex paygo (Gemini/embeddings)'),
     'gcp_vertex_provisioned_throughput': (False, False, None),
     'gcp_dev': (False, False, None),
+    'gcp_one_time': (False, False, None),  # dated one-off prod GCP charges (one_time_events.json): memo
     'llm_openai': (True, True, 'LLM OpenAI'),
     'llm_anthropic_api': (True, True, 'LLM Anthropic API'),
     'openrouter_run_rate': (True, True, 'LLM OpenRouter'),
@@ -35,10 +36,12 @@ TAXONOMY = {
     'stripe_fees_subscription': (True, True, 'stripe_fees'),
     'stripe_fees_other': (False, False, None),
     'pinecone': (True, True, 'pinecone'),
+    # David 2026-12-16: Redis and PostHog are real prod COGS (in_all_in, not variable).
+    # The margin view also ORs these line names so days still stored as Option A memos count once.
     'saas_product_runtime': (True, False, None),
-    'saas_engineering_tooling': (True, False, None),
+    'saas_engineering_tooling': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
     'saas_coding_plans': (False, False, None),
-    'saas_unknown': (True, False, None),
+    'saas_unknown': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
     'saas_posthog': (True, False, None),
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo
     'saas_one_time': (False, False, None),  # ruling 18: one-time software is a memo
@@ -91,9 +94,18 @@ def project(basis: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kb_margin_basis', type=pathlib.Path)
+    parser.add_argument(
+        '--output',
+        type=pathlib.Path,
+        required=True,
+        help='Destination path for spend_basis.json (write to private omi-knowledge-base finops-config/, never this public repo)',
+    )
     args = parser.parse_args()
+    repo_root = HERE.parents[2]
+    if args.output.resolve().is_relative_to(repo_root):
+        parser.error('--output must be outside this public repository (write to the private finops-config/)')
     projection = project(json.loads(args.kb_margin_basis.read_text()))
-    (HERE / 'spend_basis.json').write_text(json.dumps(projection, indent=2, sort_keys=True) + '\n')
+    args.output.write_text(json.dumps(projection, indent=2, sort_keys=True) + '\n')
 
 
 if __name__ == '__main__':

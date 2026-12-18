@@ -12,6 +12,7 @@ from config.audio_custody import framed_pack
 from database import users
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import assert_batch_write_allowed
+from utils import omi_flags
 from utils.other import storage
 from utils.other.audio_frame_table import committed_frames, io_timeout
 from utils.other.raw_audio import WAL_FORMAT, decode_capture, wal_packets
@@ -51,7 +52,9 @@ def pack_index(frames):
 
 
 def check_read(uid, conversation):
-    if not framed_pack(uid) or not users.get_user_private_cloud_sync_enabled(uid):
+    if not (framed_pack(uid) or omi_flags.admits_shared_capture_receipts(uid)):
+        return False
+    if not users.get_user_private_cloud_sync_enabled(uid):
         return False
     assert_batch_write_allowed(
         get_firestore_client(), None, uid, conversation_ids=(conversation,), allow_token_mint=False

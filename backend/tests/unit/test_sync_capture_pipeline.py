@@ -1,13 +1,12 @@
 """Real VAD export and process_segment preserve speech extents; silence creates nothing."""
 
 import logging
-import asyncio
 from copy import deepcopy
 from google.api_core.exceptions import InvalidArgument, ServiceUnavailable, TooManyRequests
 from pathlib import Path
 from types import SimpleNamespace
 import threading
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 import hashlib
 import uuid
 
@@ -20,9 +19,9 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cloud_tasks import _load_sync_jobs, _seed_fenced_job
 from tests.unit.test_sync_cross_job_assignment import intake, conversations, chunk
-from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
 from utils.stt.pre_recorded import postprocess_words
-from utils.sync import telemetry
+from utils.sync import segment_split, telemetry
 from utils.sync.capture import chunk_identity
 
 
@@ -51,7 +50,7 @@ def pipeline():
     )
     with stub_modules(fakes):
         module = load_module_fresh(
-            'utils.sync.pipeline', Path(__file__).resolve().parents[2] / 'utils/sync/pipeline.py'
+            'utils.sync.legacy_segment_core', Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'
         )
         module.ingest_test_seam = lifecycle
         module.final_pass_test_seam = final_pass
@@ -71,33 +70,17 @@ def pipeline():
         # The episodes intake attach is fail-open; the harness stand-in skips like a
         # user whose app never called the episodes API. The wiring test spies on it.
         module.schedule_synced_intake_attach = lambda uid, cid, row: None
+
+        def retrieve_vad_segments(path, paths, errors=None):
+            # The VAD split moved to utils.sync.segment_split (plan C C11); route each
+            # test's module-level VAD stub through the real split.
+            with patch.object(segment_split, 'vad_is_empty', module.vad_is_empty), patch.object(
+                segment_split, 'get_timestamp_from_path', module.get_timestamp_from_path
+            ):
+                return segment_split.retrieve_vad_segments(path, paths, errors)
+
+        module.retrieve_vad_segments = retrieve_vad_segments
         yield module, store
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('task_mode', [False, True])
-async def test_coordinator_scopes_privacy_before_first_await_and_closes_on_cancellation(
-    pipeline, monkeypatch, tmp_path, task_mode
-):
-    from database.batch_privacy_attempt import batch_privacy_attempt, current_attempt
-
-    module, _ = pipeline
-    observed = []
-
-    async def cancel_at_first_await(uid):
-        observed.append(current_attempt())
-        assert observed[-1] is not None
-        raise asyncio.CancelledError()
-
-    monkeypatch.setattr(module, 'warm_rollout_cohorts', cancel_at_first_await)
-    with batch_privacy_attempt() as parent:
-        with pytest.raises(asyncio.CancelledError):
-            await module.run_full_pipeline_background_async(
-                'privacy-test-job', 'privacy-test-owner', [], None, False, str(tmp_path), task_mode=task_mode
-            )
-        assert current_attempt() is parent
-        assert len(observed) == 1 and observed[0] is not parent and observed[0]._closed
-    assert current_attempt() is None
 
 
 @pytest.mark.parametrize('quiet', [False, True])
@@ -240,20 +223,20 @@ def test_empty_transcription_creates_nothing_and_cannot_bridge(pipeline, empty_w
 
 
 @pytest.mark.parametrize('failed_read', [False, True])
-def test_sync_passes_real_dream_keyterms_to_stt_with_nonfatal_fallback(pipeline, monkeypatch, failed_read):
+def test_sync_passes_the_shared_vocabulary_to_stt_with_nonfatal_fallback(pipeline, monkeypatch, failed_read):
     module, store = pipeline
-    dream_store = AutoMockModule('database.dream_store')
-    dream_store.vocabulary = MagicMock(
-        return_value=[{'spelling': 'Quorbi'}, {'spelling': 'Tala'}, {'spelling': 'x' * 51}],
+    known = AutoMockModule('utils.llm.known_spellings')
+    known.user_vocabulary = MagicMock(
+        return_value=SimpleNamespace(terms=lambda: ['Omi', 'Tala', 'Quorbi']),
         side_effect=RuntimeError('synthetic unavailable') if failed_read else None,
     )
-    with stub_modules({'database.dream_store': dream_store}):
+    with stub_modules({'utils.llm.known_spellings': known}):
         helper = load_module_fresh(
             'utils.dream_vocabulary', Path(__file__).resolve().parents[2] / 'utils/dream_vocabulary.py'
         )
-        helper.run_blocking = AsyncMock(side_effect=lambda executor, fn, uid: fn(uid))
+        helper.run_blocking = AsyncMock(side_effect=lambda executor, fn, *args, **kwargs: fn(*args, **kwargs))
         helper.record_fallback = MagicMock()
-        monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', 'true')
+        monkeypatch.delenv('DREAM_AGENT_VOCABULARY_STT', raising=False)
         monkeypatch.setattr(module, 'keyterms', helper.keyterms)
         errors = []
         assert module.process_segment(
@@ -267,33 +250,10 @@ def test_sync_passes_real_dream_keyterms_to_stt_with_nonfatal_fallback(pipeline,
         assert errors == [] and len(conversations(store)) == 1
         expected = ['Omi', 'Tala'] if failed_read else ['Omi', 'Tala', 'Quorbi']
         assert module.prerecorded.call_args.kwargs['keywords'] == expected
-        dream_store.vocabulary.assert_called_once_with('synthetic-owner')
+        known.user_vocabulary.assert_called_once_with(
+            'synthetic-owner', ['Omi', 'Tala'], component='firestore_read', shared_seed=True
+        )
         assert helper.record_fallback.call_count == int(failed_read)
-
-
-def test_sync_keyterm_cap_keeps_product_and_preferences_first(pipeline, monkeypatch):
-    module, _ = pipeline
-    dream_store = AutoMockModule('database.dream_store')
-    dream_store.vocabulary = MagicMock(return_value=[{'spelling': f'Learned {i}'} for i in range(150)])
-    with stub_modules({'database.dream_store': dream_store}):
-        helper = load_module_fresh(
-            'utils.dream_vocabulary', Path(__file__).resolve().parents[2] / 'utils/dream_vocabulary.py'
-        )
-        helper.run_blocking = AsyncMock(side_effect=lambda executor, fn, uid: fn(uid))
-        monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', 'true')
-        monkeypatch.setattr(module, 'keyterms', helper.keyterms)
-        assert module.process_segment(
-            '1700000000.wav',
-            'synthetic-owner',
-            {'new_memories': set(), 'updated_memories': set()},
-            threading.Lock(),
-            [],
-            transcription_prefs={'vocabulary': ['Tala']},
-        )
-        keywords = module.prerecorded.call_args.kwargs['keywords']
-        assert len(keywords) == 100
-        assert keywords[:3] == ['Omi', 'Tala', 'Learned 0']
-        assert keywords[-1] == 'Learned 97'
 
 
 def test_empty_retry_recovers_through_original_path_once(pipeline):

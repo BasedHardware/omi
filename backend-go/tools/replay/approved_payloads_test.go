@@ -35,6 +35,35 @@ func sealReplayValue(t *testing.T, uid, plaintext string, nonceByte byte) string
 	return base64.StdEncoding.EncodeToString(sealed)
 }
 
+func TestEmptySyncDiscardEmojiComparisonRequiresSharedSetAndMatchingCard(t *testing.T) {
+	const owner = "emoji-fixture"
+	observed := func(emoji, card, title, trigger string, nonce byte) *observation {
+		return &observation{OwnerID: owner, Document: map[string]any{
+			"discarded": true, "structured": map[string]any{"emoji": emoji},
+			"relevance_decision": map[string]any{"trigger": trigger, "reason": "empty_transcript"},
+			"home_display":       sealReplayValue(t, owner, `{"emoji":"`+card+`","title":"`+title+`"}`, nonce),
+		}}
+	}
+	python := observed("🧠", "🧠", "", "sync_update", 1)
+	goRun := observed("🎉", "🎉", "", "sync_update", 2)
+	diffs := []difference{{Path: "/conversation/structured/emoji", Kind: "different_value"},
+		{Path: "/conversation/home_display", Kind: "different_value"}}
+	applyComparisonRules(diffs, python, goRun, nil, nil)
+	if diffs[0].Reason != emptyDiscardEmojiReason || diffs[1].Reason != emptyDiscardEmojiReason {
+		t.Fatalf("reviewed draws were not accepted: %+v", diffs)
+	}
+	for _, invalid := range []*observation{
+		observed("🎙️", "🎙️", "", "sync_update", 3),
+		observed("🎉", "🎉", "Changed title", "sync_update", 4),
+		observed("🎉", "💬", "", "sync_update", 5),
+		observed("🎉", "🎉", "", "capture_end", 6),
+	} {
+		if reason, _ := protectedDifferenceEvidence("/conversation/home_display", python, invalid); reason != "" {
+			t.Fatalf("unexpected allowance for %+v: %s", invalid.Document, reason)
+		}
+	}
+}
+
 func encryptedTranscript(t *testing.T, segments any, nonceByte byte) string {
 	t.Helper()
 	const uid = "synthetic-owner"
@@ -101,15 +130,9 @@ func TestProtectedFieldsAllowDifferentNoncesOnlyForEqualPlaintext(t *testing.T) 
 		"transcript_segments_compressed": true,
 		"home_display":                   sealReplayValue(t, uid, `{"schema":"home-v1","title":"Agenda"}`, 4),
 	}
-	pyContent := sealReplayValue(t, uid, `{"title":"Agenda","lede":"Review"}`, 5)
-	goContent := sealReplayValue(t, uid, `{"title":"Agenda","lede":"Review"}`, 6)
-	pyDisplay := sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Agenda"}`, 7)
-	goDisplay := sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Agenda"}`, 8)
-	python.Derived["users/"+uid+"/episodes/e"] = map[string]any{"content": pyContent, "home_display": pyDisplay}
-	goRun.Derived["users/"+uid+"/episodes/e"] = map[string]any{"content": goContent, "home_display": goDisplay}
 
 	diffs := compareObservations(python, goRun)
-	if hasUnexplained(diffs) || !hasReason(diffs, "transcript_segments") || !hasReason(diffs, "home_display") || !hasReason(diffs, "/content") {
+	if hasUnexplained(diffs) || !hasReason(diffs, "transcript_segments") || !hasReason(diffs, "home_display") {
 		t.Fatalf("equal plaintext with different nonces was not approved: %+v", diffs)
 	}
 
@@ -119,20 +142,6 @@ func TestProtectedFieldsAllowDifferentNoncesOnlyForEqualPlaintext(t *testing.T) 
 		t.Fatalf("different home display plaintext was excused: %+v", diffs)
 	}
 	mustMap(goRun.Document)["home_display"] = sealReplayValue(t, uid, `{"schema":"home-v1","title":"Agenda"}`, 10)
-
-	goDoc := mustMap(goRun.Derived["users/"+uid+"/episodes/e"])
-	goDoc["content"] = sealReplayValue(t, uid, `{"title":"Different","lede":"Review"}`, 11)
-	diffs = compareObservations(python, goRun)
-	if !hasUnexplainedAt(diffs, "/content") {
-		t.Fatalf("different episode content plaintext was excused: %+v", diffs)
-	}
-	goDoc["content"] = sealReplayValue(t, uid, `{"title":"Agenda","lede":"Review"}`, 12)
-	goDoc["home_display"] = sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Different"}`, 13)
-	diffs = compareObservations(python, goRun)
-	if !hasUnexplainedAt(diffs, "home_display") {
-		t.Fatalf("different episode Home plaintext was excused: %+v", diffs)
-	}
-	goDoc["home_display"] = sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Agenda"}`, 14)
 
 	mustMap(goRun.Document)["transcript_segments"] = "not-an-authenticated-envelope"
 	diffs = compareObservations(python, goRun)

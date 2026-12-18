@@ -1,0 +1,37 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-b-button-missing-timezone",
+  "normalize": [
+    "validation-message"
+  ],
+  "rules": [
+    "user-content.button-event"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "button_event": "double_tap",
+      "device_id": "synthetic-device",
+      "event_id": "248396fc-2c80-413b-a6f8-ed4693cc1295",
+      "session_id": "synthetic-session",
+      "timestamp": "2026-01-02T03:04:05"
+    },
+    "method": "POST",
+    "path": "/v1/users/developer/button-event",
+    "query": []
+  }
+}

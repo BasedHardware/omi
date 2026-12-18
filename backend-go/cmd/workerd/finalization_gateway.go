@@ -35,17 +35,8 @@ func (c *config) readFinalizationGateway(lookup lookupEnv) error {
 	if baseURL == "" || token == "" {
 		return errors.New("finalization gateway requires OMI_LLM_GATEWAY_URL and a gateway service token")
 	}
-	admission, _ := lookup("WORKER_FINALIZATION_NOTES_V2_ADMISSION")
-	admitNotesV2 := false
-	if admission != "" {
-		admitNotesV2, err = strconv.ParseBool(admission)
-		if err != nil {
-			return errors.New("WORKER_FINALIZATION_NOTES_V2_ADMISSION must be a boolean")
-		}
-	}
 	c.gateway = llmgateway.Config{
-		AdmitNotesV2: admitNotesV2,
-		BaseURL:      baseURL, ServiceToken: token, Timeout: 60 * time.Second,
+		BaseURL: baseURL, ServiceToken: token, Timeout: 60 * time.Second,
 		IdleConnections: c.policy.Workers,
 	}
 	return nil
@@ -61,9 +52,8 @@ func (m *finalizationRuntime) bindFinalizationGateway(cfg llmgateway.Config, clk
 	}
 	m.gateway = client
 	m.family.Gateway = finalizationGateway{client: client}
-	m.family.AdmitNotesV2 = cfg.AdmitNotesV2
 	m.family.ConfirmNotesReceipt = func(ctx context.Context, a queue.Admitting, receipt finalization.NotesReceipt) error {
-		text, err := client.ConfirmNotesV2(ctx, a, receipt.OperationID)
+		text, err := client.LookupNotesV2(ctx, a, receipt.OperationID)
 		if err != nil {
 			return err
 		}
@@ -88,7 +78,7 @@ func (f finalizationGateway) Complete(ctx context.Context, g queue.Guarded, req 
 	}
 	in := llmgateway.Request{
 		Step: req.Step, JobCreatedAt: req.JobCreatedAt, Feature: llmgateway.Feature(req.Feature),
-		Messages: messages, AppPlatform: req.AppPlatform, NotesV2OperationID: req.NotesV2OperationID,
+		Messages: messages, AppPlatform: req.AppPlatform, NotesV2Key: req.NotesV2Key,
 	}
 	if req.BYOK != nil {
 		in.BYOK = &llmgateway.BYOK{Provider: llmgateway.BYOKProvider(req.BYOK.Provider), Key: req.BYOK.Key}
@@ -96,16 +86,16 @@ func (f finalizationGateway) Complete(ctx context.Context, g queue.Guarded, req 
 	return f.client.Complete(ctx, g, in)
 }
 
-func (f finalizationGateway) Recover(ctx context.Context, g queue.Guarded, step string) (string, error) {
-	text, err := f.client.Recover(ctx, g, step)
-	if errors.Is(err, llmgateway.ErrNotCommitted) {
+func (f finalizationGateway) RecoverNotesV2(ctx context.Context, g queue.Guarded, key string) (string, error) {
+	text, err := f.client.LookupNotesV2(ctx, g, key)
+	if errors.Is(err, llmgateway.ErrNotesV2Absent) {
 		return "", finalization.ErrCompletionAbsent
 	}
 	return text, err
 }
 
-func (f finalizationGateway) RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error) {
-	text, err := f.client.RecoverNotesV2(ctx, g, operationID)
+func (f finalizationGateway) Recover(ctx context.Context, g queue.Guarded, step string) (string, error) {
+	text, err := f.client.Recover(ctx, g, step)
 	if errors.Is(err, llmgateway.ErrNotCommitted) {
 		return "", finalization.ErrCompletionAbsent
 	}

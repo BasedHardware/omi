@@ -12,6 +12,7 @@ WORKFLOW_PATH = Path(".github/workflows/release-eligibility.yml")
 ACTION_PATH = Path(".github/actions/release-eligibility/action.yml")
 UV_SETUP_ACTION = "astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a"
 BUN_SETUP_ACTION = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+NODE_SETUP_ACTION = "actions/setup-node@v7"
 
 
 def require_fragment(errors: list[str], text: str, fragment: str, message: str) -> None:
@@ -235,13 +236,30 @@ def validate_action(text: str) -> list[str]:
         "Bun setup",
         BUN_SETUP_ACTION,
     )
+    node_step = validate_required_uses_step(
+        errors,
+        text,
+        "Set up Node for canonical checks",
+        4,
+        "Node setup",
+        NODE_SETUP_ACTION,
+    )
+    require_fragment(
+        errors,
+        node_step,
+        "node-version: '22.22.0'",
+        "release eligibility Node setup must pin Node 22.22.0 (ICU 77.1)",
+    )
     uv_marker = "    - name: Set up uv for canonical checks"
     bun_marker = "    - name: Set up Bun for canonical checks"
+    node_marker = "    - name: Set up Node for canonical checks"
     preflight_marker = "    - name: Run canonical deterministic CI preflight"
     if uv_marker in text and preflight_marker in text and text.index(uv_marker) > text.index(preflight_marker):
         errors.append("release eligibility must set up uv before the canonical preflight")
     if bun_marker in text and preflight_marker in text and text.index(bun_marker) > text.index(preflight_marker):
         errors.append("release eligibility must set up Bun before the canonical preflight")
+    if node_marker in text and preflight_marker in text and text.index(node_marker) > text.index(preflight_marker):
+        errors.append("release eligibility must set up Node before the canonical preflight")
     for fragment, message in (
         ("RELEASE_CHECKOUT_SHA=\"$(git rev-parse --verify HEAD)\"", "release eligibility must resolve checkout SHA"),
         (
