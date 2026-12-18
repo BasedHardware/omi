@@ -5558,6 +5558,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6276,6 +6279,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6971,6 +6977,9 @@ environments:
             BATCH_VENDOR_HEALTH_THRESHOLDS:
               value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
               category: config
+            BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
