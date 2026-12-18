@@ -25,21 +25,28 @@
     {
       "file": "004-mobile-ios-mixed-before-after.png",
       "platform": "mobile-ios",
-      "description": "A waiting file joins two failures into one recording. The sheet count changes from two to one.",
+      "description": "A waiting file joins two failures into one Pending row. The sheet shows two on c3e1895 (left) and one on this branch (right).",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "005-mobile-ios-terminal-before-after.png",
       "platform": "mobile-ios",
-      "description": "Only terminal audio remains. The sheet no longer counts it as retryable.",
+      "description": "Terminal audio only. The extra attention line on c3e1895 (left) is absent on this branch (right).",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "006-mobile-ios-pending-before-after.png",
       "platform": "mobile-ios",
-      "description": "The Pending list shows one 3m row. The header now agrees with that row.",
+      "description": "Main (left) and this branch (right) both show two recordings on the card and one 3m Pending row.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-corrupt-before-after.png",
+      "platform": "mobile-ios",
+      "description": "A waiting file separates two corrupt files. The card shows one on 9cd4fc3 (left) and the original two on this branch (right).",
       "captured_by": "agent",
       "source": "screencapture"
     }
