@@ -3,6 +3,9 @@
 enabled: false
 service:
   enabled: false
+  # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+  # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+  trafficDistribution: ""
 # Existing Secret containing PUSHER_SHARED_SECRET for trigger stream verification.
 sharedSecretName: ""
 environment: dev
