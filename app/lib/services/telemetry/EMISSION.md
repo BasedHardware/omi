@@ -40,6 +40,24 @@ not a confirmed user attempt and not audio start. `request_origin` is
 `automatic_roll` only for a batch-mode phone session roll, and `unknown`
 otherwise.
 
+`Capture Stall Episode` is the SCA-6567 shadow measurement of the two
+zero-progress capture-stall conditions (A: kept audio waiting on the phone with
+a network and no upload progress for 6 h; B: audio stuck on a connected capture
+device with no drain progress for 6 h). It is sent only by a client whose
+`capture-stall-nudge-v1` resolved to `shadow`: one entry and one clear per
+episode, each at most once per user per local day and condition, judged only at
+the existing inventory refresh, upload and connectivity events (no timer, BLE
+read or request). A clear follows only an entry that was sent: an episode
+opened while the flag was unresolved, or past that day's cap, sends neither.
+Properties are closed: transition, condition, a
+pending-audio bucket (upper bound exclusive), whole hours without progress,
+network up and device connected. No recording, WAL or device identifier, and
+nothing is shown (SCA-6567 ruling 15). It stays at the 2% default: each (user,
+day, condition, transition) holds at most one row, so sampled users times
+`100 / omi_sample_pct` estimates the users entering or clearing a condition a
+day. The executable consumer is
+`contracts/analytics/consumers/capture-stall-prevalence.json`.
+
 The `mobile_lag_*` lag capture (`lib/utils/analytics/lag_recorder.dart`) is
 local debug-log only, behind the same Debug logs switch, and never transmitted.
 It shares the render observations' `mobile_render_diagnostic` log type; its

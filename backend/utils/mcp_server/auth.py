@@ -8,9 +8,12 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException, Request
 from google.api_core import exceptions as google_api_exceptions
 
+from config.mcp_agents import agent_for_oauth_client, bounded_agent
+import database.agent_reader as agent_reader_db
 import database.mcp_api_key as mcp_api_key_db
 import database.mcp_oauth as mcp_oauth_db
 import database.mcp_token_cache as mcp_token_cache_db
+from utils.mcp_key_telemetry import schedule_mcp_key_first_used
 from utils.mcp_memories import McpVerifiedAuth, build_mcp_default_memory_read_context
 from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES
 from utils.mcp_server.metadata import protected_resource_metadata_url
@@ -46,6 +49,8 @@ class MCPAuthContext:
     resource: Optional[str] = None
     grant_id: Optional[str] = None
     memory_context: Optional[ProductAuthorizationContext] = None
+    # Bounded telemetry label (config.mcp_agents); never used for authorization.
+    agent: str = "unknown"
 
 
 def _enforce_mcp_cutover_access(uid: str, request: Optional[Request] = None) -> None:
@@ -101,6 +106,7 @@ def authenticate_api_key_auth_context(authorization: Optional[str]) -> Optional[
         return None
     enforce_account_deletion_http_access(user_data["user_id"])
     _enforce_mcp_cutover_access(user_data["user_id"])
+    schedule_mcp_key_first_used(user_data)
     return _mcp_memory_context_from_auth_data(user_data)
 
 
@@ -142,6 +148,9 @@ def authenticate_mcp_request(
         context = _authenticate_mcp_token(token, request)
         if context is None and token.startswith("omi_mcp_"):
             raise invalid_mcp_auth_exception(unknown_api_key_detail(MCP_FAMILY), path_kind=path_kind)
+        if context is not None:
+            # Keeps an active MCP account's V3 summaries eager (SCA-3655) without a Firestore read.
+            agent_reader_db.note(context.uid)
         return context
     except google_api_exceptions.GoogleAPIError as exc:
         logger.warning("MCP auth lookup failed against the token store: %s", exc)
@@ -169,6 +178,7 @@ def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Op
             return None
         enforce_account_deletion_http_access(user_data["user_id"])
         _enforce_mcp_cutover_access(user_data["user_id"], request)
+        schedule_mcp_key_first_used(user_data)
         return MCPAuthContext(
             uid=user_data["user_id"],
             auth_type="legacy_mcp_key",
@@ -176,6 +186,7 @@ def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Op
             app_id=user_data.get("app_id"),
             key_id=user_data.get("key_id"),
             memory_context=_mcp_memory_context_from_auth_data(user_data),
+            agent=bounded_agent(user_data.get("agent")),
         )
 
     oauth_context = mcp_oauth_db.validate_access_token(token, MCP_RESOURCE_URL)
@@ -191,6 +202,7 @@ def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Op
         resource=oauth_context.get("resource"),
         grant_id=oauth_context.get("grant_id"),
         memory_context=_mcp_memory_context_from_auth_data(oauth_context),
+        agent=agent_for_oauth_client(oauth_context.get("client_id")),
     )
 
 

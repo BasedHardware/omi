@@ -34,6 +34,11 @@ DATASET = "omi_finops"
 WRITER_SA_DEFAULT = "finops-writer@based-hardware.iam.gserviceaccount.com"
 RUNTIME_PROJECT_DEFAULT = PROJECT
 
+
+def firestore_project() -> str:
+    return os.environ.get("FINOPS_FIRESTORE_PROJECT", "").strip() or PROJECT
+
+
 # File-mounted secrets live here (Cloud Run Job volume mount); read lazily so the
 # mount point can be redirected in tests/preflight.
 DEFAULT_SECRETS_DIR = "/run/secrets/finops"

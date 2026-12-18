@@ -199,6 +199,59 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
         self.assertIn("grows 15 line(s)", failures[0])
         self.assertIn("(1605 -> 1620)", failures[0])
 
+    def test_growth_beyond_the_allowance_and_drift_tolerance_still_fails(self) -> None:
+        relative = "backend/routers/overrun.py"
+        self.write_source(relative, 1605)
+        base = self.commit_base()
+        self.write_source(relative, 1620)
+        body = f"Line-Count-Exception: {relative} | 1600 -> 1610 | Extracted helper keeps the owner readable."
+
+        failures = self.evaluate(base, {relative}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn("declares growth of 10 line(s)", failures[0])
+        self.assertIn("grows 15 line(s)", failures[0])
+        self.assertIn("(1605 -> 1620)", failures[0])
+        self.assertIn(
+            f"'Line-Count-Exception: {relative} | 1605 -> 1620 | Extracted helper keeps the owner readable.'",
+            failures[0],
+        )
+
+    def test_target_branch_editing_the_same_file_keeps_a_correct_declaration_valid(self) -> None:
+        """A target-branch edit moves the signed delta by a line or two without changing the author's work.
+
+        Repo Checks failed three pull requests this way in the 24 hours to 2026-12-02 (#26700, #26332,
+        #26205): the author approved a growth allowance, the target branch edited the same file, and
+        the same hunks then read as a larger delta on the unchanged head.
+        """
+
+        relative = "backend/routers/churned.py"
+        self.write_source(relative, 1490)
+        base = self.commit_base()
+        self.write_source(relative, 1503)
+        body = f"Line-Count-Exception: {relative} | 1600 -> 1610 | Extracted helper keeps the owner readable."
+
+        failures, warnings = self.evaluate_with_warnings(base, {relative}, body)
+
+        self.assertEqual(failures, [])
+        self.assertIn("within the 4-line merge-drift tolerance", warnings)
+        self.assertIn(f"'Line-Count-Exception: {relative} | 1490 -> 1503 |", warnings)
+
+    def test_drift_beyond_the_tolerance_still_fails(self) -> None:
+        """Churn is bounded: five lines past the allowance is a stale approval, not drift."""
+
+        relative = "backend/routers/churn-overrun.py"
+        self.write_source(relative, 1490)
+        base = self.commit_base()
+        self.write_source(relative, 1505)
+        body = f"Line-Count-Exception: {relative} | 1600 -> 1610 | Extracted helper keeps the owner readable."
+
+        failures = self.evaluate(base, {relative}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn("grows 15 line(s)", failures[0])
+        self.assertIn("past the 4-line merge-drift tolerance", failures[0])
+
     def test_actual_growth_below_the_declared_allowance_passes(self) -> None:
         relative = "backend/routers/shrunken.py"
         self.write_source(relative, 1600)
@@ -307,8 +360,39 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
         failures = self.evaluate(base, {relative})
 
         self.assertEqual(len(failures), 1)
-        self.assertIn("grew from 0 to 1500", failures[0])
-        self.assertIn(f"Line-Count-Exception: {relative} | 0 -> 1500", failures[0])
+        self.assertIn("a new app/lib file has 1500 lines", failures[0])
+
+    def test_new_app_lib_file_is_capped_at_500_lines(self) -> None:
+        placeholder = "app/lib/main.dart"
+        self.write_source(placeholder, 1)
+        base = self.commit_base()
+        at_cap, over = "app/lib/services/wals/at_cap.dart", "app/lib/services/wals/over_cap.dart"
+        self.write_source(at_cap, 500)
+        self.write_source(over, 501)
+        body = f"Line-Count-Exception: {over} | 0 -> 501 | A declaration does not lift the new-file cap."
+
+        failures = self.evaluate(base, {at_cap, over}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn(f"{over}: a new app/lib file has 501 lines", failures[0])
+        self.assertIn("at most 500", failures[0])
+
+    def test_existing_app_lib_file_keeps_the_threshold_regime(self) -> None:
+        relative = "app/lib/services/wals/grown.dart"
+        self.write_source(relative, 400)
+        base = self.commit_base()
+        self.write_source(relative, 900)
+
+        self.assertEqual(self.evaluate(base, {relative}), [])
+
+    def test_new_file_cap_is_app_lib_only(self) -> None:
+        placeholder = "backend/main.py"
+        self.write_source(placeholder, 1)
+        base = self.commit_base()
+        relative = "backend/utils/new_module.py"
+        self.write_source(relative, 900)
+
+        self.assertEqual(self.evaluate(base, {relative}), [])
 
     def test_dart_exception_approves_oversized_growth(self) -> None:
         relative = "app/lib/services/capture/capture_controller.dart"

@@ -25,6 +25,12 @@ from utils.conversations.v3 import policy, service
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def no_first_open_stamp(monkeypatch):
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
+    monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+
+
 @pytest.fixture
 def outline_gateway(monkeypatch, stall):
     import asyncio
@@ -58,7 +64,9 @@ def outline_gateway(monkeypatch, stall):
     async def gateway(request):
         payload = json.loads(request.content)
         assert payload['stream'] is True
-        assert payload['prompt_cache_key'] == prefix_cache_key('v3-outline', models.OUTLINE_CACHE_PREFIX, owner_uid='u')
+        assert payload['prompt_cache_key'] == prefix_cache_key(
+            'v3-outline', models.OUTLINE_CACHE_PREFIX_COMPACT, owner_uid='u'
+        )
         assert request.extensions['timeout']['read'] == 30
         return httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, stream=stream)
 
@@ -74,7 +82,7 @@ def outline_gateway(monkeypatch, stall):
 @pytest.mark.parametrize('stall', [False, True])
 def test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream(outline_gateway, stall):
     models, stream = outline_gateway
-    messages = [('system', models.OUTLINE_CACHE_PREFIX), ('human', 'synthetic speech')]
+    messages = [('system', models.OUTLINE_CACHE_PREFIX_COMPACT), ('human', 'synthetic speech')]
     assert models.outline('u', messages) == ('' if stall else 'outline')
     assert stream.closed
 
@@ -233,7 +241,7 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: minimum)
     monkeypatch.setattr(process, 'noise_hidden_from_home', lambda *a, **kw: False)
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('noise bought tasks'))
+    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('noise bought tasks'))
     row = Conversation(
         id='c',
         created_at=AT,
@@ -261,7 +269,7 @@ def test_short_threshold_and_covered_summary(monkeypatch, word, words, covered, 
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
     calls = []
     monkeypatch.setattr(
-        process.v3_service.models, 'short_tasks', lambda uid, row: calls.append(row.id) or row.structured
+        process.v3_service.models, 'short_tasks', lambda uid, row, tz=None: calls.append(row.id) or row.structured
     )
     row = Conversation(
         id='c',
@@ -329,58 +337,34 @@ async def test_summary_route_returns_409_before_streaming_response(monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('detail_intent', ['0', '1'])
-async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent):
+@pytest.mark.parametrize('detail_intent', [None, '0', '1'])
+@pytest.mark.parametrize('flex', [False, True])
+async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent, flex):
     row = {'id': 'c', 'v3_derived': True, 'v3_process_failure_reason': 'outline'}
     prepare = AsyncMock(return_value='lease')
 
     async def blocking(_pool, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
     monkeypatch.setattr(routes, 'run_blocking', blocking)
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(summary, 'prepare', prepare)
-    monkeypatch.setattr(
-        service, 'reconcile', lambda *a, **kw: pytest.fail('outline failure triggered on-open recovery')
-    )
+    reconcile = AsyncMock(return_value='busy')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
 
-    response = await routes.conversation_summary_stream(
-        'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': detail_intent})
-    )
+    headers = {} if detail_intent is None else {'X-Omi-Recording-Detail': detail_intent}
+    response = await routes.conversation_summary_stream('c', 'u', request=SimpleNamespace(headers=headers))
 
     assert response.status_code == 200
-    prepare.assert_awaited_once_with('u', row, promote_llm=False)
+    if flex and detail_intent == '1':
+        reconcile.assert_awaited_once_with('u', on_open=True, promote_llm=True, conversation_id='c')
+        prepare.assert_not_awaited()
+    else:
+        reconcile.assert_not_awaited()
+        prepare.assert_awaited_once_with('u', row, promote_llm=False)
     assert 'v3_process_pending' not in row
-
-
-@pytest.mark.asyncio
-async def test_explicit_read_only_summary_serves_stored_row_without_paid_work(monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
-    row = {
-        'id': 'c',
-        'finished_at': AT,
-        'summary_covers_through': AT - timedelta(minutes=10),
-        'structured': {'title': 'Stored'},
-    }
-
-    async def blocking(pool, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    monkeypatch.setattr(routes, 'run_blocking', blocking)
-    monkeypatch.setattr(summary, 'run_blocking', blocking)
-    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
-    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
-    monkeypatch.setattr(service, 'reconcile', lambda *a, **kw: pytest.fail('ordinary read reconciled'))
-    monkeypatch.setattr(summary, 'prepare', lambda *a, **kw: pytest.fail('ordinary read prepared paid work'))
-
-    response = await routes.conversation_summary_stream(
-        'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': '0'})
-    )
-    (frame,) = [event async for event in response.body_iterator]
-    payload = json.loads(base64.b64decode(frame[6:].strip()))
-    assert payload['structured']['title'] == 'Stored'
 
 
 @pytest.mark.asyncio
@@ -413,7 +397,6 @@ async def test_legacy_summary_does_not_generate_from_live_v3_rows(monkeypatch, c
 @pytest.mark.asyncio
 @pytest.mark.parametrize('becomes_live', [False, True])
 async def test_legacy_summary_reconciles_other_v3_rows_and_rechecks_live_admission(monkeypatch, becomes_live):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     row = {
         'id': 'c',
         'v3_derived': True,
@@ -496,7 +479,9 @@ def real_notes_seam(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda *a: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: pytest.fail('intent took content minimum'))
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: pytest.fail('intent took quiet minimum'))
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('intent took short path'))
+    monkeypatch.setattr(
+        process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('intent took short path')
+    )
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda *a: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *a: 'en')
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
@@ -750,7 +735,7 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
         ),
     )
     monkeypatch.setattr(service.store, 'outline_attempt', lambda *a: True)
-    monkeypatch.setattr(service.store, 'save_outline', lambda *a: None)
+    monkeypatch.setattr(service.store, 'save_outline', lambda *a, **kw: None)
     monkeypatch.setattr(service.store, 'adoptable', lambda *a: {})
     monkeypatch.setattr(service.store, 'backoff_state', lambda *a: (None, None))
     monkeypatch.setattr(service.store, 'clear_terminal_pending', lambda *a: None)
@@ -1113,7 +1098,6 @@ def test_completed_note_detail_repairs_uuid_citations_without_rewriting_storage(
 @pytest.mark.asyncio
 @pytest.mark.parametrize('detail_intent', [None, '1'])
 async def test_summary_open_locks_configured_preview_with_live_recap_present(monkeypatch, detail_intent):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     row = {
         'id': 'c',
         'v3_derived': True,
@@ -1172,7 +1156,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         assert payload['prompt_cache_options'] == {'mode': 'explicit', 'ttl': '30m'}
         assert payload['messages'][0]['content'][0] == {
             'type': 'text',
-            'text': outline.OUTLINE_CACHE_PREFIX,
+            'text': outline.outline_cache_prefix(),
             'prompt_cache_breakpoint': {'mode': 'explicit'},
         }
         if gateway_timeout:
@@ -1210,7 +1194,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
             async_client=async_client.chat.completions,
         )
         monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: model)
-        messages = [('system', outline.OUTLINE_CACHE_PREFIX), ('human', 'Synthetic speech')]
+        messages = [('system', outline.outline_cache_prefix()), ('human', 'Synthetic speech')]
 
         async def claim():
             return 83_000
@@ -1219,12 +1203,12 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         for uid in owners:
             assert await models.background_outline(uid, messages, claim=claim) == ('' if gateway_timeout else '{}')
         assert cache_keys == [
-            prefix_cache_key('v3-outline', outline.OUTLINE_CACHE_PREFIX, owner_uid=uid) for uid in owners
+            prefix_cache_key('v3-outline', outline.outline_cache_prefix(), owner_uid=uid) for uid in owners
         ]
         assert cache_keys[0] != cache_keys[1]
 
 
-def test_outline_only_budgets_finished_automatic_stretches_with_publication_headroom():
+def test_outline_budgets_finished_automatic_stretches_within_publication_headroom_or_overdue():
     from time import monotonic
 
     now = datetime.now(timezone.utc)
@@ -1234,18 +1218,34 @@ def test_outline_only_budgets_finished_automatic_stretches_with_publication_head
     assert service._outline_flex_budget(group, None) == 0
     assert service._outline_flex_budget({**group, 'finished': False}, budget_deadline) == 0
     assert service._outline_flex_budget({**group, 'manual_end': True}, budget_deadline) == 0
-    assert service._outline_flex_budget({**group, 'end': now - timedelta(hours=2)}, budget_deadline) < 0
+    near_deadline = {**group, 'end': now - timedelta(hours=2) + timedelta(seconds=45)}
+    assert service._outline_flex_budget(near_deadline, budget_deadline) < 45_000
+    assert service._outline_route(near_deadline, budget_deadline)[1] == 'publication_deadline'
+    # Past close + 2h nothing is left to protect: a re-outline of an older stretch gets the full pass window.
+    overdue = {**group, 'end': now - timedelta(hours=26)}
+    assert 99_000 < service._outline_flex_budget(overdue, budget_deadline) <= 100_000
+    assert service._outline_route(overdue, budget_deadline)[1] == 'flex'
+    assert service._outline_route(group, monotonic() + 30)[1] == 'pass_window'
+    assert service._outline_route(group, None)[1] == 'not_background'
+    assert service._outline_route({**group, 'finished': False}, budget_deadline)[1] == 'unfinished'
+    assert service._outline_route({**group, 'manual_end': True}, budget_deadline)[1] == 'manual_end'
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('foreground', [False, True])
-@pytest.mark.parametrize('gating', [False, True])
-async def test_summary_model_marks_only_the_background_attempt_preemptible(monkeypatch, foreground, gating):
+@pytest.mark.parametrize(
+    'flex, task, preemptible',
+    [(False, False, False), (False, True, False), (True, False, False), (True, True, True)],
+)
+async def test_summary_model_marks_only_the_background_attempt_preemptible(
+    monkeypatch, foreground, flex, task, preemptible
+):
     from utils.conversations.v3 import models
     from utils.llm import background_flex
 
     marks = []
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', str(gating))
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: task)
 
     async def blocking(_pool, fn, *args):
         return fn(*args)
@@ -1255,16 +1255,60 @@ async def test_summary_model_marks_only_the_background_attempt_preemptible(monke
     now = datetime.now(timezone.utc)
     with models.notes_mode('u', foreground=foreground, background_lease=('c', 'token', now)):
         async with models.summary_model_attempt():
-            if foreground:
+            if foreground or not preemptible:
                 assert marks == []
                 assert background_flex.budget_ms('conversation_v3_summary') == 0
             else:
-                assert marks == ([('u', 'summary-c', 'token', True)] if gating else [])
+                assert marks == [('u', 'summary-c', 'token', True)]
                 assert background_flex.budget_ms('conversation_v3_summary') > 54_000
     assert marks == (
-        [('u', 'summary-c', 'token', True), ('u', 'summary-c', 'token', False)] if gating and not foreground else []
+        [('u', 'summary-c', 'token', True), ('u', 'summary-c', 'token', False)]
+        if preemptible and not foreground
+        else []
     )
     assert background_flex.budget_ms('conversation_v3_summary') == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('closed_hours_ago', [0, 26])
+@pytest.mark.parametrize('pass_left, expected', [(120, 110_000), (60, 55_000), (4, 0)])
+async def test_background_summary_flex_budget_spans_the_pass(monkeypatch, closed_hours_ago, pass_left, expected):
+    """A Cloud Tasks pass bounds the summary budget (less 5s transport, at most the gateway's 110s), not the 57s
+    worker window, so Flex gets what the 42s Standard reserve leaves; past close + 2h nothing else bounds it."""
+    from utils.conversations.v3 import models
+    from utils.llm import background_flex
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+
+    async def blocking(*_args):
+        return None
+
+    monkeypatch.setattr(models, 'run_blocking', blocking)
+    closed_at = datetime.now(timezone.utc) - timedelta(hours=closed_hours_ago)
+    with models.pass_budget.limit():
+        monkeypatch.setattr(models.pass_budget, 'deadline', lambda: models.monotonic() + pass_left)
+        with models.notes_mode('u', foreground=False, background_lease=('c', 'token', closed_at)):
+            async with models.summary_model_attempt():
+                budget = background_flex.budget_ms('conversation_v3_summary')
+    assert expected - 1_000 < budget <= expected or budget == expected == 0
+
+
+@pytest.mark.parametrize('foreground, backfilled, timeout', [(False, False, 115), (True, False, 90), (False, True, 8)])
+def test_only_the_background_summary_waits_out_the_gateway_flex_budget(monkeypatch, foreground, backfilled, timeout):
+    from utils.conversations.v3 import models
+
+    seen = {}
+
+    def gateway_llm(*_args, options, **_kwargs):
+        seen.update(options)
+        return SimpleNamespace(callbacks=None, model_copy=lambda update: None)
+
+    monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', gateway_llm)
+    with models.notes_mode('u', foreground=foreground, backfilled=backfilled):
+        models.notes_client()
+    assert seen['request_timeout'] == timeout
 
 
 @pytest.mark.asyncio

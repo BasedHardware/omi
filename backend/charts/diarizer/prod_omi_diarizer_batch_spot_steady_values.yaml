@@ -1,0 +1,10 @@
+# Final Spot rollout ceiling after the warm fallback has been fully drained.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 18
+  queueDepthAverageValue: null
+  queueDepthExternalValue: 1.5
+warmFallback:
+  enabled: false
+  routeThroughService: false

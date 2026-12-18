@@ -97,16 +97,3 @@ def language_gate_confident_skip() -> str:
     if raw in {'off', 'false', '0', 'no'}:
         return 'off'
     return 'unsupported'
-
-
-def language_gate_percent() -> int:
-    """Share of cohorts whose prerecorded route uses the self gate instead of the vendor probe.
-
-    Default 0. Malformed values mean 0, so a typo can never widen enforcement.
-    """
-    raw = os.getenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '0').strip()
-    try:
-        value = int(raw)
-    except ValueError:
-        return 0
-    return min(max(value, 0), 100)

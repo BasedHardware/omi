@@ -83,6 +83,7 @@ def test_pending_stub_during_locked_delivery_retry_never_pushes(producer, monkey
 
 
 def test_media_dependency_delegates_to_v2_and_preserves_rollback(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     from utils.conversations import media_consumers
 
     monkeypatch.setenv('MEDIA_NOISE_MODE', 'shadow')
@@ -110,3 +111,25 @@ def test_earlier_pending_stub_is_completed_in_place(producer):
     assert created and result['id'] == 'recap-2026-01-01'
     assert result['status'] == 'generated' and result['generated_at'] is not None
     producer.model.assert_called_once()
+
+
+@pytest.mark.parametrize('switch,expect_flex', [(None, True), ('off', False)])
+def test_cron_recap_generation_declares_a_flex_budget(producer, monkeypatch, switch, expect_flex):
+    from utils.llm import background_flex
+
+    if switch is not None:
+        monkeypatch.setenv(background_flex.ASYNC_JOB_FLEX_SWITCH, switch)
+    seen = {}
+
+    def generate_and_store(*_args, **_kwargs):
+        seen['daily_summary'] = background_flex.budget_ms('daily_summary')
+        seen['other'] = background_flex.budget_ms('conv_structure')
+        raise RuntimeError('stop after generation')
+
+    monkeypatch.setattr(notif, '_generate_and_store_daily_summary', generate_and_store)
+    with pytest.raises(RuntimeError, match='stop after generation'):
+        notif._send_summary_notification(('synthetic-owner', [], 'UTC', END))
+    # Each request gets the full budget, however long the recap's reads took before it.
+    assert (seen['daily_summary'] == background_flex.DAILY_RECAP_FLEX_SECONDS * 1000) is expect_flex
+    assert seen['other'] == 0
+    assert background_flex.budget_ms('daily_summary') == 0

@@ -5,6 +5,7 @@ import argparse
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from database.operator_firestore import operator_firestore_database
 from config.batch_census import JOB_STATES
 
 # Full batch-job lifecycle inventory, including provider states; generated from
@@ -26,7 +27,8 @@ def census(tx, client, collection):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', required=True)
-    client = firestore.Client(project=parser.parse_args().project)
+    args = parser.parse_args()
+    client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
     count = sum(
         census(client.transaction(read_only=True), client, f'batch_pipeline_{stage}_jobs') for stage in ('prod', 'dev')
     )

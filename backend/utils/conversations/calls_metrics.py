@@ -37,8 +37,6 @@ _CHECKS = frozenset(
         'recap_generated',
         'recap_generation',
         'recap_state_write',
-        'action_admission',
-        'stt_vocab',
         'media_consumer',
     )
 )

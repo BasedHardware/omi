@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/paywall/offer_sheet_code_entry.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -16,7 +17,14 @@ import 'package:omi/utils/platform/platform_manager.dart';
 abstract final class TrialUpsellSheet {
   static const int trialDays = 30;
 
-  static Future<bool?> show(BuildContext context, {required String source}) async {
+  /// [firstPresentation]: asked when the sheet is about to open, right where it is counted as
+  /// shown. True counts it, false is the same sheet coming back after the app was killed on it (not
+  /// counted again), null means it could not be kept and no sheet is shown.
+  static Future<bool?> show(
+    BuildContext context, {
+    required String source,
+    Future<bool?> Function()? firstPresentation,
+  }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return null;
     if (usage.subscription?.subscription.plan.isPaid == true) return null;
@@ -28,8 +36,16 @@ abstract final class TrialUpsellSheet {
     final offer = PaywallOffer.fromCatalog(usage.availablePlans);
     final price = offer?.yearly ?? offer?.monthly;
     if (offer == null || price == null) return null;
-    PlatformManager.instance.analytics
-        .track('Trial Upsell Shown', properties: {'source': source, 'trial_days': trialDays});
+    var counted = true;
+    if (firstPresentation != null) {
+      final first = await firstPresentation();
+      if (first == null || !context.mounted) return null;
+      counted = first;
+    }
+    if (counted) {
+      PlatformManager.instance.analytics
+          .track('Trial Upsell Shown', properties: {'source': source, 'trial_days': trialDays});
+    }
     final started = await showOmiSheet<bool>(
       context: context,
       showCloseButton: false,
@@ -43,11 +59,22 @@ abstract final class TrialUpsellSheet {
 }
 
 class TrialUpsellContent extends StatefulWidget {
-  const TrialUpsellContent({super.key, required this.offer, required this.price, required this.source, this.checkout});
+  const TrialUpsellContent({
+    super.key,
+    required this.offer,
+    required this.price,
+    required this.source,
+    this.checkout,
+    this.downsell = true,
+  });
 
   final PaywallOffer offer;
   final PaywallPrice price;
   final String source;
+
+  /// False when the same sheet is a decline-moment arm (`PaywallDeclineExperiment`), which has its own
+  /// events: the downsell's `Trial Upsell Claimed` then stays the downsell's alone.
+  final bool downsell;
 
   /// Hermetic preview/test seam; production uses the shared checkout.
   final Future<PaywallCheckoutOutcome> Function(BuildContext, PaywallPrice, String)? checkout;
@@ -63,7 +90,9 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
   Future<void> _claim() async {
     if (_busy) return;
     setState(() => _busy = true);
-    PlatformManager.instance.analytics.track('Trial Upsell Claimed', properties: {'source': widget.source});
+    if (widget.downsell) {
+      PlatformManager.instance.analytics.track('Trial Upsell Claimed', properties: {'source': widget.source});
+    }
     try {
       final outcome = widget.checkout != null
           ? await widget.checkout!(context, widget.price, widget.offer.tierId)
@@ -101,6 +130,8 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
         Navigator.of(context).pop(false);
       });
     }
+    // A Pro code from an Omi order (SCA-9589), in the top corner. Not on a decline-moment arm: its page has its own.
+    final codeEntry = widget.downsell && context.select<UsageProvider, bool>((usage) => usage.canRedeemPrepaidCode);
     final claimLabel = l10n.trialUpsellClaim(TrialUpsellSheet.trialDays);
     final terms = l10n.trialUpsellRenewalTerms(TrialUpsellSheet.trialDays);
     final priceLine = widget.price.trialLabel(context, TrialUpsellSheet.trialDays);
@@ -108,7 +139,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
     // The card note, renewal terms, price, Claim and No Thanks stay pinned together on the first screen,
     // under a whole first line of the scrolling title (Nik, 2026-11-30). At large sizes their text stops
     // growing just where all of it fits, which on small phones is below the system size.
-    return LayoutBuilder(builder: (context, constraints) {
+    final sheet = LayoutBuilder(builder: (context, constraints) {
       final fit = _fit(context, constraints, title, l10n.trialUpsellCardNote, terms, priceLine,
           [claimLabel, l10n.pleaseWait], l10n.noThanks);
       final gaps = fit.compact ? _Gaps.compact : _Gaps.regular;
@@ -187,6 +218,16 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
         ],
       );
     });
+    return OfferSheetCodeEntry(
+      enabled: codeEntry,
+      // Redeemed: the reader is Pro now, so close the way a started trial does.
+      onRedeemed: () {
+        if (!mounted || _closed) return;
+        _closed = true;
+        Navigator.of(context).pop(true);
+      },
+      child: sheet,
+    );
   }
 
   static const double _declineHeight = 48;

@@ -3140,6 +3140,38 @@
           "type": "number",
           "minimum": 0
         },
+        "phone_observed_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_cpu_seconds_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_peak_rss_mib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_wal_mib_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_upload_attempt_mib_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_socket_mib_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_endpoint_drop_pp_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_app_files_mib": {
+          "type": "number",
+          "minimum": 0
+        },
         "ring": {
           "type": "object",
           "properties": {

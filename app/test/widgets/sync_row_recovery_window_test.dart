@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -41,6 +42,12 @@ class _LocalSyncs {
   final LocalWalSyncImpl phone;
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
+
+  final deleted = <Wal>[];
+  Future<void> deleteWal(Wal wal) async {
+    deleted.add(wal);
+    phone.testWals = (await phone.getAllWals()).where((w) => !identical(w, wal)).toList();
+  }
 }
 
 class _WalService implements IWalService {
@@ -144,7 +151,7 @@ void main() {
     await syncProvider.initialized;
     await tester.pumpWidget(
       _app(
-        WalListItem(wal: wal, date: DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000), walIdx: 0),
+        WalListItem(wal: wal, recordingStart: recordingDisplayDate(wal.timerStart)),
         syncProvider,
       ),
     );
@@ -162,10 +169,104 @@ void main() {
         filePath: 'too_old_audio.bin',
       );
 
+  for (final racing in [false, true]) {
+    testWidgets('group swipe confirms the whole selection and preserves newly syncing audio (race: $racing)',
+        (tester) async {
+      final a = makeWal(WalStatus.miss)..timerStart = 1790730000;
+      final b = makeWal(WalStatus.miss)
+        ..timerStart = 1790730060
+        ..filePath = 'second.bin';
+      final other = makeWal(WalStatus.miss)
+        ..timerStart = 1790720000
+        ..filePath = 'unrelated.bin';
+      localSync.testWals = [a, b, other];
+      final syncs = _LocalSyncs(localSync);
+      final sync = provider =
+          SyncProvider(walService: _WalService(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
+      await sync.initialized;
+      await tester.pumpWidget(_app(
+          CustomScrollView(slivers: [
+            AnimatedBuilder(
+                animation: sync, builder: (_, __) => OptimizedWalsListWidget(wals: sync.derivedWals.legacyPending)),
+          ]),
+          sync));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsNWidgets(2));
+      await tester.drag(find.byType(Dismissible).first, const Offset(-700, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('This deletes all 2 audio files'), findsOneWidget);
+      if (racing) a.isSyncing = true;
+      await tester.tap(find.text('Delete').last);
+      // The racing member keeps spinning after the dialog closes.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(syncs.deleted, racing ? [b] : [b, a]);
+      expect(sync.allWals, racing ? [a, other] : [other]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('legacy inventory groups untrusted dates without losing duration or source', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    addTearDown(tester.view.reset);
+    Wal recording(DateTime date, int seconds, WalStorage storage) => Wal(
+          timerStart: date.millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.miss,
+          storage: storage,
+          device: 'pendant',
+        );
+    final now = DateTime.now();
+    final valid = recording(DateTime(now.year, now.month, now.day, 5, 37), 60, WalStorage.disk);
+    final future = recording(DateTime(2050, 1, 15, 11, 59), 180, WalStorage.sdcard);
+    final unknown = recording(DateTime(1985, 2, 13, 9, 41), 120, WalStorage.disk);
+    final wals = [future, valid, unknown];
+    final sync = _FailedWalSync(wals, const SyncState());
+    addTearDown(sync.dispose);
+    await tester.pumpWidget(_app(
+      CustomScrollView(slivers: [OptimizedWalsListWidget(wals: wals)]),
+      sync,
+    ));
+    await tester.pump();
+
+    expect(find.textContaining('Today'), findsOneWidget);
+    expect(find.text('No date'), findsOneWidget);
+    expect(find.text('3m · SD Card'), findsOneWidget);
+    expect(find.text('2m'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'2050|1985|11:59|9:41')), findsNothing);
+    expect(tester.getTopLeft(find.textContaining('Today')).dy, lessThan(tester.getTopLeft(find.text('No date')).dy));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a server-held upload reads Transcription unavailable, not Processed or Transcribing', (tester) async {
+    await pumpRow(
+        tester,
+        makeWal(WalStatus.uploaded)
+          ..jobId = 'job-held'
+          ..serverHeld = true);
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('Transcribing'), findsNothing);
+  });
+
   testWidgets('a processed recording without a conversation does not claim one was created', (tester) async {
     await pumpRow(tester, makeWal(WalStatus.synced));
     expect(find.text('Processed'), findsOneWidget);
     expect(find.text('Conversation created'), findsNothing);
+  });
+
+  testWidgets('a backup copy the server keeps answering with the record wait reads On this phone', (tester) async {
+    await pumpRow(tester, makeWal(WalStatus.miss)..noteRecordWait(nowSeconds: 1700000100, longestServerHint: false));
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+
+    await pumpRow(tester, makeWal(WalStatus.miss));
+    expect(find.text('Waiting to sync'), findsOneWidget);
+    expect(find.text('On this phone'), findsNothing);
   });
 
   testWidgets('the row explains the rejection and offers no Retry', (tester) async {
@@ -226,7 +327,7 @@ void main() {
     final wal = makeWal(WalStatus.uploadRejected)..uploadRejectionReason = WalUploadRejection.tooLarge;
     final failed = _FailedWalSync([wal], SyncState(status: SyncStatus.error, failedWal: wal));
     await tester.pumpWidget(_app(
-      WalListItem(wal: wal, date: DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000), walIdx: 0),
+      WalListItem(wal: wal, recordingStart: recordingDisplayDate(wal.timerStart)),
       failed,
     ));
     await tester.pump();

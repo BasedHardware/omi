@@ -24,7 +24,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
@@ -38,6 +38,9 @@ import '../../helpers/sfpro_font_fixtures.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   final device = BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  @override
+  bool get supportsInteractiveTutorial => true;
+
   @override
   BtDevice? get connectedDevice => device;
   @override
@@ -64,6 +67,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   bool get havingNewFirmware => false;
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
   @override
@@ -101,50 +106,15 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeSync extends ChangeNotifier implements SyncProvider {
+class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _FakeSync(this.wals);
 
   final List<Wal> wals;
-
-  late final _views = WalDerivedViews(wals);
-  @override
-  WalDerivedViews get derivedWals {
-    _views.refresh();
-    return _views;
-  }
-
-  @override
-  List<Wal> get uploadedWals => derivedWals.uploaded;
-  @override
-  List<Wal> get pendingSyncWals => derivedWals.syncing;
-  @override
-  List<Wal> get attentionWals => derivedWals.attention;
-  @override
-  List<Wal> get refusedWals => derivedWals.refused;
-  @override
-  List<Wal> get pendingWorkWals => derivedWals.pendingWork;
-  @override
-  int get needsAttentionWalsCount => attentionWals.length;
-  @override
-  int get terminallyFailedWalsCount => refusedWals.length;
-  @override
-  WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
-  @override
-  void dispose() {
-    _views.dispose();
-    super.dispose();
-  }
 
   @override
   SyncState get syncState => const SyncState();
   @override
   bool get isSyncing => false;
-  @override
-  bool get isPendantTransferActive => false;
-  @override
-  bool get uploadsFailing => false;
-  @override
-  int get readyRingSeconds => 0;
   @override
   bool get isRateLimited => false;
   @override

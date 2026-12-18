@@ -18,7 +18,9 @@ export async function GET(request: NextRequest) {
     }
 
     const res = await fetch(
-      `https://${domain}/admin/api/2024-01/locations.json`,
+      `https://${domain}/admin/api/${
+        process.env.SHOPIFY_API_VERSION || "2025-10"
+      }/locations.json`,
       {
         headers: {
           "X-Shopify-Access-Token": token,

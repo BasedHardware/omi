@@ -76,14 +76,12 @@ class DreamHarnessEdit(HarnessEdit):
     _dream_authority: ClassVar[bool] = True
     kind: str = Field(
         json_schema_extra={'enum': list(ALL_EDIT_KINDS)},
-        description=(HarnessEdit.model_fields['kind'].description or '')
-        + ' resolve_required_memory compares a hidden historical required submission with all supplied canonical evidence; preserve before verbatim and leave after empty.',
+        description=HarnessEdit.model_fields['kind'].description,
     )
     other: str = Field(
         default='',
         max_length=256,
-        description=(HarnessEdit.model_fields['other'].description or '')
-        + ' For resolve_required_memory, optionally name the existing durable memory covering every material detail.',
+        description=HarnessEdit.model_fields['other'].description,
     )
     evidence: list[str] = Field(
         min_length=1, max_length=101, description=HarnessEdit.model_fields['evidence'].description

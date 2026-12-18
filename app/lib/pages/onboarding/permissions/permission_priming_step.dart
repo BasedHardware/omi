@@ -79,6 +79,29 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
     final l10n = context.l10n;
     final copy = _copy(context);
     final canAsk = status == OmiPermissionStatus.askable;
+    final actions = [
+      const SizedBox(height: OmiSpacing.xl),
+      // Labels stay at the reader's size and wrap; a word wider than the button breaks inside itself.
+      OmiButton(
+        key: Key('permission_priming_allow_${widget.permission.name}'),
+        label: canAsk ? copy.cta : l10n.openSettings,
+        expand: true,
+        maxLines: null,
+        isLoading: _asking,
+        onPressed: _allow,
+      ),
+      const SizedBox(height: OmiSpacing.xxs),
+      OmiButton.tertiary(
+        key: Key('permission_priming_not_now_${widget.permission.name}'),
+        label: l10n.notNow,
+        expand: true,
+        maxLines: null,
+        onPressed: _next,
+      ),
+    ];
+    // At the accessibility text sizes the buttons scroll with the copy instead of pinning under it,
+    // so the title and body keep room on a small phone and every line stays reachable.
+    final scrollActions = MediaQuery.textScalerOf(context).scale(1) > 2;
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -92,24 +115,9 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
             const SizedBox(height: OmiSpacing.sm),
             Text(l10n.permissionPrimingBlocked, style: OmiType.footnote.copyWith(color: OmiColors.warning)),
           ],
+          if (scrollActions) ...actions,
         ],
-        footer: [
-          const SizedBox(height: OmiSpacing.xl),
-          OmiButton(
-            key: Key('permission_priming_allow_${widget.permission.name}'),
-            label: canAsk ? copy.cta : l10n.openSettings,
-            expand: true,
-            isLoading: _asking,
-            onPressed: _allow,
-          ),
-          const SizedBox(height: OmiSpacing.xxs),
-          OmiButton.tertiary(
-            key: Key('permission_priming_not_now_${widget.permission.name}'),
-            label: l10n.notNow,
-            expand: true,
-            onPressed: _next,
-          ),
-        ],
+        footer: scrollActions ? const [] : actions,
       ),
     );
   }
@@ -166,7 +174,8 @@ class _Hero extends StatelessWidget {
     return SizedBox(
       height: 168,
       width: double.infinity,
-      child: Center(child: ExcludeSemantics(child: child)),
+      // Decorative and fixed-size: it keeps its size at every text size, so the larger text goes to the copy.
+      child: Center(child: ExcludeSemantics(child: MediaQuery.withNoTextScaling(child: child))),
     );
   }
 }

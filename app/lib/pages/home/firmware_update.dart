@@ -1,3 +1,4 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -88,18 +89,27 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       final answered = await _answered(
           () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
       if (!answered) return _failCheck();
-      final stableVersion = latestFirmwareDetails['version']?.toString();
-      final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
-          device.firmwareRevision.trim() == stableVersion?.trim();
+      final stableVersion = DeviceUtils.normalizeFirmwareVersion(latestFirmwareDetails['version']);
+      final current = DeviceUtils.normalizeFirmwareVersion(device.firmwareRevision);
+      final alreadyStable = DeviceUtils.isValidFirmwareVersion(current) && current == stableVersion;
+      final usable = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+      // The stable lookup ignores the release's minimum; the pendant's bootloader does not.
+      final floor = usable
+          ? DeviceUtils.firmwareFloor(
+              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version'])
+          : FirmwareFloor.met;
       if (mounted) {
         setState(() {
-          shouldUpdate = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+          shouldUpdate = usable && floor == FirmwareFloor.met;
           isConfirmedCurrent = alreadyStable;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
-              : shouldUpdate
-                  ? ''
-                  : context.l10n.noStableFirmwareFound;
+              : switch (floor) {
+                  FirmwareFloor.belowMinimum => context.l10n.firmwareUpdateFirmwareTooOld,
+                  FirmwareFloor.currentUnknown => context.l10n.unableToDetermineFirmwareVersion,
+                  FirmwareFloor.met when usable => '',
+                  FirmwareFloor.met || FirmwareFloor.floorUnreadable => context.l10n.noStableFirmwareFound,
+                };
           isLoading = false;
         });
       }
@@ -420,7 +430,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           key: const Key('firmware_update_contact_support'),
           label: context.l10n.contactSupportAction,
           expand: true,
-          onPressed: () => IntercomManager.instance.intercom.displayMessenger(),
+          onPressed: () => openSupportMessenger(context),
         ),
       ],
     );
@@ -498,10 +508,13 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       !canStartFirmwareUpdate(batteryLevel: provider.batteryLevel, isCharging: provider.isCharging);
 
   String? _batteryWarning() {
-    final (batteryLevel, isCharging) = context.select<DeviceProvider, (int, bool)>(
-      (provider) => (provider.batteryLevel, provider.isCharging),
+    final (batteryLevel, isCharging, readingHidden) = context.select<DeviceProvider, (int, bool, bool)>(
+      (provider) => (provider.batteryLevel, provider.isCharging, provider.batteryHideReason != null),
     );
     if (canStartFirmwareUpdate(batteryLevel: batteryLevel, isCharging: isCharging)) return null;
+    // The gate keeps the raw reading (a real near-empty pendant must not start an update), but a
+    // number the rest of the app withholds as unbelievable is not quoted back here.
+    if (readingHidden) return context.l10n.firmwareBatteryNeedsCharger;
     return batteryLevel < 0
         ? context.l10n.firmwareBatteryUnavailable
         : context.l10n.firmwareBatteryTooLow(batteryLevel);

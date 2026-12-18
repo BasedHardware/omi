@@ -53,6 +53,7 @@ _utils_stubs = [
     "utils.conversations",
     "utils.conversations.factory",
     "utils.conversations.render",
+    "utils.conversations.search",
     "utils.llm",
     "utils.llm.clients",
     "utils.llm.proactive_notification",
@@ -201,6 +202,7 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
 
@@ -261,6 +263,7 @@ import asyncio as _asyncio
 _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     _http_mod.get_webhook_client = MagicMock()
+    _http_mod.get_pinned_delivery_client = MagicMock()
     _http_mod.get_maps_client = MagicMock()
     _http_mod.get_maps_semaphore = MagicMock(return_value=_asyncio.Semaphore(8))
     _mock_cb = MagicMock()
@@ -351,6 +354,8 @@ class TestRealtimeIntegrationsOffload:
         # And it must have been offloaded with the uid, not called directly.
         offloaded_with_uid = [(a, kw) for (fn, a, kw) in calls if fn is get_apps]
         assert offloaded_with_uid and offloaded_with_uid[0][0] == ("uid-1",)
+        # SCA-3508 L2: the transcript path checks creator deletion only for enabled apps.
+        assert offloaded_with_uid[0][1] == {"enabled_only": True}
 
     @pytest.mark.asyncio
     async def test_record_app_usage_offloaded_via_run_blocking(self):

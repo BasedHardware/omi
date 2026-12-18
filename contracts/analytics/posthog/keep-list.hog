@@ -1,0 +1,75 @@
+// SCA-3665 (2026-12-16): the only 100% paths are inputs.keep, the three system events in
+// systemKeep, onboarding journey entrants and the capped denominator canary below. No $-prefix or
+// name-substring auto-keep: a new event is a stable 2% per-distinct-ID sample until it is listed.
+// Same hash as template-downsampling, so samples nest.
+let name := event.event
+// Marketing-site posthog-js noise (www.omi.me autocapture). The Omi web app sends its own
+// "... Page Viewed" events and never these.
+let systemDrop := ['$autocapture', '$pageview', '$pageleave', '$rageclick']
+if (has(systemDrop, name)) {
+    return null
+}
+let systemKeep := ['$identify', '$set', '$feature_flag_called']
+if (has(inputs.keep, name) or has(systemKeep, name)) {
+    return event
+}
+// Onboarding funnel entrants only (mobile-onboarding-funnel.ts reads journey = 'onboarding').
+if (name == 'Product Journey Started' and event.properties.journey == 'onboarding') {
+    return event
+}
+
+// SCA-6956: Keep 100% of mobile health denominators for at most 2 iOS and 2 Android builds under
+// rollout. Every entry must be ios:<build> or android:<build>; a malformed or over-cap list is
+// ignored whole, so a bad PATCH cannot exempt the installed base from sampling (SCA-3665).
+if ((name == 'Device Session Ended' or name == 'Recording Started') and not empty(trim(inputs.canaryBuilds))) {
+    let entries := splitByString(',', lower(inputs.canaryBuilds))
+    let iosCount := 0
+    let androidCount := 0
+    let legal := true
+    for (let entry in entries) {
+        let clean := trim(entry)
+        if (match(clean, '^ios:[1-9][0-9]*$')) {
+            iosCount := iosCount + 1
+        } else if (match(clean, '^android:[1-9][0-9]*$')) {
+            androidCount := androidCount + 1
+        } else if (not empty(clean)) {
+            legal := false
+        }
+    }
+    let buildStr := toString(event.properties['$app_build'] ?? '')
+    let osBuild := concat(lower(toString(event.properties['$os'] ?? event.properties['$os_name'] ?? '')), ':', buildStr)
+    if (legal and iosCount <= 2 and androidCount <= 2 and not empty(buildStr)) {
+        for (let entry in entries) {
+            if (trim(entry) == osBuild) {
+                return event
+            }
+        }
+    }
+}
+
+if (inputs.percentage >= 100) {
+    return event
+}
+if (inputs.percentage <= 0) {
+    return null
+}
+let hex := sha256Hex(event.distinct_id)
+let digits := '0123456789abcdef'
+let acc := 0.0
+let maxAcc := 0.0
+let i := 1
+while (i <= 13) {
+    let d := position(digits, substring(hex, i, 1)) - 1
+    if (d < 0) {
+        d := 0
+    }
+    acc := acc * 16 + d
+    maxAcc := maxAcc * 16 + 15
+    i := i + 1
+}
+if ((acc / maxAcc) <= (inputs.percentage / 100)) {
+    let tagged := event
+    tagged.properties['omi_sample_pct'] := inputs.percentage
+    return tagged
+}
+return null

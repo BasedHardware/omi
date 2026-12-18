@@ -239,6 +239,8 @@ class HeavyConnectedDevice extends ChangeNotifier implements DeviceProvider {
   @override
   String get latestStableFirmwareVersion => '';
   @override
+  bool get offersStableFirmwareRollback => false;
+  @override
   Map<String, dynamic> get latestOmiGlassFirmwareDetails => const {};
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}

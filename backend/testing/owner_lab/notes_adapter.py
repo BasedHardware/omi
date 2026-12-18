@@ -1,7 +1,6 @@
 """Notes-agent adapter: the production serving stack replayed over a frozen owner snapshot.
 
-Everything semantic — packet build and selection (packet-v2 pinned to the serving
-default), identity wiring, the length module, budget, checks and repairs — is
+Everything semantic — packet construction, identity wiring, the length module, budget, checks and repairs — is
 imported unchanged from the arm tree's ``utils/``. Only the data seams (snapshot
 reads instead of Firestore, lexical search instead of the external index) and the
 HTTP transport (the bench's spend-guarded local gateway) are replaced. External
@@ -32,12 +31,6 @@ from testing.owner_lab import replay_bench
 from testing.owner_lab.store import Snapshot, parse_time, score, terms
 
 LANE = 'omi:auto:conv-structure'
-# Action-items-v2 pinned to the unset production default: shadow, zero serve
-# percent — verified equal to the unset parser in qualify().
-PINNED_DEFAULTS = {
-    'ACTION_ITEMS_V2_MODE': 'shadow',
-    'ACTION_ITEMS_V2_MODE_SERVE_PERCENT': '0',
-}
 BASE_ENV = {
     'CONVERSATION_NOTES_AGENT_ENABLED': 'true',
     'SPEAKER_IDENTITY_REPAIR_ENABLED': 'true',
@@ -87,7 +80,6 @@ class NotesAdapter(replay_bench.ReplayAdapter):
         self.uid = os.environ.get(replay_bench.UID_ENV) or self._required(replay_bench.UID_ENV)
         snapshot = os.environ.get(replay_bench.SNAPSHOT_ENV) or self._required(replay_bench.SNAPSHOT_ENV)
         os.environ.update(BASE_ENV)
-        os.environ.update(PINNED_DEFAULTS)
         logging.disable(logging.CRITICAL)
         self.snap = Snapshot.load(snapshot)
         self.cases = (
@@ -158,8 +150,9 @@ class NotesAdapter(replay_bench.ReplayAdapter):
         original_build = serving.build_packet
 
         def _build(*args: Any, **kwargs: Any) -> Any:
-            outer.packet_seen = original_build(*args, **kwargs)
-            return outer.packet_seen
+            packet, seen = original_build(*args, **kwargs)
+            outer.packet_seen = packet
+            return packet, seen
 
         serving.build_packet = _build
 
@@ -563,13 +556,6 @@ class NotesAdapter(replay_bench.ReplayAdapter):
         )
 
     def qualify(self) -> None:
-        from config.refactor_modes import mode as mode_of, serving_for
-
-        pinned = 'ACTION_ITEMS_V2_MODE'
-        assert mode_of(pinned, environ={}) == mode_of(pinned, environ=dict(PINNED_DEFAULTS)) == 'shadow'
-        unset = serving_for(pinned, 'bench-owner', environ={})
-        pinned_serving = serving_for(pinned, 'bench-owner', environ=dict(PINNED_DEFAULTS))
-        assert unset is False and pinned_serving is False
         selection = replay_bench.read_json(Path(os.environ[replay_bench.SELECTION_ENV]), {})
         records = [self.invoke(cid, qualify=True) for cid in selection['ids']]
         cid = selection['ids'][0]

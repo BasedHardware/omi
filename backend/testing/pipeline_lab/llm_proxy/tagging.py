@@ -28,6 +28,7 @@ from typing import Any, Callable, Iterator, Optional
 
 STAGE_HEADER = 'X-Pipeline-Lab-Stage'
 CONVERSATION_HEADER = 'X-Pipeline-Lab-Conversation'
+RECORDINGS_HEADER = 'X-Pipeline-Lab-Recordings'
 LAB_HEADER_PREFIX = 'x-pipeline-lab-'
 
 _TAG: contextvars.ContextVar[Optional[tuple[str, Optional[str]]]] = contextvars.ContextVar(
@@ -53,6 +54,18 @@ def current_headers() -> dict[str, str]:
     if tag[1]:
         headers[CONVERSATION_HEADER] = tag[1]
     return headers
+
+
+def recording_ids(headers: Any) -> list[str]:
+    value = headers.get(RECORDINGS_HEADER) or headers.get(RECORDINGS_HEADER.lower())
+    if value:
+        try:
+            decoded = json.loads(value)
+            if isinstance(decoded, list) and all(isinstance(item, str) for item in decoded):
+                return decoded
+        except ValueError:
+            pass
+    return []
 
 
 def carry_context(fn: Callable[..., Any]) -> Callable[..., Any]:

@@ -35,7 +35,12 @@ def account_deletion_document(uid: str, *, firestore_client: Any | None = None) 
 
 
 def get_user_deletion_wipe_status(uid: str, *, firestore_client: Any | None = None, fresh: bool = False) -> str | None:
-    """Negative-only cache, generation-fenced by every marker writer; ``fresh`` reads past it."""
+    """Status cache, generation-fenced by every marker writer; ``fresh`` reads past it.
+
+    Absent markers are always cacheable. Found statuses (allow and deny) are cacheable too
+    while ``DELETION_MARKER_FOUND_CACHE`` is on (SCA-3508 L2); both share the 30 s cap.
+    """
+    from config.deletion_marker_found_cache import found_status_cache_enabled
     from database import privacy_check_metrics as metrics
     from database.account_deletion_policy import account_deletion_blocks_access
     from database.fsr_read_cache import cached_read, plane_id, ttl
@@ -46,13 +51,16 @@ def get_user_deletion_wipe_status(uid: str, *, firestore_client: Any | None = No
         if fresh:
             status = _s4_read_deletion_status(uid, firestore_client=client)
         else:
+            keep_found = found_status_cache_enabled()
+            # The variant keeps its historical name so revisions share entries: a revision with the
+            # switch off rejects a found status on hit and never publishes one.
             status = cached_read(
                 'deletion_marker_cache',
                 uid,
                 'absent:' + plane_id(client),
                 lambda: _s4_read_deletion_status(uid, firestore_client=client),
                 seconds=ttl('FSR_DELETION_NEGATIVE_TTL_SECONDS', 30),
-                cacheable=lambda status: status is None,
+                cacheable=lambda status: status is None or (keep_found and _is_status(status)),
             )
     except Exception:
         metrics.decision('deletion_marker', 'authority_unavailable', uid=uid)
@@ -61,6 +69,11 @@ def get_user_deletion_wipe_status(uid: str, *, firestore_client: Any | None = No
         'deletion_marker', 'account_deleted' if account_deletion_blocks_access(status) else 'allow', uid=uid
     )
     return status
+
+
+def _is_status(value: Any) -> bool:
+    # Mirrors normalize_account_deletion_status: a found marker is a stripped, non-empty string.
+    return isinstance(value, str) and bool(value) and value == value.strip()
 
 
 def account_deletion_blocks_user_work(uid: str, *, firestore_client: Any | None = None, fresh: bool = False) -> bool:

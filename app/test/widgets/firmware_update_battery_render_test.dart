@@ -24,6 +24,7 @@ import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/pages/home/firmware_update_dialog.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -66,6 +67,14 @@ class _DeviceProvider extends DeviceProvider {
   void setOnFirmwareUpdatePage(bool value) {}
   @override
   void resetFirmwareUpdateState() => updateResets++;
+}
+
+/// A pendant whose low reading the battery display guard withholds (stuck or not yet seen to fall).
+class _HiddenReadingProvider extends _DeviceProvider {
+  _HiddenReadingProvider() : super(batteryLevel: 1);
+  BatteryHideReason? hideReason = BatteryHideReason.unconfirmed;
+  @override
+  BatteryHideReason? get batteryHideReason => hideReason;
 }
 
 class _NoConnectivity extends ConnectivityPlatform {
@@ -272,8 +281,9 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
-  testWidgets('CV1 not_installed says the pendant still works and points to support, not a retry', (tester) async {
-    await pumpPage(tester, _DeviceProvider(batteryLevel: 80));
+  testWidgets('CV1 rollback not_installed says the pendant still works and points to support, not a retry',
+      (tester) async {
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true);
     await showNotInstalled(tester);
     expect(
         en.firmwareUpdateNotInstalledCv1Message('2.0.10'),
@@ -281,7 +291,7 @@ void main() {
         'Please contact support rather than retrying the update.');
     expect(find.text(en.firmwareUpdateNotInstalledCv1Message('2.0.10')), findsOneWidget);
     expect(find.text(en.firmwareUpdateNotInstalledMessage('2.0.10')), findsNothing);
-    await capture(tester, '003-mobile-ios-firmware-cv1-not-installed.png');
+    await capture(tester, '003-mobile-ios-firmware-cv1-rollback-not-installed.png');
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -365,6 +375,51 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  // The stable lookup ignores minimum_firmware_required, so the rollback page applies min_version itself.
+  testWidgets('rollback refuses a stable release whose minimum is above the pendant firmware', (tester) async {
+    _offerZip = true;
+    _lookupBody = <String, dynamic>{'version': 'v3.0.26', 'min_version': ' v3.0.22 '};
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
+        rollback: true, firmwareVersion: '3.0.21', expectOffer: false);
+    expect(find.text(en.firmwareUpdateFirmwareTooOld), findsOneWidget);
+    expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+    await capture(tester, '001-mobile-ios-rollback-firmware-too-old.png');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  for (final firmware in ['3.0.22', '3.0.27']) {
+    testWidgets('rollback from $firmware, at or above the stable minimum, is offered', (tester) async {
+      _offerZip = true;
+      _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
+      await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true, firmwareVersion: firmware);
+      expect(find.text(en.firmwareUpdateFirmwareTooOld), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  // The DIS read-failure sentinels say nothing about the pendant's firmware, so a release with a minimum is
+  // not offered over them. A custom non-semver build may still roll back.
+  for (final (revision, offered) in [('', false), ('Unknown', false), ('not-a-version', true)]) {
+    testWidgets('rollback from revision "$revision" against a stable minimum offers=$offered', (tester) async {
+      _offerZip = true;
+      _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': '3.0.22'};
+      await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
+          rollback: true, firmwareVersion: revision, expectOffer: offered);
+      expect(find.text(en.unableToDetermineFirmwareVersion), offered ? findsNothing : findsOneWidget);
+      expect(find.text(en.alreadyOnStableFirmware), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  testWidgets('rollback refuses a stable release whose minimum does not parse', (tester) async {
+    _offerZip = true;
+    _lookupBody = <String, dynamic>{'version': '3.0.26', 'min_version': 'not-a-version'};
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80),
+        rollback: true, firmwareVersion: '3.0.27', expectOffer: false);
+    expect(find.text(en.noStableFirmwareFound), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('rollback with no usable stable version is not reported as already stable', (tester) async {
     _lookupBody = <String, dynamic>{'version': null};
     await pumpPage(tester, _DeviceProvider(batteryLevel: 80), rollback: true, expectOffer: false);
@@ -407,6 +462,27 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
   }
+
+  testWidgets('a withheld 1% reading asks for the charger instead of quoting the number', (tester) async {
+    final provider = _HiddenReadingProvider();
+    await pumpPage(tester, provider);
+    expect(find.text(en.firmwareBatteryNeedsCharger), findsOneWidget);
+    expect(find.text(en.firmwareBatteryTooLow(1)), findsNothing);
+    expect(startButton(tester).onPressed, isNull, reason: 'the gate still uses the raw reading');
+    await capture(tester, '001-mobile-ios-firmware-battery-needs-charger.png');
+    provider.sample(1, charging: true);
+    await tester.pumpAndSettle();
+    expect(startButton(tester).onPressed, isNotNull, reason: 'charging is always enough to start');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a believable low reading is still quoted', (tester) async {
+    final provider = _HiddenReadingProvider()..hideReason = null;
+    await pumpPage(tester, provider);
+    expect(find.text(en.firmwareBatteryTooLow(1)), findsOneWidget);
+    expect(find.text(en.firmwareBatteryNeedsCharger), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('charging enables unknown battery; unplugging blocks it again', (tester) async {
     final provider = _DeviceProvider(isCharging: true);

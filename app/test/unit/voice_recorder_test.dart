@@ -527,7 +527,11 @@ void main() {
       await provider.retry();
 
       provider.close();
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      // close() starts file cleanup asynchronously. Wait for its final
+      // preference removal, which happens after the WAV delete completes.
+      await Stream<void>.periodic(const Duration(milliseconds: 10))
+          .firstWhere((_) => SharedPreferencesUtil().getString('voice_recorder_pending_wav_path').isEmpty)
+          .timeout(const Duration(seconds: 3));
 
       expect(provider.state, equals(VoiceRecorderState.idle));
       expect(wavFile.existsSync(), isFalse);

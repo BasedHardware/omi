@@ -41,14 +41,22 @@ def align_projection_words(words, payload, segment_id):
     aligned = words if payload.get('recovery_version') == 1 else assign_words(words, payload['diarization']['turns'])
     # Point words have text but no captured voice evidence. The legacy grouper
     # must not merge them with positive-duration neighbours in either producer.
-    return [
-        (
-            {**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{index}'}
-            if word['timestamp'][0] == word['timestamp'][1]
-            else word
-        )
-        for index, word in enumerate(aligned)
-    ]
+    grouped = []
+    point_at = None
+    point_words = set()
+    for word in aligned:
+        start, end = word['timestamp']
+        if start != end:
+            point_at = None
+            grouped.append(word)
+            continue
+        if start != point_at:
+            point_at = start
+            point_words.clear()
+        if word['word'] not in point_words:
+            point_words.add(word['word'])
+            grouped.append({**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{start}'})
+    return grouped
 
 
 def _recovery_part_id(item, index):
@@ -100,13 +108,20 @@ def split_result(item, payload):
             for turn in payload['diarization']['turns']
             if turn['start'] < end and turn['end'] > start
         ]
+        # The part's words and speech proof must share the same local clock.
+        local_spans = [
+            {'start': max(start, span['start']) - start, 'end': min(end, span['end']) - start}
+            for span in spans
+            if span['start'] < end and span['end'] > start
+        ]
         parts.append(
             (
                 part,
                 {
                     **payload,
                     'audio_seconds': end - start,
-                    'speech_seconds': sum(max(0, min(end, span['end']) - max(start, span['start'])) for span in spans),
+                    'speech_seconds': sum(span['end'] - span['start'] for span in local_spans),
+                    **({'speech_spans': local_spans} if 'speech_spans' in payload else {}),
                     'words': [
                         {**word, 'timestamp': [value - start for value in word['timestamp']]} for word in selected
                     ],

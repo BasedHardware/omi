@@ -181,6 +181,34 @@ class TestEnqueueAudioMergeJob:
         assert verify.call_args.kwargs['audience'] == merge_url
         assert verify.call_args.kwargs['audience'] != BACKFILL_CLONE_ENV['SYNC_TASKS_OIDC_AUDIENCE']
 
+    @pytest.mark.parametrize('tag', ['probe-w1', 'probe-w2'])
+    def test_staging_tag_tasks_use_base_service_audience(self, tag):
+        ct = _load_cloud_tasks()
+        host = 'backend-sync-staging-abc-uc.a.run.app'
+        handler = f'https://{tag}---{host}/v2/audio-merge-jobs/run'
+        base = f'https://{host}'
+        env = {
+            **AUDIO_ENV,
+            'K_SERVICE': 'backend-sync-staging',
+            'OMI_DEPLOYMENT': 'staging',
+            'AUDIO_MERGE_HANDLER_URL': handler,
+            'SYNC_TASKS_OIDC_AUDIENCE': base,
+        }
+        payload = {'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'}
+        with patch.dict(os.environ, env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct, 'verify_configured_cloud_tasks_oidc'
+        ) as verify:
+            ct.enqueue_audio_merge_job(payload)
+            ct.enqueue_audio_merge_job_deferred(payload, 10)
+            ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'}))
+            for call in enqueue.call_args_list:
+                assert call.args[1] == handler
+                assert call.kwargs['audience'] == base
+            assert verify.call_args.kwargs['audience'] == base
+
+        with patch.dict(os.environ, {**env, 'K_SERVICE': 'backend-sync'}):
+            assert ct._audio_merge_oidc_audience() == handler
+
     def test_retired_separate_merge_worker_env_is_inert(self):
         """The separate merge worker phase was retired on 2026-11-22 (SCA-3691).
 

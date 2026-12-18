@@ -28,9 +28,11 @@ from database import outbox_firestore
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox_firestore import provider_stt_outbox
 from utils.enrichment import fresh_demotion
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
+from utils.observability import recovery
 from utils.observability.reasons import RetryReason
-from utils.workers.consumer import http_response, run_push
+from utils.workers.consumer import http_response
 from utils.workers.retry import firestore_retry_reason, retry_response
 
 router = APIRouter()
@@ -115,7 +117,7 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
     outcome, reason = 'error', 'unexpected'
     try:
         outbox = outbox_firestore.ENRICHMENT_OUTBOX
-        result = run_push(EnrichmentConsumer(outbox), outbox, key, token, now=time.time())
+        result = EnrichmentConsumer(outbox).run_push(key, token, now=time.time())
         outcome, reason = result.outcome.value, result.reason.value
         if abandoned is not None and abandoned.is_set() and result.outcome is Outcome.RETRY:
             outbox.rearm_released(key, token, now=time.time())
@@ -168,28 +170,21 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
     from utils.enrichment.age_gate import max_age_seconds, park_if_expired
 
     # Historical work must not wait behind the long-running callback pool.
-    if max_age_seconds() > 0:
-        try:
-            if await run_blocking(db_executor, park_if_expired, *task):
+    try:
+        async with db_preflight_budget():
+            if max_age_seconds() > 0 and await run_blocking(db_executor, park_if_expired, *task):
                 return JSONResponse(status_code=200, content={'status': 'deferred', 'reason': 'age_gate_72h'})
-        except Exception as error:
-            from utils.enrichment.consumer import transient_dependency
-
-            if not transient_dependency(error):
-                raise
-            return retry_response(RetryReason.DEPENDENCY_WARMING)
-    if _from_fresh_queue(request):
-        # The reserved fresh lane is for fresh work: move an aged first summary to the primary
-        # queue instead of running it on a fresh slot (prod 2026-11-16 fresh backlog).
-        try:
-            if await run_blocking(db_executor, fresh_demotion.demote_if_stale, *task):
+            # Re-bind a stale first summary to the primary queue before spending a fresh slot.
+            if _from_fresh_queue(request) and await run_blocking(db_executor, fresh_demotion.demote_if_stale, *task):
                 return JSONResponse(status_code=200, content={'status': 'deferred', 'reason': 'fresh_demoted'})
-        except Exception as error:
-            from utils.enrichment.consumer import transient_dependency
+    except DbPreflightExpired:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+    except Exception as error:
+        from utils.enrichment.consumer import transient_dependency
 
-            if not transient_dependency(error):
-                raise
-            return retry_response(RetryReason.DEPENDENCY_WARMING)
+        if not transient_dependency(error):
+            raise
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if budget <= 0:  # Kill switch: 0 restores the middleware-only cut.
         return http_response(await run_blocking(postprocess_executor, consume, *task, time.monotonic()))
     abandoned = threading.Event()
@@ -207,17 +202,26 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
 def maintain(now: float) -> dict[str, int]:
     """One maintenance pass: re-wake lost obligations, then admit overdue first-summary debt (C4).
 
-    Both halves are safe beside the legacy sequencer sweep: the outbox sweep is per-row CAS and the
-    summary-debt tick holds its own cursor lease, so a second owner never double-admits.
+    The first-week close-out and forced close (SCA-6268) run last behind
+    ``first_week_enabled()``; each keeps its own cursor lease, so the phase never
+    spends the outbox or summary-debt budgets. Both halves of the C4 move are safe
+    beside the legacy sequencer sweep: the outbox sweep is per-row CAS and the
+    summary-debt tick holds its own cursor lease, so a second owner never
+    double-admits.
     """
+    from config.summary_guarantee import first_week_enabled
     from services import summary_debt_repair
 
     from utils.conversations import final_pass_retry
 
+    final_pass = {}
     # Same scheduled maintenance, separate rows and speaker-only wakes.
     try:
-        final_pass_retry.sweep(now=now)
+        repaired = final_pass_retry.sweep(now=now)
+        if repaired:
+            final_pass['final_pass_repaired'] = repaired
     except Exception as error:
+        final_pass['final_pass_errors'] = 1
         logger.error('event=batch_final_pass_retry outcome=sweep_failed exception_type=%s', type(error).__name__)
     from database.owner_identity_availability import refresh
 
@@ -227,11 +231,17 @@ def maintain(now: float) -> dict[str, int]:
         logger.warning(
             'event=owner_identity_availability outcome=refresh_unavailable exception_type=%s', type(error).__name__
         )
-    swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
+    try:
+        swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
+        rewoken, discarded, errors = swept.rewoken, swept.discarded, swept.errors
+    except Exception as error:
+        logger.error('event=enrichment_sweep outcome=error exception_type=%s', type(error).__name__)
+        rewoken, discarded, errors = 0, 0, 1
     counts = {
-        'rewoken': swept.rewoken,
-        'discarded': swept.discarded,
-        'sweep_errors': swept.errors,
+        **final_pass,
+        'rewoken': rewoken,
+        'discarded': discarded,
+        'sweep_errors': errors,
         'provider_stt_rewoken': 0,
         'provider_stt_discarded': 0,
         'provider_stt_sweep_errors': 0,
@@ -245,6 +255,14 @@ def maintain(now: float) -> dict[str, int]:
         'summary_debt_near_expiry_admitted': 0,
         'summary_debt_errors': 0,
         'summary_debt_expired_seen': 0,
+        'first_week_scanned': 0,
+        'first_week_closed': 0,
+        'first_week_errors': 0,
+        'first_week_lease_busy': 0,
+        'first_week_forced': 0,
+        'first_week_force_skipped': 0,
+        'first_week_force_errors': 0,
+        'first_week_force_disabled': 0,
     }
     # C8 provider-STT units rely on this sweep when a post-commit wake is lost (contract (b),
     # invariant 4); it shares the enrichment maintenance schedule (M3 review). Its own failure
@@ -286,6 +304,7 @@ def maintain(now: float) -> dict[str, int]:
         if moved:
             counts['provider_stt_overflow_moved'] = moved
     except Exception as error:
+        counts['provider_stt_overflow_errors'] = 1
         logger.error('event=provider_stt_overflow_pump outcome=error exception_type=%s', type(error).__name__)
     try:
         summary = summary_debt_repair.tick(now=now)
@@ -299,18 +318,84 @@ def maintain(now: float) -> dict[str, int]:
         summary_debt_errors=summary['errors'],
         summary_debt_expired_seen=summary['expired_seen'],
     )
+    # SCA-6268: the first-week close-out (SCA-4790) and forced close (SCA-4806)
+    # moved here from the retired sequencer sweep. Both keep their own lease and
+    # budgets; this gate is env-only, so flag-off costs no Firestore read.
+    first_week = first_week_enabled()
+    if first_week:
+        from services import first_week_forced_close, first_week_summary_closeout
+
+        try:
+            closed = first_week_summary_closeout.tick(now=now)
+            counts.update(
+                first_week_scanned=closed['scanned'],
+                first_week_closed=closed['closed'],
+                first_week_errors=closed['errors'],
+                first_week_lease_busy=closed.get('lease_busy', 0),
+            )
+        except Exception as error:
+            logger.error('event=first_week_closeout outcome=error exception_type=%s', type(error).__name__)
+            counts['first_week_errors'] = 1
+        try:
+            forced = first_week_forced_close.tick(now=now)
+            counts.update(
+                first_week_forced=forced.get('forced', 0),
+                first_week_force_skipped=forced.get('skipped', 0),
+                first_week_force_errors=forced.get('errors', 0),
+                first_week_force_disabled=forced.get('disabled', 0),
+            )
+        except Exception as error:
+            logger.error('event=first_week_forced_close outcome=error exception_type=%s', type(error).__name__)
+            counts['first_week_force_errors'] = 1
+    # Unconditional so the flag-off readback proves the phase reached the tick.
+    logger.info(
+        'event=enrichment_maintenance phase=first_week_closeout enabled=%d scanned=%d closed=%d errors=%d '
+        'lease_busy=%d forced=%d force_disabled=%d',
+        int(first_week),
+        counts['first_week_scanned'],
+        counts['first_week_closed'],
+        counts['first_week_errors'],
+        counts['first_week_lease_busy'],
+        counts['first_week_forced'],
+        counts['first_week_force_disabled'],
+    )
     return counts
 
 
 @router.post('/v2/enrichment/sweep', include_in_schema=False)
 async def sweep_enrichment(_retry_count: int = Depends(verify_enrichment_task)):
-    """Cloud Scheduler ``enrichment-maintenance`` (*/2): 200 with counts; partial errors are counted, not 5xx."""
+    """Acknowledge partial progress so a sibling failure cannot replay successful work."""
     from utils.enrichment import outbox
 
     if not outbox.owns_runtime():
         return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
     counts = await run_blocking(postprocess_executor, maintain, time.time())
-    return JSONResponse(status_code=200, content={'status': 'swept', 'counts': counts})
+    outcomes = {
+        'enrichment': (counts['rewoken'] + counts['discarded'], counts['sweep_errors']),
+        'final_pass': (counts.get('final_pass_repaired', 0), counts.get('final_pass_errors', 0)),
+        'provider_stt': (
+            counts['provider_stt_rewoken'] + counts['provider_stt_discarded'],
+            counts['provider_stt_sweep_errors'],
+        ),
+        'provider_stt_running': (counts['provider_stt_running_rewoken'], counts['provider_stt_running_errors']),
+        'provider_stt_held': (
+            counts['provider_stt_held_rewoken'] + counts['provider_stt_held_expired'],
+            counts['provider_stt_held_errors'],
+        ),
+        'provider_stt_overflow': (
+            counts.get('provider_stt_overflow_moved', 0),
+            counts.get('provider_stt_overflow_errors', 0),
+        ),
+        'summary_debt': (counts['summary_debt_admitted'], counts['summary_debt_errors']),
+        'first_week': (counts['first_week_closed'], counts['first_week_errors']),
+        'first_week_force': (counts['first_week_forced'], counts['first_week_force_errors']),
+    }
+    for component, (succeeded, failed) in outcomes.items():
+        recovery.record(component, succeeded, failed)
+    stalled = any(errors for _, errors in outcomes.values()) and not any(done for done, _ in outcomes.values())
+    return JSONResponse(
+        status_code=503 if stalled else 200, content={'status': 'stalled' if stalled else 'swept', 'counts': counts}
+    )
 
 
 async def enrichment_response(payload: dict):

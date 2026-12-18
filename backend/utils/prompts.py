@@ -372,6 +372,20 @@ LANGUAGE INSTRUCTION:
 {format_instructions}
 '''.replace('    ', '').strip()])
 
+# CONVERSATIONS_V3_QUALITY_GUARDS (default on): no "{user_name} discussed..." fallback for unclear attribution, and
+# no jokes, banter or bystander remarks promoted into facts. Off restores extract_memories_prompt.
+_UNSURE_NAMES_FALLBACK = (
+    '• If unsure about names, use natural phrasing like "{user_name} discussed...", "{user_name} learned...", '
+    '"{user_name}\'s colleague mentioned..."'
+)
+_UNSURE_NAMES_OMIT = (
+    '• If attribution or a name is unclear, OMIT the memory instead of guessing or using generic phrasing\n'
+    '• Never promote jokes, banter, sarcasm, or remarks from people {user_name} is not talking with into facts'
+)
+extract_memories_prompt_guarded = cast(Any, ChatPromptTemplate).from_messages(
+    [extract_memories_prompt.messages[0].prompt.template.replace(_UNSURE_NAMES_FALLBACK, _UNSURE_NAMES_OMIT)]
+)
+
 extract_memories_text_content_prompt = cast(Any, ChatPromptTemplate).from_messages(['''
     You are an expert at extracting both (1) new facts about {user_name} and (2) new learnings or insights relevant to {user_name}.
 

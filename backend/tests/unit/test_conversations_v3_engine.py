@@ -12,7 +12,7 @@ import pytest
 
 from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
-from utils.conversations.v3 import outline, planner
+from utils.conversations.v3 import late_absorb, outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
 NOW = datetime(2026, 11, 16, 12, tzinfo=timezone.utc)
@@ -492,7 +492,7 @@ def test_split_retains_live_id_and_locked_title():
 )
 def test_late_audio_threshold_edges(old, new, age, rewrites, expected):
     assert (
-        planner.late_rewrite(
+        late_absorb.late_rewrite(
             previous_words=old, new_words=new, ended_at=NOW, now=NOW + timedelta(hours=age), rewrites=rewrites
         )
         is expected
@@ -696,6 +696,34 @@ def test_uncertain_background_manual_end_uses_intent_without_word_minimum():
     assert result['manual_end'] and not result['home_hidden'] and result['kind'] == 'conversation'
 
 
+@pytest.mark.parametrize(
+    'kind,reason',
+    [('conversation', 'below_word_minimum'), ('background', 'uncertain_background_below_word_minimum')],
+)
+def test_short_automatic_conversation_stays_listed_when_switched_on(monkeypatch, kind, reason):
+    key = 'CONVERSATIONS_V3_HOME_LIST_SHORT'
+    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 10}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    window = planner.windows([group], [[entry(kind=kind)]])[0]
+    monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', raising=False)
+    hidden = planner.build('u', window, {'r': row})
+    assert hidden['home_hidden'] is True and hidden['home_hidden_reason'] == reason
+    monkeypatch.setenv(key, 'on')
+    listed = planner.build('u', window, {'r': row})
+    # Listed, and the reason still names the minimum: that is what keeps it out of created delivery.
+    assert listed['home_hidden'] is False and listed['home_hidden_reason'] == reason
+    assert listed['kind'] == 'conversation'
+
+
+def test_media_stays_hidden_when_short_conversations_are_listed(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    row = recording(segments=[{'text': 'television ' * 40, 'start': 0, 'end': 10, 'is_user': False}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    result = planner.build('u', planner.windows([group], [[entry(kind='media')]])[0], {'r': row})
+    assert result['home_hidden'] is True and result['home_hidden_reason'] == 'media'
+
+
 def test_media_stays_hidden_without_recognition():
     row = recording(segments=[{'text': 'television ' * 300, 'start': 0, 'end': 10, 'is_user': False}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
@@ -817,7 +845,7 @@ def test_outline_reuses_identical_prefix_and_numbered_lines_after_append(cohesio
     initial = render(True)
     row['transcript_segments'].append({'text': 'Mañana confirmamos', 'start': 6 * 10, 'end': 70, 'is_user': True})
     updated = render(True)
-    assert initial[0] == updated[0] == ('system', outline.OUTLINE_CACHE_PREFIX)
+    assert initial[0] == updated[0] == ('system', outline.outline_cache_prefix())
     assert initial[2][1].split('\n\nStretch')[0] == 'Transcript:\n' + legacy[1][1].split('\n\nTranscript:\n')[1]
     assert updated[2][1].startswith(initial[2][1].split('\n\nStretch')[0] + '\n')
     assert updated[2][1].endswith('Stretch 12:00 to 12:01.')

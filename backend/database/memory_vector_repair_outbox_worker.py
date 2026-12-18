@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, cast
 
+from google.api_core.exceptions import FailedPrecondition
 from google.cloud import firestore
 
 from database.durable_queue import ProcessOutcome, QueuePolicy, decide_attempt, drain_isolated, oldest_ready_age_seconds
@@ -14,6 +15,7 @@ from database.memory_vector_repair_outbox_telemetry import (
     VectorRepairOutboxTelemetryConfig,
     emit_vector_repair_outbox_worker_telemetry,
 )
+from utils.observability.queue_flow import record_queue_rows
 from models.memory_evidence import SourceState
 from models.product_memory import MemoryItemStatus
 
@@ -104,9 +106,15 @@ def run_vector_repair_outbox_worker_tick(
 
     summary["leased_count"] = len(leased)
 
+    # The worker first writes in_progress before its provider action. Reuse that
+    # write's version to distinguish a real terminal transition from a duplicate.
+    live_versions: dict[str, Any] = {}
+
     def ack_record(record: Dict[str, Any], patch: Dict[str, Any]) -> None:
         try:
-            ack_vector_repair_purge_outbox_record(db_client=db_client, record=record, patch=patch, now=now)
+            ack_vector_repair_purge_outbox_record(
+                db_client=db_client, record=record, patch=patch, now=now, live_versions=live_versions
+            )
         except Exception as exc:
             summary["ack_failed_count"] += 1
             summary["errors"].append(
@@ -270,6 +278,7 @@ def ack_vector_repair_purge_outbox_record(
     record: Dict[str, Any],
     patch: Dict[str, Any],
     now: Optional[datetime] = None,
+    live_versions: dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """Apply a worker ack/retry/dead-letter patch to one outbox document.
 
@@ -288,7 +297,26 @@ def ack_vector_repair_purge_outbox_record(
         path = f"{MemoryCollections(uid=uid).memory_outbox}/{record_id}"
     ack_patch = dict(patch)
     ack_patch["updated_at"] = _iso_now(now)
-    db_client.document(path).update(ack_patch)
+    ref = db_client.document(path)
+    status = patch.get("status")
+    active_version = live_versions.pop(path, None) if live_versions is not None else None
+    if status in (VECTOR_REPAIR_OUTBOX_COMPLETED_STATUS, VECTOR_REPAIR_OUTBOX_DEAD_LETTER_STATUS) and active_version:
+        try:
+            ref.update(ack_patch, option=firestore.LastUpdateOption(active_version))
+        except FailedPrecondition:
+            # This writer historically settles unconditionally. Preserve its
+            # semantics on a race, but that write no longer proves a drain.
+            ref.update(ack_patch)
+        else:
+            record_queue_rows(
+                'vector_repair_outbox', 'done' if status == VECTOR_REPAIR_OUTBOX_COMPLETED_STATUS else 'parked'
+            )
+    else:
+        written = ref.update(ack_patch)
+        if status == VECTOR_REPAIR_OUTBOX_IN_PROGRESS_STATUS and live_versions is not None:
+            live_versions[path] = getattr(written, 'update_time', None)
+        elif status == VECTOR_REPAIR_OUTBOX_PENDING_STATUS:
+            record_queue_rows('vector_repair_outbox', 'noop')
     return ack_patch
 
 

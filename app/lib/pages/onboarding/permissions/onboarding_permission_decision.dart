@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -18,6 +19,31 @@ class OnboardingPermissionDecisionLog {
 
 bool permissionStatusIsPermanentDenial(PermissionStatus status) =>
     status == PermissionStatus.permanentlyDenied || status == PermissionStatus.restricted;
+
+/// Android, read right after a request: whether only this app's Settings page can still grant it.
+/// Android shows its dialog again only while it would show a rationale, so a denial without one is
+/// for good, even when permission_handler reports plain denied (it says permanently denied only after
+/// it saw the earlier denial itself).
+bool androidDenialNeedsSettings(PermissionStatus status, {required bool showsRationale}) =>
+    !status.isGranted && (permissionStatusIsPermanentDenial(status) || !showsRationale);
+
+/// Android 12+: asks for both Nearby devices permissions in one request, so Android shows one dialog
+/// (two in a row counted one "Don't allow" twice and locked it on the first visit). [needsSettings]:
+/// Android will not show its dialog again, so only this app's Settings page can grant it.
+Future<({bool granted, bool needsSettings})> requestNearbyDevicesPermission() async {
+  const nearby = [Permission.bluetoothScan, Permission.bluetoothConnect];
+  final statuses = await nearby.request();
+  var granted = true;
+  var needsSettings = false;
+  for (final permission in nearby) {
+    final status = statuses[permission] ?? PermissionStatus.denied;
+    if (status.isGranted) continue;
+    granted = false;
+    final rationale = defaultTargetPlatform != TargetPlatform.android || await permission.shouldShowRequestRationale;
+    needsSettings = needsSettings || androidDenialNeedsSettings(status, showsRationale: rationale);
+  }
+  return (granted: granted, needsSettings: needsSettings);
+}
 
 OnboardingPermissionResultPermission? onboardingPermissionWireName(String name) {
   return switch (name) {

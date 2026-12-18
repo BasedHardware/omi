@@ -1,0 +1,7 @@
+{
+  "baseline": "off",
+  "arms": [
+    {"name": "off", "env": {"OMI_RELIABILITY_EXPERIMENTS": "stage_queues"}},
+    {"name": "on", "env": {"OMI_RELIABILITY_EXPERIMENTS": "stage_queues,end_lock_priority"}}
+  ]
+}

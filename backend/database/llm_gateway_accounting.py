@@ -14,6 +14,16 @@ increments a day on a single Firestore document. No budget reader can ask for
 it (each needs a uid), and the finops pull derives the anonymous bucket from
 the attempts themselves. ``LLM_GATEWAY_ANONYMOUS_ROLLUP_SKIP=off`` is the kill
 switch that restores the write.
+
+Every newly created attempt carries ``ledger_expires_at`` (write time + 30 days)
+for a Firestore TTL policy on ``llm_gateway_attempts.ledger_expires_at``. The
+field is not ``expires_at``: notes v2 claim documents in the same collection
+already use ``expires_at`` as their claim deadline and must not be expired.
+The ledger is an internal finance record: attributed spend survives in ``llm_gateway_user_days``
+and the finops pulls read recent settled days. Rows written before this field
+existed have no ``ledger_expires_at`` and are never expired by the policy
+(forward only). ``LLM_GATEWAY_ATTEMPTS_TTL=off`` is the kill switch
+that stops stamping new rows.
 """
 
 from __future__ import annotations
@@ -23,6 +33,7 @@ import logging
 import math
 import os
 from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from google.api_core.exceptions import AlreadyExists
@@ -43,6 +54,9 @@ _ANONYMOUS_UID_HASH = 'anonymous'
 _PROVIDER_COST_FIELDS = {'openai': 'cost_openai', 'gemini': 'cost_gemini'}
 _OTHER_PROVIDER_COST_FIELD = 'cost_other_provider'
 ANONYMOUS_ROLLUP_SKIP_ENV = 'LLM_GATEWAY_ANONYMOUS_ROLLUP_SKIP'
+ATTEMPTS_TTL_ENV = 'LLM_GATEWAY_ATTEMPTS_TTL'
+ATTEMPTS_TTL_FIELD = 'ledger_expires_at'
+ATTEMPTS_TTL = timedelta(days=30)
 _OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
 
 USER_DAY_ROLLUPS_TOTAL = Counter(
@@ -62,6 +76,11 @@ logger = logging.getLogger(__name__)
 def anonymous_rollup_skipped() -> bool:
     """On unless the kill switch is set to an off word."""
     return os.getenv(ANONYMOUS_ROLLUP_SKIP_ENV, '').strip().lower() not in _OFF_VALUES
+
+
+def attempts_ttl_enabled() -> bool:
+    """On unless the kill switch is set to an off word."""
+    return os.getenv(ATTEMPTS_TTL_ENV, '').strip().lower() not in _OFF_VALUES
 
 
 class GatewayAccountingAccountDeleted(Exception):
@@ -113,6 +132,8 @@ def record_llm_gateway_attempt(
         data['cost_exclusion'] = 'provider_not_omi_cost'
     else:
         data['cost_attribution_status'] = 'missing'
+    if attempts_ttl_enabled():
+        data[ATTEMPTS_TTL_FIELD] = datetime.now(timezone.utc) + ATTEMPTS_TTL
     if fenced:
         return _record_fenced_attempt(client, uid, data, shadow)
     try:
@@ -138,7 +159,7 @@ def _create_fenced_attempt(transaction, client, uid, data, rollup):
 
 
 def _record_fenced_attempt(client, uid, data, shadow) -> bool:
-    rollup = _user_day_update(data, shadow)
+    rollup = user_day_update(data, shadow)
     try:
         _create_fenced_attempt(client.transaction(), client, uid, data, rollup)
     except AlreadyExists:
@@ -196,7 +217,7 @@ def _record_user_day_rollup(client: Any, data: Mapping[str, Any], shadow: Mappin
     """
     uid_hash: str | None = None
     try:
-        rollup = _user_day_update(data, shadow)
+        rollup = user_day_update(data, shadow)
         if rollup is None:
             return
         document_id, update = rollup
@@ -210,7 +231,7 @@ def _record_user_day_rollup(client: Any, data: Mapping[str, Any], shadow: Mappin
         logger.exception('user-day rollup failed (date=%s uid_hash=%s)', data.get('date'), uid_hash)
 
 
-def _user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
+def user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
     raw_date = data.get('date')
     if not isinstance(raw_date, str) or not raw_date.strip():
         logger.warning('user-day rollup skipped: accounting event without a date')

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -57,6 +58,58 @@ void main() {
     }, day);
     expect(legacy['disconnects_during_ring_read'], 0);
     expect(legacy['disconnects_with_ring_read_state'], 0);
+  });
+
+  test('daily emitter carries the capture-stall day record only for evaluated, same-identity days', () async {
+    final epoch = AnalyticsManager.identityEpoch;
+    final dayOne = DateTime(2026, 11, 15);
+    final dayTwo = DateTime(2026, 11, 16);
+    SharedPreferences.setMockInitialValues({
+      'device_health_day_stall-device': '2026-11-13',
+      CaptureStallLedger.dayKey(dayOne): jsonEncode({
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, deviceFired: true).toJson(),
+        'identity_epoch': epoch,
+      }),
+      // Another identity's row never reaches this account's event.
+      CaptureStallLedger.dayKey(DateTime(2026, 11, 14)): jsonEncode({
+        ...const CaptureStallDay(variant: CaptureStallDayVariant.shadow, phoneFired: true).toJson(),
+        'identity_epoch': epoch - 1,
+      }),
+    });
+    final emitted = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(
+      BtDevice.empty().copyWith(id: 'stall-device'),
+      now: DateTime(2026, 11, 17),
+      emissionContext: {},
+      loadDiagnostics: (_) async => jsonEncode({
+        'identity_epoch': epoch,
+        'battery_history_v2': [
+          for (final day in [DateTime(2026, 11, 14), dayOne, dayTwo])
+            {'identity_epoch': epoch, 'ts': day.millisecondsSinceEpoch, 'level': 80},
+        ],
+      }),
+      emit: (_, props) => emitted.add(props),
+    );
+    expect(emitted.map((e) => e['day']), ['2026-11-14', '2026-11-15', '2026-11-16']);
+    expect(emitted[0].keys.where((k) => k.startsWith('capture_stall_')), isEmpty);
+    expect(emitted[1]['capture_stall_variant'], 'shadow');
+    expect(emitted[1]['capture_stall_device_fired'], isTrue);
+    expect(emitted[1]['capture_stall_phone_fired'], isFalse);
+    expect(emitted[1].containsKey('capture_stall_shown'), isFalse);
+    expect(emitted[1]['capture_stall_phone_cleared_24h'], isFalse);
+    expect(emitted[1]['capture_stall_device_cleared_24h'], isFalse);
+    expect(emitted[2].keys.where((k) => k.startsWith('capture_stall_')), isEmpty, reason: 'never evaluated');
+  });
+
+  test('identity retirement drops the capture-stall ledger rows', () async {
+    SharedPreferences.setMockInitialValues({
+      CaptureStallLedger.clocksKey: '{}',
+      CaptureStallLedger.dayKey(DateTime(2026, 11, 15)): '{}',
+      'unrelated': 'kept',
+    });
+    await DeviceHealthTelemetry.syncPolicy(enabled: true, retire: true);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys(), {'unrelated'});
   });
 
   test('daily emitter includes registered ring counters once and excludes foreign identity', () async {

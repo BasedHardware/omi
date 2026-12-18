@@ -1,6 +1,7 @@
 """SCA-6161 backend-sync trial telemetry: profile, pending age, staging bytes, completions, refusals."""
 
 import inspect
+import json
 import logging
 import os
 import re
@@ -49,6 +50,18 @@ def test_trial_profile_adds_revision_attribution_and_keeps_service():
     assert config['spec']['targetLabels']['metadata'] == ['service', 'revision']
 
 
+@pytest.mark.parametrize('profile', [BACKEND / 'deploy/cloud_run_gmp_sidecar.yaml', TRIAL_PROFILE])
+def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile):
+    spec = yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']
+    assert 'revision' in spec['targetLabels']['metadata']
+    endpoint = spec['endpoints'][0]
+    assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '120s')
+    relabels = endpoint['metricRelabeling']
+    assert _kept('omi_conversation_finalization_dead_letter_total', relabels)
+    for suffix in ('bucket', 'count', 'sum'):
+        assert _kept(f'omi_closed_to_summary_seconds_{suffix}', relabels)
+
+
 def test_trial_profile_retains_the_exact_aggregate_worker_rss_family():
     assert _kept('process_resident_memory_bytes', _relabels(TRIAL_PROFILE))
 
@@ -64,6 +77,22 @@ def test_trial_profile_keeps_the_live_pending_age_histogram():
     assert _kept('omi_batch_pipeline_full_completions_total', _relabels(TRIAL_PROFILE))
 
 
+@pytest.mark.parametrize(
+    'name',
+    [
+        'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total',
+        'omi_batch_pipeline_vendor_vad_audio_seconds_total',
+        'omi_batch_pipeline_vendor_vad_speech_seconds_total',
+        'omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total',
+    ],
+)
+def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['declared_metrics']
+    assert _kept(name, _relabels(TRIAL_PROFILE))
+    assert _kept(name, _relabels(SYNC_PROFILE))
+
+
 def test_the_other_sync_services_keep_the_unchanged_profile():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     assert config['spec']['targetLabels']['metadata'] == ['service']
@@ -74,16 +103,37 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     trial = _trial_config()
     sync = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     assert trial['spec']['limits'] == sync['spec']['limits']
-    # The only additions are label values and one unlabelled gauge: the keep rule,
-    # whose matches create samples, gains exactly that gauge name and the trial histogram.
+    # The keep rule adds the RSS gauge, trial histogram and batch dispatch counter.
+    # The shared Sync profile also keeps long Finish telemetry as a fallback.
     trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     assert (
         trial_regex
         == '(process_resident_memory_bytes|'
-        + sync_regex.replace('(pending_age_seconds|', '(pending_age_seconds|live_pending_age_seconds|', 1)
+        + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
+        .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
+        .replace(
+            'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
+        )
         + ')'
     )
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+@pytest.mark.parametrize('name', ['omi_conversations_v3_blocked_total', 'omi_conversations_v3_set_aside_total'])
+def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
+    # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
+    assert _kept(name, _relabels(profile))
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
+    relabels = _relabels(profile)
+    for suffix in ('bucket', 'count', 'sum'):
+        assert _kept(f'omi_native_finish_to_durable_transcript_seconds_{suffix}', relabels)
+    assert _kept('omi_native_finish_transcript_settlements_total', relabels)
+    assert not _kept('omi_native_finish_to_durable_transcript_seconds_created', relabels)
+    assert not _kept('omi_native_finish_transcript_settlements_created', relabels)
 
 
 def _histogram_count(name):

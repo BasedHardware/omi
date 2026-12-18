@@ -157,7 +157,7 @@ async def test_warm_learns_the_account_before_the_first_check(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_warming_a_single_rule_reuses_only_its_fresh_answer(monkeypatch):
-    key = experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY
+    key = experiments.COMMIT_WAKE_FLAG_KEY
     admitted = {key: {'in'}}
     reads = rules(monkeypatch, admitted)
     clock = [1000.0]

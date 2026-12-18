@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/silence_arm.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
@@ -39,9 +42,252 @@ void _publish(MobileBatchUploadHold hold, Wal wal) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('sealed decisions survive flag changes, retries and restoring preferences without mixing arms', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    bool? answer;
+    final writes = <Future<void>>[];
+    final hold = MobileBatchUploadHold(
+      enabled: () => true,
+      silenceEnabled: () => answer,
+      rememberArm: (name, arm) async {
+        final write = SilenceArm.remember(name, arm);
+        writes.add(write);
+        await write;
+      },
+      wake: () {},
+      now: () => _start,
+    );
+    final unknown = _wal(101, 2);
+    final control = _wal(102, 2);
+    final treatment = _wal(103, 2);
+    _publish(hold, unknown);
+    answer = false;
+    _publish(hold, control);
+    answer = true;
+    _publish(hold, treatment);
+    hold.captureEnded('recording');
+    hold.dispose();
+    await Future.wait(writes);
+    answer = false;
+    final files = [unknown, control, treatment].map((w) => File('/documents/${w.filePath}')).toList();
+    expect(SilenceArm.headers([files.last]), {SilenceArm.header: 'treatment'});
+    await SharedPreferencesUtil.rawPreferences!.reload();
+    await SilenceArm.remember(treatment.filePath!, false);
+    expect(SilenceArm.headers([files.last]), {SilenceArm.header: 'treatment'});
+    expect(SilenceArm.headers([files[1]]), {SilenceArm.header: 'control'});
+    expect(SilenceArm.headers([files.first]), isEmpty);
+    expect(SilenceArm.headers(files), isEmpty);
+    expect(nextSyncUploadBatch([control, treatment], _start.millisecondsSinceEpoch ~/ 1000 + 110), hasLength(1));
+  });
+
+  test('later flag enable cannot shorten an earlier control or unknown hold', () {
+    fakeAsync((time) {
+      bool? answer;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => answer,
+        wake: () {},
+        now: () => _start.add(time.elapsed),
+      );
+      final unknown = _wal(1, 2);
+      final control = _wal(2, 2);
+      final treatment = _wal(3, 2);
+      _publish(hold, unknown);
+      answer = false;
+      _publish(hold, control);
+      answer = true;
+      _publish(hold, treatment);
+      hold.silenceChanged('recording', _start);
+      time.elapse(const Duration(seconds: 15));
+      expect(hold.isHeld(treatment), isFalse);
+      expect(hold.isHeld(control), isTrue);
+      expect(hold.isHeld(unknown), isTrue);
+      hold.dispose();
+    });
+  });
+
+  test('background radio proxy input for ten isolated utterances 30s apart', () {
+    for (final enabled in [false, true]) {
+      fakeAsync((time) {
+        final wakes = <int>[];
+        final hold = MobileBatchUploadHold(
+          enabled: () => true,
+          foreground: false,
+          silenceEnabled: () => enabled,
+          wake: () => wakes.add(time.elapsed.inSeconds),
+          now: () => _start.add(time.elapsed),
+        );
+        for (var i = 0; i < 10; i++) {
+          final speech = _start.add(time.elapsed);
+          hold.silenceChanged('recording', null);
+          time.elapse(const Duration(seconds: 2));
+          _publish(hold, _wal(i, 30));
+          hold.silenceChanged('recording', speech);
+          time.elapse(const Duration(seconds: 28));
+        }
+        expect(wakes, enabled ? List.generate(10, (i) => 25 + 30 * i) : [272]);
+        expect(time.nonPeriodicTimerCount, 0);
+      });
+    }
+  });
+
+  for (final (foreground, preview, seconds, header) in [
+    (false, false, 25, 'bg300'),
+    (true, true, 15, 'fg_preview300'),
+    (true, false, 15, 'fg60'),
+  ]) {
+    test('quiet $header recording wakes once at ${seconds}s from speech', () {
+      fakeAsync((time) {
+        var wakes = 0;
+        var refreshes = 0;
+        final hold = MobileBatchUploadHold(
+          enabled: () => true,
+          silenceEnabled: () => true,
+          foreground: foreground,
+          wake: () => wakes++,
+          now: () => _start.add(time.elapsed),
+          refreshFlags: () async {
+            refreshes++;
+          },
+        )..setPreview(preview);
+        final other = _wal(3, 4, session: 'other');
+        _publish(hold, other);
+        _publish(hold, _wal(1, 10));
+        time.elapse(const Duration(seconds: 2));
+        final tail = _wal(2, 2);
+        hold.sealed(tail);
+        hold.silenceChanged('recording', _start);
+        time.elapse(const Duration(seconds: 10));
+        hold.published(tail);
+        time.elapse(Duration(milliseconds: (seconds - 12) * 1000 - 1));
+        expect(wakes, 0);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(wakes, 1);
+        expect(hold.isHeld(other), isTrue);
+        expect(hold.isHeld(tail), isFalse);
+        expect(hold.label(tail), header);
+        expect(refreshes, 1);
+        hold.dispose();
+      });
+    });
+  }
+
+  test('explicit Finish releases a quiet recording immediately without a second wake', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+      );
+      final wal = _wal(1, 5);
+      time.elapse(const Duration(seconds: 2));
+      _publish(hold, wal);
+      hold.silenceChanged('recording', _start);
+      hold.captureEnded('recording');
+      expect(wakes, 1);
+      expect(hold.releaseFor(wal)?.releasedAtMs, _start.add(time.elapsed).millisecondsSinceEpoch);
+      time.elapse(const Duration(seconds: 30));
+      expect(wakes, 1);
+    });
+  });
+
+  test('speech resumption cancels quiet release and rollback restores background deadline', () {
+    fakeAsync((time) {
+      var enabled = true;
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => enabled,
+        foreground: false,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+      );
+      _publish(hold, _wal(1, 5));
+      hold.silenceChanged('recording', _start);
+      time.elapse(const Duration(seconds: 20));
+      hold.silenceChanged('recording', null);
+      time.elapse(const Duration(seconds: 10));
+      expect(wakes, 0);
+      hold.silenceChanged('recording', _start.add(time.elapsed));
+      enabled = false;
+      time.elapse(const Duration(seconds: 269));
+      expect(wakes, 0);
+      time.elapse(const Duration(seconds: 1));
+      expect(wakes, 1);
+    });
+  });
+
+  test('overdue quiet tail waits for durable publication, failure never wakes', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+      );
+      final tail = _wal(1, 5);
+      final failed = _wal(2, 3);
+      hold.sealed(tail);
+      hold.sealed(failed);
+      hold.silenceChanged('recording', _start);
+      time.elapse(const Duration(seconds: 31));
+      hold.forget(failed);
+      expect(wakes, 0);
+      expect(hold.published(tail), isTrue);
+      expect(wakes, 1);
+      expect(time.nonPeriodicTimerCount, 0);
+    });
+  });
+
+  test('release clocks stay per WAL through delayed publication', () {
+    fakeAsync((time) {
+      var inFlight = false;
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+        transferInFlight: () => inFlight,
+      );
+      final first = _wal(1, 7);
+      final second = _wal(2, 7);
+      final delayed = _wal(3, 7);
+      _publish(hold, first);
+      time.elapse(const Duration(seconds: 5));
+      _publish(hold, second);
+      hold.sealed(delayed);
+
+      inFlight = true;
+      time.elapse(const Duration(seconds: 5));
+      hold.captureEnded('recording');
+      final releaseAt = _start.add(const Duration(seconds: 10)).millisecondsSinceEpoch;
+      expect(wakes, 1);
+      for (final wal in [first, second]) {
+        expect(hold.releaseFor(wal)?.releasedAtMs, releaseAt);
+        expect(hold.releaseFor(wal)?.overlapAtMs, releaseAt);
+      }
+      expect(hold.releaseFor(delayed)?.releasedAtMs, releaseAt);
+      expect(hold.releaseFor(delayed)?.overlapAtMs, isNull);
+
+      time.elapse(const Duration(seconds: 20));
+      expect(hold.published(delayed), isTrue);
+      expect(wakes, 2);
+      expect(hold.releaseFor(delayed)?.releasedAtMs, releaseAt);
+      expect(hold.releaseFor(delayed)?.overlapAtMs, releaseAt + 20000);
+      expect(hold.releaseFor(_wal(4, 7)), isNull);
+    });
+  });
+
   test('hold gate uses the registered mobile flag key', () {
     final registry = File('../config/feature-flags.yaml').readAsStringSync();
     expect(registry, contains('"key":"${MobileBatchUploadHoldGate.enabledFlag}"'));
+    expect(registry, contains('"key":"${MobileBatchSilenceReleaseGate.enabledFlag}"'));
     expect(MobileBatchUploadHoldGate.enabledFlag, 'mobile-batch-upload-hold');
   });
 
@@ -390,6 +636,10 @@ void main() {
     expect(traces.last?.recovered, isFalse);
     expect(traces.last?.journalRecovery, WalJournalRecovery.recovered);
     expect(traces.last?.holdSealedAtMs, _start.millisecondsSinceEpoch);
+    expect(traces.first?.holdDurationMs, 0);
+    expect(traces.first?.holdReleasedAtMs, _start.millisecondsSinceEpoch);
+    expect(traces.last?.holdDurationMs, isNull);
+    expect(traces.last?.holdReleasedAtMs, isNull);
     expect(await File('${directory.path}/${file.filePath}').readAsBytes(), [1, 0, 0, 0, 1]);
   });
 

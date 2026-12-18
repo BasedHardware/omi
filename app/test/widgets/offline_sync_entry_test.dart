@@ -1,4 +1,4 @@
-// Exercises the Offline Sync entry from the actual On the Way row, with
+// Exercises the Offline Sync entries from On the Way and Device Settings, with
 // synthetic inventory and a controlled device-capability result.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,14 +12,17 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
+import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
+import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
-import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
+
+import '../support/typed_conversation_screen.dart' show inertPendingWorkStore;
 
 final _now = DateTime(2026, 11, 22, 12);
 final _cv1 = BtDevice(id: 'pendant', name: 'Omi CV1', type: DeviceType.omi, rssi: -40);
@@ -27,7 +30,14 @@ const _pendingDetails = Key('on_the_way_stalled_details');
 const _phoneDetails = Key('phone_local_offline_sync_details');
 
 class _Device extends ChangeNotifier implements DeviceProvider {
-  _Device({this.connected = false, this.capability = OfflineStorageCapability.unverified, this.checkedCapability});
+  @override
+  bool get havingNewFirmware => false;
+
+  _Device(
+      {this.connected = false,
+      this.supportsMultiFileSync = true,
+      this.capability = OfflineStorageCapability.unverified,
+      this.checkedCapability});
 
   final bool connected;
   OfflineStorageCapability capability;
@@ -41,7 +51,13 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get isConnected => connected;
   @override
-  bool get supportsMultiFileSync => true;
+  final bool supportsMultiFileSync;
+  @override
+  bool get supportsInteractiveTutorial => false;
+  @override
+  bool get isSyncStalled => false;
+  @override
+  Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
   @override
   String get currentFirmwareVersion => '3.0.21';
   @override
@@ -87,6 +103,18 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   SyncState get syncState => const SyncState();
   @override
+  int get missingWalsInSeconds => derivedWals.missing.fold(0, (sum, w) => sum + w.seconds);
+  @override
+  bool get canReviewPhoneRecordings => derivedWals.hasReviewCandidates;
+  @override
+  Future<void> refreshWals() async {}
+  @override
+  String? get syncError => null;
+  @override
+  Wal? get failedWal => null;
+  @override
+  WalStatusFilter get statusFilter => WalStatusFilter.pending;
+  @override
   bool get isRateLimited => false;
   @override
   bool get isSyncing => false;
@@ -119,12 +147,12 @@ class _User extends ChangeNotifier implements UserProvider {
 }
 
 Future<void> _pumpEntry(WidgetTester tester, _Device device,
-    {Locale locale = const Locale('en'), bool phoneLocal = false}) async {
+    {Locale locale = const Locale('en'), bool phoneLocal = false, _Sync? settingsSync}) async {
   SharedPreferences.setMockInitialValues({});
   await SharedPreferencesUtil.init();
-  final sync = _Sync();
+  final sync = settingsSync ?? _Sync();
   final user = _User();
-  final store = PendingWorkStore();
+  final store = inertPendingWorkStore();
   addTearDown(device.dispose);
   addTearDown(sync.dispose);
   addTearDown(user.dispose);
@@ -139,17 +167,19 @@ Future<void> _pumpEntry(WidgetTester tester, _Device device,
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: phoneLocal
-          ? Scaffold(
-              body: Builder(
-                builder: (context) => TextButton(
-                  key: _phoneDetails,
-                  onPressed: () => openOfflineSyncDetails(context, sync, multiFileSync: true, phoneLocal: true),
-                  child: const SizedBox.square(dimension: 48),
-                ),
-              ),
-            )
-          : OnTheWayPage(multiFileSync: true, clock: () => _now, pendingWork: store),
+      home: settingsSync != null
+          ? DeviceSettings(pendingWork: store)
+          : phoneLocal
+              ? Scaffold(
+                  body: Builder(
+                    builder: (context) => TextButton(
+                      key: _phoneDetails,
+                      onPressed: () => openOfflineSyncDetails(context, sync, multiFileSync: true, phoneLocal: true),
+                      child: const SizedBox.square(dimension: 48),
+                    ),
+                  ),
+                )
+              : OnTheWayPage(multiFileSync: true, clock: () => _now, pendingWork: store),
     ),
   ));
   await tester.pumpAndSettle();
@@ -157,12 +187,54 @@ Future<void> _pumpEntry(WidgetTester tester, _Device device,
 
 Future<void> _tap(WidgetTester tester, Key key) async {
   final target = find.byKey(key);
-  await tester.ensureVisible(target);
+  if (target.hitTestable().evaluate().isEmpty) await tester.scrollUntilVisible(target.hitTestable(), 150);
   await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
 void main() {
+  const settingsRow = ValueKey('settings_row_offlineSync');
+  for (final multi in [false, true]) {
+    for (final wearableBacklog in [false, true]) {
+      testWidgets(
+          'Device Settings opens saved phone review disconnected (multi: $multi, device work: $wearableBacklog)',
+          (tester) async {
+        final device = _Device(supportsMultiFileSync: multi);
+        final sync = _Sync();
+        sync.allWals.removeWhere((w) => !wearableBacklog || w.storage == WalStorage.disk);
+        sync.allWals.add(Wal(
+          timerStart: _now.millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: 30,
+          totalFrames: 300,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'phone',
+          ownerUid: 'fixture',
+          filePath: 'phone.bin',
+          onDeviceOnly: true,
+          capturedOnDeviceOnly: true,
+        ));
+        await _pumpEntry(tester, device, settingsSync: sync);
+        await _tap(tester, settingsRow);
+        expect(find.byType(multi ? AutoSyncPage : SyncPage), findsOneWidget);
+        expect(find.byKey(const Key('review_phone_recordings')), findsOneWidget);
+        expect(device.checks, 0);
+      });
+    }
+  }
+
+  testWidgets('Device Settings still gates wearable-only backlog on connection', (tester) async {
+    final device = _Device();
+    final sync = _Sync()..allWals.removeWhere((w) => w.storage == WalStorage.disk);
+    await _pumpEntry(tester, device, settingsSync: sync);
+    await _tap(tester, settingsRow);
+    expect(find.text(lookupAppLocalizations(const Locale('en')).connectDeviceForOfflineSync), findsOneWidget);
+    expect(find.byType(AutoSyncPage), findsNothing);
+    expect(find.byType(SyncPage), findsNothing);
+    expect(device.checks, 0);
+  });
+
   for (final locale in [const Locale('en'), const Locale('de')]) {
     testWidgets('disconnected CV1 in On the Way gives connect guidance in ${locale.languageCode}', (tester) async {
       final device = _Device();

@@ -11,6 +11,7 @@ import (
 )
 
 type fakePorts struct {
+	lockAfterDelivery, pendingUsage                                          bool
 	gatewayRecoveries                                                        int
 	fenced                                                                   bool
 	integrationTransient                                                     bool
@@ -46,7 +47,11 @@ func (p *fakePorts) Admit(_ context.Context, a queue.Admitting, req AdmissionReq
 	return p.intent, nil
 }
 
-func (p *fakePorts) CheckLive(ctx context.Context, g queue.Guarded, intent Intent) error {
+func (p *fakePorts) CheckNotesRecovery(ctx context.Context, g queue.Guarded, intent Intent) error {
+	return p.CheckLive(ctx, g, intent, 0)
+}
+
+func (p *fakePorts) CheckLive(ctx context.Context, g queue.Guarded, intent Intent, _ int64) error {
 	_, err := p.Load(ctx, g, intent.Ref)
 	return err
 }
@@ -141,8 +146,13 @@ func (p *fakePorts) Recover(_ context.Context, g queue.Guarded, step string) (st
 	return "", ErrCompletionAbsent
 }
 
-func (p *fakePorts) Begin(_ context.Context, g queue.Guarded, _ Claim) error {
-	return g.Err()
+func (p *fakePorts) Begin(_ context.Context, g queue.Guarded, _ Claim) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lockAfterDelivery && p.deliveries > 0 {
+		return false, ErrStale
+	}
+	return true, g.Err()
 }
 
 func (p *fakePorts) ClaimFanout(_ context.Context, g queue.Guarded, claim Claim) (Fanout, error) {
@@ -157,18 +167,18 @@ func (p *fakePorts) ClaimFanout(_ context.Context, g queue.Guarded, claim Claim)
 	return Fanout{State: FanoutAcquired, Key: "fixture-revision-fanout", Conversation: p.conversation}, g.Err()
 }
 
-func (p *fakePorts) CompleteFanout(_ context.Context, g queue.Guarded, _ Claim, dropped bool) error {
+func (p *fakePorts) CompleteFanout(_ context.Context, g queue.Guarded, _ Claim, dropped, _ bool) (TerminalState, error) {
 	if err := g.Err(); err != nil {
-		return err
+		return TerminalPending, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.fanoutCommitted = true
 	p.dropDelivery = dropped
 	if p.loseFanoutResponse {
-		return errors.New("lost fanout response")
+		return TerminalPending, errors.New("lost fanout response")
 	}
-	return nil
+	return TerminalPending, nil
 }
 
 func (p *fakePorts) ReconcileCompletion(_ context.Context, g queue.Guarded, _ Claim) (TerminalState, error) {
@@ -213,13 +223,24 @@ func (p *fakePorts) Resolve(_ context.Context, g queue.Guarded, _ Claim, _ Conve
 	return []Target{{Enabled: true, Created: true}}, g.Err()
 }
 
-func (p *fakePorts) Deliver(_ context.Context, g queue.Guarded, event IntegrationEvent, _ []Target, budget DeliveryBudget) (bool, error) {
+func (p *fakePorts) Deliver(_ context.Context, g queue.Guarded, event IntegrationEvent, targets []Target, budget DeliveryBudget) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if len(targets) == 0 {
+		if event.ConversationID != p.intent.Ref.ID || event.Revision != p.intent.Revision {
+			return false, ErrInvalid
+		}
+		p.pendingUsage = false
+		return false, g.Err()
+	}
 	if event.FanoutKey != "fixture-revision-fanout" {
 		return false, errors.New("incorrect fanout key")
 	}
 	p.deliveries++
+	if p.lockAfterDelivery {
+		p.pendingUsage = true
+		return false, queue.Classify(errors.New("bookkeeping interrupted"), queue.Retry(CauseStore, 0))
+	}
 	if p.integrationTransient && !budget.Final {
 		return false, queue.Classify(errors.New("fixture receiver timed out"), queue.Retry(causeTestReject, 0))
 	}

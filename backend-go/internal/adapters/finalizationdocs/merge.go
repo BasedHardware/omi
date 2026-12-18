@@ -112,7 +112,7 @@ func mergeSource(tx *docstore.Tx, owner, id, jobID string) (docstore.Ref, error)
 	if err != nil {
 		return ref, err
 	}
-	if !found || deleted || field[bool](row, "deleted") || field[bool](row, "is_locked") || field[string](row, "merge_job_id") != jobID {
+	if !found || deleted || field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[bool](row, "is_locked") || field[string](row, "merge_job_id") != jobID {
 		return ref, finalization.ErrStale
 	}
 	status := field[string](row, "status")

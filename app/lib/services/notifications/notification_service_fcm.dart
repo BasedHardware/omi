@@ -5,15 +5,18 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 
 import 'package:omi/backend/http/api/notifications.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart';
+import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/services/notifications.dart' show NotificationUtil;
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
@@ -23,6 +26,7 @@ import 'package:omi/services/notifications/notification_interface.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
 
@@ -32,9 +36,20 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   _FCMNotificationService._();
 
   final FirebaseMessaging _firebaseMessaging = FirebaseMessaging.instance;
+  static const _pushRegistrationChannel = MethodChannel('com.omi/push_registration');
 
   // Resolved in initialize() after NotificationChannelStrings.loadAppLocale().
-  late final NotificationChannel channel;
+  late final NotificationChannel channel = NotificationChannel(
+    channelGroupKey: 'channel_group_key',
+    channelKey: 'channel',
+    channelName: NotificationChannelStrings.omiChannelName,
+    channelDescription: NotificationChannelStrings.omiChannelDescription,
+    ledColor: Colors.white,
+  );
+  bool _localReady = false;
+  bool _reportedMissingCore = false;
+  ActionHandler? _actionListener;
+  Future<void>? _localInitialization;
 
   final AwesomeNotifications _awesomeNotifications = AwesomeNotifications();
   bool _registrationReady = false;
@@ -52,6 +67,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     readToken: _firebaseMessaging.getToken,
     readTimeZone: getTimeZone,
     requiresApns: Platform.isIOS,
+    requestApns:
+        Platform.isIOS ? () => _pushRegistrationChannel.invokeMethod<void>('registerForRemoteNotifications') : null,
     persist: (token, zone, owner, canLogDiagnostic) async {
       bool current() => AuthService.instance.isSessionSnapshotCurrent(owner);
       final accepted =
@@ -64,6 +81,24 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
           Logger.debug('Intercom push registration deferred: ${error.runtimeType}');
         }
       }));
+      unawaited(Future<void>.sync(() async {
+        try {
+          if (!current() || !KlaviyoPushService.instance.isEnabled) return;
+          // Klaviyo communicates directly with APNs on iOS (raw hex APNs token)
+          // and FCM on Android (FCM registration token).
+          final klaviyoToken = Platform.isIOS ? await _firebaseMessaging.getAPNSToken() : token;
+          if (!current() || klaviyoToken == null || klaviyoToken.isEmpty) return;
+          final prefs = SharedPreferencesUtil();
+          await KlaviyoPushService.instance.syncIdentityAndPushToken(
+            uid: owner.ownerUid,
+            email: prefs.email,
+            name: prefs.fullName,
+            pushToken: klaviyoToken,
+          );
+        } catch (error) {
+          Logger.debug('Klaviyo push registration deferred: ${error.runtimeType}');
+        }
+      }));
       return current();
     },
   );
@@ -71,15 +106,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   @override
   Future<void> initialize() async {
     await NotificationChannelStrings.loadAppLocale();
-    channel = NotificationChannel(
-      channelGroupKey: 'channel_group_key',
-      channelKey: 'channel',
-      channelName: NotificationChannelStrings.omiChannelName,
-      channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
-      ledColor: Colors.white,
-    );
-    await _initializeAwesomeNotifications();
+    await _ensureLocalNotifications();
     if (PhysicalQualification.enabled) return;
     if (!_registrationListenersInstalled) {
       _registrationListenersInstalled = true;
@@ -94,37 +121,53 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       AuthService.instance.sessionGenerationEvents.listen((_) {
         _registrationReady = false;
         _registration.invalidateSession();
+        unawaited(KlaviyoPushService.instance.resetProfile());
       });
     }
     listenForMessages();
   }
 
+  Future<void> _ensureLocalNotifications() {
+    if (_localReady) return Future.value();
+    return _localInitialization ??= _initializeAwesomeNotifications().whenComplete(() => _localInitialization = null);
+  }
+
   Future<void> _initializeAwesomeNotifications() async {
-    bool initialized = await _awesomeNotifications.initialize(
-      // set the icon to null if you want to use the default app icon
-      'resource://drawable/icon',
-      [
-        NotificationChannel(
-          channelGroupKey: 'channel_group_key',
-          channelKey: channel.channelKey,
-          channelName: channel.channelName,
-          channelDescription: channel.channelDescription,
-          defaultColor: const Color(0xFF9D50DD),
-          ledColor: Colors.white,
-        ),
-      ],
-      // Channel groups are only visual and are not required
-      channelGroups: [
-        NotificationChannelGroup(channelGroupKey: channel.channelKey!, channelGroupName: channel.channelName!),
-      ],
-      debug: false,
-    );
+    try {
+      final initialized = await _awesomeNotifications.initialize(
+        'resource://drawable/icon',
+        [channel],
+        channelGroups: [
+          NotificationChannelGroup(channelGroupKey: channel.channelKey!, channelGroupName: channel.channelName!),
+        ],
+      );
+      if (!initialized) {
+        Logger.warning('Local notifications deferred: initialization declined');
+        return;
+      }
+      if (await _awesomeNotifications.getGlobalBadgeCounter() > 0) await _awesomeNotifications.resetGlobalBadge();
+      final listener = _actionListener;
+      if (listener != null) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
+      _localReady = true;
+    } on PlatformException catch (error, stack) {
+      // Android rejects every method, including setListeners, when engine attachment left the core null.
+      if (error.code != 'INITIALIZATION_EXCEPTION' || error.details != 'initialization.awesomeNotifications.core') {
+        rethrow;
+      }
+      if (!_reportedMissingCore) {
+        _reportedMissingCore = true;
+        unawaited(CrashlyticsManager.instance.reportNonFatal(
+          PlatformException(code: error.code, details: 'initialization.awesomeNotifications.core'),
+          stack,
+        ));
+      }
+    }
+  }
 
-    Logger.debug('initializeNotifications: $initialized');
-
-    // Reset badge to clear existing badge count if any
-    int badgeCount = await _awesomeNotifications.getGlobalBadgeCounter();
-    if (badgeCount > 0) await _awesomeNotifications.resetGlobalBadge();
+  @override
+  Future<void> setActionListener(ActionHandler listener) async {
+    _actionListener = listener;
+    if (_localReady) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
   }
 
   @override
@@ -137,7 +180,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     NotificationSchedule? schedule,
     NotificationLayout layout = NotificationLayout.Default,
   }) async {
-    final allowed = await _awesomeNotifications.isNotificationAllowed();
+    final allowed = await hasNotificationPermissions();
     if (!allowed) {
       return;
     }
@@ -160,6 +203,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   Future<bool> requestNotificationPermissions() async {
+    if (!_localReady) return false;
     final owner = AuthService.instance.captureSessionSnapshot();
     bool isAllowed = await _awesomeNotifications.isNotificationAllowed();
     if (!isAllowed) {
@@ -188,7 +232,9 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _registrationReady) unawaited(register());
+    if (state != AppLifecycleState.resumed) return;
+    if (!_localReady) unawaited(_ensureLocalNotifications());
+    if (_registrationReady) unawaited(register());
   }
 
   @override
@@ -210,7 +256,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   Future<bool> hasNotificationPermissions() async {
-    return await _awesomeNotifications.isNotificationAllowed();
+    return _localReady && await _awesomeNotifications.isNotificationAllowed();
   }
 
   @override
@@ -220,7 +266,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     int notificationId = 1,
     Map<String, String?>? payload,
   }) async {
-    var allowed = await _awesomeNotifications.isNotificationAllowed();
+    final allowed = await hasNotificationPermissions();
     Logger.debug('createNotification: $allowed');
     if (!allowed) return false;
     Logger.debug('createNotification ~ Creating notification: $title');
@@ -229,7 +275,9 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   }
 
   @override
-  void clearNotification(int id) => _awesomeNotifications.cancel(id);
+  void clearNotification(int id) {
+    if (_localReady) unawaited(_awesomeNotifications.cancel(id));
+  }
 
   bool _shouldShowForegroundNotificationOnFCMMessageReceived() {
     return Platform.isAndroid;

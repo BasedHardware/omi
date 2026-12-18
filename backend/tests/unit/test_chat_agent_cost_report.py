@@ -387,3 +387,36 @@ def test_main_passes_uid_to_fetch_rows(report, monkeypatch) -> None:
     report.main(['--uid', 'u-1', '--days', '1'], get_client=lambda: object())
 
     assert captured['uid'] == 'u-1'
+
+
+def test_expired_dates_flags_only_stamped_days_past_retention(report) -> None:
+    from datetime import date
+
+    today = date(2027, 2, 1)
+    assert report.expired_dates(['2026-12-15', '2026-12-16', '2027-01-02', '2027-01-03'], today) == [
+        '2026-12-16',
+        '2027-01-02',
+    ]
+
+
+def test_main_refuses_expired_stamped_dates_without_querying_firestore(report, monkeypatch, capsys) -> None:
+    from datetime import datetime, timezone
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 2, 1, 12, 0, tzinfo=timezone.utc)
+
+    called = False
+
+    def fail_client():
+        nonlocal called
+        called = True
+        raise AssertionError('should not open Firestore for expired dates')
+
+    monkeypatch.setattr(report, 'datetime', _FixedDatetime)
+    exit_code = report.main(['--end', '2026-12-20', '--days', '2'], get_client=fail_client)
+
+    assert exit_code == 2
+    assert not called
+    assert '30-day TTL' in capsys.readouterr().err

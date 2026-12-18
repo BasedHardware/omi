@@ -304,6 +304,21 @@ def _reset_live_stt_fleet_health():
 
 
 @pytest.fixture(autouse=True)
+def _restore_logging_disable():
+    """Undo ``logging.disable`` left by a script ``main()`` under test.
+
+    Operator scripts such as ``scripts/record_seal_sweep.py`` silence logging for
+    clean CLI output. Left in place, it mutes ``assertLogs``/``caplog`` in every
+    later test of the same worker.
+    """
+    import logging
+
+    previous = logging.root.manager.disable
+    yield
+    logging.disable(previous)
+
+
+@pytest.fixture(autouse=True)
 def isolated_dream_dynamic_control(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
     from config import dream_control

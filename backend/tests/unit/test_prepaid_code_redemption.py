@@ -6,8 +6,12 @@ import os
 import time
 from types import SimpleNamespace
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 import stripe as real_stripe
+
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -21,7 +25,13 @@ UID = 'fixture-user'
 OTHER = 'fixture-other'
 NOW = int(time.time())
 DAY = 86400
-MONTHLY = {'id': 'price_pro_month', 'product': 'prod_pro', 'currency': 'usd', 'unit_amount': 2999}
+MONTHLY = {
+    'id': 'price_pro_month',
+    'product': 'prod_pro',
+    'currency': 'usd',
+    'unit_amount': 2999,
+    'recurring': {'interval': 'month', 'interval_count': 1},
+}
 YEARLY = {'id': 'price_pro_year', 'product': 'prod_pro', 'currency': 'usd', 'unit_amount': 26991}
 
 BUNDLE = {'id': 'omi_shopify_pro_year', 'valid': True, 'percent_off': 100.0, 'amount_off': None, 'currency': None,
@@ -445,7 +455,7 @@ def _subscription_body(monkeypatch):
     monkeypatch.setattr(users.play_subscriptions_db, 'remember_account_once', lambda *a: None)
     return (
         users,
-        lambda: users.get_user_subscription_endpoint(
+        lambda: read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}),
             uid=UID,
             x_app_platform='android',
@@ -496,7 +506,7 @@ def test_is_prepaid_subscription_reads_only_the_redemption_marker():
 
 
 @pytest.fixture
-def payment_router(monkeypatch):
+def payment_router(subscription_locks, monkeypatch):
     from routers import payment
 
     row = Subscription(
@@ -506,6 +516,7 @@ def payment_router(monkeypatch):
         current_period_end=NOW + 30 * DAY,
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: row)
+    monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', lambda uid: {})
     monkeypatch.setattr(payment.users_db, 'set_user_cancellation_feedback', lambda *a: pytest.fail('stored'))
     modified = []
 
@@ -580,17 +591,22 @@ def test_customer_portal_is_refused_for_a_prepaid_plan(monkeypatch, payment_rout
 
 def test_term_end_has_no_paid_through_grace_for_a_prepaid_plan():
     from routers.payment import _build_subscription_from_stripe_object
+    from utils.cancel_grace_reads import grace_end
 
+    paid = {'id': 'in_1', 'status': 'paid', 'total': 1999, 'amount_paid': 1999}
     ended = _prepaid_stripe_sub(status='canceled', current_period_end=NOW + 3600, cancel_at=NOW - 1)
-    row = _build_subscription_from_stripe_object(ended, grant_cancel_grace=True, now=NOW, period_paid=True)
+    assert grace_end(ended, NOW, paid) is None
+    row = _build_subscription_from_stripe_object(ended, grant_cancel_grace=True, now=NOW, kept_until=None)
     assert row.plan == PlanType.basic
     # An ordinary early cancel still keeps its paid-through grace.
     ordinary = {**ended, 'metadata': {'uid': UID}, 'items': {'data': [{'price': {'id': 'price_any'}}]}}
     import routers.payment as payment
 
+    kept_until = grace_end(ordinary, NOW, paid)
+    assert kept_until == NOW + 3600
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(payment, 'get_plan_type_from_price_id', lambda price_id: PlanType.unlimited_v2)
-        kept = _build_subscription_from_stripe_object(ordinary, grant_cancel_grace=True, now=NOW, period_paid=True)
+        kept = _build_subscription_from_stripe_object(ordinary, grant_cancel_grace=True, now=NOW, kept_until=kept_until)
     assert kept.plan == PlanType.unlimited_v2
 
 

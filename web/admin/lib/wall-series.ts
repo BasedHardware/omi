@@ -29,7 +29,7 @@ import {
   deviceFunnelQuery,
   CHURNED_ROW,
   cohortQuery,
-  DAYS_ROW_PREFIX,
+  FG_DAYS_ROW_PREFIX,
   establishedQuery,
   mauOffsetsQuery,
   periodQueries,
@@ -82,8 +82,11 @@ import {
   ledgerThrough,
   usableLedger,
   ledgerAllInByDay,
+  ledgerFixedCloudByDay,
+  ledgerSoftwareProfitByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
+  memoProdSaasUsd,
   tvCostSource,
 } from "./wall-ledger";
 import { settledLedgerPlans, planRevenue } from "./wall-ledger-plans";
@@ -638,12 +641,12 @@ export function growthFrames(
     );
     const unsampled =
       isoDay(shiftDay(end, -7 * p)) <= PRODUCT_SAMPLING_FIRST_DAY;
-    if (unsampled) {
-      lcurve[p] = {};
-      for (const r of rows)
-        if (Number(r[0]) === p && String(r[1]).startsWith(DAYS_ROW_PREFIX))
-          lcurve[p][String(r[1]).slice(DAYS_ROW_PREFIX.length)] = Number(r[2]);
-    }
+    // Days active counts foreground app and MCP days only: saved captures are
+    // sampled from 2026-11-23, so a capture-only day is mostly unseen after it.
+    for (const r of rows)
+      if (Number(r[0]) === p && String(r[1]).startsWith(FG_DAYS_ROW_PREFIX))
+        (lcurve[p] ||= {})[String(r[1]).slice(FG_DAYS_ROW_PREFIX.length)] =
+          Number(r[2]);
     // Growth accounting compares against the prior period. When that period
     // starts before full telemetry, its users are undercounted: "lost" shrinks
     // and "back after a break" swells (the 2026-05-14 quick ratio read 3.9).
@@ -1406,8 +1409,8 @@ function ledgerHealthFrames(
 }
 
 /** Plans on the margin chart, as FinOps plan ids: Neo (legacy), Unlimited,
- * Pro, Plus, Architect, Free. Every other FinOps segment (`unattributed`,
- * `none`, a retired id) is the unattributed row. */
+ * Pro, Plus, Architect, Free. System has its own cost row. Other FinOps
+ * segments (`unattributed`, `none`, a retired id) go to the unattributed row. */
 export const MARGIN_PLANS = [
   "unlimited",
   "unlimited_v2",
@@ -1440,7 +1443,7 @@ function marginFramesFromTotals(
   allIn: Map<string, number>,
   now: Date
 ) {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const rows: Row[] = [];
   // The panel window is now − MARGIN_DAYS (`timeFrom` 35d), so the day
   // MARGIN_DAYS back starts at 00:00Z before it and can never render. When
@@ -1474,6 +1477,7 @@ function marginFramesFromTotals(
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    if (plans.system) row.systemCost = round(allocated(plans.system));
     row.unattributedCost = round(
       segments
         .filter(([plan]) => !known.has(plan))
@@ -1494,13 +1498,28 @@ function ledgerMarginFrames(
   ledger: LedgerHistory | undefined,
   allInByDay: ReadonlyMap<string, number>
 ): Row[] {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const settled = settledLedgerPlans(ledger, allInByDay);
+  const dayLines = new Map<string, LedgerHistory["lines"]>();
+  for (const l of ledger?.lines ?? [])
+    dayLines.set(l.day, [...(dayLines.get(l.day) ?? []), l]);
   return Array.from(settled.entries()).map(([day, plans]) => {
-    const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
+    // Real Prod COGS adds memo Product SaaS and PostHog on top of all-in, spread by
+    // each segment's share of all-in. Dollars already inside all-in stay put.
+    const extra = memoProdSaasUsd(dayLines.get(day) ?? []);
+    const allInCents = Array.from(plans.values()).reduce(
+      (sum, p) => sum + p.allIn,
+      0
+    );
+    const withCogs = (cents: number) =>
+      cents / 100 + (allInCents > 0 ? (extra * cents) / allInCents : 0);
+    const row: Row = {
+      date: ts(day),
+      allInTotal: round((allInByDay.get(day) ?? 0) + extra),
+    };
     for (const plan of MARGIN_PLANS) {
       const allocation = plans.get(plan);
-      const cost = (allocation?.allIn ?? 0) / 100;
+      const cost = withCogs(allocation?.allIn ?? 0);
       const revenue = planRevenue(allocation?.mrr ?? 0);
       row[`${plan}Revenue`] = round(revenue);
       row[`${plan}Cost`] = cost;
@@ -1509,8 +1528,15 @@ function ledgerMarginFrames(
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    const system = plans.get("system");
+    if (system) {
+      row.systemCost = withCogs(system.allIn);
+      row.systemVariableCost = system.variable / 100;
+    }
     const other = Array.from(plans).filter(([plan]) => !known.has(plan));
-    row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;
+    row.unattributedCost = withCogs(
+      other.reduce((sum, [, p]) => sum + p.allIn, 0)
+    );
     row.unattributedVariableCost =
       other.reduce((sum, [, p]) => sum + p.variable, 0) / 100;
     row.unattributedRevenue = round(
@@ -1598,10 +1624,10 @@ export const DELTA_STRIPS: Record<string, string[]> = {
   activation: ["activation", "capture"],
   retention: ["retained", "established"],
   revenue: ["mrr", "arpmau", "hardware"],
-  health: ["netCost", "costPerMau"],
+  health: ["softwareProfit", "costPerMau"],
 };
 const RATE_KEYS = new Set(["activation", "capture", "retained", "established"]);
-const UP_IS_BAD = new Set(["netCost", "costPerMau"]);
+const UP_IS_BAD = new Set(["netCost", "fixedCloud", "costPerMau"]);
 /** Invisible tone markers the Grafana strip colors by (regex value mappings). */
 export const GOOD_MARK = "\u200b";
 export const BAD_MARK = "\u2060";
@@ -1619,10 +1645,14 @@ export function headlineDelta(key: string, rows: Row[]) {
       ? null
       : (100 * (current - prior)) / Math.abs(prior);
   const shown = delta == null ? null : Math.round(delta * 10) / 10;
+  // Software profit up is good. Legacy mode reuses the field for all-in/day, where up is bad.
+  const upIsBad =
+    UP_IS_BAD.has(key) ||
+    (key === "softwareProfit" && tvCostSource() === "legacy");
   const tone =
     shown == null || shown === 0
       ? null
-      : shown > 0 !== UP_IS_BAD.has(key)
+      : shown > 0 !== upIsBad
       ? "good"
       : "bad";
   const missing = rows.length === 0 || rows.at(-1)?.value == null;
@@ -1670,9 +1700,9 @@ export function headlineFrames(
         : [];
   }
   if (tvCostSource() === "ledger") {
-    // All-in/day is the ledger's newest renderable day (the Cost vs revenue
-    // chart's last bar), against the calendar day before it; a gap day is no
-    // prior, and no ledger day is "—", never $0.
+    // All-in/day and Prod fixed cloud/day are the ledger's newest renderable day
+    // (the Cost vs revenue chart's last bar), against the calendar day before it;
+    // a gap day is no prior, and no ledger day is "—", never $0.
     const allIn = ledgerAllInByDay(legs.ledger);
     const last = Array.from(allIn.keys()).sort().at(-1);
     const priorDay = last && isoDay(shiftDay(new Date(ts(last)), -1));
@@ -1684,6 +1714,37 @@ export function headlineFrames(
           { date: last, value: allIn.get(last)! }
         )
       : [];
+    const fixedCloud = ledgerFixedCloudByDay(legs.ledger);
+    const lastFc = Array.from(fixedCloud.keys()).sort().at(-1);
+    const priorFcDay = lastFc && isoDay(shiftDay(new Date(ts(lastFc)), -1));
+    frames.fixedCloud = lastFc
+      ? pair(
+          priorFcDay && fixedCloud.has(priorFcDay)
+            ? { date: priorFcDay, value: fixedCloud.get(priorFcDay)! }
+            : undefined,
+          { date: lastFc, value: fixedCloud.get(lastFc)! }
+        )
+      : [];
+    const softwareProfit = ledgerSoftwareProfitByDay(legs.ledger);
+    const lastProfit = Array.from(softwareProfit.keys()).sort().at(-1);
+    const priorProfitDay =
+      lastProfit && isoDay(shiftDay(new Date(ts(lastProfit)), -1));
+    frames.softwareProfit = lastProfit
+      ? pair(
+          priorProfitDay && softwareProfit.has(priorProfitDay)
+            ? {
+                date: priorProfitDay,
+                value: softwareProfit.get(priorProfitDay)!,
+              }
+            : undefined,
+          { date: lastProfit, value: softwareProfit.get(lastProfit)! }
+        )
+      : [];
+  } else {
+    // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
+    // and delta strip from netCost so rollback retains the legacy All-in/day figure.
+    frames.fixedCloud = frames.netCost ?? [];
+    frames.softwareProfit = frames.netCost ?? [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.
@@ -1767,6 +1828,9 @@ export function headlineFrames(
   for (const keys of Object.values(DELTA_STRIPS))
     for (const key of keys)
       if (!frames[key]?.length) frames[key] = [{ date: through, value: null }];
+  // Keep legacy netCost slot populated when empty for rollback compatibility.
+  if (!frames.netCost?.length)
+    frames.netCost = [{ date: through, value: null }];
   frames.deltas = [];
   for (const [column, keys] of Object.entries(DELTA_STRIPS)) {
     const strip: Row = {};
@@ -1831,8 +1895,14 @@ interface LegEntry {
   retryAt: number;
   /** Consecutive incomplete refreshes; drives exponential backoff. */
   failures: number;
+  /** LEG_VERSIONS value the rows were read under (absent = 1). */
+  version?: number;
 }
 type Doc = LegDoc<LegEntry>;
+/** Bump a leg's version when its rows change shape, so a deploy refills it
+ * that day instead of serving the old rows until the next UTC day.
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
@@ -1939,7 +2009,8 @@ function nextEntry(
   previous: LegEntry | null,
   result: { value: unknown; complete: boolean; reason?: string },
   day: string,
-  now: number
+  now: number,
+  version: number
 ): LegEntry {
   const { value, complete, reason } = result;
   // A partial read with nothing in it is a failure, not an empty chart.
@@ -1963,6 +2034,7 @@ function nextEntry(
     complete: complete && !failed,
     reason,
     failures: complete && !failed ? 0 : failures + 1,
+    version: keep ? previous!.version : version,
     retryAt:
       now +
       Math.min(
@@ -1983,6 +2055,7 @@ function legSettled(
   now: number
 ) {
   if (!(entry?.day === day && entry.complete)) return false;
+  if ((entry.version ?? 1) !== (LEG_VERSIONS[name] ?? 1)) return false;
   if (name !== "ledger") return true;
   return now - entry.at < LEDGER_REFRESH_MS;
 }
@@ -2159,7 +2232,13 @@ async function startLeg(
     .then(async (result) => {
       clearInterval(renew);
       await saving;
-      const next = nextEntry(previous, result, day, now);
+      const next = nextEntry(
+        previous,
+        result,
+        day,
+        now,
+        LEG_VERSIONS[name] ?? 1
+      );
       // The final write is awaited (off the request path, inside after())
       // before the lease is released, and only lands while my token holds.
       let outcome: WriteResult | "lease_lost" = "lease_lost";
@@ -2182,6 +2261,10 @@ async function startLeg(
         // Not mine any more: drop the local flight and re-read the shared doc.
         local.set(name, { doc: state.doc, readAt: 0 });
       }
+      const dark =
+        name === "vendorBalance"
+          ? (result.value as VendorBalanceHistory | undefined)?.dark
+          : undefined;
       log("wall_series_leg", holder, {
         leg: name,
         outcome:
@@ -2190,11 +2273,13 @@ async function startLeg(
               ? "store_unavailable"
               : "lease_lost"
             : result.complete
-            ? "ok"
+            ? dark
+              ? "dark"
+              : "ok"
             : result.value !== undefined && rowCount(result.value) > 0
             ? `partial:${legOutcome(result.reason, false)}`
             : legOutcome(result.reason, false),
-        error_class: result.reason ?? null,
+        error_class: result.reason ?? dark ?? null,
         duration_ms: Date.now() - started,
         rows: rowCount(result.value),
         served_stale: next.value !== undefined && next.day !== day,

@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from config.llm_spend import pinecone_enabled
 from database import dream_history, vector_db
 from models.agent_refs import base_ref, canonical_collection
 from utils.agent_capabilities import reads as dream_reads
@@ -11,6 +12,7 @@ from utils.agent_capabilities.session import serialized_bytes
 from utils.executors import db_executor, llm_executor, run_blocking
 from utils.memory.memory_service import MemoryService
 from utils.observability.fallback import record_fallback
+from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 
 # One dead row must not walk the collection. Four id pages is enough to fill a
 # readable history page; past that the page may be short.
@@ -111,19 +113,10 @@ def project_search_row(row, *, person_id=None):
 
 
 class OwnerSearch:
-    def __init__(self, uid, *, required_candidates=None):
+    def __init__(self, uid):
         self.uid = uid
-        self.required_candidates = required_candidates or {}
 
     async def read(self, ref):
-        if ref in self.required_candidates:
-            return await run_blocking(
-                db_executor,
-                dream_reads.read_required_intake_candidate,
-                self.uid,
-                base_ref(ref),
-                self.required_candidates[ref],
-            )
         return await run_blocking(db_executor, dream_reads.read_record, self.uid, base_ref(ref))
 
     async def hydrate(self, ref, request):
@@ -164,7 +157,12 @@ class OwnerSearch:
             next_page = None
             history_cursor = None
             try:
-                if collection == 'conversations' and query and request.mode == 'lexical':
+                # Pinecone Exit: semantic conversation search is served by the keyword index.
+                if (
+                    collection == 'conversations'
+                    and query
+                    and (request.mode == 'lexical' or (request.mode == 'semantic' and not pinecone_enabled()))
+                ):
                     page = (
                         int(request.cursor.partition(':')[2])
                         if request.cursor and request.cursor.startswith('lexical:')
@@ -204,6 +202,11 @@ class OwnerSearch:
                         llm_executor, MemoryService().search, self.uid, query, limit=request.limit
                     )
                     refs = ['memory_items/' + hit.memory.id for hit in hits]
+                elif collection == 'action_items' and query and request.mode == 'semantic' and not pinecone_enabled():
+                    ids = await run_blocking(
+                        db_executor, lexical_search_action_item_ids, self.uid, query, limit=request.limit
+                    )
+                    refs = ['action_items/' + key for key in ids if key]
                 elif collection == 'action_items' and query and request.mode == 'semantic':
                     counts['embedding_token_upper_bound'] += len(query.encode()) * 3
                     ids = await run_blocking(

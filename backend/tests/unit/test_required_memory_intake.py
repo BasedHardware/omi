@@ -1,8 +1,7 @@
-"""Write-time admission, leased retries and hidden historical dedupe, offline."""
+"""Write-time admission and leased retries, offline."""
 
 from datetime import datetime, timedelta, timezone
 import asyncio
-import json
 import logging
 from threading import Event
 from types import SimpleNamespace
@@ -12,18 +11,11 @@ import pytest
 
 from config import required_memory_intake as policy
 from database import memory_apply_store, review_store, dream_scheduler
-from models.agent_edit import DreamHarnessEdit as HarnessEdit
-from models.agent_edit import HarnessEdit as ReleasedHarnessEdit
-from models.agent_tools import tool_model, tool_schemas
-from utils.agent_capabilities.session import Session
-from database import review_changes
 from models.memory_apply import ApplyStatus, MemoryControlState, memory_content_hash
 from models.memory_evidence import MemoryEvidence
 from models.product_memory import MemoryItem
 from tests.support.dream_firestore import DreamFirestore
-from utils import dream_agent, dream_required_intake as backlog, dream_review_policy
-from utils.agent_capabilities.evidence import EvidenceRecords
-from utils.agent_capabilities.limits import SessionLimits
+from utils import dream_agent
 from utils.memory import canonical_required_processing as processing, required_intake as intake
 from utils.memory.promotion_flex import PromotionFlexDeferred
 from utils.memory import required_source_admission as admission
@@ -271,16 +263,6 @@ def test_model_dependency_import_failure_defers_without_quality_retry(db, monkey
     assert len(receipts) == 1 and receipts[0]['attempt_count'] == 0 and receipts[0]['lease_owner'] is None
 
 
-@pytest.mark.asyncio
-async def test_account_deletion_blocks_backlog_before_embedding(db):
-    historical_candidate(db)
-    db.rows[('account_deletions', UID)] = {'wipe_status': 'pending'}
-    source = SimpleNamespace(search=AsyncMock())
-    with pytest.raises(RequiredIntakeSourceChanged, match='account_deleting'):
-        await backlog.prepare(UID, {'targets': []}, EvidenceRecords(), SessionLimits(), source)
-    source.search.assert_not_awaited()
-
-
 @pytest.mark.parametrize('flag,value', [('user_review', False), ('is_locked', True), ('is_dismissed', True)])
 def test_completion_respects_owner_disposition_after_normalization(db, monkeypatch, flag, value):
     monkeypatch.setattr(intake, 'normalize', normalized)
@@ -378,19 +360,6 @@ def test_completion_failure_does_not_pin_a_valid_receipt(db, monkeypatch):
     assert result.failed_memory_ids == ['corrupt'] and result.promoted_memory_ids == ['new']
 
 
-def test_backlog_kill_switch_is_rechecked_at_canonical_apply(db, monkeypatch):
-    row = historical_candidate(db)
-
-    def disable_during_normalize(item, **kw):
-        monkeypatch.setenv('DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED', 'false')
-        return normalized(item)
-
-    monkeypatch.setattr(backlog, 'bounded_normalize', disable_during_normalize)
-    with pytest.raises((review_store.ReviewConflict, ValueError)):
-        backlog.apply(UID, resolution(row, other=''), {'memory_items/new': row}, None, 'switch-race', row)
-    assert stored(db).processing_state.value == 'pending'
-
-
 def test_completion_rotates_past_a_full_uncompletable_page(db, monkeypatch):
     rows = []
     for index in range(101):
@@ -427,112 +396,6 @@ def test_cursor_advance_fences_generation_and_account_deletion(db):
     db.rows[('account_deletions', UID)] = {'wipe_status': 'pending'}
     with pytest.raises(RequiredIntakeSourceChanged, match='account_deleting'):
         required_intake_cursors.finish(UID, 'retry', before, cursor, generation, db_client=db)
-
-
-def test_partial_neighbor_search_cannot_establish_uniqueness(db):
-    row = historical_candidate(db)
-    row[backlog.MARKER]['dedupe_complete'] = False
-    with pytest.raises(ValueError, match='dedupe_incomplete'):
-        backlog.validate(resolution(row, other=''), {'memory_items/new': row})
-
-
-def test_existing_inventory_has_explicit_coverage_cap_and_skips_pending(db):
-    rows, complete = backlog.read_existing_inventory(UID, 1, db_client=db)
-    assert complete and not rows
-    for index in range(101):
-        row = item(f'cap-{index:03d}')
-        db.rows[('users', UID, 'memory_items', row.memory_id)] = row.model_dump(mode='python')
-    assert backlog.read_existing_inventory(UID, 1, db_client=db) == ({}, False)
-
-
-@pytest.mark.asyncio
-async def test_paginated_neighbors_are_not_unique_coverage(db, monkeypatch):
-    historical_candidate(db)
-    monkeypatch.setattr(processing, 'list_pending_required_processing_items', lambda *a, **kw: [stored(db)])
-    monkeypatch.setattr(backlog, 'read_existing_inventory', lambda *a, **kw: ({}, False))
-    survivor = {
-        'id': 'survivor',
-        'content': 'Synthetic existing fact.',
-        'visibility': 'private',
-        'subject_entity_id': 'user',
-        'memory_tier': 'long_term',
-    }
-    source = SimpleNamespace(
-        search=AsyncMock(
-            return_value={
-                'complete': True,
-                'results': [{'ref': 'memory_items/survivor'}],
-                'cursors': {'memory_items': 'next-page'},
-            }
-        ),
-        read=AsyncMock(return_value=survivor),
-    )
-    seed, records = await backlog.prepare(UID, {'targets': []}, EvidenceRecords(), SessionLimits(), source)
-    assert seed['required_intake_candidates'] == ['memory_items/new']
-    assert records['memory_items/new'][backlog.MARKER]['dedupe_complete'] is False
-    with pytest.raises(ValueError, match='dedupe_incomplete'):
-        backlog.validate(resolution(records['memory_items/new'], other=''), records)
-
-
-def test_only_backlog_kind_may_cite_a_bounded_full_inventory(db):
-    row = historical_candidate(db)
-    raw = resolution(row).model_dump()
-    raw['evidence'] = ['memory_items/new', *[f'memory_items/e{i}' for i in range(20)]]
-    assert len(HarnessEdit.model_validate(raw).evidence) == 21
-    raw['kind'] = 'title'
-    with pytest.raises(ValueError, match='Only bounded required-intake'):
-        HarnessEdit.model_validate(raw)
-    with pytest.raises(ValueError, match='candidate_required'):
-        backlog.validate(resolution(row), {'memory_items/new': row}, authority='user')
-
-
-def test_private_dream_contract_does_not_widen_released_review(db):
-    public = ReleasedHarnessEdit.model_json_schema()['properties']
-    private = HarnessEdit.model_json_schema()['properties']
-    assert 'resolve_required_memory' not in public['kind']['enum']
-    assert public['evidence']['maxItems'] == 10
-    assert 'resolve_required_memory' in private['kind']['enum']
-    assert private['evidence']['maxItems'] == 101
-    raw = resolution(historical_candidate(db)).model_dump()
-    with pytest.raises(ValueError, match='Dream-private'):
-        tool_model('propose_edit', 'user').model_validate({'edit': raw})
-    parsed = tool_model('propose_edit', 'dream').model_validate({'edit': raw})
-    assert parsed.edit.kind == 'resolve_required_memory'
-    assert 'resolve_required_memory' not in str(tool_schemas(authority='user'))
-    assert 'resolve_required_memory' in str(tool_schemas(authority='dream'))
-
-
-def test_private_intake_cannot_be_serialized_into_review_offer(db):
-    with pytest.raises(ValueError, match='cannot be offered in Review'):
-        dream_review_policy.suggest_edit(UID, resolution(historical_candidate(db)), {})
-
-
-@pytest.mark.asyncio
-async def test_private_dream_tool_call_stages_through_the_real_session(db, monkeypatch):
-    row = historical_candidate(db)
-    row[backlog.MARKER]['dedupe_refs'] = []
-    edit = resolution(row, other='').model_copy(update={'evidence': ['memory_items/new']})
-    monkeypatch.setattr(review_changes, 'agent_change_allowed', lambda *a: True)
-    monkeypatch.setattr(review_store, 'safe_id', lambda *a: 'synthetic-intake-proposal')
-    session = Session(
-        UID,
-        SimpleNamespace(),
-        SessionLimits(),
-        {'targets': ['memory_items/new']},
-        authority='dream',
-        records=EvidenceRecords({'memory_items/new': row}),
-    )
-    result = await session.execute(
-        [
-            {
-                'id': 'private-tool',
-                'function': {'name': 'propose_edit', 'arguments': json.dumps({'edit': edit.model_dump(mode='json')})},
-            }
-        ]
-    )
-    response = json.loads(result[0]['content'].split('\n', 1)[1])
-    assert response['status'] == 'staged', response
-    assert isinstance(next(iter(session.staged.values())).operation, HarnessEdit)
 
 
 def item(key='new', *, captured_at=NOW, processed=False):
@@ -579,11 +442,8 @@ def db(monkeypatch):
     database = DreamFirestore()
     monkeypatch.setenv('MEMORY_ENABLED', 'on')
     monkeypatch.setenv('MEMORY_REQUIRED_INTAKE_ENABLED', 'true')
-    monkeypatch.setenv('DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED', 'true')
-    monkeypatch.setenv('DREAM_REQUIRED_INTAKE_BACKLOG_COHORT', 'uid:' + UID)
     monkeypatch.setattr(review_store, 'client', lambda: database)
     monkeypatch.setattr(memory_apply_store, '_firestore_transactional', lambda fn: fn)
-    monkeypatch.setattr(backlog.firestore, 'transactional', lambda fn: fn)
     # Exercise real transaction bodies against the strict read-before-write fake.
     for name in (
         '_claim_retry_state_transaction',
@@ -612,7 +472,6 @@ def db(monkeypatch):
         return result
 
     monkeypatch.setattr(processing, 'apply_long_term_patch_firestore', apply)
-    monkeypatch.setattr(backlog, 'apply_long_term_patch_firestore', apply)
     return database
 
 
@@ -790,111 +649,6 @@ async def test_retry_runs_before_reserved_capacity_wait(monkeypatch):
     assert await dream_agent.drain() == [{'status': 'waiting', 'reason': 'reserved_capacity'}]
 
 
-def candidate_context(db):
-    control = backlog.read_control(UID, db)
-    return {
-        'head_commit_id': control.head_commit_id,
-        'account_generation': 1,
-        'source_generation': 1,
-        'dedupe_refs': ['memory_items/survivor'],
-        'search_complete': True,
-        'dedupe_complete': True,
-    }
-
-
-def historical_candidate(db):
-    original = item(captured_at=policy.BACKLOG_CUTOFF - timedelta(days=1))
-    db.rows[('users', UID, 'memory_items', 'new')] = original.model_dump(mode='python')
-    return backlog.read_candidate(UID, 'new', candidate_context(db))
-
-
-def resolution(row, *, other='memory_items/survivor'):
-    return HarnessEdit(
-        kind='resolve_required_memory',
-        target='memory_items/new',
-        other=other,
-        before=row['content'],
-        reason='Synthetic same-subject duplicate comparison',
-        evidence=['memory_items/new', 'memory_items/survivor'],
-    )
-
-
-def test_backlog_dedupe_retains_source_and_does_not_normalize_or_change_survivor(db, monkeypatch):
-    row = historical_candidate(db)
-    survivor = {
-        'id': 'survivor',
-        'content': row['content'],
-        'visibility': 'private',
-        'subject_scope': row['subject_scope'],
-        'subject_entity_id': row['subject_entity_id'],
-        'memory_tier': 'long_term',
-    }
-    db.rows[('users', UID, 'memory_items', 'survivor')] = {
-        **item('survivor', processed=True).model_dump(mode='python'),
-        'tier': 'long_term',
-        'expires_at': None,
-        'ledger_commit_id': 'synthetic-survivor-commit',
-        'ledger_sequence': 1,
-    }
-    monkeypatch.setattr(backlog, 'bounded_normalize', lambda *a, **k: pytest.fail('duplicate must not become visible'))
-    outcome = backlog.apply(
-        UID,
-        resolution(row),
-        {'memory_items/new': row, 'memory_items/survivor': survivor},
-        None,
-        'synthetic-dedupe',
-        row,
-    )
-    assert outcome == 'applied'
-    result = stored(db)
-    assert result.status.value == 'superseded' and result.processing_state.value == 'blocked'
-    assert result.content == row['content']
-    assert result.promotion['required_intake_resolution']['survivor_id'] == 'survivor'
-
-
-def test_backlog_new_fact_uses_same_processor_and_receipt(db, monkeypatch):
-    row = historical_candidate(db)
-    monkeypatch.setattr(backlog, 'bounded_normalize', normalized)
-    assert (
-        backlog.apply(UID, resolution(row, other=''), {'memory_items/new': row}, None, 'synthetic-unique', row)
-        == 'applied'
-    )
-    assert stored(db).processing_state.value == 'processed'
-    assert stored(db).promotion['processing_receipt']['decision'] == 'durable_required'
-
-
-def test_backlog_changed_head_or_incomplete_neighbors_cannot_admit(db):
-    row = historical_candidate(db)
-    edit = resolution(row, other='')
-    edit.evidence = ['memory_items/new']
-    with pytest.raises(ValueError, match='cite_all_neighbors'):
-        backlog.validate(edit, {'memory_items/new': row})
-    edit.evidence.append('memory_items/survivor')
-    db.rows[('users', UID, 'memory_state', 'apply_control')]['head_commit_id'] = 'concurrent-canonical-write'
-    with pytest.raises(review_store.ReviewConflict, match='snapshot changed'):
-        backlog.apply(UID, edit, {'memory_items/new': row}, None, 'synthetic', row)
-    assert stored(db).processing_state.value == 'pending'
-
-
-@pytest.mark.asyncio
-async def test_incomplete_backlog_search_never_seeds_hidden_items(db, monkeypatch):
-    historical_candidate(db)
-    monkeypatch.setattr(backlog, 'read_existing_inventory', lambda *a, **k: ({}, False))
-    monkeypatch.setattr(processing, 'list_pending_required_processing_items', lambda *a, **k: [stored(db)])
-    source = SimpleNamespace(search=AsyncMock(return_value={'complete': False, 'results': []}))
-    seed, rows = await backlog.prepare(UID, {'targets': []}, EvidenceRecords(), SessionLimits(), source)
-    assert not seed['targets'] and not rows
-
-
-def test_backlog_switch_and_cohort_are_independent(monkeypatch):
-    monkeypatch.setenv('MEMORY_REQUIRED_INTAKE_ENABLED', 'true')
-    monkeypatch.delenv('DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED', raising=False)
-    monkeypatch.setenv('DREAM_REQUIRED_INTAKE_BACKLOG_COHORT', 'uid:' + UID)
-    assert not policy.backlog_enabled(UID)
-    monkeypatch.setenv('DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED', 'true')
-    assert policy.backlog_enabled(UID) and not policy.backlog_enabled('synthetic-other-owner')
-
-
 @pytest.mark.asyncio
 async def test_cleanup_off_still_runs_required_retry_phase(monkeypatch):
     retry = AsyncMock()
@@ -1027,24 +781,6 @@ def test_create_retry_after_inline_rewrite_reuses_the_receipted_submission(db, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['restricted', 'locked', 'old_generation'])
-async def test_backlog_ineligible_rows_never_reach_embedding_search(db, monkeypatch, kind):
-    historical_candidate(db)
-    row = stored(db)
-    updates = (
-        {'sensitivity_labels': ['credential']}
-        if kind == 'restricted'
-        else ({'promotion': {**row.promotion, 'is_locked': True}} if kind == 'locked' else {'account_generation': 0})
-    )
-    row = row.model_copy(update=updates)
-    monkeypatch.setattr(processing, 'list_pending_required_processing_items', lambda *a, **k: [row])
-    source = SimpleNamespace(search=AsyncMock(side_effect=AssertionError('must not embed withheld content')))
-    seed, rows = await backlog.prepare(UID, {'targets': []}, EvidenceRecords(), SessionLimits(), source)
-    assert not seed['targets'] and not rows
-    source.search.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_timed_out_model_completion_has_no_late_write_authority(db):
     started, release, finished = Event(), Event(), Event()
 
@@ -1089,15 +825,6 @@ def test_receipted_required_completion_uses_the_existing_atomic_l2_route(db, mon
     assert result.promoted_memory_ids == ['new']
     assert stored(db).tier.value == 'long_term'
     assert stored(db).promotion['admission_receipt'] and stored(db).graph_ready
-
-
-def test_short_term_neighbor_cannot_retire_authoritative_backlog(db):
-    row = historical_candidate(db)
-    survivor = {**row, 'id': 'survivor', 'memory_tier': 'short_term'}
-    survivor.pop(backlog.MARKER)
-    with pytest.raises(ValueError, match='not_durable'):
-        backlog.validate(resolution(row), {'memory_items/new': row, 'memory_items/survivor': survivor})
-    assert stored(db).status.value == 'active'
 
 
 def test_noncompatibility_writer_withholds_unowned_required_work_before_paid_call(db, monkeypatch):

@@ -8,6 +8,8 @@ run fits a CI job. What each mode scales, and what no setting can scale, is spel
 from dataclasses import dataclass
 from uuid import uuid4
 
+from testing.batch_push_chain.common import serving_page_rows
+
 CLASSES = ('clean', 'dead', 'aged', 'slow', 'held')
 UNIT_SECONDS = 15.0
 
@@ -140,7 +142,10 @@ def account(owner: str, kind: str, timing: Timing, *, units: int, start: float, 
     ``slow``: pairs. The first of a pair fails once on the GPU and returns on the scheduler's own retry
     (5 s); the second is admitted ``FOLLOW_SECONDS`` after it, so it is ready while the first is away.
     ``held``: the first unit is refused once by a policy hold and returns after ``timing.hold``; the
-    second follows ``FOLLOW_SECONDS`` later and the rest ``spacing`` apart, all behind the held one.
+    second follows ``FOLLOW_SECONDS`` later and the rest ``spacing`` apart, all behind the held one. The
+    second names the first as ``behind``, so the worker admits it only once the head is parked: the class
+    exercises a skip that reads a head which cannot arrive, and on a loaded runner admission and the head's
+    first flight otherwise race, leaving the follower its head wait in one arm and not the other.
     """
     times, extras = [], []
     for index in range(units):
@@ -158,10 +163,19 @@ def account(owner: str, kind: str, timing: Timing, *, units: int, start: float, 
             at = start + index * spacing
         times.append(at)
         extras.append(extra)
-    return [
-        unit(owner, kind, times[index], -(units - index) * UNIT_SECONDS - 20.0, **extras[index])
-        for index in range(units)
-    ]
+    return _behind(
+        [
+            unit(owner, kind, times[index], -(units - index) * UNIT_SECONDS - 20.0, **extras[index])
+            for index in range(units)
+        ]
+    )
+
+
+def _behind(units: list) -> list:
+    """``held``: the follower is admitted only once the head is parked (see ``account``)."""
+    if len(units) > 1 and units[0].get('hold'):
+        units[1]['behind'] = units[0]['sid']
+    return units
 
 
 def arm_plan(run: str, timing: Timing) -> dict:
@@ -181,6 +195,55 @@ def arm_plan(run: str, timing: Timing) -> dict:
     for index in range(timing.stuck_owners):
         owners.append({'id': owner_id(run, 'stuck', False, index), 'kind': 'stuck', 'old': timing.stuck_uploads})
     return {'owners': owners, 'units': units}
+
+
+def stuck_upload_size(owner: dict) -> int:
+    """Units of one seeded ``stuck`` upload: the finished prefix and the last unit that never finishes."""
+    return max(2, int(owner.get('units', 2)))
+
+
+def result_rows(plan: dict) -> int:
+    """Rows a stock read has to walk to reach a fresh one: the plan's own units and the finished units of
+    its seeded ``stuck`` uploads. Only a result row is on that page, so a ``dead``, ``aged`` or ``vendor``
+    unit (a job with no result) and a ``stuck`` upload's last unit never count."""
+    return len(plan['units']) + sum(
+        int(owner.get('old', 1)) * (stuck_upload_size(owner) - 1)
+        for owner in plan['owners']
+        if owner['kind'] == 'stuck'
+    )
+
+
+def stock_page_rows(page_rows: int) -> int:
+    """Rows of the stock scan one pass advances.
+
+    A pass that reads the newest commits spends half its limit there: ``ProjectionDiscovery.next`` reads
+    ``limit // 2`` in ``recent_page`` and gives the read what is left (``limit - read``), so a successful
+    recent read of a full half page leaves at most the other half for the cursor read."""
+    return max(1, page_rows - page_rows // 2)
+
+
+def stock_reads(plan: dict, page_rows: int | None = None) -> int:
+    """Stock reads a row the newest-commits read missed can wait for.
+
+    The scan advances one stock page per read, and a row committed after that cursor waits out the pages
+    between the two. One read covers a stock page; one more keeps the ceiling off the exact page a process
+    happens to run with (the deploy literal above is what the harness sets, not a guarantee of the reader).
+    The newest-commits read of the same pass can take a full half page, so budget the other half: a plan
+    whose rows need three whole serving pages needs four reads at the page the reader actually walks."""
+    page = serving_page_rows() if page_rows is None else page_rows
+    return -(-result_rows(plan) // stock_page_rows(page)) + 1
+
+
+def text_ceiling(plan: dict, timing: Timing, *, paced: bool = True) -> float:
+    """The longest a row of an account without a wake may wait for its text.
+
+    Where the scans are paced, the newest-commits read samples a random half page inside its window on every
+    pass, so a row it did not offer during its window is carried by the paced stock scan: that window, the
+    stock reads that reach it, two serving passes and the fixed slack. Unpaced, the same stock read runs on
+    every pass and one stock interval covers the row."""
+    if not paced:
+        return timing.stock_interval + 2 * timing.pass_period + 2
+    return timing.recent_window + stock_reads(plan) * timing.stock_interval + 2 * timing.pass_period + 2
 
 
 def small_plan(

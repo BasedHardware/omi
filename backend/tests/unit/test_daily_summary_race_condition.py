@@ -18,6 +18,14 @@ import pytest
 
 from testing.import_isolation import load_module_fresh, stub_modules
 
+
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
+    # test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -204,6 +212,8 @@ def notification_harness() -> Iterator[SimpleNamespace]:
         'utils.llm.external_integrations': external_integrations,
         'utils.notifications': notifications,
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=MagicMock()),
+        # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
+        'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
         'utils.executors': executors,
         'database.durable_queue': _module(
             'database.durable_queue',

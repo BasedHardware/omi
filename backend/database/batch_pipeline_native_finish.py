@@ -63,6 +63,14 @@ def receipts_match(target, receipts):
     )
 
 
+def manual_proof(row, upload_revision, sealed_at):
+    return {
+        'v3_manual_end': True,
+        NATIVE_MANUAL_READY: upload_revision,
+        NATIVE_MANUAL_PROOF: {'seal': sealed_at, 'intent': row.get(NATIVE_MANUAL_STOP)},
+    }
+
+
 def ready_patch(row, upload_revision, sealed_at, now):
     if (
         row.get(NATIVE_MANUAL_READY) is not None
@@ -71,9 +79,7 @@ def ready_patch(row, upload_revision, sealed_at, now):
     ):
         return None
     patch = {
-        'v3_manual_end': True,
-        NATIVE_MANUAL_READY: upload_revision,
-        NATIVE_MANUAL_PROOF: {'seal': sealed_at, 'intent': row.get(NATIVE_MANUAL_STOP)},
+        **manual_proof(row, upload_revision, sealed_at),
         'v3_pending': True,
         'v3_pending_since': row.get('v3_pending_since') or datetime.fromtimestamp(now, timezone.utc),
     }

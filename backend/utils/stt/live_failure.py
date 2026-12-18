@@ -258,6 +258,11 @@ class PendingLiveFailover:
             **capacity_fallback_kwargs(self.capacity_subtype, self.replay_lag_diagnostics),
         )
 
+    def note_never_dialed(self) -> None:
+        """Label a replacement that was never dialed as unavailable, not as the provider the selector named."""
+        self.to_mode = 'unavailable'
+        self.note_failure(None)
+
     def note_failure(self, typed_reason: str | None, *, continuing: bool = False) -> None:
         if self._settled:
             return

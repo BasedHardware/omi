@@ -7,6 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.byok_quota_errors import openrouter_credits_exhausted
+from tests.unit.fixtures.gemini_errors import gemini_permission_denied
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
 os.environ.setdefault('ANTHROPIC_API_KEY', 'ant-test-fake-for-unit-tests')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -103,6 +106,99 @@ def test_classify_byok_llm_error_ignores_transient_rate_limit():
     assert classify_byok_llm_error(_HTTPError("rate limit reached, retry later", 429)) is None
 
 
+def test_classify_byok_llm_error_openrouter_account_restriction_and_key_limit():
+    from utils.llm.byok_errors import classify_byok_llm_error
+
+    workspace_404 = _HTTPError(
+        "No endpoints found that can be served by your own provider keys. This workspace is restricted to BYOK capacity.",
+        404,
+    )
+    guardrail_404 = _HTTPError(
+        "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy.",
+        404,
+    )
+    unrelated_404 = _HTTPError("No endpoints found for unknown/model.", 404)
+    key_limit_403 = _HTTPError("Key limit exceeded (total limit). openrouter_key_limit", 403)
+
+    assert classify_byok_llm_error(workspace_404) == 'permission'
+    assert classify_byok_llm_error(guardrail_404) == 'permission'
+    assert classify_byok_llm_error(unrelated_404) is None
+    assert classify_byok_llm_error(key_limit_403) == 'quota'
+
+
+@patch('utils.llm.byok_errors.get_byok_uid', return_value='user-1')
+@patch('utils.llm.byok_errors.get_byok_key', return_value='sk-or-user')
+@patch('utils.llm.byok_errors._send_byok_llm_error_notification')
+def test_handle_llm_error_downgrades_openrouter_workspace_404_and_notifies(
+    mock_send_notification, mock_get_key, mock_get_uid
+):
+    from utils.llm.byok_errors import handle_llm_error
+
+    error = _HTTPError(
+        "No endpoints found that can be served by your own provider keys. This workspace is restricted to BYOK capacity.",
+        404,
+    )
+    with patch('utils.llm.byok_errors.logger.error') as mock_error:
+        with patch('utils.llm.byok_errors.logger.warning') as mock_warn:
+            handle_llm_error(error, 'openrouter', feature='conv_structure', model='google/gemini-3-flash')
+
+    mock_error.assert_not_called()
+    warn_args = mock_warn.call_args.args
+    assert 'byok=true' in warn_args[0]
+    assert warn_args[1] == 'byok_invalid_key'
+    assert warn_args[2] == 'openrouter'
+    mock_send_notification.assert_called_once_with('user-1', 'openrouter', 'permission')
+
+
+def test_handle_llm_error_downgrades_openrouter_in_flight_budget_without_notification(monkeypatch):
+    import httpx
+    import openai
+
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm import byok_errors
+
+    body = {
+        'error': {
+            'message': 'This request would exceed your available credits given your current in-flight requests.',
+            'code': 402,
+            'metadata': {'limit_source': 'openrouter_in_flight_budget', 'reason': 'in_flight_budget_exhausted'},
+        }
+    }
+    request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
+    response = httpx.Response(402, request=request, json=body)
+    error = openai.APIStatusError(f'Error code: 402 - {body}', response=response, body=body)
+
+    notify = MagicMock()
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', notify)
+    set_validated_byok_keys({'openrouter': 'sk-or-user'}, 'user-1')
+    try:
+        with patch.object(byok_errors.logger, 'error') as mock_error, patch.object(
+            byok_errors.logger, 'warning'
+        ) as mock_warn:
+            byok_errors.handle_llm_error(error, 'openrouter', feature='conv_structure', model='google/gemini-3-flash')
+    finally:
+        set_validated_byok_keys({}, 'user-1')
+        set_byok_uid(None)
+
+    mock_error.assert_not_called()
+    notify.assert_not_called()
+    warn_args = mock_warn.call_args.args
+    assert 'byok=true' in warn_args[0]
+    assert warn_args[1] == 'byok_rate_limit'
+    assert warn_args[2] == 'openrouter'
+
+
+@pytest.mark.parametrize(
+    ('failure_class', 'status_code'),
+    [('provider_402_omi_paid', 400), ('provider_429_omi_paid', 502)],
+)
+def test_classify_gateway_paid_quota_failure_classes(failure_class, status_code):
+    from utils.llm.byok_errors import classify_byok_llm_error
+
+    error = _HTTPError(f"provider request failed: {failure_class}", status_code)
+    assert classify_byok_llm_error(error) == 'quota'
+
+
 @patch('utils.llm.byok_errors.get_byok_uid', return_value='user-1')
 @patch('utils.llm.byok_errors.get_byok_key', return_value='sk-user')
 @patch('utils.llm.byok_errors._send_byok_llm_error_notification')
@@ -122,6 +218,38 @@ def test_handle_llm_error_logs_byok_source(mock_send_notification, mock_get_key,
     assert warn_args[2] == 'openai'
     assert warn_args[3] == 'memories'
     mock_send_notification.assert_called_once_with('user-1', 'openai', 'quota')
+
+
+@pytest.mark.parametrize(
+    ('provider', 'error_factory', 'reason', 'failure_class'),
+    [
+        ('gemini', gemini_permission_denied, 'permission', 'byok_invalid_key'),
+        ('openrouter', openrouter_credits_exhausted, 'quota', 'byok_quota'),
+    ],
+)
+def test_topic_callback_defers_warning_but_not_notification(
+    monkeypatch, caplog, provider, error_factory, reason, failure_class
+):
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm import byok_errors
+    from utils.llm.clients import _LLMErrorCallback
+
+    notify = MagicMock()
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', notify)
+    callback = _LLMErrorCallback(provider, feature='conv_structure')
+    error = error_factory()
+    set_validated_byok_keys({provider: f'test-{provider}-key'}, 'user-1')
+    try:
+        callback.on_llm_error(error, tags=[byok_errors.CONVERSATION_TOPIC_TAG])
+        assert not caplog.records
+        notify.assert_called_once_with('user-1', provider, reason)
+
+        callback.on_llm_error(error)
+        assert len(caplog.records) == 1
+        assert f'failure_class={failure_class} provider={provider} route=llm/conv_structure' in caplog.text
+    finally:
+        set_validated_byok_keys({}, 'user-1')
+        set_byok_uid(None)
 
 
 @patch('utils.llm.byok_errors.get_byok_uid', return_value='user-1')

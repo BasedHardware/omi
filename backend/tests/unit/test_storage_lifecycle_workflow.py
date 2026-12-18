@@ -29,6 +29,7 @@ def _step_text(workflow: dict) -> str:
 def test_environment_select_step_asserts_the_expected_bucket_per_environment() -> None:
     text = _step_text(_workflow())
     assert "development) expected_bucket='omi-dev-private-cloud-sync'" in text
+    assert "prod-regional) expected_bucket='omi-audio-derived-uc1'" in text
     assert "prod) expected_bucket='omi-private-cloud-sync'" in text
     assert 'Lifecycle file bucket $bucket does not match' in text
 
@@ -56,7 +57,15 @@ def test_prod_patch_is_fenced_by_the_preflight_metageneration() -> None:
     apply = next(index for index, step in enumerate(steps) if '--request PATCH' in step.get('run', ''))
     script = steps[apply]['run']
     assert preflight < apply
-    assert 'if [[ "$RESOLVED_ENVIRONMENT" == "prod" ]]' in script
+    assert 'if [[ "$RESOLVED_ENVIRONMENT" == prod* ]]' in script
     assert '.metageneration' in script and 'before.json' in script
     assert '?ifMetagenerationMatch=${metageneration}' in script
     assert "jq '{lifecycle: .}'" in script
+
+
+def test_regional_target_uses_manual_prod_approval() -> None:
+    workflow = _workflow()
+    assert 'prod-regional' in workflow['on']['workflow_dispatch']['inputs']['environment']['options']
+    job = workflow['jobs']['apply']
+    assert "startsWith(github.event.inputs.environment, 'prod') && 'prod'" in job['environment']
+    assert 'APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL' in _step_text(workflow)

@@ -99,26 +99,80 @@ existing bare-array/object bodies stay unchanged; partial results carry
 `X-Omi-List-Truncated: true`. ID consumers must not treat a marked partial census
 as proof of deletion. Unbudgeted export/deletion callers retain complete scans.
 
-With the switch on, only the main conversation list requests a field projection
-containing all Conversation response fields except transcript blobs/encoding,
-plus the server metadata needed for visibility and user-title overrides. This
-uses the existing list contract allowing unloaded transcript detail. It avoids
-transcript decompression and correction-overlay point reads entirely. Detail,
-export, MCP, and developer conversation reads keep their existing reader mode.
-A malformed transcript cannot cause list response validation to fail in this mode;
-other malformed response fields remain outside that guarantee.
+## Mobile Home conversation compatibility
+
+The existing `/v1/home/feed` card uses a bounded preview from the notes gist or
+overview. The conversation list's discarded and deferred previews show the
+spoken words. The Home list uses the same encrypted display codec for a separate
+revision-bound receipt with owner speech, speech span, and a preview prefix
+when needed. The list formatter continues to apply the existing 160-character
+preview rule. The Daily Recap background section also opts in and requires
+explicit negative owner-speech evidence to include a row. The day drill-in
+continues to request full rows.
+
+Projection requires the serving switch, the client header
+`X-Omi-Home-List-Transcript: 1`, and account admission by either setting below.
+
+- `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` takes a comma-separated list
+  of full lowercase SHA-256 hex digests of authenticated UIDs (UTF-8).
+- `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` admits accounts whose stable, independently
+  salted UID bucket falls below the percentage. Unset, malformed or out-of-range
+  values add no accounts. At 100 every account qualifies.
+
+Other accounts use the full reader without a projection probe or compact
+hydration. Admission is independent of the Home visibility-index cutoff.
+
+A compact row omits `transcript_segments` and includes `home_list_transcript_evidence`.
+For an admitted account, missing, stale, or ineligible rows use full-document
+hydration by ID. A newer snapshot can keep its place if its ordering and query
+fields match and it still passes visibility. If that cannot be established,
+the reader replays the full scan for that page (or the affected branch of a
+hybrid page) under the same request budget. The list meter's `docs` includes
+the projected scan, hydration reads, and full replay work including charged
+offsets. `storage_rows` reports pagination advances from the resulting scan.
+Detail fetches still hydrate the transcript. Receipt construction is limited to inline
+private transcripts, and locked rows keep the existing redaction.
+
+Published builds without this capability send the legacy wire:
+
+| Platform | Evidence | List contract |
+| --- | --- | --- |
+| iOS | U.S. App Store lookup reported 1.0.597 on 2026-11-24. The tagged 1.0.577/1520 source at `e2924da5a762` uses transcript segments for both owner speech and previews. | Full |
+| Android | The Nov 23 Release investigation records 1.0.573 production with 1.0.595 staged at 1% in its observation window. The 1.0.573/1502 and /1504 tags at `a98115af12f5` and the 1.0.577/1516 tag at `54584f3d7e2e` use transcript segments for both. | Full |
+| Candidate iOS and Android builds | Build from source containing the Home capability and verify its exact version, build ID and serving revision in Release. | Eligible for a canary after verification |
+| Other callers and unknown builds | No recognized capability. The [support policy](../../../contracts/client-compat/support-policy.json) has no enforced minimum build. | Full |
+
+The public [App Store listing](https://apps.apple.com/us/app/omi-smart-meeting-notes/id6502156163)
+does not identify the binary build. The public [Google Play listing](https://play.google.com/store/apps/details?id=com.friend.ios)
+does not identify the production or staged build codes. Use App Store Connect
+and Play Console receipts before graduating the rollout.
 
 ## Coordinator rollout
 
 1. Apply the generated index manifest through the repository's schema workflow;
    require both new composites READY before enabling the switch.
-2. Ship the backend with the switch unset. Then enable the switch through the
-   normal coordinated config rollout; no client upgrade or data backfill is needed.
-3. Compare list latency, 504/500 counts, truncation rate, and documents read for
-   first pages, legacy offsets, and cursor pages on large accounts. Verify the
-   deployed release SHA and a user-facing canary separately from these local tests.
-4. Roll back the optimization by unsetting the switch. Leave additive indexes
-   in place; index deletion is neither necessary nor part of this change.
+2. Ship with the switch unset. David approved the guarded ramp to 100% on
+   2026-12-12 and 2026-12-16 (SCA-4128). R-20261215-01 shortens longer holds
+   to 60 minutes.
+
+   **2a. Enable indexed reads alone.** Release sets `OMI_INDEXED_LIST_READS_ENABLED=true`
+   through the omi-deployer guarded canary and leaves `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`
+   unset. A `guard_eval` TRIP restores traffic to the previous revision. For
+   60 minutes on the serving revision, Release compares latency, 5xx errors
+   (including 504s), truncation and `docs` against baseline for both memories
+   and conversation lists.
+
+   **2b. Expand transcript projection.** Only after a clean 2a, Release sets
+   `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` to 5, then 25, then 100. Repeat the
+   same guarded canary and 60-minute readback at each step. Advance only
+   after a clean readback. To roll back, unset the percentage or the switch
+   as described in step 4.
+
+3. Compare list latency, 504/500 counts, truncation, `docs`, `storage_rows`,
+   and `compact_rows` for first pages, legacy offsets, and cursor pages.
+   Check that clients without the capability still receive full rows.
+4. Unset the percentage to restore digest-only admission. Unset the serving
+   switch to restore the full list path for everyone.
 
 This implementation provides hermetic query/route evidence, not production
 latency or deployment acceptance. No production reads, writes, index creation,

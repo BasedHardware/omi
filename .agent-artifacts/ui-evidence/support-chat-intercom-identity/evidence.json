@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-settings-before.png",
+      "platform": "mobile-ios",
+      "description": "Settings before this change: the help group has Help & About and Feedback / Bug, with no way to start a support chat",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-settings-contact-support.png",
+      "platform": "mobile-ios",
+      "description": "Settings after this change: Contact Support sits between Help & About and Feedback / Bug",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-simulator-settings-contact-support.png",
+      "platform": "mobile-ios",
+      "description": "The dev build on the iOS Simulator, signed in to the local stack, showing the Contact Support row",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-simulator-messenger-opens.png",
+      "platform": "mobile-ios",
+      "description": "Tapping Contact Support opens the Intercom messenger; it shows its own load error because local builds carry no Intercom keys",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

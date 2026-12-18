@@ -1,0 +1,45 @@
+{
+  "display": "ActionsBar",
+  "chartSettings": {
+    "xAxis": {
+      "column": "checkpoint"
+    },
+    "yAxis": [
+      {
+        "column": "record_branch",
+        "settings": {
+          "display": {
+            "color": "#9866c8",
+            "label": "Record created"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "transcript_branch",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "Transcript ready"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Share of eligible conversations",
+      "startAtZero": true
+    },
+    "showValuesOnSeries": true
+  }
+}

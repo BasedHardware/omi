@@ -105,7 +105,11 @@ Tests: `tests/unit/test_agent_tool_rules.py`.
 `notes_packet.py` holds the packet rules used by the notes writers. Each writer builds its own legacy packet;
 the v2 packet (`NOTES_PACKET_V2_MODE`) was retired on 2026-11-28 without serving.
 `output_language.py` resolves the account preference, then the conversation
-language, then English.
+language, then English. Both one-shot and agentic notes carry the shared
+`NOTE_OUTPUT_LANGUAGE_RULES`, including the agent lookup-efficiency switch.
+Request construction normalizes the supplied language before it reaches a model.
+`notes-agent-v10` and its legacy variant refresh the cache prefix. The notes-17
+version preserves historical checkpoints while applying title and language rules to new calls.
 
 `notes_output.py` is the internal parser/tool schema. `notes_output_contract.py`
 validates title, length, participants, tasks and citations and applies the same

@@ -89,8 +89,8 @@ def test_close_code_class_is_bucketed(code, expected):
     assert expected in CODE_CLASSES
 
 
-def test_closer_vocabulary_is_the_five_named_closers():
-    assert set(CLOSERS) == {'vendor', 'us_client_gone', 'us_drain', 'us_failover', 'us_timeout'}
+def test_closer_vocabulary_is_bounded():
+    assert set(CLOSERS) == {'vendor', 'us_client_gone', 'us_drain', 'us_failover', 'us_timeout', 'us_background'}
     assert bounded_closer('pod_restart') == US_CLIENT_GONE
     assert bounded_closer(US_FAILOVER) == US_FAILOVER
 

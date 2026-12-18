@@ -65,6 +65,17 @@ void main() {
     expect(find.text(_saveFailed), findsOneWidget);
   });
 
+  testWidgets('full-width and ideographic commas separate words like a comma', (tester) async {
+    final provider = _RefusingUserProvider();
+    addTearDown(provider.dispose);
+
+    await _addTypedWords(tester, provider, 'RF filter，QPL-7421、射频滤波器, Omi');
+
+    expect(provider.added, [
+      ['RF filter', 'QPL-7421', '射频滤波器', 'Omi'],
+    ]);
+  });
+
   testWidgets('words already in the list clear the field without an error', (tester) async {
     final provider = _RefusingUserProvider(vocabulary: ['Omi', 'Callie']);
     addTearDown(provider.dispose);
