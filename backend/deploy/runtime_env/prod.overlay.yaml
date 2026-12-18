@@ -62,8 +62,10 @@ overlay:
     backend-listen:
       env:
         # SCA-3656 live-admission graduation (David GO 2026-12-18): reserve batch_live_v1 for retained
-        # live captures before background STT retirement. Rollback: set false on the four Cloud Run
-        # services, backend-listen and pusher, then drain. Background pause separately rolls back with
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
         # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
         BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -363,8 +365,10 @@ overlay:
     pusher:
       env:
         # SCA-3656 live-admission graduation (David GO 2026-12-18): reserve batch_live_v1 for retained
-        # live captures before background STT retirement. Rollback: set false on the four Cloud Run
-        # services, backend-listen and pusher, then drain. Background pause separately rolls back with
+        # live captures before background STT retirement. Rollback: close new admission with the batch
+        # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+        # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+        # services, backend-listen and pusher. Background pause separately rolls back with
         # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
         BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -758,8 +762,10 @@ overlay:
             version: latest
         env:
           # SCA-3656 live-admission graduation (David GO 2026-12-18): reserve batch_live_v1 for retained
-          # live captures before background STT retirement. Rollback: set false on the four Cloud Run
-          # services, backend-listen and pusher, then drain. Background pause separately rolls back with
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
           # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           # Superwall: the webhook (backend) holds each first report in this queue for the app's transaction id;
@@ -1323,8 +1329,10 @@ overlay:
             version: latest
         env:
           # SCA-3656 live-admission graduation (David GO 2026-12-18): reserve batch_live_v1 for retained
-          # live captures before background STT retirement. Rollback: set false on the four Cloud Run
-          # services, backend-listen and pusher, then drain. Background pause separately rolls back with
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
           # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
@@ -1889,8 +1897,10 @@ overlay:
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           # SCA-3656 live-admission graduation (David GO 2026-12-18): reserve batch_live_v1 for retained
-          # live captures before background STT retirement. Rollback: set false on the four Cloud Run
-          # services, backend-listen and pusher, then drain. Background pause separately rolls back with
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
           # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
@@ -2378,8 +2388,10 @@ overlay:
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           # SCA-3656 live-admission graduation (David GO 2026-12-18): reserve batch_live_v1 for retained
-          # live captures before background STT retirement. Rollback: set false on the four Cloud Run
-          # services, backend-listen and pusher, then drain. Background pause separately rolls back with
+          # live captures before background STT retirement. Rollback: close new admission with the batch
+          # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
+          # pending registrations and first-WAL proofs drain, then set this flag false on the four Cloud Run
+          # services, backend-listen and pusher. Background pause separately rolls back with
           # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
