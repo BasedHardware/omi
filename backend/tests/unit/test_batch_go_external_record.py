@@ -143,7 +143,8 @@ def _reserve_record(monkeypatch, store, uid, during_stage=None):
     monkeypatch.setattr(
         live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), False))
     )
-    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **kw: ['fixture'])
+    chunk = {'bucket': 'fixture', 'path': 'fixture', 'generation': 1, 'timestamp': 100.0, 'size': 4 * RATE}
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **kw: [chunk])
     monkeypatch.setattr(live, 'retained_record_units', retained)
     return content, segment, pending, staged, target
 
