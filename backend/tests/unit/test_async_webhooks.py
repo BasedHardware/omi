@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import socket
+import sys
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
@@ -549,6 +550,57 @@ class TestConversationCreatedCircuitOpenDlq:
             await webhooks_module.conversation_created_webhook("uid-1", self._memory())
 
         webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_refused_dispatch_permit_skips_dlq(self, monkeypatch):
+        """A payload stored instead of sent must pass the same privacy dispatch check."""
+        import types
+
+        blocked = type('BatchPrivacyBlocked', (Exception,), {})
+        permit = MagicMock()
+        permit.at_dispatch_async = AsyncMock(side_effect=blocked('refused'))
+        dispatch = MagicMock()
+        dispatch.get.return_value = permit
+        cert = types.ModuleType('database.batch_privacy_cert')
+        cert._DISPATCH = dispatch
+        cert.BatchPrivacyBlocked = blocked
+        monkeypatch.setitem(sys.modules, 'database.batch_privacy_cert', cert)
+        build = MagicMock(return_value={"id": "conversation-1"})
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", build
+        ):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        permit.at_dispatch_async.assert_awaited_once()
+        build.assert_not_called()
+        webhooks_module.enqueue_dev_webhook_dlq.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_circuit_open_allowed_dispatch_permit_enqueues_and_releases_hold(self, monkeypatch):
+        import types
+
+        hold = MagicMock()
+        permit = MagicMock()
+        permit.at_dispatch_async = AsyncMock(return_value=hold)
+        dispatch = MagicMock()
+        dispatch.get.return_value = permit
+        cert = types.ModuleType('database.batch_privacy_cert')
+        cert._DISPATCH = dispatch
+        cert.BatchPrivacyBlocked = type('BatchPrivacyBlocked', (Exception,), {})
+        monkeypatch.setitem(sys.modules, 'database.batch_privacy_cert', cert)
+        mock_cb = MagicMock()
+        mock_cb.allow_request.return_value = False
+
+        with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
+            "utils.webhooks._build_conversation_webhook_payload_sync", return_value={"id": "conversation-1"}
+        ):
+            await webhooks_module.conversation_created_webhook("uid-1", self._memory())
+
+        hold.close.assert_called_once_with()
+        webhooks_module.enqueue_dev_webhook_dlq.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_circuit_open_payload_build_failure_does_not_raise(self):

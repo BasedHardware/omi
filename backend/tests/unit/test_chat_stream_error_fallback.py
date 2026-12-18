@@ -764,3 +764,14 @@ def test_v2_messages_still_streams_when_time_zone_sync_fails(chat_environment, m
     assert response.status_code == 200
     assert _decode_done_frame(response.text)['text'] == 'Zoned reply'
     assert seen == {'client_tz': None}
+
+
+def test_build_stream_error_reply_failed_persist_leaves_no_dangling_session_id(chat_environment):
+    _, _, chat_utils, chat_db, _ = chat_environment
+    chat_db.add_message.side_effect = RuntimeError('firestore down')
+    chat_db.add_message_to_chat_session = MagicMock()
+
+    with pytest.raises(RuntimeError, match='firestore down'):
+        chat_utils.build_stream_error_reply('test-uid', chat_session=SimpleNamespace(id='sess-1'))
+
+    chat_db.add_message_to_chat_session.assert_not_called()

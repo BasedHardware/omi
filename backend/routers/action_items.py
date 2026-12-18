@@ -341,7 +341,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
-            if data.get('completed') is True or data.get('deleted') is True:
+            if data.get('completed') is True:
                 # The committed write alone proves the reminder must not fire:
                 # cancel it without the follow-up read (best-effort).
                 try:

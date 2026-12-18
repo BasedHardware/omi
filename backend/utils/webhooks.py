@@ -325,6 +325,22 @@ def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> 
     return payload
 
 
+async def _authorize_unsent_dispatch() -> None:
+    """Run the batch-privacy dispatch check a post would have run, for a payload stored instead of sent.
+
+    The check normally runs inside httpx's send hook; a DLQ write never reaches it.
+    Raises BatchPrivacyBlocked when the active permit refuses dispatch.
+    """
+    mod = sys.modules.get('database.batch_privacy_cert')
+    dispatch = getattr(mod, '_DISPATCH', None)
+    permit = dispatch.get() if dispatch is not None else None
+    if permit is None:
+        return
+    hold = await permit.at_dispatch_async()
+    if hold is not None:
+        hold.close()
+
+
 async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Conversation, webhook_url: str):
     """Keep a conversation skipped by an open circuit breaker replayable.
 
@@ -332,6 +348,7 @@ async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Co
     open breaker never gets there, so without this the conversation is lost.
     """
     try:
+        await _authorize_unsent_dispatch()
         payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
     except Exception as e:
         if _is_privacy_blocked(e):
