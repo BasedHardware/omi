@@ -1,3 +1,7 @@
+// Owns the saved-recordings route to the user's own live STT server: drained pendant audio in the
+// phone-drain custody lane is streamed one recording per WebSocket and committed through the WAL
+// ledger only after the server's Done. It never uploads audio to Omi and never deletes custody bytes
+// (INV-CAP-1: the ledger stays the only owner; see README.md beside this file).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
