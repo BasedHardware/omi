@@ -271,3 +271,17 @@ def test_v3_chain_changes_select_isolated_router_tests(selector, source):
     assert set(ISOLATED_ROUTER_TESTS) <= set(selector['all_tests'])
     selected, _reason = selector['tests_for_changed_paths']([source], selector['all_tests'])
     assert set(ISOLATED_ROUTER_TESTS) <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ('source', 'regression'),
+    [
+        ('backend/utils/batch_pipeline/pump.py', 'tests/unit/test_batch_read_origin_thread_hops.py'),
+        ('backend/utils/conversations/search.py', 'tests/unit/test_paid_user_conversation_unlock_recovery.py'),
+    ],
+)
+def test_queue_regressions_are_selected_on_the_pr(selector, source, regression):
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+
+    assert regression in selected
+    assert len(selected) < len(selector['all_tests'])

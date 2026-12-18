@@ -206,6 +206,28 @@ describe('Account billing keeps paid identity separate from the allowance', () =
     );
   });
 
+  it('passes a legacy code to annual Checkout from the Basic plan grid', async () => {
+    vi.stubGlobal(
+      'open',
+      vi.fn(() => ({} as Window)),
+    );
+    try {
+      mocks.subscription = { plan: 'basic', status: 'active', is_unlimited: false };
+      render(<SettingsPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'See plans' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Unlimited Annual/ }));
+      fireEvent.change(screen.getByRole('textbox', { name: /Promotion code/ }), {
+        target: { value: 'ANNUAL-GIFT' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
+      await waitFor(() =>
+        expect(mocks.checkout).toHaveBeenCalledWith('price_unlimited', 'ANNUAL-GIFT'),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('routes a non-Stripe granted Plus plan through checkout-session instead of upgrade-subscription', async () => {
     const openSpy = vi.fn(() => ({} as Window));
     vi.stubGlobal('open', openSpy);

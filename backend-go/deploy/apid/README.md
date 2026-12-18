@@ -537,9 +537,14 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 
 - **P2.** On the sink, 642,614 detail reads carry no `status_poll=1` (476,820 logged rows). At replay time Go refused those at `decodeDetail`. See D1 below for the new shape. None of the guarded `/count` and `/hidden-noise-counts` literals carried `status_poll` on the sink. No status poll carried `source`.
 
+- **Indexed list reads (SCA-7207, #28953) no longer hold P1 or P2** (SCA-9191, 2026-12-18). Go
+  writes the capture poll's compact page under `OMI_INDEXED_LIST_READS_ENABLED`, so P1 follows
+  `backend`'s value (`sameAsApid`) and P2 does not read it. P1 stays at 0 while either
+  `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` or `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` is set
+  on a serving `backend` revision (see the plan's refusals below).
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
-  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
+  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). Recorded-Python corpus: `conversations-read-capture-compact-*`. The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) leaves its body unchanged; for a certified owner Python re-reads each returned row in full, charging the 25,000-document budget one more document per row (at most 1 on the poll), which Go does not: `conversations-read-capture-compact-certified-*` record that path (same body, Go reads fewer documents), and P1 stays held while either transcript-v1 owner variable is set.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision at replay time:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
@@ -914,7 +919,14 @@ write_map() {
    `helm get manifest apid -n prod-omi-backend > MANIFEST.yaml`, then `plan --apid-manifest MANIFEST.yaml`.
    The plan refuses unless that install carries the wave's chart env for every compared name. The
    plan refuses on any of these, against apid's side (the wave's chart env):
-   - set on `backend` while Go assumes it unset: `OMI_INDEXED_LIST_READS_ENABLED`,
+   - `OMI_INDEXED_LIST_READS_ENABLED` on `backend` differing from apid's chart value, for the list
+     route only (`conversation-list-indexed-reads`; P1). The detail route does not read it. Chart
+     env carries `true` from P1 on: roll apid after `backend` serves the flag (#28953), then plan P1;
+   - set on `backend` while P1 serves: `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`,
+     `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` (list route only; P2 and D1 do not read them).
+     With either set, Python re-reads each returned row and charges the list budget for it, which Go
+     does not, so P1 stays at 0 until both are unset (SCA-9191, 2026-12-18);
+   - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
      `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`;

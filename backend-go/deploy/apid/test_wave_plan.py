@@ -992,9 +992,40 @@ def test_conversation_reads_plan_only_when_backend_matches_what_go_assumes(monke
     assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "C1", 10, 0)), "C1") == 0  # inverse open
 
 
+def test_indexed_list_reads_bind_only_the_list_wave():
+    # apid writes P1's compact page as Python does under its own OMI_INDEXED_LIST_READS_ENABLED
+    # (SCA-7207); the detail route never reads it, so P2 and D1 do not compare it.
+    flag = "OMI_INDEXED_LIST_READS_ENABLED"
+    p1 = wave_plan.wave("P1")
+    assert flag in wave_plan.apid_compared_names(p1)
+    assert not any(flag in wave_plan.backend_env_names(wave_plan.wave(n)) for n in ("P2", "D1"))
+    on = matching_backend(p1)
+    assert {"name": flag, "value": "true"} in on["backend-prod-00001"]
+    assert wave_plan.backend_drift(p1, on)[0] == []
+    off = {r: [e for e in entries if e["name"] != flag] for r, entries in on.items()}
+    assert wave_plan.backend_drift(p1, off)[0] == [
+        f"backend-prod-00001 (conversation-list-indexed-reads): {flag} is None on backend, 'true' in apid's chart values"]
+
+
+
+@pytest.mark.parametrize("name", ["OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"])
+def test_transcript_v1_owner_vars_hold_only_p1(name):
+    # SCA-9191 lead decision (2026-12-18): P1 serves only while both owner variables are unset on
+    # every serving backend; P2 and D1 do not read them.
+    p1 = wave_plan.wave("P1")
+    assert name in wave_plan.backend_env_names(p1)
+    assert not any(name in wave_plan.backend_env_names(wave_plan.wave(n)) for n in ("P2", "D1"))
+    on = matching_backend(p1)
+    assert wave_plan.backend_drift(p1, on)[0] == []
+    held = {r: [*entries, {"name": name, "value": "0"}] for r, entries in on.items()}
+    assert wave_plan.backend_drift(p1, held)[0] == [
+        f"backend-prod-00001 (conversation-list-indexed-reads): {name} is set; Go assumes it unset"]
+    with pytest.raises(ValueError, match=f"{name} is set"):
+        wave_plan.plan(snapshot(), "P1", 0, 10, backend_env=held, apid_manifest=installed_manifest(p1["env"]))
+
 @pytest.mark.parametrize("changes, refused", [
     ({"OMI_LIST_READ_MAX_DOCUMENTS": "100"}, "OMI_LIST_READ_MAX_DOCUMENTS is set"),
-    ({"OMI_INDEXED_LIST_READS_ENABLED": "true"}, "OMI_INDEXED_LIST_READS_ENABLED is set"),
+    ({"OMI_INDEXED_LIST_READS_ENABLED": "true"}, "OMI_INDEXED_LIST_READS_ENABLED is 'true' on backend, None in apid"),
     ({"BUCKET_OBJECT_LAKE": "omi-lake"}, "BUCKET_OBJECT_LAKE is non-empty"),
     ({"OMI_LIST_LEAN_SKIP_ENABLED": "off"}, "OMI_LIST_LEAN_SKIP_ENABLED='off' is off"),
     ({"HOME_HIDE_BELOW_FLOOR_ROWS": "0"}, "HOME_HIDE_BELOW_FLOOR_ROWS='0' is off"),

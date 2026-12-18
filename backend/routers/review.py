@@ -10,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 
 from config.open_loops import open_loops_enabled
 from database import candidates, notifications as notification_db, review_changes, review_store
+from database.canonical_apply_errors import CanonicalApplyStateUnavailable
 from database.legal_holds import (
     DestructiveGateTakeover,
     DestructiveOperationInProgress,
@@ -17,6 +18,7 @@ from database.legal_holds import (
 )
 from database.open_loops import get_cards as get_open_loop_cards
 from models.entity_pages import EntitiesResponse, EntityCorrection, EntityPage
+from models.memory_apply import WriterAdmissionError
 from models.open_loops import (
     OPEN_LOOP_ANSWER_STATE,
     OpenLoopAnswerRequest,
@@ -195,9 +197,19 @@ def get_entity_page(entity_id: str, uid: str = ReadUser):
     return _call(entity_pages.get_entity_page, uid, entity_id)
 
 
-@router.post('/v1/entities/{entity_id}/corrections', status_code=204, tags=['entity_pages'])
+@router.post(
+    '/v1/entities/{entity_id}/corrections',
+    status_code=204,
+    tags=['entity_pages'],
+    responses={
+        503: {'description': 'No correction writer is available (detail: entity_correction_writer_unavailable).'}
+    },
+)
 def correct_entity(entity_id: str, correction: EntityCorrection, uid: str = WriteUser):
-    _call(entity_pages.correct_entity, uid, entity_id, correction.text)
+    try:
+        _call(entity_pages.correct_entity, uid, entity_id, correction.text)
+    except (WriterAdmissionError, CanonicalApplyStateUnavailable) as exc:
+        raise HTTPException(status_code=503, detail='entity_correction_writer_unavailable') from exc
     return Response(status_code=204)
 
 

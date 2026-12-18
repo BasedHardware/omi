@@ -1,10 +1,12 @@
 """Pure legacy Stripe entitlement decisions; IO belongs to payment.py.
 
 The adapter resolves prices, fetches replacement subscriptions and supplies the
-clock. Last-delivery-wins, trialing access and past_due→Basic are preserved,
-with one delivery-order rule: a downgrade-shaped event for a subscription that
-Stripe now lists as active paid is a late delivery, and the live state wins
-(#27851).
+clock. Last-delivery-wins, trialing access and past_due→Basic are preserved.
+The one exception to past_due→Basic is the STRIPE_DUNNING_GRACE_ENABLED flag
+(default off): the adapter then projects a payable past_due renewal as paid and
+marks it grace_paid, so it stays downgrade-shaped here. One delivery-order
+rule: a downgrade-shaped event for a subscription that Stripe now lists as
+active paid is a late delivery, and the live state wins (#27851).
 """
 
 from dataclasses import dataclass
@@ -79,9 +81,9 @@ class ResolvedStripeEvent:
     active_paid: Subscription | None = None
     billing_owner_confirmed: bool = False
     schedule_status: str | None = None
-    # Candidate projects a paid plan only via the early-terminal grace (a
-    # canceled snapshot paid through its period end). Stale-downgrade protection
-    # must still see it as a downgrade-shaped candidate.
+    # Candidate projects a paid plan only via a grace: the early-terminal grace
+    # (a canceled snapshot paid through its period end) or the past_due dunning
+    # grace. Stale-downgrade protection must still see it as downgrade-shaped.
     grace_paid: bool = False
     # Stripe events arrive out of order: when active_paid is the event's own
     # subscription, the event is older than the live state. Adopt it too.

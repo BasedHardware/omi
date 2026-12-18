@@ -42,6 +42,7 @@ from database.batch_pipeline_staging import (
     RESULT_RESERVATION_METADATA,
     ResultReservationUnavailable,
     StagedResultURI,
+    note_reservation_candidate,
     result_attach_retirement_enabled,
 )
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
@@ -252,6 +253,8 @@ class ArtifactStore:
         uri = f'gs://{self.bucket_name}/{name}#{generation}'
         if bind and reservation_id:
             bind(item, uri, reservation_id)
+        elif bind and kind == 'results':
+            note_reservation_candidate('upload', uri)
         if (
             kind in {'audio', 'results'}
             and result_key is None
@@ -605,11 +608,8 @@ class ArtifactStore:
             return None
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
         bind = self.bind_result_generation
-        reservation_id = (
-            (blob.metadata or {}).get(RESULT_RESERVATION_METADATA)
-            if bind and result_attach_retirement_enabled()
-            else None
-        )
+        retirement = bind and result_attach_retirement_enabled()
+        reservation_id = (blob.metadata or {}).get(RESULT_RESERVATION_METADATA) if retirement else None
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
         observed = RecoveryObservation(blob)
@@ -623,6 +623,9 @@ class ArtifactStore:
                 payload = self.load_result(item, uri)
             if bind and reservation_id:
                 bind(item, uri, reservation_id)
+            elif bind and not retirement:
+                # Legacy objects have no reservation metadata. Count every authenticated recovery.
+                note_reservation_candidate('recover', uri)
         except ResultReservationUnavailable:
             return None
         except NotFound:

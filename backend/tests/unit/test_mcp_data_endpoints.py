@@ -1381,8 +1381,13 @@ def test_rest_detail_keeps_segment_json_while_the_hosted_tool_defaults_to_lines(
     row = _fat_conversation() | {'apps_results': []}
     row['transcript_segments'][1].update(start=3.0, end=4.0)
     monkeypatch.setattr(rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', lambda *a, **k: row)
-    monkeypatch.setattr(rest, 'populate_speaker_names', lambda *a: None)
-    detail = rest.get_conversation_by_id('conv-1', uid=UID)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda *a, **k: None)
+
+    async def _inline(read, budget):
+        return read()
+
+    monkeypatch.setattr(rest, '_read_within_budget', _inline)
+    detail = asyncio.run(rest.get_conversation_by_id('conv-1', uid=UID))
     assert [segment.id for segment in detail.transcript_segments] == ['seg-1', 'seg-2']
     assert detail.truncated is False
 
@@ -1398,7 +1403,7 @@ def test_rest_invalid_conversation_id_returns_400_without_firestore(bad_id):
         sse.conversations_db, 'get_mcp_conversations_by_id', side_effect=AssertionError("firestore touched")
     ):
         with pytest.raises(HTTPException) as raised:
-            rest.get_conversation_by_id(bad_id, uid=UID)
+            asyncio.run(rest.get_conversation_by_id(bad_id, uid=UID))
     assert raised.value.status_code == 400
 
 

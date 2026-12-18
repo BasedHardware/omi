@@ -180,6 +180,13 @@ checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup
   rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
   flag back off imports the JSON index again in full.
 
+Coverage retry timing lives in `Documents/wal_coverage_waits/` as a per-owner
+`walCoverageWaitsV1.<ownerHash>.json` snapshot and a matching `.jsonl` delta log.
+These files carry no authority to delete audio. Sign-out and account reset clear
+the entire directory. Account deletion clears only that owner's files and legacy
+preference, and startup repeats that cleanup for every tombstoned owner in case
+deletion was interrupted. Purge failures emit `wal_coverage_purge_failed`.
+
 ### Working set (SCA-6336 PR 2)
 
 While the store is the index, the phone ledger holds only its working set in RAM: every
@@ -205,6 +212,8 @@ always loads every row. `wal_working_set.dart` owns it.
   unknown is never zero: the delete keeps the file and the row, and retention defers its pass.
   The orphan census, receipt purges and batch-journal recovery already read every SQLite row,
   every owner.
+- **Census touch hold.** `captureRecordingCensus` starts only after 10 s without a screen touch
+  and pauses while the user touched within 2 s; it delays the scan, never changes what custody keeps.
 - **Confirmed-copy reclaim.** Existing-install retention reclaims cold rows straight in SQLite
   (`file_path=null`, `audio_reclaimed=true`) after their unlink. A hydrate waits out a running pass
   and reads again if one ran meanwhile, so the ledger never adopts, or writes back, a path already
@@ -451,6 +460,8 @@ current custody admission. A merged donor may explicitly retain the file
 locally. A storage integrity refusal keeps the file eligible for daily retry. A queued receipt still leaves the local copy in place while the
 job is processing. Unresolved coverage waits stay out of both individual
 and bulk lookback retirement, including when Release disables new grants.
+The coverage waits live in `WalCoverageFileStore`: a JSON base plus an append-only NDJSON delta log,
+replayed and compacted on load and after 256 appended lines; it changes storage, never a wait's rules.
 
 Each recording remembers that the server's last answer was the record wait
 (`Wal.recordWaitCopy`, saved as `record_wait_copy`) and counts the answers in a
