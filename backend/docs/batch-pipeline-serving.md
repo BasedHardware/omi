@@ -77,8 +77,8 @@ With several serving instances, the periodic ticks (the supervisor and metrics
 scrapes) run maintenance (staging reap, artifact cleanup, enrichment sweep,
 quarantine discovery, lease recovery and the result-ready drain) on one instance
 per 60-second Firestore lease in `{namespace}_leases`. Projection sweeps and
-local samplers stay per instance, unless `BATCH_PIPELINE_SWEEP_LEADER_ONLY=true`
-(default off; on for backend-integration): then a periodic pass runs the
+local samplers stay per instance, except under `BATCH_PIPELINE_SWEEP_LEADER_ONLY`
+(default on; kill switch `false`): a periodic pass runs the
 projection sweep and the follow-up discovery read only on the holder of its own
 60-second `serving_sweep` lease, apart from maintenance so a slow maintenance
 pass never sets the sweep's cadence. Commit and owner wakes, walk-owed and

@@ -1350,8 +1350,12 @@ def sweep_runtime(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sweep_leader_only_sweeps_and_discovers_on_the_lease_holder(monkeypatch, sweep_runtime):
-    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true')
+@pytest.mark.parametrize('flag', [None, 'true'])
+async def test_sweep_leader_only_sweeps_and_discovers_on_the_lease_holder(monkeypatch, sweep_runtime, flag):
+    if flag is None:  # Ship-on: unset is on.
+        monkeypatch.delenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', flag)
     store = MemoryStore()
     leader, follower = _sweep_instance(store), _sweep_instance(store)
     before = _leader_skips()
@@ -1378,7 +1382,7 @@ async def test_sweep_leader_only_sweeps_and_discovers_on_the_lease_holder(monkey
 
 @pytest.mark.asyncio
 async def test_sweep_leader_only_fails_open_on_a_lease_store_error(monkeypatch, sweep_runtime):
-    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true')
+    monkeypatch.delenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', raising=False)
     broken = Mock()
     broken.run.side_effect = RuntimeError('lease store down')
     instances = [_sweep_instance(MemoryStore(), broken) for _ in range(2)]
@@ -1390,12 +1394,9 @@ async def test_sweep_leader_only_fails_open_on_a_lease_store_error(monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('flag', [None, 'false'])
-async def test_sweep_leader_only_off_keeps_every_instance_sweeping(monkeypatch, sweep_runtime, flag):
-    if flag is None:
-        monkeypatch.delenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', raising=False)
-    else:
-        monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', flag)
+@pytest.mark.parametrize('flag', ['false', 'FALSE'])
+async def test_sweep_leader_only_killed_keeps_every_instance_sweeping(monkeypatch, sweep_runtime, flag):
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', flag)
     store = MemoryStore()
     instances = [_sweep_instance(store) for _ in range(2)]
     before = _leader_skips()

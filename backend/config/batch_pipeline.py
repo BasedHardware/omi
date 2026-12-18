@@ -862,13 +862,13 @@ def serving_projection_sweep_enabled() -> bool:
 
 
 def sweep_leader_only_enabled() -> bool:
-    """Default off. On, a periodic serving pass runs the projection sweep and the follow-up discovery
-    read only on the instance holding the ``serving_sweep`` lease; every other instance skips both.
+    """Default on (ops kill switch). A periodic serving pass runs the projection sweep and the follow-up
+    discovery read only on the instance holding the ``serving_sweep`` lease; every other instance skips both.
 
-    Both otherwise run on every serving instance each tick, so their reads grow with the instance
-    count. Commit and owner wakes, walk-owed, targeted and retried follow-ups, the held-owner drain
-    and Record admission stay on every instance. The lease fails open. Rollback: 'false'."""
-    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'false').strip().lower() == 'true'
+    Off, both run on every serving instance each tick, so their reads grow with the instance count.
+    Commit and owner wakes, walk-owed, targeted and retried follow-ups, the held-owner drain and Record
+    admission stay on every instance either way. The lease fails open. Kill switch: 'false'."""
+    return os.getenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true').strip().lower() != 'false'
 
 
 def projection_outbox_enabled() -> bool:
