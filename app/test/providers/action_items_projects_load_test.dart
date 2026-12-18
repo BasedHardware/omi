@@ -34,7 +34,7 @@ void main() {
         DateTime? dueStartDate,
         DateTime? dueEndDate,
       }) async =>
-          ActionItemsResponse(actionItems: []),
+          const ActionItemsResponse(actionItems: []),
       projectsApi: TaskProjectsApi(
         send: (request) async {
           calls++;
