@@ -50,23 +50,45 @@ def test_stale_refresh_and_missing_attempts_reset_recovery(monkeypatch):
     assert gate.healthy_since is None
 
 
-def test_exchange_requires_complete_buckets(monkeypatch):
+@pytest.fixture
+def redis_client(monkeypatch):
     client = fakeredis.FakeRedis()
     monkeypatch.setattr(admission, 'create_bounded_redis_client', lambda _: client)
+    return client
+
+
+def test_exchange_requires_complete_buckets(redis_client):
+    for tick in range(91):
+        assert admission.exchange('a', tick, 10, 0) == ([], [])
+        admission.exchange('b', tick, 2, 1)
+    # Current reports are incomplete until the next interval.
+    assert admission.exchange('a', 91, 5, 1) == ([12] * 90, [1] * 90)
+    ttl = redis_client.ttl('gateway:flex:v2:91')
+    assert isinstance(ttl, int) and 0 < ttl <= 920
+    admission.exchange('b', 91, 7, 2)
+    assert admission.exchange('a', 92, 2, 0) == ([12] * 90, [3] + [1] * 89)
+    redis_client.delete('gateway:flex:v2:91')
+    assert admission.exchange('b', 92, 1, 0) == ([], [])
+
+
+@pytest.mark.parametrize('resumes', [True, False])
+def test_peer_cannot_mask_failed_worker_refresh(redis_client, monkeypatch, resumes):
     clock = MagicMock()
     monkeypatch.setattr(admission, 'time', clock)
-    for tick in range(89):
-        clock.time.return_value = tick * 10
-        assert admission.exchange(10, 0) == ([], [])
-    clock.time.return_value = 890
-    admission.exchange(5, 1)
-    assert admission.exchange(7, 2) == ([12] + [10] * 89, [3] + [0] * 89)
-    ttl = client.ttl('gateway:flex:v1:attempt:89')
-    assert isinstance(ttl, int) and 0 < ttl <= 910
-    clock.time.return_value = 900
-    assert admission.exchange(2, 0) == ([2, 12] + [10] * 88, [0, 3] + [0] * 88)
-    client.delete('gateway:flex:v1:http_429:89')
-    assert admission.exchange(10, 0) == ([], [])
+    gate = admission.Gate()
+    for tick in range(197):
+        clock.monotonic.return_value = tick * 10
+        counts, errors = admission.exchange('a', tick, 10, 0)
+        # B fails before committing tick 98. A fills every bucket.
+        if tick < 98 or (resumes and tick > 98):
+            peer = admission.exchange('b' if tick < 98 else 'restarted', tick, 10, 0)
+            if 99 <= tick <= 189:
+                assert peer == ([], [])
+        gate.observe(counts, errors, tick * 10)
+        # With no return, tick 98 is the first stable anchor. A returning
+        # worker changes membership again at tick 99. Allow 60s for recovery.
+        reopened = 196 if resumes else 195
+        assert gate.allows() == (tick in (97, 98) or tick >= reopened)
 
 
 @pytest.mark.asyncio
@@ -75,13 +97,13 @@ async def test_refresh_publishes_once_and_closes_on_redis_error(monkeypatch):
     monkeypatch.setattr(admission, 'gate', gate)
     calls = []
 
-    def exchange(attempts, failures):
-        calls.append((attempts, failures))
+    def exchange(worker, tick, attempts, failures):
+        calls.append((worker, attempts, failures))
         if len(calls) == 2:
             raise OSError('unavailable')
         return [30] * 90, [1] * 90
 
-    ticks = iter(range(3))
+    ticks = iter(range(4))
 
     async def tick(delay):
         index = next(ticks)
@@ -89,11 +111,13 @@ async def test_refresh_publishes_once_and_closes_on_redis_error(monkeypatch):
         if index == 1:
             assert gate.healthy_since is not None
         if index == 2:
+            assert gate.healthy_since is None
+        if index == 3:
             raise StopAsyncIteration
 
     monkeypatch.setattr(admission, 'exchange', exchange)
     monkeypatch.setattr(admission, 'asyncio', MagicMock(sleep=tick))
     with pytest.raises(StopAsyncIteration):
         await admission.refresh()
-    assert calls == [(30, 1), (0, 0)]
-    assert gate.healthy_since is None
+    assert [call[1:] for call in calls] == [(30, 1), (0, 0), (0, 0)]
+    assert calls[0][0] == calls[1][0] != calls[2][0]

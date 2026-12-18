@@ -3,6 +3,7 @@
 import asyncio
 import time
 from dataclasses import dataclass
+from uuid import uuid4
 
 from prometheus_client import Counter, Gauge
 
@@ -56,32 +57,50 @@ class Gate:
 gate = Gate()
 
 
-def exchange(attempts: int, fallbacks: int) -> tuple[list[int], list[int]]:
-    # One transaction per tick per worker. Expire old buckets even if the fleet stops.
-    tick = int(time.time()) // INTERVAL
+def exchange(worker: str, tick: int, attempts: int, fallbacks: int) -> tuple[list[int], list[int]]:
+    # Each field is one worker's complete report, including idle ticks. Read
+    # only closed ticks so the first publisher never sees a partial fleet.
     pipe = create_bounded_redis_client(0.2).pipeline(transaction=True)
-    for kind, count in (('attempt', attempts), ('http_429', fallbacks)):
-        keys = [f'gateway:flex:v1:{kind}:{tick - i}' for i in range(WINDOW // INTERVAL)]
-        pipe.incrby(keys[0], count)
-        pipe.expire(keys[0], WINDOW + INTERVAL)
-        pipe.mget(keys)
-    _, _, totals, _, _, errors = pipe.execute()
-    if None in totals or None in errors:
-        # Cold start, eviction or a gap in collection. Never impute a zero rate.
+    key = f'gateway:flex:v2:{tick}'
+    pipe.hset(key, worker, f'{attempts} {fallbacks}')
+    pipe.expire(key, WINDOW + 2 * INTERVAL)
+    for offset in range(1, WINDOW // INTERVAL + 2):
+        pipe.hgetall(f'gateway:flex:v2:{tick - offset}')
+    _, _, *reports = pipe.execute()
+
+    # Anchor membership one tick before the window. A disappearing worker
+    # must still invalidate the oldest tick, even when all peers kept writing.
+    workers = reports.pop().keys()
+    if worker not in workers and worker.encode() not in workers:
         return [], []
-    return [int(v) for v in totals], [int(v) for v in errors]
+    totals, errors = [], []
+    for bucket in reports:
+        if bucket.keys() != workers:
+            return [], []
+        n = failures = 0
+        for report in bucket.values():
+            count, rejected = report.split()
+            n += int(count)
+            failures += int(rejected)
+        totals.append(n)
+        errors.append(failures)
+    return totals, errors
 
 
 async def refresh() -> None:
+    worker = uuid4().hex
     while True:
         await asyncio.sleep(INTERVAL - time.time() % INTERVAL)
         # Snapshot on the serving event loop. Never replay an ambiguous write.
+        tick = int(time.time()) // INTERVAL
         attempts, fallbacks = gate.attempts, gate.fallbacks
         gate.attempts = gate.fallbacks = 0
         started = time.monotonic()
         try:
-            counts, errors = await run_blocking(db_executor, exchange, attempts, fallbacks)
+            counts, errors = await run_blocking(db_executor, exchange, worker, tick, attempts, fallbacks)
             gate.observe(counts, errors, started)
         except Exception:
             ERRORS.inc()
             gate.healthy_since = None
+            # Break continuity even if Redis committed but the reply was lost.
+            worker = uuid4().hex
