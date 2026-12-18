@@ -324,6 +324,12 @@ env:
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
     value: "true"
+  # SCA-3656: keep background pause at 1%. Release must also enable native
+  # admission on workerd and the external route on the recording drain.
+  - name: GO_BATCH_SESSION_NATIVE_RECORD
+    value: "on"
+  - name: GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE
+    value: "on"
   - name: BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED
