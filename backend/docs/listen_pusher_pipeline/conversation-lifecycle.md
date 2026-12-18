@@ -2,6 +2,15 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Empty recording retention log
+
+After the empty conversation transaction commits, photo cleanup still runs.
+The [retention log](changes/2026-12-18-record-read-cost.md) reports
+`retained_raw_objects=unmeasured` without listing object versions.
+`RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
+Neither mode deletes audio.
+
+
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
@@ -1231,6 +1240,22 @@ before deploying.
 
 Caller deploy order, route requirements and independent rollback are documented
 in [the Gateway caller runbook](../internal-gateway-callers.md).
+
+### Memory call reuse
+
+`MEMORY_MODEL_CALL_REUSE_ENABLED` defaults on. Set it to false to restore the
+[three omitted calls](changes/2026-12-18-memory-call-reuse.md). The
+[first-day speech floor](changes/2026-12-14-first-day-memory-floor.md) and
+[owner grounding and memory hygiene](changes/2026-12-08-conversations-v3-owner-grounding-memory-hygiene.md)
+still govern which observations qualify.
+
+An L1 replay may match the same successful checkpoint from before display translations
+arrived. The rendered prompt, segment identities, timing, owner evidence, rejection
+examples and every other input must match. The profile writer can omit a merge with
+an identical unedited predecessor. Observation intake can reuse a fully validated half
+of a failed batch during its existing split retry. The switch changes no stored keys,
+publication deadlines or service tiers. Track `omi_memory_model_calls_skipped_total{lane,reason}`
+alongside gateway usage.
 
 ### Fresh enrichment queue capacity
 

@@ -30,7 +30,13 @@ ITEM = WorkItem(
     conversation_id='conv-1',
     privacy_generation=0,
 )
-BINDING = SimpleNamespace(owner_id='owner-1', data_protection_level='standard', record_origin=True, native_record=False)
+BINDING = SimpleNamespace(
+    owner_id='owner-1',
+    data_protection_level='standard',
+    record_origin=True,
+    native_record=False,
+    private_cloud_sync_enabled=True,
+)
 RECEIPT = {
     'state': 'persisted',
     'conversation_id': 'conv-1',
@@ -45,8 +51,8 @@ class _Doc:
     def __init__(self, row):
         self.row = row
 
-    def get(self):
-        return SimpleNamespace(to_dict=lambda: self.row)
+    def get(self, **_options):  # the owner's cloud-sync read passes field_paths/transaction
+        return SimpleNamespace(exists=True, to_dict=lambda: self.row)
 
     def collection(self, _name):
         return self
@@ -88,14 +94,18 @@ def world(monkeypatch):
         record_projection_rebuild, 'persist_sync_playback', lambda uid, cid, row: calls.projected.append(cid)
     )
     projector = projection.Projector.__new__(projection.Projector)
+    user = {'private_cloud_sync_enabled': True}
+    # users/{uid} is the owner's sync setting; users/{uid}/conversations/{cid} is the row.
+    owner = SimpleNamespace(get=_Doc(user).get, collection=lambda _name: _Doc(row))
     projector.store = SimpleNamespace(
-        client=SimpleNamespace(collection=lambda _name: _Doc(row)),
+        client=SimpleNamespace(collection=lambda _name: SimpleNamespace(document=lambda _key: owner)),
         settle_deleted_output=lambda *a, **k: None,
         ready=lambda *a, **k: calls.ready.append(a[0]),
     )
     projector.clock = lambda: CAPTURE_AT + 100
     projector.playback = None
     projector.fetch_audio = lambda _item: _wav()
+    calls.user = user
     return projector, calls
 
 
@@ -251,3 +261,38 @@ def test_legacy_upload_keeps_update_in_place(monkeypatch, read_error):
 
     _upload(monkeypatch, blob)
     assert blob.writes == [{'if_generation_match': 0}, {}] and blob.stored == b'\x01\x00' * 8
+
+
+def test_owner_who_turned_sync_off_after_the_receipt_gets_no_playback_audio(world, caplog):
+    # SCA-9622: the receipt asked for audio while sync was on; a delayed or retried follow-up must
+    # re-check the owner's live setting before it stores anything.
+    projector, calls = world
+    calls.user['private_cloud_sync_enabled'] = False
+    with caplog.at_level('INFO', logger=projection.__name__):
+        _finish(projector)
+    assert calls.uploads == [] and calls.projected == []
+    assert calls.ready == ['seg-1']  # closes like a no-survivor input
+    assert 'event=batch_projection_playback outcome=skipped_sync_off' in caplog.text
+
+
+def test_owner_who_turns_sync_off_during_the_audio_fetch_gets_no_playback_audio(world, monkeypatch):
+    # SCA-9622 owner OBJECT: sync flips off while the audio is fetched and sliced. The live re-check
+    # sits at the write boundary, so neither the chunk store nor the playback projection runs.
+    projector, calls = world
+    store = Mock()
+    monkeypatch.setattr(merge_audio, 'store_intake_audio', store)
+    project = Mock()
+    monkeypatch.setattr(record_projection_rebuild, 'persist_sync_playback', project)
+
+    def fetch_then_opt_out(_item):
+        calls.user['private_cloud_sync_enabled'] = False
+        return _wav()
+
+    projector.fetch_audio = fetch_then_opt_out
+    row = projector.store.client.collection('users').document('owner-1').collection('conversations').row
+    transcript = dict(row)
+    _finish(projector)
+    store.assert_not_called()
+    project.assert_not_called()
+    assert calls.uploads == [] and calls.projected == []
+    assert row == transcript and calls.ready == ['seg-1']  # the transcript stays; the unit closes
