@@ -618,6 +618,9 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
+      # set 'on' to resume desktop extraction/maintenance on Flex.
+      OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -2860,6 +2863,8 @@ overlay:
         env:
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
           DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
+          # SCA-4247 2026-12-18: cron daily recap off Flex with the desktop lanes (#29092 falsifier). Rollback: 'on'.
+          OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
