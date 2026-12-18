@@ -129,15 +129,14 @@ PROMQL = re.compile(
     r"|\b[a-zA-Z_:][a-zA-Z0-9_:]*_[a-zA-Z0-9_:]+\s*\{"
 )
 FLAG_EVALUATIONS = "omi_flag_evaluations_total"
-DOMAIN_METRIC = re.compile(r"\bomi_(?!flag_evaluations_total\b)[a-z0-9_:]+")
 INTENT_HELP = (
     "human intent: intent: cohort_feature|experiment|human_dark with approval_ref (event:ev-..., anx:..., "
     "a GitHub PR or issue URL, or R-YYYYMMDD-NN) and review_by or expires_at"
 )
 DEFAULT_OFF_HELP = (
     "default on as ops_kill (fail: open); or lifecycle: rollout with ramp.activation (auto_open_on_deploy, "
-    "or initial_percent >= 1), ramp.samples (PromQL on omi_flag_evaluations_total{flag='<key>'} "
-    f"or an omi_* domain metric) and ramp.done_by; or {INTENT_HELP}"
+    f"or initial_percent >= 1), ramp.samples (PromQL on {FLAG_EVALUATIONS}{{flag='<key>'}}) "
+    f"and ramp.done_by; or {INTENT_HELP}"
 )
 ACTION_ENV_ARG = re.compile(r"--(?:update|set)-env-vars(?:=|\s+)(?:\"([^\"]*)\"|'([^']*)'|([^\s\\]+))", re.S)
 ACTION_ASSIGNMENT = re.compile(r"^\s*([A-Z][A-Z0-9_]+)=([^,\s]+)")
@@ -304,16 +303,12 @@ def _names(entry: dict[str, Any], key: str) -> tuple[str, ...]:
 
 
 def _valid_samples(value: object, names: tuple[str, ...]) -> bool:
-    """PromQL that reads this flag's own path: its omi_flag_evaluations_total series (flag label naming
-    the key or an alias), or an omi_* domain metric. Generic liveness (up, process_*, go_*, container_*,
-    http_requests_total) proves nothing about the flag, so it is refused."""
-    if not isinstance(value, str) or not PROMQL.search(value):
+    """PromQL that reads this flag's own evaluation series (`omi_flag_evaluations_total` with exact
+    `flag="<key>"` or alias match). Generic or unrelated metrics (`up`, `http_*`, or arbitrary `omi_*`)
+    prove nothing about this flag's activation and are refused."""
+    if not isinstance(value, str) or not PROMQL.search(value) or FLAG_EVALUATIONS not in value:
         return False
-    if FLAG_EVALUATIONS in value:
-        return any(
-            re.search(r'\bflag\s*=~?\s*"[^"]*\b' + re.escape(name) + r'\b', value) for name in names
-        )
-    return bool(DOMAIN_METRIC.search(value))
+    return any(re.search(r'\bflag\s*=\s*"' + re.escape(name) + r'"', value) for name in names)
 
 
 def _iso_date(value: object) -> date | None:
@@ -517,7 +512,7 @@ def _validate_ramp(entry: dict[str, Any], label: str, errors: list[str]) -> None
     if "samples" in ramp and not _valid_samples(ramp["samples"], _names(entry, label)):
         errors.append(
             f"{label}: ramp.samples must be a PromQL query that reads the activated path: "
-            f'{FLAG_EVALUATIONS}{{flag="<key>"}} or an omi_* domain metric, never a generic one like sum(up)'
+            f'{FLAG_EVALUATIONS}{{flag="<key>"}} (unrelated or generic metrics are refused)'
         )
     try:
         done_by = date.fromisoformat(ramp["done_by"])

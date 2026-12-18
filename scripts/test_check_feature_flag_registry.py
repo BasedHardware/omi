@@ -2058,17 +2058,27 @@ class AdmissionGate(unittest.TestCase):
         self.assertIn("unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", fast)
         self.assertIn("unregistered feature flag: SYNC_DARK_MODE", fast)
 
-    def test_generic_ramp_samples_fail_and_flag_or_domain_queries_pass(self) -> None:
+    def test_generic_or_unrelated_ramp_samples_fail_and_exact_flag_series_passes(self) -> None:
         for samples in ("sum(up)", 'sum(rate(http_requests_total{job="backend"}[5m]))',
-                        'sum(increase(omi_flag_evaluations_total{flag="OTHER_ENABLED",outcome="on"}[1h]))'):
+                        "sum(rate(omi_http_requests_total[5m])) > 0",
+                        'sum(increase(omi_flag_evaluations_total{flag="OTHER_ENABLED",outcome="on"}[1h]))',
+                        'sum(increase(omi_flag_evaluations_total{flag=~".*",outcome="on"}[1h]))'):
             self.rows = self.rows[:1]
             errors = self.add(admitted("NEW_ROUTE_ENABLED", ramp=activation_ramp(samples=samples)))
             self.assertIn("ramp.samples must be a PromQL query that reads the activated path", errors, samples)
             self.assertIn("ramp.samples must be a PromQL query", self.fast_errors("config/feature-flags.yaml"))
-        for samples in ('sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h]))',
-                        "sum(rate(omi_new_route_served_total[15m])) > 0"):
-            self.rows = self.rows[:1]
-            self.assertEqual("", self.add(admitted("NEW_ROUTE_ENABLED", ramp=activation_ramp(samples=samples))))
+        self.rows = self.rows[:1]
+        self.assertEqual(
+            "",
+            self.add(
+                admitted(
+                    "NEW_ROUTE_ENABLED",
+                    ramp=activation_ramp(
+                        samples='sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h]))'
+                    ),
+                )
+            ),
+        )
 
 
 if __name__ == "__main__":
