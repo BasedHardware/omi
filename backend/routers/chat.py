@@ -1524,6 +1524,11 @@ async def transcribe_voice_message_stream(
         parity_capture.persist()
 
 
+def safe_upload_filename(filename: Optional[str]) -> str:
+    """Strip client directory components for both POSIX and Windows uploads."""
+    return Path(filename.replace("\\", "/")).name if filename else "upload"
+
+
 @router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
 @max_part_size(CHAT_FILE_MAX_PART_SIZE)
 def upload_file_chat(
@@ -1536,7 +1541,7 @@ def upload_file_chat(
     stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
     for file in files:
         # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
@@ -1616,7 +1621,7 @@ def upload_file_chat_v1(
     files_chat = []
     for file in files:
         # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
