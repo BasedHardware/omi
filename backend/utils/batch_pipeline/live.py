@@ -901,6 +901,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
             untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
             now=now,
+            provider_finish=finish_route is not None,
             **go_terminal,
         )
         if go_outcome is not None:

@@ -108,7 +108,7 @@ def cohort(monkeypatch):
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', OWNER)
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid: True)
+    monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external: True)
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
 
 
@@ -1208,3 +1208,136 @@ def test_native_reservation_does_not_open_malformed_fence(monkeypatch, engine, m
     with pytest.raises(GoAdmissionRequired):
         admit(cast(Any, store), [item], binding, NOW, namespace='synthetic', policy=BatchUnitPolicy(batch_enabled=True))
     assert FENCE not in store.rows and store.rows[JOB]['state'] == 'record_pending'
+
+
+@pytest.fixture
+def external_record(cohort, monkeypatch):
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE')
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST')
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    store = store_with(pending_row(record_snapshot={'language': 'en'}))
+    store.rows[PIN]['go_batch_external'] = True
+    store.rows[TARGET]['private_cloud_sync_enabled'] = True
+    return store
+
+
+def external_submit(store):
+    return asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=SEALED.timestamp() + 1)
+    )
+
+
+@pytest.mark.parametrize('engine', ['go', 'to_go'])
+def test_external_record_replays_after_rollback_without_another_post(external_record, monkeypatch, engine):
+    store = external_record
+    store.rows[PIN]['batch_engine'] = engine
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+    from unittest.mock import patch
+
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda h: {'job_id': h, 'status': 'completed'}))
+    # Two units share one claim. Account and pin are two additional point reads
+    # outside the transaction adapter (stubbed by cohort).
+    with patch.object(
+        MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get
+    ) as reads, patch.object(MemoryTransaction, 'put', autospec=True, side_effect=MemoryTransaction.put) as writes:
+        result = external_submit(store)
+        assert (reads.call_count, writes.call_count) == (6, 3)
+    assert result and result['outcome'] == 'go'
+    assert posts[0]['kind'] == 'native_record' and 'content_id' not in posts[0]
+    assert store.rows[PIN]['batch_engine'] == engine
+    monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    store.rows[PIN]['batch_engine'] = 'to_python'
+    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW)) == {
+        'outcome': 'go_completed',
+        'job_id': result['job_id'],
+    }
+    assert len(posts) == 1 and store.rows[JOB]['state'] == 'committed'
+
+
+@pytest.mark.parametrize('raw', [None, 'off', 'ON', 'true', '1', ''])
+def test_external_record_requires_explicit_on(external_record, monkeypatch, raw):
+    if raw is None:
+        monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
+    else:
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', raw)
+    monkeypatch.setattr(external_record, 'run', lambda *a: pytest.fail('off must do no reads'))
+    assert external_submit(external_record) is None
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        'protected',
+        'malformed',
+        'reverse',
+        'epoch',
+        'byok',
+        'deleted',
+        'language',
+        'generation',
+        'old',
+        'bucket',
+        'prior',
+    ],
+)
+def test_external_record_claim_rechecks_authority(external_record, monkeypatch, case):
+    store = external_record
+    if case == 'protected':
+        del store.rows[PIN]['go_batch_external']
+    elif case == 'malformed':
+        store.rows[PIN]['go_batch_external'] = 1
+    elif case == 'reverse':
+        store.rows[PIN]['batch_engine'] = 'to_python'
+    elif case == 'epoch':
+        store.rows[PIN]['batch_engine_epoch'] += 1
+    elif case == 'byok':
+        store.rows[JOB]['policy'] = {'provider_reason': 'byok'}
+    elif case == 'deleted':
+        store.rows[TARGET]['deleted'] = True
+    elif case == 'language':
+        store.rows[TARGET]['language'] = 'fr'
+    elif case == 'generation':
+        store.rows[JOB]['privacy_generation'] += 1
+    elif case == 'old':
+        store.rows[TARGET]['finished_at'] = datetime.fromtimestamp(1, timezone.utc)
+    elif case == 'bucket':
+        monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    elif case == 'prior':
+        store.rows[FENCE] = {'job_id': 'prior'}
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('no submission'))
+    pending = pending_row(record_snapshot={'language': 'en'})
+    assert (
+        asyncio.run(
+            go_native_record.route(store, pending, conversation(), units(), reader(), now=SEALED.timestamp() + 1)
+        )
+        is None
+    )
+    assert store.rows.get(FENCE) == ({'job_id': 'prior'} if case == 'prior' else None)
+
+
+@pytest.mark.parametrize('reason', ['epoch_sealed', 'store'])
+def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record, monkeypatch, reason):
+    import httpx
+
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+
+    def reject(request):
+        return httpx.Response(503, headers={'X-Omi-Session-Rejection': reason})
+
+    with httpx.Client(transport=httpx.MockTransport(reject)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        result = external_submit(external_record)
+    if reason == 'epoch_sealed':
+        assert result is None and not external_record.rows[FENCE]
+        assert go_native_record.MARKER not in external_record.rows[JOB]
+    else:
+        assert result and result['outcome'] == 'go_pending'
+        assert external_record.rows[FENCE]['submit_state'] == 'ambiguous'
