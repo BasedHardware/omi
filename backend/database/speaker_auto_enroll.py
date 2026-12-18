@@ -261,12 +261,11 @@ def update_privacy(
                 **({OWNER_INDEX: [], policy.AUTHORITY_FIELD: {}} if withdrawn else {}),
             }
             pending = owner.get(recurring_voice_privacy.SCRUB_FIELD)
-            # An empty index can still leave transcript links behind when the last profile was revoked,
-            # so it queues a scrub unless one is already pending; an account that never had one skips.
-            needs_scrub = withdrawn and (
-                bool(owner.get(recurring_voices.INDEX)) or (recurring_voices.INDEX in owner and not pending)
-            )
+            revoked_links = owner.get(recurring_voices.REVOKED_LINKS) is True
+            needs_scrub = withdrawn and (bool(owner.get(recurring_voices.INDEX)) or revoked_links)
             if needs_scrub:
+                if revoked_links:
+                    patch[recurring_voices.REVOKED_LINKS] = firestore.DELETE_FIELD
                 pending = recurring_voice_privacy.new_scrub(version + 1, trace_id)
                 patch[recurring_voice_privacy.SCRUB_FIELD] = pending
             certify = enabled and (not owner or bool(ACCOUNT_FIELD_GROUPS[USER_COLLECTION].keys() & updates.keys()))
@@ -289,7 +288,7 @@ def update_privacy(
             ):
                 project_legacy_authority(transaction, client, user, owner, patch, None if owner else False)
             if recurring is not None and owner:
-                recurring_voices.write_profiles(transaction, user, owner, recurring)
+                recurring_voices.write_profiles(transaction, user, owner, recurring, scrub_queued=needs_scrub)
             for ref in people:
                 transaction.update(
                     ref, {policy.POOL_FIELD: firestore.DELETE_FIELD, 'updated_at': datetime.now(timezone.utc)}

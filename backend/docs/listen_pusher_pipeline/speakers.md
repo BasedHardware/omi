@@ -23,8 +23,9 @@ See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
 ## Recurring voice privacy scrub
 
 A privacy opt-out commits consent, revokes indexed recurring profiles and records
-pending transcript cleanup in the same transaction. An empty index creates no
-new job. Read and processing-write filters enforce revocation immediately.
+pending transcript cleanup in the same transaction. An empty index alone creates
+no job. Removing the last profile outside opt-out sets `speaker_recurring_revoked_links`
+so the next opt-out can consume that marker and scrub remaining links once. Read and processing-write filters enforce revocation immediately.
 Synchronous voice profile settings still attempt cleanup inline. If that cleanup
 fails after the commit, a retry or scheduled sweep can pick up the persisted job.
 
