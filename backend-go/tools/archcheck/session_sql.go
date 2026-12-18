@@ -24,16 +24,15 @@ func checkSessionSQL(s source) []string {
 	}
 	var problems []string
 	ast.Inspect(s.file, func(n ast.Node) bool {
-		switch e := n.(type) {
-		case *ast.BinaryExpr:
+		if e, ok := n.(*ast.BinaryExpr); ok {
 			if e.Op != token.ADD {
 				return true
 			}
-		case *ast.BasicLit:
+		} else if e, ok := n.(*ast.BasicLit); ok {
 			if e.Kind != token.STRING {
 				return false
 			}
-		default:
+		} else {
 			return true
 		}
 		sql := strings.ToLower(rawSQL(n))
@@ -54,12 +53,12 @@ func checkSessionSQL(s source) []string {
 // Keep the shape of e.g. WHERE (s.<predicate>) OR (c.uid=...). Never
 // interpret interpolated Go identifiers as SQL keywords or table names.
 func rawSQL(n ast.Node) string {
-	switch e := n.(type) {
-	case *ast.BinaryExpr:
+	if e, ok := n.(*ast.BinaryExpr); ok {
 		if e.Op == token.ADD {
 			return rawSQL(e.X) + rawSQL(e.Y)
 		}
-	case *ast.BasicLit:
+	}
+	if e, ok := n.(*ast.BasicLit); ok {
 		if strings.HasPrefix(e.Value, "`") {
 			return strings.Trim(e.Value, "`")
 		}

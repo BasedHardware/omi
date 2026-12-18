@@ -69,12 +69,12 @@ func clobbersResponse(branch *ast.IfStmt, result string) bool {
 
 func replacesResult(body *ast.BlockStmt, result string) bool {
 	for _, stmt := range body.List {
-		switch a := stmt.(type) {
-		case *ast.AssignStmt:
+		if a, ok := stmt.(*ast.AssignStmt); ok {
 			if len(a.Lhs) == 1 && ident(a.Lhs[0]) == result && ident(a.Rhs[0]) != "nil" {
 				return true
 			}
-		case *ast.ReturnStmt:
+		}
+		if a, ok := stmt.(*ast.ReturnStmt); ok {
 			if len(a.Results) > 0 {
 				last := ident(a.Results[len(a.Results)-1])
 				return last != "nil" && last != result

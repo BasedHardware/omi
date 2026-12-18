@@ -59,10 +59,10 @@ func drainingGuard(branch *ast.IfStmt) bool {
 }
 
 func successStatus(e ast.Expr) bool {
-	switch v := e.(type) {
-	case *ast.SelectorExpr:
+	if v, ok := e.(*ast.SelectorExpr); ok {
 		return v.Sel.Name == "StatusOK"
-	case *ast.BasicLit:
+	}
+	if v, ok := e.(*ast.BasicLit); ok {
 		return v.Value == "200"
 	}
 	return false
@@ -73,14 +73,14 @@ func successStatus(e ast.Expr) bool {
 func freshShutdown(body *ast.BlockStmt) token.Pos {
 	within := map[string]bool{"grace": true}
 	for n := range ast.Preorder(body) {
-		switch v := n.(type) {
-		case *ast.AssignStmt:
+		if v, ok := n.(*ast.AssignStmt); ok {
 			if len(v.Rhs) == 1 && called(v.Rhs[0]) == "WithTimeout" {
 				if c, ok := v.Rhs[0].(*ast.CallExpr); ok && len(c.Args) > 0 && within[ident(c.Args[0])] {
 					within[ident(v.Lhs[0])] = true
 				}
 			}
-		case *ast.CallExpr:
+		}
+		if v, ok := n.(*ast.CallExpr); ok {
 			if called(v) == "Shutdown" && len(v.Args) == 1 && !within[ident(v.Args[0])] {
 				return v.Pos()
 			}
