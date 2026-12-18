@@ -16,6 +16,7 @@ import (
 type BackfillReceipt struct {
 	Content        string   `json:"content_id"`
 	Cancelled      bool     `json:"cancelled"`
+	Terminal       bool     `json:"terminal,omitempty"`
 	PurgeTerminal  bool     `json:"purge_terminal,omitempty"`
 	Found          bool     `json:"found"`
 	Handle         string   `json:"job_id"`
@@ -61,7 +62,10 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
 		return out, nil
 	}
 	out.Found = err == nil
-	out.PurgeTerminal = out.Cancelled && out.JournalSeconds != nil
+	// The CASE yields a non-null sum (including zero) only once every
+	// original key is accounted for and no survivor still awaits projection.
+	out.Terminal = out.JournalSeconds != nil
+	out.PurgeTerminal = out.Cancelled && out.Terminal
 	return out, err
 }
 

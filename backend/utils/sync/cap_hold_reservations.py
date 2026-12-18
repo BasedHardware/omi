@@ -309,7 +309,7 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
         del entries[snapshot.id]
         tx.set(ref, {'entries': entries})
         update: dict[str, Any] = {'go_usage_job': handle}
-        if receipt.get('cancelled') and not receipt['projected']:
+        if receipt.get('projected') is False:
             update.update(state='retained', next_attempt_at=RETAINED_NEXT_ATTEMPT_AT)
         tx.update(snapshot.reference, update)
         return True

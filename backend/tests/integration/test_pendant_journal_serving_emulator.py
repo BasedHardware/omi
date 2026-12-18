@@ -350,7 +350,40 @@ async def test_go_staging_registers_erasure_before_send_and_acknowledges_origina
     root.update({'generation': gen + 1})
     with pytest.raises(IntakeDenied):
         await poll()
-    root.update({'generation': gen})
+    root.update({'generation': gen, 'state': 'revoked'})
+    with pytest.raises(IntakeDenied):
+        await poll()
+    root.update({'state': 'open'})
+    from database.batch_pipeline_privacy import PRIVACY_COLLECTION
+    from database.legal_holds import DestructiveOperationInProgress
+    from database.monthly_usage_totals import UsagePublicationRootMissing
+
+    privacy = client.collection(PRIVACY_COLLECTION).document(root.id)
+    privacy.set({'generation': (gen >> 24) + 1}, merge=True)
+    with pytest.raises(IntakeDenied):
+        await poll()
+    privacy.set({'generation': gen >> 24}, merge=True)
+    deletion = client.collection('account_deletions').document(uid)
+    deletion.set({'wipe_status': 'running'})
+    with pytest.raises(DestructiveOperationInProgress):
+        await poll()
+    deletion.delete()
+    user = owner.get().to_dict()
+    owner.delete()
+    with pytest.raises(UsagePublicationRootMissing):
+        await poll()
+    owner.set(user)
+    if purge_seconds is None:
+        owner.update({'subscription.current_period_end': 1})
+    else:
+        owner.update({'store_recording_permission': False, 'private_cloud_sync_enabled': False})
+    with pytest.raises(IntakeDenied):
+        service.capability(uid, source)
+    work.update({'batch_job': 'another'})
+    with pytest.raises(RuntimeError, match='journal work changed'):
+        await poll()
+    work.update({'batch_job': handle})
+    assert pending.reference.get().exists
     assert not list(owner.collection('hourly_usage').stream())
     if purge_seconds == 0:
         await poll()
@@ -401,8 +434,11 @@ def test_go_hold_usage_and_reservation_replay_after_failed_erase(serving, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('projected,seconds', [(False, 0), (False, 2), (True, 2)])
-async def test_purged_hold_releases_once_after_rollback(serving, monkeypatch, projected, seconds):
+@pytest.mark.parametrize(
+    'cancelled,projected,seconds',
+    [(True, False, 0), (True, False, 2), (True, True, 2), (False, False, 2), (False, False, 0)],
+)
+async def test_terminal_hold_releases_once_after_rollback(serving, monkeypatch, cancelled, projected, seconds):
     from contextlib import nullcontext
     from database import llm_usage, fsr_read_cache
     from utils.batch_pipeline import cap_hold_admission, go_session
@@ -424,7 +460,8 @@ async def test_purged_hold_releases_once_after_rollback(serving, monkeypatch, pr
         content_id=cap_hold_admission.held_content_id(uid, ref.id),
         job_id=handle,
         found=True,
-        cancelled=True,
+        cancelled=cancelled,
+        failed=False,
         projected=projected,
         seconds=seconds,
     )
@@ -433,7 +470,7 @@ async def test_purged_hold_releases_once_after_rollback(serving, monkeypatch, pr
     monkeypatch.setattr(go_session, 'backfill_receipt', lambda *args: receipt.copy())
     assert not await cap_hold_recovery.finish_handoff(uid, ref.get())
     assert entries.get().get('entries') and not erased
-    receipt['purge_terminal'] = True
+    receipt['purge_terminal' if cancelled else 'terminal'] = True
     owner.delete()
     assert not await cap_hold_recovery.finish_handoff(uid, ref.get())
     assert entries.get().get('entries') and not erased

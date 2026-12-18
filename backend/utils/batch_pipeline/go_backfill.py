@@ -77,7 +77,11 @@ def terminal_hold(uid, content_id, handle):
     if row.get('cancelled') is True:
         terminal = row.get('purge_terminal') is True and type(row.get('projected')) is bool
     else:
-        terminal = row.get('projected') is True or (row.get('failed') is True and seconds == 0)
+        terminal = (
+            row.get('projected') is True
+            or (row.get('failed') is True and seconds == 0)
+            or (row.get('terminal') is True and row.get('projected') is False and row.get('failed') is False)
+        )
     if (
         row.get('found') is True
         and row.get('job_id') == handle
@@ -105,7 +109,8 @@ def settle_journal(repo, uid, key, dispatch, handle):
     row = receipt(uid, dispatch.id)
     seconds = row.get('journal_seconds')
     if (
-        row.get('job_id') != handle
+        row.get('found') is not True
+        or row.get('job_id') != handle
         or type(seconds) not in (float, int)
         or not math.isfinite(seconds)
         or not 0 <= seconds <= 128 * 7200
@@ -121,7 +126,7 @@ def settle_journal(repo, uid, key, dispatch, handle):
     }
 
     def debit(tx):
-        repo.check_owner(tx, key)
+        repo.check_settlement(tx, uid, key)
         ledger = work.get(transaction=tx).to_dict() or {}
         if ledger.get('state') != 'admitted' or ledger.get('batch_job') != handle or ledger.get('key') != key.payload:
             raise RuntimeError('journal work changed')

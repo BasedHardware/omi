@@ -154,13 +154,13 @@ func TestJournalUsageOnlyChargesInsertingWorkAfterProjection(t *testing.T) {
 		if _, _, err := s.AdmitUpload(ctx, a, session.UploadHandle(d.Keys), []session.Chunk{c, failed}, d); err != nil {
 			return err
 		}
-		if pending, err := s.Backfill(ctx, a, content); err != nil || pending.JournalSeconds != nil {
+		if pending, err := s.Backfill(ctx, a, content); err != nil || pending.Terminal || pending.JournalSeconds != nil {
 			t.Errorf("pending %+v %v", pending, err)
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state=CASE WHEN chunk_key=$2 THEN 'complete' ELSE 'failed' END, speech_seconds=3.25,result='{}' WHERE uid=$1`, uid, key); err != nil {
 			return err
 		}
-		if pending, err := s.Backfill(ctx, a, content); err != nil || pending.JournalSeconds != nil {
+		if pending, err := s.Backfill(ctx, a, content); err != nil || pending.Terminal || pending.JournalSeconds != nil {
 			t.Errorf("unpublished %+v %v", pending, err)
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE sessions SET conversation_id='published' WHERE uid=$1`, uid); err != nil {
@@ -173,9 +173,16 @@ func TestJournalUsageOnlyChargesInsertingWorkAfterProjection(t *testing.T) {
 		}
 		for id, want := range map[string]float64{content: 3.25, d.ContentID: 0} {
 			row, err := s.Backfill(ctx, a, id)
-			if err != nil || row.JournalSeconds == nil || *row.JournalSeconds != want || row.Seconds != 0 {
+			if err != nil || !row.Terminal || row.JournalSeconds == nil || *row.JournalSeconds != want || row.Seconds != 0 {
 				t.Errorf("settled %+v %v", row, err)
 			}
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET metadata=jsonb_build_object('hold_content',$2::text) WHERE uid=$1`, uid, content); err != nil {
+			return err
+		}
+		mixed, err := s.Backfill(ctx, a, content)
+		if err != nil || !mixed.Terminal || mixed.Projected || mixed.Failed || mixed.Seconds != 3.25 {
+			t.Errorf("mixed hold %+v %v", mixed, err)
 		}
 		return nil
 	})
