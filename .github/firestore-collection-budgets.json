@@ -846,8 +846,8 @@
       "reads_per_unit_budget": 16401,
       "reads_per_day_budget": 4723488,
       "basis": "planning-bound",
-      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and aborts without streaming if count > 16384; otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
-      "reviewed": "2026-12-11"
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and never streams if count > 16384 (SCA-5987: it then runs the bounded active-ring head census in the same snapshot, whose job, queue, control and authority point reads share the MAX_POINTS=8192 cap and stop at BOUNDED_MAX_UNITS=1024 reachable units, so a pass stays <= 17 + 8192 reads); otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
+      "reviewed": "2026-12-17"
     },
     {
       "site": "backend/utils/batch_pipeline/claimable_ready.py",

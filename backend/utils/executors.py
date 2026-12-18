@@ -5,6 +5,7 @@ Provides shared executors with strict separation (bulkhead pattern):
   small session/code cache reads. Must never starve — gates every request.
 - quiet_replay_executor: bounded quiet-check replay leaves, separate from the DB coordinator.
 - db_executor: Firestore CRUD and Redis data mutations. High volume, moderate latency.
+- mcp_auth_executor: hosted MCP POST authentication, isolated from tool calls and batch sweeps.
 - conversation_list_executor: deadline-bounded conversation list scans and row preparation.
 - record_barrier_executor: pusher recording custody transactions, isolated from
   integrations and webhook DB work even during Firestore retries.
@@ -290,6 +291,13 @@ critical_executor = MonitoredThreadPoolExecutor(
 db_executor = MonitoredThreadPoolExecutor(
     name="db", max_workers=int(os.getenv('PUSHER_DB_EXECUTOR_WORKERS', '32')), thread_name_prefix="db"
 )
+mcp_auth_executor = MonitoredThreadPoolExecutor(
+    name="mcp_auth",
+    max_workers=int(os.getenv('MCP_AUTH_EXECUTOR_WORKERS', '4')),
+    max_queue_size=int(os.getenv('MCP_AUTH_EXECUTOR_QUEUE', '4')),
+    wait_on_saturation=True,
+    thread_name_prefix="mcp_auth",
+)
 # List row decoding can outlive the HTTP request and cannot be cancelled once
 # it enters a synchronous Firestore or correction-overlay call. Keep those
 # abandoned reads away from the DB pool used to finalize their successful prefix.
@@ -485,6 +493,7 @@ _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
     db_executor,
+    mcp_auth_executor,
     conversation_list_executor,
     free_allowance_executor,
     read_cache_shadow_executor,

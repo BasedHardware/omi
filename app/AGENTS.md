@@ -15,7 +15,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 `pubspec.yaml` (`1.0.543+992`) is the local placeholder. Codemagic uses store history and seeds from pubspec only if empty. Automatic Shorebird builds use even iOS and odd Android numbers. Analytics and Crashlytics use `OMI_BUILD_NUMBER`.
 
 ### Release
-Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** `.github/agent-docs/mobile-release-process.md`.
+Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** Dart-only fixes ship OTA (Shorebird, hours, no store review). `.github/agent-docs/mobile-release-process.md`.
 
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.

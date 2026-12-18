@@ -152,7 +152,7 @@ func tenantArgs(name string) []any {
 	case "heldAudio":
 		return []any{"u1"}
 	case "release":
-		return []any{"u1", false, 10.0, int64(0)}
+		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate}
 	default:
 		return []any{"u1", "hp7-0", "token"}
 	}
