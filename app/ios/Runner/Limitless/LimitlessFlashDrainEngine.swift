@@ -391,10 +391,13 @@ struct LimitlessFragmentAssembler {
         }
         buffer[index, default: [:]][seq] = payload
         guard let fragments = buffer[index] else { return nil }
-        let ordered = (0 ..< numFrags).compactMap { fragments[$0] }
-        guard ordered.count == numFrags else { return nil }
+        var message = Data()
+        for seq in 0 ..< numFrags {
+            guard let part = fragments[seq] else { return nil }
+            message.append(part)
+        }
         buffer.removeValue(forKey: index)
-        return ordered.reduce(into: Data()) { $0.append($1) }
+        return message
     }
 
     mutating func reset() { buffer.removeAll() }
