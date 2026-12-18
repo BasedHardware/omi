@@ -18,8 +18,8 @@ owners and new recordings.
 
 The sequence, the same for both arms. An owner's silence starts when their newest pendant row
 ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
-after step 2, and a further step every 14 days, each in the 10:00 hour of the owner's stored time
-zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
+after step 2, and a further step every 14 days, each between 10:00 and 13:59 in the owner's stored
+time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
 sequence, records ``Wear Reactivation Recorded`` when a step had been taken, and starts over from
 that row (a later silence begins at step 1). A step is not taken, and is looked at again later,
 when notifications are off, there is no push token or time zone, another wear push went in the
@@ -88,7 +88,7 @@ FEATURE_PROPERTY = f'$feature/{REACTIVATION_FLAG_KEY}'
 # Steps per UTC day, both arms together: the launch's first day, and the most the rule's payload
 # may ask for. Raise the day's cap with the rule (``--payload '{"daily_cap": 10000}'``), not here.
 DEFAULT_DAILY_CAP = 3000
-MAX_DAILY_CAP = 10000
+MAX_DAILY_CAP = 30000
 
 SILENT_AFTER = timedelta(hours=72)
 STEP_GAPS = (timedelta(days=4), timedelta(days=7))
@@ -96,7 +96,10 @@ LATER_GAP = timedelta(days=14)
 # A step goes out some minutes into its 10:00 hour, so the next is looked at from a little before
 # the full gap: the 10:00 hour that many days later.
 GAP_SLACK = timedelta(hours=2)
+# A step goes out from 10:00 to 13:59 where the owner is. Owners who took a step the same morning
+# fall due together (thousands in one time zone), and one hour is four passes.
 SEND_LOCAL_HOUR = 10
+SEND_LOCAL_HOURS = 4
 
 # The 24 to 72 h silent-device push's gap (silent_device_push.MIN_GAP; a test pins the two).
 OLD_PUSH_GAP = timedelta(days=7)
@@ -301,7 +304,7 @@ def _epoch_time(epoch: int) -> datetime:
 
 
 def in_send_hour(at: datetime, zone: pytz.BaseTzInfo) -> bool:
-    return at.astimezone(zone).hour == SEND_LOCAL_HOUR
+    return SEND_LOCAL_HOUR <= at.astimezone(zone).hour < SEND_LOCAL_HOUR + SEND_LOCAL_HOURS
 
 
 def next_send_hour(after: datetime, zone: pytz.BaseTzInfo) -> datetime:

@@ -364,7 +364,7 @@ def test_the_rule_is_the_switch_and_carries_the_cap(world: World) -> None:
     assert push.settings() == (push.MODE_ON, 10000)
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload='{"daily_cap": 999999}')
     assert push.settings() == (push.MODE_ON, push.MAX_DAILY_CAP)
-    assert push.DEFAULT_DAILY_CAP == 3000 and push.MAX_DAILY_CAP == 10000
+    assert push.DEFAULT_DAILY_CAP == 3000 and push.MAX_DAILY_CAP == 30000
 
 
 @pytest.mark.parametrize('payload', ['{', '[]', '{"daily_cap": "many"}', '{"daily_cap": true}', '{"daily_cap": -5}'])
@@ -559,6 +559,18 @@ def test_step_one_waits_for_72_hours_and_the_10_oclock_hour(world: World) -> Non
     assert world.next_at(TEST_UID) == NOW.replace(minute=0) + timedelta(days=1)
     world.now = NOW + timedelta(days=1)
     assert world.run()['sent:r1'] == 1
+
+
+@pytest.mark.parametrize(('hours_after_ten', 'sent'), [(0, True), (3.9, True), (4, False), (-0.2, False)])
+def test_a_step_goes_out_from_10_to_13_59_local(world: World, hours_after_ten: float, sent: bool) -> None:
+    """A morning's wave has sixteen passes to go out in. Outside them the owner waits for the next 10:00."""
+    ten = NOW.replace(minute=0)
+    world.add(TEST_UID, silent_hours=120)
+    world.now = ten + timedelta(hours=hours_after_ten)
+    outcomes = world.run()
+    assert (outcomes['sent:r1'] == 1) is sent and (outcomes['moved_to_send_hour'] == 1) is not sent
+    if not sent:
+        assert world.next_at(TEST_UID) == ten + timedelta(days=1 if hours_after_ten > 0 else 0)
 
 
 def test_an_owner_wearing_again_before_step_one_is_left_alone(world: World) -> None:

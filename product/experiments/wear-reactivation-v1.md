@@ -33,8 +33,8 @@ recordings.
 
 ## Steps
 
-Counted from the end of the owner's newest pendant recording. Each goes out in the 10:00 hour of
-the owner's stored time zone.
+Counted from the end of the owner's newest pendant recording. Each goes out between 10:00 and
+13:59 in the owner's stored time zone, at 10:00 unless that hour's passes had no time for it.
 
 | Step | When | `step_id` | Title | Body | Opens |
 |---|---|---|---|---|---|
@@ -97,7 +97,7 @@ The Omi rule `wear-reactivation-v1` in the flag store:
 | active, variant `on` | the sequence runs |
 
 Payload `{"daily_cap": N}` sets the steps per UTC day, both arms together: 3,000 without a
-payload, at most 10,000. About nine in ten steps are pushes.
+payload, at most 30,000. About nine in ten steps are pushes.
 
 One step per owner per local day. While more owners wait for step 1 than the day has room for (the
 launch), each is let in that day by a draw with the same odds in every time zone, and the rest wait
@@ -105,6 +105,11 @@ for their next 10:00. Owners already in the sequence are not drawn: they keep th
 
 Launch: dry run for a day of passes, then on at 3,000 a day, then towards 10,000 a day while FCM
 errors and lost push tokens stay flat.
+
+The first steps went out from the Studio on 2026-12-17 and 18, before the server took over, so
+about 18,000 owners fall due for step 2 on the same UTC day (2026-12-22), about 3,600 of them in
+one time zone's morning. That is why the ceiling is above 10,000 and a step has four hours to go
+out in.
 
 ## Events
 
