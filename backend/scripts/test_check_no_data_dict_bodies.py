@@ -22,6 +22,11 @@ class BodyTests(unittest.TestCase):
             with self.subTest(annotation=annotation):
                 self.assertTrue(self.scan(f'@router.post("/")\ndef route(*, data: {annotation}): pass'))
 
+    def test_qualified_dictionary(self):
+        for annotation in ('typing.Dict[str, Any]', 'typing.Dict', 'builtins.dict[str, Any]'):
+            with self.subTest(annotation=annotation):
+                self.assertTrue(self.scan(f'@router.post("/")\ndef route(data: {annotation}): pass'))
+
     def test_model_and_nonroute(self):
         self.assertFalse(self.scan('@router.post("/")\ndef route(data: Request): pass\ndef helper(data: dict): pass'))
 

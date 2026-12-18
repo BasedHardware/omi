@@ -37,16 +37,14 @@ def _has_data_dict_arg(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     # so a `def route(*, data: dict)` cannot bypass the gate.
     all_args = list(node.args.args) + list(node.args.kwonlyargs) + list(node.args.posonlyargs)
     for arg in all_args:
+        if arg.arg != "data":
+            continue
         ann = arg.annotation
-        if arg.arg == "data" and isinstance(ann, ast.Name) and ann.id in {"dict", "Dict"}:
+        root = ann.value if isinstance(ann, ast.Subscript) else ann
+        # Both imported Dict and qualified typing.Dict remain free-form bodies.
+        if isinstance(root, ast.Name) and root.id in {"dict", "Dict"}:
             return True
-        # also catch data: Dict / dict[str, ...]
-        if (
-            arg.arg == "data"
-            and isinstance(ann, ast.Subscript)
-            and isinstance(ann.value, ast.Name)
-            and ann.value.id in ("dict", "Dict")
-        ):
+        if isinstance(root, ast.Attribute) and root.attr in {"dict", "Dict"}:
             return True
     return False
 
