@@ -580,7 +580,12 @@ export function profitBases(
     profit: m.prepaidBasisMonthlySoftwareProfitUsd7d,
     margin: m.prepaidBasisGrossMarginPct7d,
   };
-  return m.profitHeadlineBasisVersion === PROFIT_BASIS
+  // The new basis heads only when the view names it and its 7-day figures are present.
+  const switched =
+    m.profitHeadlineBasisVersion === PROFIT_BASIS &&
+    prepaid.profit != null &&
+    prepaid.margin != null;
+  return switched
     ? { headline: prepaid, side: previous }
     : { headline: previous, side: prepaid };
 }

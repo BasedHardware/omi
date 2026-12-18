@@ -541,6 +541,53 @@ def test_prepaid_term_amortizes_list_price_and_stops_on_ended_at_not_canceled_at
     assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], day_end) == 0.0
 
 
+def test_prepaid_code_without_a_trial_runs_to_cancel_at_while_the_book_carries_zero():
+    ps = load('pull_stripe')
+    # prepaid_code_redemption.py: a 100%-off promotion code and cancel_at, no trial.
+    sub = make_sub(
+        'pc',
+        created='2026-12-01',
+        trial_start='2026-12-01',
+        trial_end='2026-12-01',
+        interval='year',
+        unit_amount=26991,
+        status='active',
+        percent_off=100,
+    )
+    sub['trial_start'] = sub['trial_end'] = None
+    sub['metadata'] = {'prepaid_code_redemption': '1'}
+    sub['start_date'] = utc_ts('2026-12-01')
+    sub['cancel_at'] = utc_ts('2027-03-01')
+    term = ps.prepaid_term(sub)
+    assert ps.prepaid_revenue_day([term], utc_ts('2026-12-15', hour=23)) == pytest.approx(YEAR_DAY)
+    assert ps.prepaid_revenue_day([term], utc_ts('2027-03-02', hour=23)) == 0.0
+    # Without the 100%-off discount the book counts it at full price: never recognized twice.
+    del sub['discount']
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], utc_ts('2026-12-15', hour=23)) == 0.0
+
+
+def test_a_trial_window_the_same_snapshot_books_as_paying_is_not_recognized():
+    ps = load('pull_stripe')
+    sub = make_sub(
+        'pp',
+        created='2026-12-10',
+        trial_start='2026-12-10',
+        trial_end='2026-12-14',
+        interval='year',
+        unit_amount=26991,
+        status='active',
+    )
+    sub['metadata'] = {'shopify_order': '1002'}
+    cohort = make_sub('co', created='2026-11-01', trial_start='2026-11-01', trial_end='2026-11-08', status='canceled')
+    day = '2026-12-12'
+    (live,) = ps.compute_trial_conversion_daily([sub, cohort], [], day, day)
+    (backfill,) = ps.compute_trial_conversion_daily([sub, cohort], [], day, day, exclude_paying_book=False)
+    assert live['prepaid_revenue_usd_day'] == 0.0  # in this snapshot's mrr_usd already
+    assert backfill['prepaid_revenue_usd_day'] == pytest.approx(YEAR_DAY, abs=1e-3)
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub, book_paying=True)], utc_ts(day, hour=23)) == 0.0
+    assert ps.prepaid_revenue_day([ps.prepaid_term(sub)], utc_ts(day, hour=23)) == pytest.approx(YEAR_DAY)
+
+
 def test_year_code_the_book_already_carries_is_not_recognized_twice():
     ps = load('pull_stripe')
     sub = make_sub(
@@ -645,13 +692,14 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     )
     assert 'AS prepaid_basis_monthly_software_profit_usd_7d' in ddl
     assert 'AS prepaid_basis_gross_margin_pct_7d' in ddl
+    # The headline switches only on rows whose new-basis 7-day figures exist.
     assert (
-        "IF(CURRENT_DATE() >= DATE '2026-12-25', '2026-12-18.1', '2026-11-28.1') AS profit_headline_basis_version"
-        in ddl
+        "IF(CURRENT_DATE() >= DATE '2026-12-25' AND prepaid_basis_usable_7d = 7, '2026-12-18.1', '2026-11-28.1')" in ddl
     )
     # The 2026-11-28.1 headline columns are unchanged.
     assert 'AS monthly_software_profit_usd_7d' in ddl
-    assert '+ revenue.trial_credit_organic_delta_usd_day' in ddl
+    # The cohort delta applies to the published credit and never drives it below zero.
+    assert 'GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)' in ddl
     cols = dict(loader.SCHEMAS['plan_revenue_daily'])
     for col in loader.PREPAID_BASIS_COLUMNS:
         assert cols[col] == 'FLOAT64'

@@ -749,11 +749,14 @@ def subscription_class(sub: dict) -> str:
     return "organic"
 
 
-def prepaid_term(sub: dict) -> dict | None:
+def prepaid_term(sub: dict, book_paying: bool = False) -> dict | None:
     """The prepaid term recognized as revenue at list price over its days, or None.
 
     A `prepaid_days` trial is the term (its last `prepaid_days` days); another marked trial is its
-    trial window; a Shopify year code is its discount's start..end. Stops at `ended_at` or an
+    trial window; a marked term with no trial (a prepaid code: 100%-off discount and `cancel_at`)
+    runs from its start for `prepaid_days`, else to `cancel_at`; a Shopify year code is its
+    discount's start..end. `book_paying`: the same snapshot's book counts it as paying, so its trial
+    window is never also recognized (the trial credit's point-in-time rule). Stops at `ended_at` or an
     earlier `cancel_at`, never `canceled_at` (set at creation on scheduled no-card grants). USD only.
     """
     if (sub.get("metadata") or {}).get("app_id") or sub.get("status") in ("incomplete", "incomplete_expired"):
@@ -764,15 +767,19 @@ def prepaid_term(sub: dict) -> dict | None:
     ts, te = _ts(sub.get("trial_start")), _ts(sub.get("trial_end"))
     trial = (ts, te) if ts and te and te > ts else None
     if kind == "prepaid_term":
-        if not trial:
-            return None
-        start, end = trial
         try:
-            days = int(str((sub.get("metadata") or {}).get("prepaid_days") or "").strip())
+            days = max(0, int(str((sub.get("metadata") or {}).get("prepaid_days") or "").strip()))
         except ValueError:
             days = 0
-        if days > 0:
-            start = max(start, end - days * 86400)
+        if trial:
+            start, end = trial
+            if days:
+                start = max(start, end - days * 86400)
+        else:
+            start = _ts(sub.get("start_date")) or _ts(sub.get("created"))
+            end = (start + days * 86400) if start and days else _ts(sub.get("cancel_at"))
+            if not start or not end:
+                return None
     else:
         windows = [
             (_ts(d.get("start")), _ts(d.get("end")))
@@ -798,7 +805,7 @@ def prepaid_term(sub: dict) -> dict | None:
         "start": start,
         "end": end,
         "usd_day": usd_list / TRIAL_DAYS_PER_MONTH,
-        "trial": trial,
+        "trial": None if book_paying else trial,
         # The cash book carries it at $0 outside a trial only when its coupon makes it $0 there.
         "book_zero": subscription_usd_monthly(sub) <= 0,
     }
@@ -896,7 +903,13 @@ def compute_trial_conversion_daily(
                 subscription_class(s) == "organic",
             )
         )
-    terms = [t for t in (prepaid_term(s) for s in subscriptions) if t]
+    terms = [
+        t
+        for t in (
+            prepaid_term(s, exclude_paying_book and counted(s) and s.get("status") != "trialing") for s in subscriptions
+        )
+        if t
+    ]
 
     rows = []
     day = start_day

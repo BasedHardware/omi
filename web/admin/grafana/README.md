@@ -95,12 +95,12 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   within $0.01, and its `variable_margin_pct_7d` is not null. Any other day is
   a gap with its reason: never an older method's number, never $0. The lines
   and the totals come from ONE BigQuery statement (one table snapshot).
-  Software profit shows two 7-day numbers side by side, then the same two on profit basis
-  2026-12-18.1 (David Zhang 2026-12-18: prepaid terms as revenue, organic trial conversion;
-  `Profit / mo (12-18 basis)`, `Gross margin (12-18 basis)`, read as computed by margin_daily's
-  `prepaid_basis_*_7d` columns, `—` until the view carries them; the view's
-  `profit_headline_basis_version` turns to 2026-12-18.1 on 2026-12-25). The first two are both from the latest
-  usable day: `Profit / mo` (trial-adjusted revenue minus Real Prod COGS,
+  Software profit shows two 7-day numbers side by side; its provenance line adds the other
+  profit basis (`· 12-18.1 basis $X/mo N%`; David Zhang 2026-12-18: prepaid terms as revenue,
+  organic trial conversion), read as computed by margin_daily's `prepaid_basis_*_7d` columns and
+  absent until the view carries them. The view's `profit_headline_basis_version` names 2026-12-18.1
+  from 2026-12-25 on a day whose 7-day new-basis figures exist; the tile then shows that basis and
+  the line names 11-28.1. Both numbers are from the latest usable day: `Profit / mo` (trial-adjusted revenue minus Real Prod COGS,
   × 30.44) and `Gross margin` (100 × (1 − Real Prod COGS / trial-adjusted
   revenue)). When the view columns are null the admin computes the same
   figures from the lines already read (`in_all_in`, plus Product SaaS and PostHog)

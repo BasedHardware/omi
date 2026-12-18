@@ -333,7 +333,9 @@ WITH spend AS (
          revenue.prepaid_revenue_usd_day, revenue.trial_credit_organic_delta_usd_day,
          revenue.trial_conversion_rate_organic,
          -- Profit basis 2026-12-18.1: published credit + organic delta + prepaid-term revenue.
-         revenue.mrr_usd / {dpm} + revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day
+         -- The delta is the cohort change applied to the published credit; never below no credit.
+         revenue.mrr_usd / {dpm}
+           + GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)
            + revenue.prepaid_revenue_usd_day AS prepaid_basis_revenue_day_usd,
          complete AND current_basis AND revenue.mrr_usd > 0 AS usable,
          complete AND current_basis AND revenue.mrr_usd > 0
@@ -425,7 +427,9 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
          AS prepaid_basis_monthly_software_profit_usd_7d,
        IF(prepaid_basis_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(prepaid_basis_cogs_sum_7d, prepaid_basis_revenue_sum_7d)), NULL)
          AS prepaid_basis_gross_margin_pct_7d,
-       IF(CURRENT_DATE() >= DATE '{switch}', '{new_basis}', '{v}') AS profit_headline_basis_version
+       -- Switch only a row whose new-basis 7-day figures exist; otherwise the previous basis stays.
+       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', '{v}')
+         AS profit_headline_basis_version
 FROM windowed AS w
 """.replace("{cur}", MARGIN_CURRENT_BASIS).replace("{real_prod}", _REAL_PROD_COGS)
 

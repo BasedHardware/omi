@@ -549,6 +549,23 @@ describe("ledger variable margin", () => {
     );
   });
 
+  it("keeps the previous basis on the tile when the switched view has no 7-day new-basis figures", () => {
+    const l = ledger(9);
+    l.margin[8] = {
+      ...l.margin[8],
+      monthlySoftwareProfitUsd7d: -10459.03,
+      trialAdjustedGrossMarginPct7d: -9.5,
+      prepaidBasisMonthlySoftwareProfitUsd7d: null,
+      prepaidBasisGrossMarginPct7d: null,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    };
+    expect(ledgerVariableMargin(l, opts).rows.at(-1)).toMatchObject({
+      profitPerMonth: -10459,
+      grossMarginPct: -9.5,
+      profitHeadlineBasis: "2026-11-28.1",
+    });
+  });
+
   it("falls back to the previous usable day, dated, when the newest has no 7-day value", () => {
     const l = ledger(9);
     l.margin[8] = marginDay(days(9)[8], { variableMarginPct7d: null });
