@@ -28,13 +28,16 @@ a pendant conversation.
 
 The server keeps no pairing record, so a sweep walks `users` in key order, a slice per pass, reads
 each account's 5 newest pendant rows and keeps owners in a Redis index (`wear_reactivation:*`).
-The first sweep takes under 4 hours; later ones take about 15 hours and find new owners and new
-recordings.
+The first sweep takes 8 to 15 hours; later ones take about a day and find new owners and new
+recordings. A pass has 100 seconds: 40 for the sweep, or 10 when more than 300 owners wait for a
+step.
 
 ## Steps
 
 Counted from the end of the owner's newest pendant recording. Each goes out between 10:00 and
-13:59 in the owner's stored time zone, at 10:00 unless that hour's passes had no time for it.
+13:59 in the owner's stored time zone, at 10:00 unless that hour's passes had no time for it. A
+pass that runs out of time takes first the owners whose send hours end soonest; the rest are still
+waiting at the next pass, 15 minutes later.
 
 | Step | When | `step_id` | Title | Body | Opens |
 |---|---|---|---|---|---|

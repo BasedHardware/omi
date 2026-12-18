@@ -112,13 +112,17 @@ CAPTURE_WINDOW = timedelta(hours=24)
 SETTING_RETRY = timedelta(days=7)
 DAY = timedelta(days=1)
 
-# The sweep. Rows read per account, accounts per page, accounts per pass during the first sweep
-# (about 180k accounts: under 4 hours) and after it (a sweep about every 15 hours).
+# The sweep. Rows read per account, accounts per page, and the most accounts a pass reads during
+# the first sweep and after it. Its 40 seconds read 2,500 to 6,500 accounts: a sweep takes 8 hours
+# to a day.
 PENDANT_ROWS = 5
 SWEEP_PAGE_ACCOUNTS = 1000
 SWEEP_ACCOUNTS_FIRST_LOOP = 12000
 SWEEP_ACCOUNTS_PER_PASS = 3000
 SWEEP_BUDGET_SECONDS = 40.0
+# With more owners than this waiting, the pass is busy: the sweep gets this much and the steps the rest.
+BUSY_WAITING = 300
+BUSY_SWEEP_SECONDS = 10.0
 _SWEEP_BATCH = 16
 # Ceiling on the waiting owners one pass reads from Redis, above every owner there is.
 MAX_WAITING_PER_PASS = 100000
@@ -127,8 +131,8 @@ PASS_BUDGET_SECONDS = 100.0
 PASS_TIMEOUT_SECONDS = PASS_BUDGET_SECONDS + 30.0
 _CLAIM_GRACE_SECONDS = 20.0
 assert PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS < PASS_TIMEOUT_SECONDS
-assert SWEEP_BUDGET_SECONDS < PASS_BUDGET_SECONDS
-_BATCH_SIZE = 8
+assert BUSY_SWEEP_SECONDS < SWEEP_BUDGET_SECONDS < PASS_BUDGET_SECONDS
+_BATCH_SIZE = 16
 
 SENT, NOT_DELIVERED, CONTROL_HELD = 'sent', 'not_delivered', 'control_held'
 WOULD_SEND, WOULD_HOLD = 'would_send', 'control_would_hold'
@@ -635,17 +639,22 @@ async def _owners_in_hour(now: datetime, room: Optional[int], outcomes: Counter[
         within_a_day = await run_blocking(db_executor, state.waiting_count, now_epoch + int(DAY.total_seconds()))
         share = min(1.0, max(room, 0) / max(within_a_day, 1))
     admitted: List[str] = []
+    hours_left: Dict[str, int] = {}
     left_out: Dict[str, int] = {}
     for uid, zone, steps in in_hour:
+        local = now.astimezone(zone)
         # Only the first step waits its turn: an owner already in the sequence keeps their days.
-        if steps == 0 and _draw(uid, now.astimezone(zone).date().isoformat()) >= share:
+        if steps == 0 and _draw(uid, local.date().isoformat()) >= share:
             left_out[uid] = int(next_send_hour(now, zone).timestamp())
         else:
             admitted.append(uid)
+            hours_left[uid] = SEND_LOCAL_HOUR + SEND_LOCAL_HOURS - local.hour
     if left_out:
         outcomes['not_drawn_today'] += len(left_out)
         await run_blocking(db_executor, state.look_again, left_out)
-    admitted.sort(key=lambda uid: _tick_order(uid, now))
+    # Owners whose send hours end soonest go first: a pass that runs out of time leaves out those
+    # with hours still to go, not those who would wait a day.
+    admitted.sort(key=lambda uid: (hours_left[uid], _tick_order(uid, now)))
     return admitted
 
 
@@ -665,7 +674,8 @@ async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Coun
         logger.error('wear_reactivation pass mode=%s skipped reason=posthog_unconfigured', current_mode)
         outcomes['posthog_unconfigured'] = 1
         return outcomes
-    await _sweep(min(deadline, started + SWEEP_BUDGET_SECONDS), outcomes)
+    due = await run_blocking(db_executor, state.waiting_count, int(now.timestamp()))
+    await _sweep(started + (BUSY_SWEEP_SECONDS if due > BUSY_WAITING else SWEEP_BUDGET_SECONDS), outcomes)
     day = _utc_day(now)
     room = cap - await run_blocking(db_executor, state.daily_count, day)
     if not dry_run and room <= 0:
