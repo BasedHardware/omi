@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -59,23 +58,6 @@ func (k Kind) declaration() (prefix, step string, paid bool) {
 		return "bc:", StepCompute, true
 	}
 	return "", "", false
-}
-
-// Declarations builds the registry. K12 registers it only with real handlers and ports.
-func Declarations(adapterCauses ...queue.Cause) []queue.Kind {
-	kinds := Kinds()
-	result := make([]queue.Kind, 0, len(kinds))
-	for _, kind := range kinds {
-		_, step, paid := kind.declaration()
-		result = append(result, queue.Kind{
-			Name: string(kind), PaidProcessing: paid, Formats: []int{Format},
-			Steps: []string{step, StepSettled},
-			Causes: slices.Concat([]queue.Cause{
-				CauseInvalidJob,
-			}, adapterCauses),
-		})
-	}
-	return result
 }
 
 // Job describes one queue obligation. Keys are stable across retries and include
