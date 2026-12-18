@@ -557,24 +557,23 @@ def load_soniox_snapshot(path: Path, expected_sha: str, expected_run_id: str) ->
 
 def validate_device_signal_routes(desired: dict[str, dict], live: dict[str, dict]) -> None:
     # A full-definition PUT must never overwrite independent edits or
-    # create a missing alert. Accept either the old route or a completed PUT.
+    # create a missing alert. The reviewed export sets the direction, including
+    # rollback. Both live and desired must be one of the two exact routes.
     if set(desired) != set(monitoring_scope.DEVICE_SIGNAL_SHADOWS):
         raise ValueError('device-signals requires exactly the two reviewed shadows')
     for uid, rule in desired.items():
         target = comparable(rule)
-        labels = target.get('labels') or {}
-        settings = target.get('notification_settings') or {}
-        if (
-            target.get('isPaused') is not False
-            or labels.get('tier') != 'agent'
-            or labels.get('audience') != 'agent'
-            or settings.get('mute_time_intervals') != ['omi-tier-silent']
-        ):
-            raise ValueError(f'{uid}: expected an active silent agent shadow')
-        previous = copy.deepcopy(target)
-        previous['labels'].update(tier='page', audience='human')
-        del previous['notification_settings']['mute_time_intervals']
-        if uid not in live or comparable(live[uid]) not in (previous, target):
+        if target.get('isPaused') is not False or not target.get('labels') or not target.get('notification_settings'):
+            raise ValueError(f'{uid}: expected an active shadow with routing')
+        page = copy.deepcopy(target)
+        page['labels'].update(tier='page', audience='human')
+        page['notification_settings'].pop('mute_time_intervals', None)
+        silent = copy.deepcopy(target)
+        silent['labels'].update(tier='agent', audience='agent')
+        silent['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+        if target not in (page, silent):
+            raise ValueError(f'{uid}: unapproved shadow route')
+        if uid not in live or comparable(live[uid]) not in (page, silent):
             raise ValueError(f'{uid}: missing shadow or drift outside the approved routing change')
 
 

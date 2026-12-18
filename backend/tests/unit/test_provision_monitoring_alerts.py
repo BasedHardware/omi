@@ -723,6 +723,28 @@ def test_device_signals_updates_only_two_existing_shadow_routes(provisioner, tmp
     api.writes.clear()
     assert provisioner.reconcile(api, desired, backup=tmp_path / 'retry', scope=scope.name) == []
     assert not api.writes
+    # A reviewed rollback restores exactly the old route, even after a partial apply.
+    previous = provisioner.scoped_rules(live, scope)
+    api.live[uids[0]] = live[uids[0]]
+    assert provisioner.reconcile(api, previous, backup=tmp_path / 'rollback', scope=scope.name) == []
+    assert [path for _, path, *_ in api.writes] == [provisioner.API + '/' + uids[1]]
+    for uid in uids:
+        assert provisioner.comparable(api.live[uid]) == provisioner.comparable(previous[uid])
+
+
+@pytest.mark.parametrize('bad_side', ['live', 'desired'])
+def test_device_signals_refuses_muted_page_on_either_side(provisioner, tmp_path, bad_side):
+    uids = provisioner.monitoring_scope.DEVICE_SIGNAL_SHADOWS
+    desired = {uid: rule(uid) for uid in uids}
+    for item in desired.values():
+        item['labels'].update(tier='page', audience='human')
+    live = copy.deepcopy(desired)
+    invalid = live if bad_side == 'live' else desired
+    invalid[uids[1]]['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+    api = FakeGrafana(live)
+    with pytest.raises(ValueError, match='unapproved shadow route|drift outside'):
+        provisioner.reconcile(api, desired, backup=tmp_path / 'backup', scope='device-signals')
+    assert not api.writes
 
 
 def test_unknown_scope_and_absent_scope_rules_fail_closed(provisioner):
