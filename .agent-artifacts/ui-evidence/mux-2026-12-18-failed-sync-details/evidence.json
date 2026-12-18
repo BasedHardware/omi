@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-details-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Sync details with one failed recording, before (left) and after (right), light.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-sync-details-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Sync details with one failed recording, before (left) and after (right), dark.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-sync-details-ax5-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Sync details with one failed recording, before (left) and after (right), largest accessibility size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
