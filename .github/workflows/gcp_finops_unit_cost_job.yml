@@ -313,12 +313,17 @@ jobs:
         if: always()
         env:
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          PROVISION_SCHEDULER: ${{ github.event.inputs.provision_scheduler }}
         run: |
+          scheduler=unchanged
+          if [[ "$PROVISION_SCHEDULER" == true ]]; then
+            scheduler="${SCHEDULER_JOB} 30 10 * * * America/New_York"
+          fi
           {
             echo "### FinOps unit-cost job deploy"
             echo "- Environment: ${DEPLOY_ENVIRONMENT}"
             echo "- Image: ${{ steps.digest.outputs.image || 'not verified' }} (revision ${{ steps.image-tag.outputs.full_sha }})"
-            echo "- Scheduler: ${{ github.event.inputs.provision_scheduler == 'true' && format('{0} 30 10 * * * America/New_York', env.SCHEDULER_JOB) || 'unchanged' }}"
+            echo "- Scheduler: ${scheduler}"
             echo "- Rollback: re-enable the m4-air Hermes cron d23863b14bf7 (untouched)"
           } >> "$GITHUB_STEP_SUMMARY"
 

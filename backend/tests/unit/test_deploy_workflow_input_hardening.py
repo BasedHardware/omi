@@ -29,10 +29,10 @@ PINNED_PROD_WORKFLOWS = (
     '.github/workflows/gcp_finops_unit_cost_job.yml',
 )
 
-# A bare input or caller-controlled context value substituted straight into a shell script.
+# Any expression in a shell script that reads a dispatch input or caller-controlled run context.
 INLINE_FREE_FORM = re.compile(
-    r'\$\{\{\s*(?:(?:github\.event\.)?inputs\.[\w-]+'
-    r'|github\.(?:workflow|ref_name|head_ref|actor|run_id|run_number))\s*\}\}'
+    r'\$\{\{(?:(?!\}\}).)*?\b(?:(?:github\.event\.)?inputs\.[\w-]+'
+    r'|github\.(?:workflow|ref_name|head_ref|actor|run_id|run_number)\b)(?:(?!\}\}).)*\}\}'
 )
 PROD_CHECKOUT_REF = (
     "${{ github.event.inputs.environment == 'prod' && steps.deploy_source.outputs.sha "
