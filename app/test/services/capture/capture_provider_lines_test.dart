@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
@@ -89,6 +91,61 @@ void main() {
       expect(world.controller.segments.map((line) => line.id), ['omi-seg-2']);
     });
 
+    test('a provider line does not bump the persisted transcript version', () async {
+      final world = await boot();
+      final version = world.controller.segmentsPhotosVersion;
+      emitProvider(world, 'Turn on the kitchen lights.');
+      await world.settle();
+
+      expect(world.controller.liveDisplaySegments, hasLength(1));
+      expect(world.controller.segmentsPhotosVersion, version, reason: 'live segment persistence keys on it');
+    });
+
+    test('a secret-shaped provider segment never reaches the live screen', () async {
+      final world = await boot();
+      world.providerSocket!.emitServerMessage(jsonEncode([
+        {'text': 'Turn on the kitchen lights.', 'speaker': 'SPEAKER_0', 'start': 0.4, 'end': 2.0},
+        {'text': 'my api key sk-1234567890abcdefghijklmnop', 'speaker': 'SPEAKER_0', 'start': 2.0, 'end': 3.0},
+      ]));
+      await world.settle();
+
+      expect(world.controller.liveDisplaySegments.map((line) => line.text), ['Turn on the kitchen lights.']);
+    });
+
+    test('an echo that arrives only through an in-progress refresh retires the line', () async {
+      final world = await boot();
+      emitProvider(world, 'Turn on the kitchen lights.');
+      await world.settle();
+      world.controller.applyInProgressConversation(ServerConversation(
+        id: 'c1',
+        createdAt: DateTime(2026, 12, 18),
+        structured: Structured('', ''),
+        status: ConversationStatus.in_progress,
+        transcriptSegments: [
+          TranscriptSegment(
+              id: 'omi-seg-1',
+              text: 'Turn on the kitchen lights.',
+              speaker: 'SPEAKER_0',
+              isUser: false,
+              personId: null,
+              start: 12,
+              end: 13.6,
+              translations: []),
+        ],
+      ));
+
+      expect(world.controller.liveDisplaySegments.map((line) => line.id), ['omi-seg-1']);
+    });
+
+    test('signing out drops provisional lines', () async {
+      final world = await boot();
+      emitProvider(world, 'Turn on the kitchen lights.');
+      await world.settle();
+      await world.controller.clearUserData();
+
+      expect(world.controller.liveDisplaySegments, isEmpty);
+    });
+
     test('clearing the transcript drops provisional lines too', () async {
       final world = await boot();
       emitProvider(world, 'Turn on the kitchen lights.');
@@ -140,6 +197,32 @@ void main() {
       expect(store.retireEchoed([server('old', 'Yeah, sure.', 1)], (id) => arrivals[id]), isFalse);
       expect(store.lines, hasLength(1));
       expect(store.retireEchoed([server('new', 'Yeah.', 6)], (id) => arrivals[id]), isTrue);
+    });
+
+    test("a lagging echo of an earlier line does not also retire a later line sharing its words", () {
+      final store = ProviderLineStore()
+        ..add([
+          {'text': 'do you want it yes or no', 'start': 0.0, 'end': 1.0}
+        ], now: 10, after: 5)
+        ..add([
+          {'text': 'yes', 'start': 0.0, 'end': 0.3}
+        ], now: 11, after: 5);
+
+      expect(store.retireEchoed([server('a', 'do you want it, yes or no?', 6)], (_) => 12), isTrue);
+      expect(store.lines.map((line) => line.text), ['yes']);
+    });
+
+    test('lines still waiting move below the echo that retired the line before them', () {
+      final store = ProviderLineStore()
+        ..add([
+          {'text': 'first line here', 'start': 0.0, 'end': 2.0},
+          {'text': 'second line here', 'start': 2.0, 'end': 3.0},
+        ], now: 10, after: 10);
+
+      store.retireEchoed([server('a', 'first line here', 13)], (_) => 11);
+      final serverLines = [server('a', 'first line here', 13)];
+      expect(store.merge(serverLines, 1).map((line) => line.text), ['first line here', 'second line here']);
+      expect(store.lines.single.start, greaterThan(14));
     });
 
     test('a segment with no recorded arrival never retires a line', () {

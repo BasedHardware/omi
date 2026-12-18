@@ -48,8 +48,8 @@ class ProviderLineStore {
         segment: TranscriptSegment(
           id: '$idPrefix${_uuid.v4()}',
           text: text,
-          speaker: segment['speaker']?.toString() ?? 'SPEAKER_${speakerId ?? 0}',
-          speakerId: speakerId,
+          speaker: segment['speaker']?.toString(),
+          speakerId: speakerId ?? 0,
           isUser: segment['is_user'] == true,
           personId: null,
           start: start,
@@ -67,24 +67,41 @@ class ProviderLineStore {
   }
 
   /// Drops each line whose words Omi echoed. Only server segments that arrived (or were updated) at
-  /// or after the line count, so an older segment sharing common words cannot retire a newer line.
+  /// or after the line count, and lines match oldest first with each match using up the words it
+  /// retired, so a lagging echo of an earlier line cannot also retire a later line sharing its words.
   bool retireEchoed(Iterable<TranscriptSegment> server, int? Function(String segmentId) arrivedAt) {
     if (_lines.isEmpty) return false;
     final arrivals = [
       for (final segment in server)
-        if (arrivedAt(segment.id) case final at?) (at: at, words: _words(segment.text)),
+        if (arrivedAt(segment.id) case final at?) (at: at, end: segment.end, words: _words(segment.text)),
     ];
     if (arrivals.isEmpty) return false;
     final before = _lines.length;
+    var echoEnd = double.negativeInfinity;
     _lines.removeWhere((line) {
-      final echoed = <String>{
+      final eligible = [
         for (final arrival in arrivals)
-          if (arrival.at >= line.addedAt) ...arrival.words,
-      };
-      final hits = line.words.where(echoed.contains).length;
-      return hits >= line.words.length * matchShare;
+          if (arrival.at >= line.addedAt) arrival
+      ];
+      final hits = line.words.where((word) => eligible.any((arrival) => arrival.words.contains(word))).toSet();
+      if (hits.length < line.words.length * matchShare) return false;
+      for (final arrival in eligible) {
+        arrival.words.removeAll(hits);
+        if (arrival.end > echoEnd) echoEnd = arrival.end;
+      }
+      return true;
     });
     if (_lines.length == before) return false;
+    // The echo carries the real session time, later than the cursor-based guess, so lines still
+    // waiting move below it instead of sorting above the speech they followed.
+    var cursor = echoEnd;
+    for (final line in _lines) {
+      if (line.segment.start > cursor) break;
+      final duration = line.segment.end - line.segment.start;
+      line.segment.start = cursor + 0.001;
+      line.segment.end = line.segment.start + duration;
+      cursor = line.segment.end;
+    }
     _version++;
     return true;
   }

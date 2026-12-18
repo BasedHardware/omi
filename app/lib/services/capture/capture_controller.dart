@@ -883,9 +883,10 @@ class CaptureController extends ChangeNotifier
   List<TranscriptSegment> get liveDisplaySegments =>
       _providerLines.isEmpty ? segments : _providerLines.merge(segments, _segmentsPhotosVersion);
 
+  // No segmentsPhotosVersion bump: that version drives live segment persistence, which these lines
+  // never enter. The merged list's identity changes instead, which the live screen keys on.
   void _showProviderSegments(List<Map<String, dynamic>> raw) {
     _providerLines.add(raw, now: _nowSeconds, after: segments.isEmpty ? 0 : segments.last.end);
-    _segmentsPhotosVersion++;
     _publishCaptureChange();
   }
 
@@ -4035,8 +4036,13 @@ class CaptureController extends ChangeNotifier
     final startedAt = requestEpoch ?? _snapshotEpoch;
     _conversation = nextConversation;
     if (_conversation != null) {
+      final shownIds = _providerLines.isEmpty ? const <String>{} : {for (final line in segments) line.id};
       segments = List<TranscriptSegment>.of(_conversation!.transcriptSegments)
         ..sort((a, b) => a.start.compareTo(b.start));
+      // An echo can reach the phone only through this refresh (the socket dropped first): a line
+      // new to the screen counts as arriving now, one already shown keeps its socket arrival.
+      final now = _nowSeconds;
+      _providerLines.retireEchoed(segments, (id) => _segmentArrivals[id] ?? (shownIds.contains(id) ? null : now));
       if (isSameConversation) {
         // A persisted positive label only retires the exclusion when it
         // carries whole-voice authority. The server's `excluded_speakers`

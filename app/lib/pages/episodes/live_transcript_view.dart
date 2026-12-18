@@ -277,7 +277,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                                   scrollState: transcriptScrollState,
                                   jumpToLatestButtonBottom:
                                       MediaQuery.paddingOf(context).bottom + widget.jumpToLatestBottom,
-                                  contentVersion: provider.segmentsPhotosVersion,
+                                  contentVersion:
+                                      Object.hash(provider.segmentsPhotosVersion, identityHashCode(_flatSegments)),
                                   editSegment: (segmentId, speakerId) => _nameSpeaker(segmentId, speakerId, provider),
                                   isProvisional: _isProvisional,
                                 ),
@@ -342,7 +343,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       // membership snapshot for that delegate, its names and decorations.
       _timelineSegments = List<TranscriptSegment>.of(shownSegments);
       _timelineNames =
-          SpeakerNames.forSegments(_timelineSegments!, people: people, l10n: context.l10n, deferShortVoices: true);
+          SpeakerNames.forSegments(provider.segments, people: people, l10n: context.l10n, deferShortVoices: true);
       _timelineDecorations = LiveTranscriptDecorations.of(widget.episode, conversationId, _timelineSegments!);
       _timelinePhotos = List<ConversationPhoto>.from(provider.photos)
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -388,13 +389,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       followLatest: true,
       scrollState: scrollState,
       jumpToLatestButtonBottom: MediaQuery.paddingOf(context).bottom + widget.jumpToLatestBottom,
-      contentVersion: provider.segmentsPhotosVersion ^ decorations.signature,
+      contentVersion: Object.hash(provider.segmentsPhotosVersion, decorations.signature, identityHashCode(segments)),
       layoutIdentity: widget.episode == null ? 'photo-timeline' : 'episode-timeline',
       isProvisional: _isProvisional,
       leadingItems: leadingItems,
       leadingItemIds: photoGroups.map((group) => group.first.id).toList(),
       segmentBuilder: (context, segment, index) {
-        final line = _buildTranscriptTimelineItem(segment, provider, people, names);
+        final item = _buildTranscriptTimelineItem(segment, provider, people, names);
+        final line = _isProvisional(segment) ? TranscriptWidget.provisional(item) : item;
         final divider = decorations.dividerBefore[segment.id];
         final items = decorations.itemsAfter[segment.id] ?? const <EpisodeItem>[];
         final tail = index == segments.length - 1 && preview != null
