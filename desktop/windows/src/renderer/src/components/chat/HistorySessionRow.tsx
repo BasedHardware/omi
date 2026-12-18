@@ -41,6 +41,7 @@ export function HistorySessionRow(props: {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [draft, setDraft] = useState(session.title ?? '')
   const inputRef = useRef<HTMLInputElement>(null)
+  const renameButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (renaming) inputRef.current?.select()
@@ -57,6 +58,7 @@ export function HistorySessionRow(props: {
   const cancelRename = (): void => {
     setRenaming(false)
     setDraft(session.title ?? '')
+    requestAnimationFrame(() => renameButtonRef.current?.focus())
   }
 
   const title = session.title?.trim() || 'New Chat'
@@ -92,10 +94,12 @@ export function HistorySessionRow(props: {
         {renaming ? (
           <input
             ref={inputRef}
+            data-chat-rename=""
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Enter') commitRename()
               else if (e.key === 'Escape') cancelRename()
             }}
@@ -161,6 +165,7 @@ export function HistorySessionRow(props: {
           <button
             type="button"
             className="focus-ring rounded p-1 text-white/40 hover:bg-white/10 hover:text-white/80"
+            ref={renameButtonRef}
             title="Rename"
             onClick={(e) => {
               e.stopPropagation()
