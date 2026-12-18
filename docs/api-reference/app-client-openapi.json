@@ -62645,6 +62645,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "No correction writer is available (detail: entity_correction_writer_unavailable)."
           }
         },
         "security": [
