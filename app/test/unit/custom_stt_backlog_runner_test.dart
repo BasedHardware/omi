@@ -312,6 +312,38 @@ void main() {
     expect(wal.status, WalStatus.synced);
   });
 
+  test('a drained chunk wakes the runner once the drain goes quiet, without polling', () async {
+    await selectOwnServer();
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    final servers = <FakeServer>[];
+    final runner = runnerFor(sync, servers);
+    CustomSttBacklogRunner.drainSettle = const Duration(milliseconds: 50);
+    addTearDown(() => CustomSttBacklogRunner.drainSettle = const Duration(seconds: 20));
+    runner.start();
+    addTearDown(runner.dispose);
+    // start() runs once at once: let it finish, then reset the queue with a new chunk.
+    for (var i = 0; i < 50 && wal.onDeviceConversation == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(servers, hasLength(1));
+    recording('b.bin');
+    final later = drained('b.bin', 1765000600);
+    sync.testWals = [wal, later];
+    // Several chunks in a row: one run, after the last one.
+    for (var i = 0; i < 3; i++) {
+      CustomSttBacklogRunner.wakeForDrainedChunk();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(servers, hasLength(1), reason: 'still settling');
+    for (var i = 0; i < 50 && later.onDeviceConversation == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(servers, hasLength(2));
+    expect(later.onDeviceConversation, isNotNull);
+  });
+
   test('the on-device runner leaves drained audio alone while the route applies', () async {
     await selectOwnServer();
     recording('a.bin');

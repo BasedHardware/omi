@@ -131,21 +131,58 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
   final _groupRetryAt = <String, DateTime>{};
   String? lastError;
 
+  static CustomSttBacklogRunner? _active;
+  Timer? _settle;
+
+  /// A drained pendant chunk just became durable. Runs once the drain has been quiet for
+  /// [drainSettle], so one sitting streams as one recording, and works in the background without a
+  /// poll: the pendant's own activity wakes it.
+  static void wakeForDrainedChunk() => _active?._scheduleAfterDrain();
+
+  @visibleForTesting
+  static Duration drainSettle = const Duration(seconds: 20);
+
+  void _scheduleAfterDrain() {
+    if (_cancelled) return;
+    _settle?.cancel();
+    _settle = Timer(drainSettle, () => unawaited(run()));
+  }
+
   void start() {
+    _active = this;
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(run()));
+    _startPolling();
     unawaited(run());
+  }
+
+  /// Foreground only (battery rule): the background is driven by [wakeForDrainedChunk].
+  void _startPolling() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(run()));
   }
 
   void dispose() {
     _cancelled = true;
     _timer?.cancel();
+    _settle?.cancel();
+    if (identical(_active, this)) _active = null;
     WidgetsBinding.instance.removeObserver(this);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(run());
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _startPolling();
+        unawaited(run());
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        _timer?.cancel();
+        _timer = null;
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
   }
 
   Future<void> run() async {

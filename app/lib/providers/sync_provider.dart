@@ -16,6 +16,7 @@ import 'package:omi/services/wals/wal_cold_history.dart';
 
 import 'package:omi/services/wals/periodic_recording_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
+import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_runner.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
 
 import 'package:flutter/foundation.dart';
@@ -637,7 +638,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
               SharedPreferencesUtil().customSttBacklogActive),
       independentDrainAllowed: independentDrainAllowed,
       foregroundState: _foregroundState,
-      onDurableChunk: coordinator.wakeForRingChunk,
+      onDurableChunk: () {
+        coordinator.wakeForRingChunk();
+        CustomSttBacklogRunner.wakeForDrainedChunk();
+      },
     );
   }
 
