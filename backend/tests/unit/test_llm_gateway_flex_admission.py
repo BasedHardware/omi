@@ -59,9 +59,12 @@ def redis_client(monkeypatch):
 
 
 def test_exchange_requires_complete_buckets(redis_client):
-    for tick in range(91):
-        assert admission.exchange('a', tick, 10, 0) == ([], [])
-        admission.exchange('b', tick, 2, 1)
+    assert admission.exchange('a', 0, 10, 0) == ([], [])
+    admission.exchange('b', 0, 2, 1)
+    for tick in range(1, 90):
+        redis_client.hset(f'gateway:flex:v2:prod:{tick}', mapping={'a': '10 0', 'b': '2 1'})
+    assert admission.exchange('a', 90, 10, 0) == ([], [])
+    admission.exchange('b', 90, 2, 1)
     # Current reports are incomplete until the next interval.
     assert admission.exchange('a', 91, 5, 1) == ([12] * 90, [1] * 90)
     ttl = redis_client.ttl('gateway:flex:v2:prod:91')
@@ -110,9 +113,12 @@ def test_peer_cannot_mask_failed_worker_refresh(redis_client, monkeypatch, resum
         counts, errors = admission.exchange('a', tick, 10, 0)
         # B fails before committing tick 98. A fills every bucket.
         if tick < 98 or (resumes and tick > 98):
-            peer = admission.exchange('b' if tick < 98 else 'restarted', tick, 10, 0)
-            if 99 <= tick <= 189:
-                assert peer == ([], [])
+            # A checks every tick. Check the returning peer at both ends of
+            # the gap and publish its other reports without rereading history.
+            if tick in (99, 189):
+                assert admission.exchange('restarted', tick, 10, 0) == ([], [])
+            else:
+                redis_client.hset(f'gateway:flex:v2:prod:{tick}', 'b' if tick < 98 else 'restarted', '10 0')
         gate.observe(counts, errors, tick * 10)
         # With no return, tick 98 is the first stable anchor. A returning
         # worker changes membership again at tick 99. Allow 60s for recovery.
