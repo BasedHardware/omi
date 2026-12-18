@@ -411,6 +411,17 @@ final class OmiBleManager: NSObject {
     /// Scanning state.
     private var isScanning = false
     private var scanTimer: Timer?
+    /// During an unfiltered discovery scan, a short repeating sweep that filters on the Bee
+    /// service. iOS reports a 128-bit service UUID advertised only in its overflow area to a
+    /// scan that filters on that UUID, not to an unfiltered one, so a reset Bee that advertises
+    /// its service with no name surfaces here the way Myna's service-filtered scanner finds it.
+    private var beeDiscoverySweepTimer: Timer?
+    private var beeDiscoverySweepActive = false
+    /// A Bee sweep runs for `beeSweepWindow` out of every `beeSweepPeriod`; the unfiltered base
+    /// scan keeps the rest of each cycle so every other accessory still surfaces.
+    private static let beeSweepPeriod: TimeInterval = 2
+    private static let beeSweepWindow: TimeInterval = 0.8
+    private static let beeDiscoveryServices = [OmiBeeLinkPolicy.serviceUuid, OmiBeeLinkPolicy.advertisedServiceUuid]
     /// Queued scan request if Bluetooth wasn't ready when startScan was called.
     private var pendingScan: (timeout: Int, serviceUuids: [String])?
 
@@ -596,6 +607,39 @@ final class OmiBleManager: NSObject {
                 self?.stopScan()
             }
         }
+
+        // Only the unfiltered discovery scan (no explicit filter) needs the Bee sweep; an
+        // already service-filtered scan reveals the Bee service on its own.
+        if serviceUuids.isEmpty {
+            startBeeDiscoverySweep()
+        } else {
+            stopBeeDiscoverySweep()
+        }
+    }
+
+    /// Interleaves a short Bee-service-filtered scan into the unfiltered discovery scan so a
+    /// reset Bee advertising its service only in the 128-bit overflow area still surfaces.
+    private func startBeeDiscoverySweep() {
+        beeDiscoverySweepTimer?.invalidate()
+        beeDiscoverySweepActive = false
+        beeDiscoverySweepTimer = Timer.scheduledTimer(withTimeInterval: Self.beeSweepPeriod, repeats: true) { [weak self] _ in
+            guard let self, self.isScanning, self.presenceProbe == nil else { return }
+            self.beeDiscoverySweepActive = true
+            self.centralManager?.scanForPeripherals(withServices: Self.beeDiscoveryServices,
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.beeSweepWindow) { [weak self] in
+                guard let self, self.isScanning, self.beeDiscoverySweepActive, self.presenceProbe == nil else { return }
+                self.beeDiscoverySweepActive = false
+                self.centralManager?.scanForPeripherals(withServices: nil,
+                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            }
+        }
+    }
+
+    private func stopBeeDiscoverySweep() {
+        beeDiscoverySweepTimer?.invalidate()
+        beeDiscoverySweepTimer = nil
+        beeDiscoverySweepActive = false
     }
 
     /// Which of [ids] are near the phone now, with their RSSI: a peripheral the system already holds a
@@ -647,6 +691,7 @@ final class OmiBleManager: NSObject {
         pendingScan = nil
         guard isScanning else { return }
         isScanning = false
+        stopBeeDiscoverySweep()
         scanTimer?.invalidate()
         scanTimer = nil
         if presenceProbe != nil {

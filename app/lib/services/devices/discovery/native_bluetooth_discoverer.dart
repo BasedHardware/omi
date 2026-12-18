@@ -59,7 +59,10 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
 
     BleBridge.instance.peripheralDiscoveredCallback = (BlePeripheral peripheral) {
       heard.add(peripheral.uuid);
-      if (peripheral.name.isNotEmpty) {
+      // A reset accessory can advertise its service with no name. Keep it when a supported
+      // service UUID identifies it, so a nameless (e.g. just-reset) Bee still surfaces for
+      // pairing instead of being dropped as an anonymous advertiser.
+      if (peripheral.name.isNotEmpty || _isSupportedPeripheral(peripheral)) {
         // Deduplicate by UUID
         results.removeWhere((p) => p.uuid == peripheral.uuid);
         results.add(peripheral);
