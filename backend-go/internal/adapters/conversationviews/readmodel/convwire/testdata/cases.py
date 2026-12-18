@@ -355,6 +355,39 @@ CASES = [
     {'name': 'list-empty', 'kind': 'list', 'rows': []},
     {'name': 'list-three-rows', 'kind': 'list', 'rows': [base(), FULL, base(id='conv-2', starred=True)]},
     {'name': 'list-one-bad-row-fails-page', 'kind': 'list', 'rows': [base(), base(discarded=None)]},
+    # --- the compact list (X-Omi-Home-List-Transcript: 1 with OMI_INDEXED_LIST_READS_ENABLED on)
+    {'name': 'compact-list-empty', 'kind': 'compact-list', 'rows': []},
+    {
+        'name': 'compact-list-unloaded-loaded-locked',
+        'kind': 'compact-list',
+        'rows': [
+            base(),
+            base(id='conv-2', transcript_segments=[]),
+            base(id='conv-3', transcript_segments=[seg()], transcript_segments_compressed=False),
+            base(id='conv-4', is_locked=True),
+            base(id='conv-5', transcript_segments_compressed=True, status='in_progress'),
+            base(id='conv-6', is_locked=False, transcript_segments_compressed=None),
+        ],
+    },
+    {'name': 'compact-list-null-segments', 'kind': 'compact-list', 'rows': [base(transcript_segments=None)]},
+    {
+        'name': 'compact-list-python-float-repr',
+        'kind': 'compact-list',
+        'rows': [
+            base(
+                transcript_segments=[
+                    seg(start=0.00001, end=0.0001),
+                    seg(start=0.000015, end=1e16),
+                    seg(start=12.5, end=9999999999999998.0),
+                    seg(start=0.0, end=123456789.125),
+                ],
+                meeting_duration_s=-1.5e-07,
+                meeting_dedup_speech_s=2.5e20,
+            )
+        ],
+    },
+    {'name': 'compact-list-nan', 'kind': 'compact-list', 'rows': [base(meeting_duration_s=float('nan'))]},
+    {'name': 'compact-list-one-bad-row-fails-page', 'kind': 'compact-list', 'rows': [base(), base(discarded=None)]},
     # --- required, absent and null
     {'name': 'missing-id', 'rows': [without(base(), 'id')]},
     {'name': 'missing-created-at', 'rows': [without(base(), 'created_at')]},

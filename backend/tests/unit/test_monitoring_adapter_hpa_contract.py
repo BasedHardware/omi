@@ -17,6 +17,7 @@ from scripts.diff_prod_adapter import (
     CLAIMABLE_RULE,
     CLAIMABLE_RULE_60,
     CLAIMABLE_RULE_LIVE,
+    FOREGROUND_CLAIMABLE_RULE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
@@ -162,7 +163,7 @@ def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
     }
     for hpa in hpas:
         if service == 'batch-pipeline-worker':
-            assert hpa['spec']['metrics'][0]['external']['metric']['name'] == CLAIMABLE_RULE['name']['as']
+            assert hpa['spec']['metrics'][0]['external']['metric']['name'] == FOREGROUND_CLAIMABLE_RULE['name']['as']
         for metric in hpa['spec']['metrics']:
             kind = metric['type']
             if kind in available:
@@ -589,6 +590,79 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
     assert 'and on (namespace, worker_release)' in fallback and '== 3' in fallback
     assert fallback.count('priority=~"fresh|recent|deep"') == 2
     assert 'vector(0)' not in query
+
+
+def test_foreground_claimable_rule_is_the_claimable_rule_without_deep():
+    """SCA-5987: one pinned rule in both sources, identical to the claimable rule except
+    that FRESH and RECENT are summed and required; DEEP is never read."""
+    supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
+    name = FOREGROUND_CLAIMABLE_RULE['name']['as']
+    for rules in (supplied['external'], _values_config()['externalRules']):
+        assert [rule for rule in rules if rule['name']['as'] == name] == [FOREGROUND_CLAIMABLE_RULE]
+    assert FOREGROUND_CLAIMABLE_RULE['seriesQuery'] == CLAIMABLE_RULE['seriesQuery']
+    query = FOREGROUND_CLAIMABLE_RULE['metricsQuery']
+    assert 'deep' not in query and '== 3' not in query
+    assert query.count('priority=~"fresh|recent",') == 4 and query.count('== 2') == 2
+    reverted = query.replace('priority=~"fresh|recent",', 'priority=~"fresh|recent|deep",').replace('== 2', '== 3')
+    assert reverted == CLAIMABLE_RULE['metricsQuery']
+
+
+def test_foreground_claimable_promql_ignores_deep(tmp_path):
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
+    if not promtool:
+        pytest.skip('local PromQL execution requires promtool')
+    scope = 'namespace="prod",worker_release="batch"'
+    expr = FOREGROUND_CLAIMABLE_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
+    labels = f'{scope},pod="one",job="a",worker_process="0"'
+
+    def series(name, value, extra=''):
+        return {'series': f'omi_batch_pipeline_{name}{{{labels}{extra}}}', 'values': f'_ _ _ _ _ _ _ _ _ _ {value}'}
+
+    def rows(claimable=(3, 193, 1_020), admissible=(3, 19_937, 15_184), census=300):
+        out = [series('capacity_refreshed_at_seconds', 550), series('claimable_refreshed_at_seconds', 540)]
+        if census is not None:
+            out.append(series('claimable_census_at_seconds', census))
+        for prefix, values in (('claimable_ready_units', claimable), ('admissible_ready_units', admissible)):
+            out += [
+                series(prefix, value, f',priority="{priority}"')
+                for priority, value in zip(('fresh', 'recent', 'deep'), values)
+                if value is not None
+            ]
+        return out
+
+    def case(input_series, expected=None):
+        samples = [] if expected is None else [{'labels': '{' + scope + '}', 'value': expected}]
+        return {
+            'interval': '1m',
+            'input_series': input_series,
+            'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': samples}],
+        }
+
+    cases = [
+        case(rows(), 196),  # a capped DEEP census adds nothing
+        case(rows(claimable=(0, 0, 1_024)), 0),  # a fresh foreground zero wins over admissible
+        case(rows(claimable=(3, 193, None)), 196),  # DEEP is not required either
+        case(rows(census=120), 19_940),  # stale census: foreground admissible fallback only
+        case(rows(claimable=(3, None, 4), admissible=(3, None, 4))),  # RECENT missing: unavailable
+    ]
+    fixture = tmp_path / 'foreground.yaml'
+    fixture.write_text(yaml.safe_dump({'tests': cases}))
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)
+
+
+def test_foreground_claimable_upgrade_rejects_drift_and_rollback_keeps_consumed_rule():
+    live = _live_config()
+    live['externalRules'].append({**copy.deepcopy(FOREGROUND_CLAIMABLE_RULE), 'metricsQuery': 'vector(0)'})
+    with pytest.raises(ValueError, match='foreground claimable'):
+        expected_config(live)
+    target, live, deployment, apiservices = _rollback_target_without(FOREGROUND_CLAIMABLE_RULE['name']['as'])
+    assert rollback_errors(target, live, deployment, apiservices, {'items': []}) == []
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
+    live['data']['config.yaml'] = yaml.safe_dump(config)
+    hpas = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(FOREGROUND_CLAIMABLE_RULE['name']['as']))]}
+    errors = rollback_errors(target, live, deployment, apiservices, hpas)
+    assert any('live HPAs consume' in error for error in errors)
 
 
 @pytest.mark.parametrize('existing', [None, CLAIMABLE_RULE_LIVE, CLAIMABLE_RULE_60, CLAIMABLE_RULE])
