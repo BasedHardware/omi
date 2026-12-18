@@ -303,12 +303,19 @@ def _names(entry: dict[str, Any], key: str) -> tuple[str, ...]:
 
 
 def _valid_samples(value: object, names: tuple[str, ...]) -> bool:
-    """PromQL that reads this flag's own evaluation series (`omi_flag_evaluations_total` with exact
-    `flag="<key>"` or alias match). Generic or unrelated metrics (`up`, `http_*`, or arbitrary `omi_*`)
-    prove nothing about this flag's activation and are refused."""
-    if not isinstance(value, str) or not PROMQL.search(value) or FLAG_EVALUATIONS not in value:
+    """PromQL that binds `flag="<key>"` and `outcome="on"` directly on `omi_flag_evaluations_total{...}`
+    (no `or` fallback to another series, and every `omi_flag_evaluations_total` selector must target this
+    flag's activated `on` outcome)."""
+    if not isinstance(value, str) or not PROMQL.search(value) or re.search(r"\bor\b", value, re.I):
         return False
-    return any(re.search(r'\bflag\s*=\s*"' + re.escape(name) + r'"', value) for name in names)
+    selectors = re.findall(r"\b" + FLAG_EVALUATIONS + r"\s*\{([^}]*)\}", value)
+    if not selectors:
+        return False
+    return all(
+        re.search(r'\boutcome\s*=\s*"on"', sel)
+        and any(re.search(r'\bflag\s*=\s*"' + re.escape(name) + r'"', sel) for name in names)
+        for sel in selectors
+    )
 
 
 def _iso_date(value: object) -> date | None:
