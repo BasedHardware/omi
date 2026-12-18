@@ -1066,7 +1066,7 @@
       "current_deploy": [
         ".github/workflows/gcp_nllb_translation.yml"
       ],
-      "installed": true,
+      "installed": false,
       "deploy_policy": "nllb-translation",
       "source_paths": [
         "backend/nllb_translation",
