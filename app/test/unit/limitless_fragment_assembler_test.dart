@@ -1,5 +1,8 @@
+/// Limitless BLE fragment reassembly: whole messages only, out-of-range fragments dropped, lost
+/// fragments bounded (Dart side of the iOS `LimitlessFragmentAssembler` test in
+/// `ios/test/omi_ble_connection_policy_test.rb`).
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omi/services/devices/connectors/limitless_connection.dart';
+import 'package:omi/services/devices/connectors/limitless_fragment_assembler.dart';
 
 void main() {
   group('LimitlessFragmentAssembler', () {

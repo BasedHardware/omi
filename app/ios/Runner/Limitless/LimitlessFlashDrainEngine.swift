@@ -368,7 +368,7 @@ final class LimitlessFlashDrainEngine {
 }
 
 /// Reassembles a Limitless BLE message from its fragments (Dart: `LimitlessFragmentAssembler` in
-/// `limitless_connection.dart`). A message is emitted only when every fragment `0 ..< numFrags` is
+/// `limitless_fragment_assembler.dart`). A message is emitted only when every fragment `0 ..< numFrags` is
 /// present, so a lost fragment never splices a hole into a flash page. A fragment outside its message
 /// is dropped, and messages more than `window` indices from the newest packet are evicted, so packets
 /// lost for the rest of a connection never grow the buffer.

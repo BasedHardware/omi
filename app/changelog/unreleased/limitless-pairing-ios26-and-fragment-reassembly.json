@@ -1,0 +1,3 @@
+{
+  "change": "Pairing a Limitless Pendant on iOS 26.3 no longer fails right after you tap it in Apple's device sheet, and recordings from a Limitless Pendant are no longer saved with gaps spliced in when a Bluetooth packet is lost."
+}
