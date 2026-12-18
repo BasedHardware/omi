@@ -57,7 +57,8 @@ import 'package:omi/ui/ui.dart';
 
 /// Whether a chat 402 may offer plans. A paying reader (or a build the server hides plans from) hit a
 /// limit no purchase lifts, so they never get an upsell. Waits for the first subscription read so a
-/// paying reader is not taken for free; a known plan is used at once while a refresh runs behind it.
+/// paying reader is not taken for free, and offers nothing while the plan is still unknown (a failed
+/// read); a known plan is used at once while a refresh runs behind it.
 @visibleForTesting
 Future<bool> chatQuotaUpsellAllowed(UsageProvider usage) async {
   if (usage.subscription == null) {
@@ -65,7 +66,8 @@ Future<bool> chatQuotaUpsellAllowed(UsageProvider usage) async {
   } else {
     unawaited(usage.fetchSubscription());
   }
-  return usage.showSubscriptionUI && usage.subscription?.subscription.plan.isPaid != true;
+  final subscription = usage.subscription;
+  return subscription != null && usage.showSubscriptionUI && !subscription.subscription.plan.isPaid;
 }
 
 class ChatPage extends StatefulWidget {

@@ -38,6 +38,12 @@ void main() {
     expect(await chatQuotaUpsellAllowed(usage), isTrue);
   });
 
+  test('an unknown plan (the read failed) is never offered plans', () async {
+    final usage = UsageProvider(subscriptionRequest: () async => null);
+    addTearDown(usage.dispose);
+    expect(await chatQuotaUpsellAllowed(usage), isFalse);
+  });
+
   test('a build the server hides plans from is never offered plans', () async {
     final usage = UsageProvider(subscriptionRequest: () async => _plan(PlanType.basic, showSubscriptionUi: false));
     addTearDown(usage.dispose);

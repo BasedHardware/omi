@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
@@ -395,12 +394,12 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
-      await ServiceManager.instance().device.forgetDevice(deviceId);
+      // forgetDevice also unmanages the native link. Bounded and caught: a native side that fails
+      // or never answers must not strand Forget Device before the local cleanup below.
       try {
-        // Bounded: a native side that never answers must not strand Forget Device.
-        await BleHostApi().unmanageDevice(deviceId).timeout(const Duration(seconds: 5));
+        await ServiceManager.instance().device.forgetDevice(deviceId).timeout(const Duration(seconds: 10));
       } catch (error) {
-        Logger.debug('unmanageDevice failed: ${error.runtimeType}');
+        Logger.debug('Forget device teardown failed: ${error.runtimeType}');
       }
     }
     provider.setIsConnected(false);
