@@ -98,6 +98,41 @@ class LlmTimeoutClassificationTest(unittest.TestCase):
         self.assertEqual(1, len(problems), problems)
         self.assertIn("working.py:4: get_llm('unclassified_feature')", problems[0])
 
+    def test_dynamic_features_resolve_through_conditionals_and_defaults(self):
+        # Panel F1 shapes: persona.py picks a feature with a conditional; judge.py takes a
+        # keyword default from a module constant. Both must be classified, not skipped.
+        files = _base(PRE_FIX_MODEL_CONFIG.replace("'memory_l1'}", "'memory_l1', 'external_structure'}"))
+        files['backend/utils/llm/persona.py'] = (
+            "from utils.llm.clients import get_llm\n"
+            "def answer(app):\n"
+            "    feature = 'persona_chat_premium' if app.premium else 'persona_chat'\n"
+            "    return get_llm(feature, streaming=True)\n"
+        )
+        files['backend/utils/screen_frames/judge.py'] = (
+            "from utils.llm.clients import get_llm\n"
+            "_JUDGE_FEATURE = 'screen_frame_judge'\n"
+            "def judge_frame(uid, *, model_feature=_JUDGE_FEATURE):\n"
+            "    return get_llm(model_feature)\n"
+        )
+        problems = check.run(_tree(files))
+        self.assertEqual(3, len(problems), problems)
+        self.assertTrue(any("persona.py:4: get_llm('persona_chat')" in p for p in problems), problems)
+        self.assertTrue(any("persona.py:4: get_llm('persona_chat_premium')" in p for p in problems), problems)
+        self.assertTrue(any("judge.py:4: get_llm('screen_frame_judge')" in p for p in problems), problems)
+
+    def test_unresolvable_feature_fails_unless_timeout_is_explicit(self):
+        files = _base(PRE_FIX_MODEL_CONFIG.replace("'memory_l1'}", "'memory_l1', 'external_structure'}"))
+        files['backend/utils/llm/dynamic.py'] = (
+            "from utils.llm.clients import get_llm\n"
+            "def run(feature):\n"
+            "    return get_llm(feature)\n"
+            "def run_timed(feature):\n"
+            "    return get_llm(feature, request_timeout=30)\n"
+        )
+        problems = check.run(_tree(files))
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn('dynamic.py:3: get_llm feature cannot be resolved', problems[0])
+
 
 if __name__ == '__main__':
     unittest.main()

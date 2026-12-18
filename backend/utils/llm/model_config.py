@@ -321,8 +321,13 @@ _BACKGROUND_TIMEOUT_FEATURES = frozenset(
         'open_loop_card',
         'open_loop_daily',
         'openglass',
+        # persona_chat(_premium) and screen_frame_judge answer while a client waits; they stay on
+        # the background deadline (current behavior) until their owners decide to move them.
+        'persona_chat',
+        'persona_chat_premium',
         'persona_clone',
         'proactive_notification',
+        'screen_frame_judge',
         'session_titles',
         'sync_redrive_title',
         'translation',

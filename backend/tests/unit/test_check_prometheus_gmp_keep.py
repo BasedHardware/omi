@@ -1,6 +1,7 @@
 """Fixtures for scripts/check_prometheus_gmp_keep.py (677ea960cc6, #26329, #25145 class)."""
 
 import sys
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -124,6 +125,66 @@ class PrometheusGmpKeepTest(unittest.TestCase):
         )
         self.assertEqual(1, len(problems), problems)
         self.assertIn('is now kept; remove it', problems[0])
+
+    def test_subclasses_metric_families_loops_and_factory_classes(self):
+        # Panel F2 shapes from utils/batch_pipeline/metrics.py, fresh_guard.py and
+        # utils/lifecycle_metrics.PhaseMetrics: none may be skipped.
+        root = Path(tempfile.mkdtemp())
+        (root / 'backend/utils').mkdir(parents=True)
+        (root / 'backend/utils/phase.py').write_text(
+            textwrap.dedent("""
+                from prometheus_client import Gauge
+
+                class PhaseMetrics:
+                    def __init__(self, prefix, labels, *, gauge_factory=Gauge):
+                        self.count = gauge_factory(prefix + '_count', 'd', labels)
+                        self.observed = gauge_factory(prefix + '_observed_at_seconds', 'd')
+                """),
+            encoding='utf-8',
+        )
+        source = """
+        from prometheus_client import Gauge
+        from prometheus_client.core import GaugeMetricFamily
+        from utils.phase import PhaseMetrics
+
+        PREFIX = 'omi_sync_fresh_'
+        METRICS = {'ratio': 'd', 'age_seconds': 'd'}
+
+        class _FreshGauge(Gauge):
+            pass
+
+        class Collector:
+            def describe(self):
+                for name, text in METRICS.items():
+                    yield GaugeMetricFamily(PREFIX + name, text)
+
+            def collect(self):
+                values = {'age_seconds': 1}
+                values['ratio'] = 0.5
+                values.update(extra_total=2)
+                for name, value in values.items():
+                    yield GaugeMetricFamily(PREFIX + name, 'd', value=value)
+
+        SUB = _FreshGauge('omi_sync_sub', 'd')
+        LIVE = tuple(_FreshGauge(f'omi_sync_live_{suffix}', text) for suffix, text in (('units', 'd'), ('age', 'd')))
+        PHASE = PhaseMetrics('omi_sync_phase', ['state'])
+        """
+        found, unresolved = check.metrics(textwrap.dedent(source), PATH, root)
+        self.assertEqual([], unresolved)
+        self.assertEqual(
+            {
+                'omi_sync_fresh_ratio',
+                'omi_sync_fresh_age_seconds',
+                'omi_sync_fresh_extra_total',
+                'omi_sync_sub',
+                'omi_sync_live_units',
+                'omi_sync_live_age',
+                'omi_sync_phase_count',
+                'omi_sync_phase_observed_at_seconds',
+            },
+            {metric.name for metric in found},
+        )
+        self.assertEqual({'Gauge'}, {metric.kind for metric in found})
 
 
 if __name__ == '__main__':

@@ -6,11 +6,12 @@ deadline. Six production incidents came from a user-waiting feature that was nev
 added to the foreground set, the latest ``external_structure`` (SCA-7418, fixed in
 33f10801201; pre-fix tree 6e8ecbb131d). The default was implicit, so nobody decided.
 
-This check makes the decision explicit. Each feature literal passed to ``get_llm``
-outside tests must appear in exactly one of ``_FOREGROUND_TIMEOUT_FEATURES`` or
-``_BACKGROUND_TIMEOUT_FEATURES`` (``backend/utils/llm/model_config.py``), unless the
-call passes its own ``request_timeout=``. A name in either set that no call site uses
-fails too, so the lists cannot rot.
+This check makes the decision explicit. Each feature a ``get_llm`` call outside tests can
+pass (a literal, a conditional of literals, a local or module constant, or a parameter's
+default) must appear in exactly one of ``_FOREGROUND_TIMEOUT_FEATURES`` or
+``_BACKGROUND_TIMEOUT_FEATURES`` (``backend/utils/llm/model_config.py``), unless the call
+passes its own ``request_timeout=``. A feature that cannot be resolved fails, as does a
+name in either set that no call site uses, so the lists cannot rot.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ SKIP_DIRS = frozenset({'tests', '.venv', 'venv', 'node_modules', '__pycache__', 
 class CallSite:
     path: str
     line: int
-    feature: str
+    feature: str | None
     explicit_timeout: bool
 
 
@@ -85,9 +86,88 @@ def _resolver_aliases(tree: ast.AST) -> set[str]:
     return aliases
 
 
+def _enclosing_functions(tree: ast.AST) -> dict[int, ast.AST]:
+    """Map each node id to its innermost enclosing function (absent at module level)."""
+    owner: dict[int, ast.AST] = {}
+
+    def visit(node: ast.AST, function: ast.AST | None) -> None:
+        for child in ast.iter_child_nodes(node):
+            if function is not None:
+                owner[id(child)] = function
+            visit(child, child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function)
+
+    visit(tree, None)
+    return owner
+
+
+def _assigned_values(scope: ast.AST, name: str) -> list[ast.AST]:
+    values = []
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            values.append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
+            if node.value is not None:
+                values.append(node.value)
+    return values
+
+
+def _parameter_default(function: ast.AST, name: str) -> tuple[bool, ast.AST | None]:
+    """Whether ``name`` is a parameter of ``function``, and its default if it has one."""
+    args = function.args
+    positional = args.posonlyargs + args.args
+    defaults = [None] * (len(positional) - len(args.defaults)) + list(args.defaults)
+    for arg, default in [*zip(positional, defaults), *zip(args.kwonlyargs, args.kw_defaults)]:
+        if arg.arg == name:
+            return True, default
+    return False, None
+
+
+def _features(node: ast.AST | None, function: ast.AST | None, tree: ast.Module, depth: int = 0) -> set[str] | None:
+    """Feature strings an argument can take: literals, conditionals, local or module constants,
+    and parameter defaults. None when any branch cannot be resolved."""
+    if node is None or depth > 8:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.IfExp):
+        body, orelse = _features(node.body, function, tree, depth + 1), _features(
+            node.orelse, function, tree, depth + 1
+        )
+        return body | orelse if body is not None and orelse is not None else None
+    if not isinstance(node, ast.Name):
+        return None
+    candidates: list[tuple[ast.AST, ast.AST | None]] = []
+    if function is not None:
+        is_param, default = _parameter_default(function, node.id)
+        if is_param:
+            if default is None:
+                return None  # the caller chooses; only a literal at the call site is checkable
+            candidates.append((default, None))
+        candidates.extend((value, function) for value in _assigned_values(function, node.id))
+    if not candidates:
+        module_values = [
+            value
+            for stmt in tree.body
+            if isinstance(stmt, (ast.Assign, ast.AnnAssign))
+            for value in _assigned_values(stmt, node.id)
+        ]
+        candidates.extend((value, None) for value in module_values)
+    if not candidates:
+        return None
+    found: set[str] = set()
+    for value, scope in candidates:
+        resolved = _features(value, scope, tree, depth + 1)
+        if resolved is None:
+            return None
+        found |= resolved
+    return found
+
+
 def call_sites(source: str, path: str) -> list[CallSite]:
+    """One site per feature a ``get_llm`` call can resolve to; ``feature=None`` when unresolvable."""
     tree = ast.parse(source)
     aliases = _resolver_aliases(tree)
+    owners = _enclosing_functions(tree)
     sites: list[CallSite] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -101,10 +181,12 @@ def call_sites(source: str, path: str) -> list[CallSite]:
             continue
         keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
         arg = node.args[0] if node.args else keywords.get('feature')
-        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
-            continue  # dynamic features resolve through their own literal call sites
         explicit = 'request_timeout' in keywords or len(node.args) >= 5
-        sites.append(CallSite(path, node.lineno, arg.value, explicit))
+        features = _features(arg, owners.get(id(node)), tree)
+        if features is None:
+            sites.append(CallSite(path, node.lineno, None, explicit))
+            continue
+        sites.extend(CallSite(path, node.lineno, feature, explicit) for feature in sorted(features))
     return sites
 
 
@@ -128,13 +210,18 @@ def findings(sets: dict[str, frozenset[str]], sites: list[CallSite]) -> list[str
         problems.append(f'{MODEL_CONFIG}: {feature!r} is in both {FOREGROUND} and {BACKGROUND}')
     classified = foreground | background
     for site in sites:
-        if site.feature not in classified and not site.explicit_timeout:
+        if site.feature is None and not site.explicit_timeout:
+            problems.append(
+                f'{site.path}:{site.line}: get_llm feature cannot be resolved to string literals, so its deadline '
+                'class cannot be checked; pass a literal (or a local/module constant), or pass request_timeout='
+            )
+        elif site.feature is not None and site.feature not in classified and not site.explicit_timeout:
             problems.append(
                 f'{site.path}:{site.line}: get_llm({site.feature!r}) has no declared deadline; add it to '
                 f'{FOREGROUND} (a user waits on it: 60s) or {BACKGROUND} (15s gateway deadline) '
                 f'in {MODEL_CONFIG}, or pass request_timeout='
             )
-    used = {site.feature for site in sites}
+    used = {site.feature for site in sites if site.feature is not None}
     for name, values in ((FOREGROUND, foreground), (BACKGROUND, background)):
         for feature in sorted(values - used):
             problems.append(f'{MODEL_CONFIG}: {name} lists {feature!r}, which no get_llm call site uses; remove it')
