@@ -152,9 +152,19 @@ class TestGoalsDigest(unittest.TestCase):
         }
 
         prog_a = gd.calculate_progress(goal_a)
+        self.assertEqual(prog_a, 100.0)
         cat_a, label_a = gd.determine_status(goal_a, prog_a)
         self.assertEqual(cat_a, "achieved")
         self.assertIn("Achieved", label_a)
+
+        goal_achieved_boolean = {
+            "id": "g_bool_achieved",
+            "title": "Achieved boolean still at zero",
+            "goal_type": "boolean",
+            "current_value": 0,
+            "status": "achieved",
+        }
+        self.assertEqual(gd.calculate_progress(goal_achieved_boolean), 100.0)
 
         prog_b = gd.calculate_progress(goal_b)
         cat_b, label_b = gd.determine_status(goal_b, prog_b)

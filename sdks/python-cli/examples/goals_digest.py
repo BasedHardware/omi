@@ -147,6 +147,10 @@ def resolve_goal_type(goal: Dict[str, Any]) -> str:
 
 def calculate_progress(goal: Dict[str, Any]) -> float:
     """Calculate progress percentage (0.0 to 100.0+) for a goal."""
+    raw_status = str(goal.get("status") or "").strip().lower()
+    if raw_status in ACHIEVED_STATUSES:
+        return 100.0
+
     gtype = resolve_goal_type(goal)
     if gtype == "qualitative":
         raw_status = str(goal.get("status") or "").strip().lower()

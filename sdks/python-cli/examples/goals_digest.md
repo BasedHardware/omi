@@ -10,7 +10,7 @@ Markdown file ready for Obsidian notes, GitHub READMEs, Notion, or terminal prev
 
 ## Prerequisites
 
-- Python 3.9+
+- Python 3.10+
 - An authenticated `omi-cli` session (`omi auth login`)
 
 ## 1. Export your goals
@@ -28,7 +28,8 @@ omi --json goal list --limit 100 --include-inactive > goals_all.json
 ```
 
 > **Note**: The Omi CLI exports up to 100 goals per call via `--limit 100`. Inactive and
-> completed goals require `--include-inactive` to be emitted.
+> completed goals require `--include-inactive` to be emitted. Paused goals appear without
+> the flag and are categorised Inactive.
 
 ## 2. Generate the Markdown digest
 
