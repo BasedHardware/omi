@@ -3451,7 +3451,6 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
-          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
           FIRESTORE_DATABASE_ID:
             value: omi-uc1
             category: service_discovery

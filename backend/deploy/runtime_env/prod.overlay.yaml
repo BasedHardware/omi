@@ -66,7 +66,6 @@ overlay:
         # services, backend-listen and pusher, then drain. Background pause separately rolls back with
         # LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT=0.
         BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'true', category: rollout}
-        TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
