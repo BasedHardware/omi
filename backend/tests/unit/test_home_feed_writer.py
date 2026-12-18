@@ -18,7 +18,7 @@ from google.cloud.firestore_v1.types import (
     Write,
 )
 
-from config.home import HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV
+from config.home import HOME_PRODUCER_LEASE_SKIP_ENV, HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV
 
 from database import home_feed_writer as writer
 from database.batch_privacy_write_fence import augment_commit
@@ -105,6 +105,20 @@ def test_upload_custody_progress_preserves_home_but_combined_content_edits_inval
         assert writer.augment_home_writes([source]) == [source]
     edited = update(record_upload_sessions=sessions, user_title=Value(string_value='edited'))
     assert len(writer.augment_home_writes([edited])) > 1
+
+
+def test_producer_lease_renewal_skips_home_unless_switched_off_or_combined(monkeypatch):
+    lease = {writer.PRODUCER_LEASE_PATH: Value(timestamp_value={'seconds': 1})}
+    renewal = update(**lease)
+    assert writer.augment_home_writes([renewal]) == [renewal]
+    # A whole-producer write (claim, disconnect) and a mixed edit still invalidate Home.
+    claim = update(listen_batch_producer=Value(map_value={'fields': {'phase': Value(string_value='active')}}))
+    assert len(writer.augment_home_writes([claim])) > 1
+    edited = update(**lease, user_title=Value(string_value='edited'))
+    assert len(writer.augment_home_writes([edited])) > 1
+
+    monkeypatch.setenv(HOME_PRODUCER_LEASE_SKIP_ENV, 'off')
+    assert len(writer.augment_home_writes([renewal])) == 3
 
 
 def test_transcript_redaction_invalidates_old_source_display_until_fresh_notes():

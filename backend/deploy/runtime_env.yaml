@@ -4265,6 +4265,12 @@ environments:
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
+            SHOPIFY_WEBHOOK_SECRET:
+              secret: SHOPIFY_WEBHOOK_SECRET
+              version: latest
+            SHOPIFY_GRANT_RESEND_API_KEY:
+              secret: RESEND_API_KEY
+              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -4984,6 +4990,7 @@ environments:
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
+            SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
               env_var: MCP_OAUTH_CLAUDE_CLIENT_ID
