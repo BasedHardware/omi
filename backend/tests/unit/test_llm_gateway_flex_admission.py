@@ -1,3 +1,5 @@
+"""Verify that missing fleet data and brief peaks cannot authorize more Flex traffic."""
+
 from unittest.mock import MagicMock
 
 import fakeredis
@@ -25,10 +27,11 @@ def sample(gate, now, recent=20, recent_errors=0, total=100, errors=4):
 )
 def test_trip_and_sustained_recovery(monkeypatch, change):
     gate = admission.Gate()
-    monkeypatch.setattr(admission, 'time', MagicMock())
+    clock = MagicMock()
+    monkeypatch.setattr(admission, 'time', clock)
     assert not gate.allows()
     for now in range(0, 141, 10):
-        admission.time.monotonic.return_value = now
+        clock.monotonic.return_value = now
         sample(gate, now, **(change if now == 70 else {}))
         assert gate.allows() == (now in (60, 140))
 
@@ -37,8 +40,9 @@ def test_stale_refresh_and_missing_attempts_reset_recovery(monkeypatch):
     gate = admission.Gate()
     for now in range(0, 61, 10):
         sample(gate, now)
-    monkeypatch.setattr(admission, 'time', MagicMock())
-    admission.time.monotonic.return_value = 90
+    clock = MagicMock()
+    monkeypatch.setattr(admission, 'time', clock)
+    clock.monotonic.return_value = 90
     assert not gate.allows()
     sample(gate, 90)
     assert not gate.allows()
@@ -53,12 +57,13 @@ def test_exchange_requires_complete_buckets(monkeypatch):
     monkeypatch.setattr(admission, 'time', clock)
     for tick in range(89):
         clock.time.return_value = tick * 10
-        assert admission._exchange(10, 0) == ([], [])
+        assert admission.exchange(10, 0) == ([], [])
     clock.time.return_value = 890
-    admission._exchange(5, 1)
-    assert admission._exchange(7, 2) == ([12] + [10] * 89, [3] + [0] * 89)
-    assert 0 < client.ttl('gateway:flex:v1:attempt:89') <= 910
+    admission.exchange(5, 1)
+    assert admission.exchange(7, 2) == ([12] + [10] * 89, [3] + [0] * 89)
+    ttl = client.ttl('gateway:flex:v1:attempt:89')
+    assert isinstance(ttl, int) and 0 < ttl <= 910
     clock.time.return_value = 900
-    assert admission._exchange(2, 0) == ([2, 12] + [10] * 88, [0, 3] + [0] * 88)
+    assert admission.exchange(2, 0) == ([2, 12] + [10] * 88, [0, 3] + [0] * 88)
     client.delete('gateway:flex:v1:http_429:89')
-    assert admission._exchange(10, 0) == ([], [])
+    assert admission.exchange(10, 0) == ([], [])

@@ -56,7 +56,7 @@ class Gate:
 gate = Gate()
 
 
-def _exchange(attempts: int, fallbacks: int) -> tuple[list[int], list[int]]:
+def exchange(attempts: int, fallbacks: int) -> tuple[list[int], list[int]]:
     # One transaction per tick per worker. Expire old buckets even if the fleet stops.
     tick = int(time.time()) // INTERVAL
     pipe = create_bounded_redis_client(0.2).pipeline(transaction=True)
