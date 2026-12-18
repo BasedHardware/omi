@@ -646,13 +646,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             title: l10n.disconnectDevice,
             showChevron: false,
             onTap: () => _disconnectDevice(provider),
-          )
-        else
-          OmiSettingsRow(
-            key: const Key('connect_device_button'),
-            leading: const FaIcon(FontAwesomeIcons.bluetooth),
-            title: l10n.connectDevice,
-            onTap: _openConnect,
           ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
@@ -724,7 +717,17 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           if (provider.isConnected)
             _customizationGroup(paired ?? connected, provider)
           else
-            const DeviceDisconnectedCard(),
+            OmiSettingsGroup(
+              children: [
+                const DeviceDisconnectedMessage(),
+                OmiSettingsRow(
+                  key: const Key('connect_device_button'),
+                  leading: const FaIcon(FontAwesomeIcons.bluetooth),
+                  title: context.l10n.connectDevice,
+                  onTap: _openConnect,
+                ),
+              ],
+            ),
           gap,
           _deviceGroup(provider),
           gap,

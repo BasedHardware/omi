@@ -1452,6 +1452,9 @@ overlay:
           # three services (1200 s, 16/6). Kill switch: BATCH_VENDOR_OVERFLOW_ENABLED=false.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -2015,6 +2018,9 @@ overlay:
           # due time from the enter seconds; the JSON keeps the health gauges on the serving slot limit.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -2528,6 +2534,9 @@ overlay:
           # here: the pump moves units past the enter seconds, and these are the slot limits that bind.
           BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
           BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
+          # David 2026-12-18 (SCA-7612): ambient idle-only off on the Python batch committers; Soniox cap stays 20.
+          # Rollback: set 'true' (env only).
+          BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED: {value: 'false', category: ops_kill}
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;

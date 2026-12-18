@@ -298,6 +298,12 @@ autoscaling:
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
   # Opt in only after the adapter serves the two-clock claimable rule.
   useClaimableReady: false
+  # SCA-5987: with useClaimableReady, size the backlog signal on FRESH + RECENT
+  # claimable units only. DEEP is idle-only (the scheduler leases it when
+  # foreground work is idle; deep-only flights stay out of the chain metric), so
+  # it must not hold replicas either. Needs the adapter's
+  # omi_batch_pipeline_foreground_claimable_ready_units rule. HPA-only switch.
+  claimableExcludesDeep: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model

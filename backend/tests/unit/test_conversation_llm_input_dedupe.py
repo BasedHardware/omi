@@ -816,3 +816,43 @@ def test_repair_reservation_error_reuses_filtered_output_without_spending(enable
     output = dedupe.notes('u', enabled, 'unchanged', generate, {})
     assert output.overview == 'Approval Friday.'
     generate.assert_not_called()
+
+
+def test_l1_translation_reuses_only_same_owner_source_and_feedback(memory_stack, monkeypatch):
+    from database import conversations
+    from models.transcript_segment import Translation
+
+    _, conversation, _ = memory_stack
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'true')
+    segments = conversation.transcript_segments
+    inputs = {'prefix': 'voice', 'segments': segments, 'rejected_examples': ()}
+    row = {
+        'sync_content_revision': conversation.sync_content_revision,
+        dedupe.L1_HASH: dedupe.fingerprint('l1', inputs),
+    }
+    monkeypatch.setattr(
+        conversations,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: row if uid == 'u' and cid == 'memory-input' else {},
+    )
+    segments[0].translations = [Translation(lang='fr', text='Vendredi')]
+
+    def matches(uid='u', **changes):
+        return dedupe.l1_input(uid, conversation, {**inputs, **changes}, db_client=Mock())[1]
+
+    assert matches()
+    assert segments[0].translations[0].lang == 'fr'
+    assert not matches('other')
+    assert not matches(rejected_examples=('old fact',))
+    for field, value in [
+        ('text', 'Saturday'),
+        ('person_id', 'person'),
+        ('id', 'other'),
+        ('start', 1),
+        ('is_user', True),
+    ]:
+        assert not matches(segments=[segments[0].model_copy(update={field: value})])
+    row['deleted'] = True
+    assert not matches()
+    row.update(deleted=False, sync_content_revision=2)
+    assert not matches()
