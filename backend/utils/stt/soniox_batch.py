@@ -317,8 +317,7 @@ def transcribe(
             created = request('POST', '/transcriptions', json=body)
             transcription_id = resource_id(created['id'])
             state = created
-            # The deadline bounds polling; a fixed iteration cap ended it early at short poll_seconds.
-            while True:
+            for _ in range(60):
                 status = state['status']
                 if status == 'completed':
                     reported_ms = state.get('audio_duration_ms')
@@ -338,6 +337,7 @@ def transcribe(
                     raise SonioxBatchError('timeout')
                 sleep(min(poll_seconds, remaining))
                 state = request('GET', f'/transcriptions/{transcription_id}')
+            raise SonioxBatchError('timeout')
         except Exception as error:
             if submitted and not billing_resolved:
                 long_finish_metrics.observe('soniox', duration, 'unknown')

@@ -2473,7 +2473,7 @@ class ParakeetWebSocketSocket(STTSocket):
         self._receiver_task: Optional[asyncio.Task[None]] = None
         self._connected_event = asyncio.Event()
         self._startup_event = asyncio.Event()
-        self._finalize_sent, self._tail_flushed = asyncio.Event(), False
+        self._finalize_sent = asyncio.Event()
         self._startup_failure_reason = 'provider_5xx'
 
     async def start(self) -> None:
@@ -2567,9 +2567,15 @@ class ParakeetWebSocketSocket(STTSocket):
 
     def _cancel_task(self, task: Optional[asyncio.Task[None]]) -> None:
         if task and not task.done():
-            if not self._tail_flushed and not self._dead:  # Unsent tail or finalize: the caller must replay.
-                self._mark_dead('parakeet ws drain timed out before finalize flush')
+            self._latch_unflushed_tail()
             task.cancel()
+
+    def _latch_unflushed_tail(self) -> None:
+        # Flushed only once the receiver ended on its own after finalize; otherwise the caller must replay.
+        receiver = self._receiver_task
+        flushed = self._finalize_sent.is_set() and receiver is not None and receiver.done() and not receiver.cancelled()
+        if not flushed and not self._dead:
+            self._mark_dead('parakeet ws drain ended before the provider flushed the tail')
 
     def _queue_finalize_nowait(self) -> None:
         if self._closed:
@@ -2603,7 +2609,6 @@ class ParakeetWebSocketSocket(STTSocket):
                             await ws.send("finalize")
                             self._finalize_sent.set()
                             await asyncio.sleep(5)
-                            self._tail_flushed = True
                             break
                         await ws.send(data)
                     except asyncio.TimeoutError:
@@ -2618,6 +2623,7 @@ class ParakeetWebSocketSocket(STTSocket):
                     try:
                         await asyncio.wait_for(self._receiver_task, timeout=10)
                     except (asyncio.TimeoutError, asyncio.CancelledError):
+                        self._latch_unflushed_tail()  # wait_for already cancelled the receiver.
                         self._cancel_task(self._receiver_task)
 
         except Exception as e:

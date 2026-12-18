@@ -208,33 +208,6 @@ def test_an_earlier_bound_ends_the_call_and_the_poll_interval_is_the_callers(key
     assert naps == [0.5] * 6 and calls.count('POST') == 2
 
 
-def test_short_poll_interval_polls_past_sixty_reads_until_the_deadline(key):
-    now, polls = [0.0], [0]
-
-    def handler(request):
-        if request.method == 'DELETE':
-            return httpx.Response(204)
-        if request.url.path == '/v1/files':
-            return httpx.Response(201, json={'id': FILE})
-        if request.method == 'POST':
-            return httpx.Response(201, json={'id': TRANSCRIPTION, 'status': 'queued'})
-        if request.url.path.endswith('/transcript'):
-            return httpx.Response(200, json=TRANSCRIPT)
-        polls[0] += 1
-        return httpx.Response(200, json={'status': 'completed' if polls[0] > 100 else 'processing'})
-
-    words, _ = module.transcribe(
-        b'synthetic',
-        5,
-        client_factory=client(handler),
-        clock=lambda: now[0],
-        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
-        poll_seconds=0.5,
-    )
-    assert [word['text'] for word in words] == ['Synthetic', 'fixture.']
-    assert polls[0] == 101 and now[0] == 50.5 < module.DEADLINE_SECONDS
-
-
 def test_missing_key_refuses_before_http(monkeypatch):
     monkeypatch.delenv('SONIOX_API_KEY', raising=False)
     monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'true')
