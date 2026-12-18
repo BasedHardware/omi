@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import os
 import random
 import time
+from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -21,7 +22,7 @@ from utils.conversations import lifecycle
 from utils.conversations.v3 import created
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
-from testing.pipeline_lab.v3.multipart import _encode as encode_fixture
+from testing.pipeline_lab.v3.multipart import _encode as encode_fixture  # pyright: ignore[reportPrivateUsage]
 
 AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
 LIMIT = FIRESTORE_MAX_DOCUMENT_BYTES
@@ -114,6 +115,7 @@ def integration_create_probe(client, user):
         control = {**row, 'transcript_segments': transcript[:1]}
         assert lifecycle.create_completed_conversation(user.id, control, idempotent=True)
         observed = conversations.get_conversation(user.id, ref.id, firestore_client=client)
+        assert observed is not None
         assert observed['transcript_segments'][0]['text'] == transcript[0]['text']
         ref.delete()
         assert lifecycle.create_completed_conversation(user.id, row, idempotent=True)
@@ -122,6 +124,7 @@ def integration_create_probe(client, user):
             os.environ, {'CONVERSATION_HEADROOM_WRITES': 'off', 'CONVERSATIONS_V3_MULTIPART_WRITES': 'off'}
         ):
             got = conversations.get_conversation(user.id, ref.id, firestore_client=client)
+            assert got is not None
             assert [turn['text'] for turn in got['transcript_segments']] == [turn['text'] for turn in transcript]
 
 
@@ -153,6 +156,7 @@ def check_speech(user, ref):
     with patch.dict(os.environ, {'CONVERSATION_HEADROOM_WRITES': 'off', 'CONVERSATIONS_V3_MULTIPART_WRITES': 'off'}):
         assert transcript_multipart.is_multipart(ref.get().get('transcript_segments'))
         got = conversations_v3.decode_row(user.id, ref.get())
+        assert got is not None
         assert got['transcript_segments'][0]['text'] == long_turn()['text']
 
 
@@ -183,7 +187,7 @@ def source_claim_probe(client, user, speech=False):
         edge = max_seed_size(source, row)
         assert emulator_accepts(source, padded(row, source, edge - 512))
     before = source.get()
-    recording = conversations_v3.recording_input(user.id, before)
+    recording: Any = conversations_v3.recording_input(user.id, before)
     assert recording is not None and recording['transcript_segments'][0]['text'] == (
         long_turn()['text'] if speech else 'Synthetic input'
     )
@@ -259,9 +263,10 @@ def notes_probe(client, user, speech=False):
         assert asyncio.run(created.deliver(user.id)) == 1
         assert asyncio.run(created.deliver(user.id)) == 0
         send.assert_awaited_once()
+        assert send.await_args is not None
         assert send.await_args.args[1].structured.overview == overview
         if speech:
-            assert send.await_args.args[1].transcript_segments[0].text == segments[0]['text']
+            assert send.await_args.args[1].transcript_segments[0].text == long_turn()['text']
         assert send.await_args.kwargs['idempotency_key'] == created.idempotency_key(ref.id)
     assert not ref.get().get('v3_created_pending')
 
@@ -269,7 +274,7 @@ def notes_probe(client, user, speech=False):
 def oversized_turn_probe(client, user):
     ref = user.collection('conversations').document('single-turn')
     token = conversations_v3_leases.acquire(user.id, 'builder', firestore_client=client)
-    row = {
+    row: dict[str, Any] = {
         'id': ref.id,
         'status': 'completed',
         'v3_derived': True,
@@ -289,6 +294,7 @@ def oversized_turn_probe(client, user):
     conversations_v3.commit_projection(user.id, token, {}, {}, [row], [], firestore_client=client)
     with patch.dict(os.environ, {'CONVERSATION_HEADROOM_WRITES': 'off', 'CONVERSATIONS_V3_MULTIPART_WRITES': 'off'}):
         decoded = conversations_v3.decode_row(user.id, ref.get())
+        assert decoded is not None
         assert len(decoded['transcript_segments']) == 1
         assert decoded['transcript_segments'][0]['text'] == row['transcript_segments'][0]['text']
 
@@ -296,6 +302,7 @@ def oversized_turn_probe(client, user):
 def check_metadata(user, ref, before):
     with patch.dict(os.environ, {'CONVERSATION_HEADROOM_WRITES': 'off', 'CONVERSATION_BINARY_EXTENSIONS': ''}):
         row = conversations.prepare_conversation_for_read(ref.get().to_dict(), user.id)
+        assert row is not None
         for key in ('synthetic_padding_a', 'synthetic_padding_b'):
             assert row[key] == before.get(key)
 
