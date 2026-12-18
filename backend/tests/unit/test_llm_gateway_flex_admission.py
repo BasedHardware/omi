@@ -67,3 +67,29 @@ def test_exchange_requires_complete_buckets(monkeypatch):
     assert admission.exchange(2, 0) == ([2, 12] + [10] * 88, [0, 3] + [0] * 88)
     client.delete('gateway:flex:v1:http_429:89')
     assert admission.exchange(10, 0) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_refresh_publishes_once_and_closes_on_redis_error(monkeypatch):
+    gate = admission.Gate(attempts=30, fallbacks=1)
+    monkeypatch.setattr(admission, 'gate', gate)
+    calls = []
+
+    def exchange(attempts, failures):
+        calls.append((attempts, failures))
+        if len(calls) == 2:
+            raise OSError('unavailable')
+        return [30] * 90, [1] * 90
+
+    async def tick(delay):
+        if len(calls) == 1:
+            assert gate.healthy_since is not None
+        if len(calls) == 2:
+            raise StopAsyncIteration
+
+    monkeypatch.setattr(admission, 'exchange', exchange)
+    monkeypatch.setattr(admission, 'asyncio', MagicMock(sleep=tick))
+    with pytest.raises(StopAsyncIteration):
+        await admission.refresh()
+    assert calls == [(30, 1), (0, 0)]
+    assert gate.healthy_since is None

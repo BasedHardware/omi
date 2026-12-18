@@ -80,7 +80,7 @@ async def refresh() -> None:
         gate.attempts = gate.fallbacks = 0
         started = time.monotonic()
         try:
-            counts, errors = await run_blocking(db_executor, _exchange, attempts, fallbacks)
+            counts, errors = await run_blocking(db_executor, exchange, attempts, fallbacks)
             gate.observe(counts, errors, started)
         except Exception:
             ERRORS.inc()
