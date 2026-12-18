@@ -124,6 +124,9 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 			funded = proof.funding
 			w.WriteHeader(http.StatusNoContent)
 		})(response, req)
+		if tc.status != http.StatusNoContent && response.Header().Get("X-Omi-Session-Rejection") == "" {
+			t.Errorf("%q: missing admission rejection tag for status %d", tc.claim, response.Code)
+		}
 		if response.Code != tc.status || funded != tc.funding {
 			t.Errorf("%q byok=%t admission = %d %q, want %d %q", tc.claim, tc.edge.byok, response.Code, funded, tc.status, tc.funding)
 		}
