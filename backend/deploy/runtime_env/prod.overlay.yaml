@@ -1804,6 +1804,11 @@ overlay:
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+          # Margin-50 row 22E (SCA-8182): pushd's realtime app-integration routes, dark. The routes answer 503
+          # while ENABLED is false. Enabling needs David's dedicated PUSHD_APP_INTEGRATIONS_INVOKER_SA
+          # (R-20261022-01; empty here), its OIDC audience, and the authorization, headroom and retention approvals.
+          PUSHD_APP_INTEGRATIONS_ENABLED: {value: 'false', category: rollout}
+          PUSHD_APP_INTEGRATIONS_INVOKER_SA: {value: '', category: service_auth}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
