@@ -17705,7 +17705,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get beeEncryptionKeyDoesNotDecrypt =>
-      'Audio arrives but doesn\'t decrypt. The stored key probably isn\'t this bracelet\'s.';
+      'This key is invalid for this bracelet, so no audio is coming through. Enter the right key and audio starts again on its own.';
 
   @override
   String get beeEncryptionSetupFailed => 'Encrypted audio setup failed. Reconnect to try again.';

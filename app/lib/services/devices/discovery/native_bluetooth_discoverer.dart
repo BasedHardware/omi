@@ -59,7 +59,11 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
 
     BleBridge.instance.peripheralDiscoveredCallback = (BlePeripheral peripheral) {
       heard.add(peripheral.uuid);
-      if (peripheral.name.isNotEmpty) {
+      // A reset Bee advertises its service (128-bit or the 16-bit d5c4 form) with
+      // no local name, so a name-only gate drops it before _isSupportedPeripheral
+      // runs. The original Myna app surfaces the Bee by service, not name, so admit
+      // a supported-service match even when the advertisement is nameless.
+      if (peripheral.name.isNotEmpty || _isSupportedPeripheral(peripheral)) {
         // Deduplicate by UUID
         results.removeWhere((p) => p.uuid == peripheral.uuid);
         results.add(peripheral);

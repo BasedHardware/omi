@@ -22091,7 +22091,7 @@
     "@beeEncryptionNoSessionNonce": {
         "description": "Encrypted-audio setup result. A nonce is a one-time cryptographic number."
     },
-    "beeEncryptionKeyDoesNotDecrypt": "Audio arrives but doesn't decrypt. The stored key probably isn't this bracelet's.",
+    "beeEncryptionKeyDoesNotDecrypt": "This key is invalid for this bracelet, so no audio is coming through. Enter the right key and audio starts again on its own.",
     "@beeEncryptionKeyDoesNotDecrypt": {
         "description": "Encrypted-audio setup result."
     },

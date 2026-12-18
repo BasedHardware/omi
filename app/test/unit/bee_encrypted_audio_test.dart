@@ -390,6 +390,39 @@ void main() {
       expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
     });
 
+    test('an invalid key gives no audio, then the right key recovers on its own', () {
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      final conn = nullConnection();
+      // Wrong key: the real stream's ciphertext decrypts to noise, so no whole
+      // AAC frame comes out. The user hears nothing (decode no audio), and once
+      // enough has passed the status says the key is invalid, which is what the
+      // settings page then shows.
+      conn.debugSetEncryptedSession(List<int>.filled(16, 0x99), vNonce);
+      final wrongKeyFrames = <List<int>>[];
+      var bytes = 0;
+      for (final p in vStreamPackets) {
+        wrongKeyFrames.addAll(conn.processAudioFrames(p));
+        bytes += p.length - 4;
+      }
+      expect(wrongKeyFrames, isEmpty, reason: 'a wrong key must yield no audio');
+      // Feed noise until the key-check threshold so the status settles.
+      for (var seq = 0; bytes < BeeDeviceConnection.keyCheckBytes; seq++) {
+        conn.processAudioFrames([0, 0, 0, seq, for (var j = 0; j < 200; j++) (seq * 31 + j * 7) & 0xFF]);
+        bytes += 200;
+      }
+      expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
+
+      // Entering the right key recovers without a reconnect: frames flow again
+      // and the status goes back to ready on the first whole frame.
+      conn.debugSetEncryptedSession(vKey, vNonce);
+      final rightKeyFrames = <List<int>>[];
+      for (final p in vStreamPackets) {
+        rightKeyFrames.addAll(conn.processAudioFrames(p));
+      }
+      expect(rightKeyFrames, vStreamFrames);
+      expect(nullStatus(), BeeEncryptionStatus.ready);
+    });
+
     test('forgetting a bracelet drops its key, status and secure id', () async {
       BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
       const id = 'forget-bee';
