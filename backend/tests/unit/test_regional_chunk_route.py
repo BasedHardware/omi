@@ -275,7 +275,7 @@ def test_default_keeps_admitted_owner_chunks_out_of_the_derived_bucket(monkeypat
     assert audio_archive.regional_chunk_bucket(UID, PRIVATE) == PRIVATE
 
 
-def test_default_upload_and_delete_never_touch_the_derived_bucket(buckets, monkeypatch):
+def test_default_upload_never_touches_the_derived_bucket(buckets, monkeypatch):
     monkeypatch.delenv(SKIP)
     _admit(monkeypatch)
 
@@ -285,8 +285,14 @@ def test_default_upload_and_delete_never_touch_the_derived_bucket(buckets, monke
     buckets[DERIVED].blob = buckets[DERIVED].list_blobs = refuse
     paths = _upload(_chunks())
     assert buckets[PRIVATE].writes == [(paths[0], 0)]
-    storage.delete_audio_chunks(UID, 'conv', [100.0])
-    assert buckets[PRIVATE].objects == {}
+
+
+def test_default_delete_still_sweeps_a_legacy_derived_chunk(buckets, monkeypatch):
+    # SCA-6215: the read gate hides the derived bucket, but erasure must still reach it.
+    monkeypatch.delenv(SKIP)
+    buckets[DERIVED].objects['chunks/owner/conv/200.000.bin'] = b'y'
+    storage.delete_audio_chunks(UID, 'conv', [200.0])
+    assert buckets[DERIVED].objects == {}
 
 
 def test_default_listing_reads_only_the_private_bucket(monkeypatch):
