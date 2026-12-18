@@ -52,12 +52,12 @@ func Kinds() []Kind {
 	return []Kind{KindComputeFresh, KindComputeRecent, KindComputeDeep}
 }
 
-func (k Kind) declaration() (prefix, step string, paid bool) {
+func (k Kind) declaration() (prefix, step string) {
 	switch k {
 	case KindComputeFresh, KindComputeRecent, KindComputeDeep:
-		return "bc:", StepCompute, true
+		return "bc:", StepCompute
 	}
-	return "", "", false
+	return "", ""
 }
 
 // Job describes one queue obligation. Keys are stable across retries and include
@@ -83,7 +83,7 @@ var ErrInvalidJob = errors.New("batch: invalid job")
 
 // NewJob encodes a GPU queue identity.
 func NewJob(job Job) (queue.NewJob, error) {
-	prefix, step, _ := job.Kind.declaration()
+	prefix, step := job.Kind.declaration()
 	subject := job.SegmentID
 	if prefix == "" || job.OwnerID == "" || job.Epoch <= 0 || subject == "" {
 		return queue.NewJob{}, ErrInvalidJob
@@ -106,7 +106,7 @@ func NewJob(job Job) (queue.NewJob, error) {
 func DecodeJob(j queue.Job) (Job, error) {
 	var in jobInput
 	kind := Kind(j.Kind)
-	prefix, _, _ := kind.declaration()
+	prefix, _ := kind.declaration()
 	if j.Format != Format || prefix == "" || j.Tenant == "" || j.Subject == "" || json.Unmarshal(j.Meta, &in) != nil || in.Epoch <= 0 {
 		return Job{}, ErrInvalidJob
 	}

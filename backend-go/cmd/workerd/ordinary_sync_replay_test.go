@@ -21,7 +21,7 @@ type ordinaryReplayInput struct {
 	Conversation string `json:"Conversation"`
 }
 
-func replayLocalDependencies(input ordinaryReplayInput, emulator, databaseURL string) (*url.URL, bool) {
+func replayLocalDependencies(input ordinaryReplayInput, emulator, databaseURL string) bool {
 	database, dbErr := url.Parse(databaseURL)
 	origin, originErr := url.Parse(input.Origin)
 	if !strings.HasPrefix(input.Project, "demo-sync-replay-") || len(input.Project) <= len("demo-sync-replay-") ||
@@ -31,9 +31,9 @@ func replayLocalDependencies(input ordinaryReplayInput, emulator, databaseURL st
 		database.RawQuery != "sslmode=disable" || database.Fragment != "" ||
 		originErr != nil || origin.Scheme != "http" || !loopbackReplayEndpoint(origin.Host) ||
 		origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
-		return nil, false
+		return false
 	}
-	return origin, true
+	return true
 }
 
 func replayDocumentID(id string) bool {
@@ -71,7 +71,7 @@ func TestOrdinaryReplayRejectsNonlocalDependencies(t *testing.T) {
 		Project: "demo-sync-replay-fixture", Origin: "http://127.0.0.1:8001",
 		Key: strings.Repeat("x", crypt.MinSecretBytes), Owner: "fixture-owner", Conversation: "fixture-conversation",
 	}
-	if _, ok := replayLocalDependencies(input, emulator, database); !ok {
+	if !replayLocalDependencies(input, emulator, database) {
 		t.Fatal("local fixture refused")
 	}
 	for _, tc := range []struct {
@@ -88,7 +88,7 @@ func TestOrdinaryReplayRejectsNonlocalDependencies(t *testing.T) {
 			t.Parallel()
 			copyInput := input
 			copyInput.Origin = tc.origin
-			if _, ok := replayLocalDependencies(copyInput, tc.emulator, tc.database); ok {
+			if replayLocalDependencies(copyInput, tc.emulator, tc.database) {
 				t.Fatal("invalid replay dependency accepted")
 			}
 		})
