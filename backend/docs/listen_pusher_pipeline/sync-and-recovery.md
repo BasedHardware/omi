@@ -1488,3 +1488,10 @@ This costs one masked read per distinct source in that group per attempted route
 historical source invalidates the pass. A pass already authorized before the append can finish
 only on its earlier speech. The projection commit rejects a changed tier. A known historical
 group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### Server-held backfill custody
+
+`GO_BATCH_BACKFILL_ROUTE=on` enables enrollment for stored journal work and unspent holds in the dark external cohort. Other values are off. Protected Step 0 has no content journal. Existing Go pins already route cap holds.
+Install workerd migration 014 first. The edge registers possible staging inputs in the same erasable batch bucket and bounds submission by the reader and work leases. Production workerd verifies `journal_bucket`, transient `journal_claim` and per-chunk `journal_generation`. Separate sessions recheck generation at dispatch and publication.
+Owner-authenticated `GET /internal/batch/session-backfill/{content}` reads the committed manifest by work ID or hold hash. Only the inserting hold owns the debit via `hold_content`, `hold_period` and optional `hold_release` (trial or conversion). Full projection for the matching handle permits atomic debit and reservation release before erasure.
+Turn the flag off to stop enrollment and journal submissions. Keep receipt and generation checks for settlement. Missing, cancelled or partial results retain audio.

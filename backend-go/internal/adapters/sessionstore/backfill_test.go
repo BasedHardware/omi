@@ -116,11 +116,11 @@ func TestJournalClaimAndGrantRecheckGenerationZero(t *testing.T) {
 			if grantErr != nil || !granted {
 				t.Errorf("grant %t: %v", granted, grantErr)
 			}
-			if _, err := root.Set(ctx, map[string]any{"generation": 1, "state": "open"}); err != nil {
-				return err
+			if _, setErr := root.Set(ctx, map[string]any{"generation": 1, "state": "open"}); setErr != nil {
+				return setErr
 			}
-			if ok, err := s.RecheckGPU(ctx, a, key, lease.Reservation()); ok || !errors.Is(err, session.ErrDeleted) {
-				t.Errorf("stale recheck %t: %v", ok, err)
+			if ok, checkErr := s.RecheckGPU(ctx, a, key, lease.Reservation()); ok || !errors.Is(checkErr, session.ErrDeleted) {
+				t.Errorf("stale recheck %t: %v", ok, checkErr)
 			}
 			return nil
 		})

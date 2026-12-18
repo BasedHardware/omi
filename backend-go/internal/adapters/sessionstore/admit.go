@@ -215,7 +215,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	if (plan == nil || !plan.paid()) && details.Lane == "backfill" && requiresPaidBackfill(chunks) {
+	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
 	var pending []string

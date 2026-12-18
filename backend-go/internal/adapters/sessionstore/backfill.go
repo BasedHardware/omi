@@ -75,8 +75,9 @@ func (s *Store) JournalOpen(ctx context.Context, a queue.Admitting, generation *
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return session.ErrInvalid
 	}
-	return s.Plans.Docs.FencedRead(ctx, a, a.Tenant(), func(tx *docstore.Tx) error {
-		return CheckJournal(tx, a.Tenant(), *generation)
+	uid := a.Tenant()
+	return s.Plans.Docs.FencedRead(ctx, a, uid, func(tx *docstore.Tx) error {
+		return CheckJournal(tx, uid, *generation)
 	})
 }
 
@@ -86,11 +87,12 @@ func (s *Store) CheckClaim(ctx context.Context, a queue.Admitting, generation in
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return session.ErrInvalid
 	}
-	return s.Plans.Docs.FencedRead(ctx, a, a.Tenant(), func(tx *docstore.Tx) error {
-		if err := CheckJournal(tx, a.Tenant(), generation); err != nil {
+	uid := a.Tenant()
+	return s.Plans.Docs.FencedRead(ctx, a, uid, func(tx *docstore.Tx) error {
+		if err := CheckJournal(tx, uid, generation); err != nil {
 			return err
 		}
-		ref, err := docstore.Doc("pendant_journal_prod", session.OwnerKey(a.Tenant()), "pendant_journal_work", content)
+		ref, err := docstore.Doc("pendant_journal_prod", session.OwnerKey(uid), "pendant_journal_work", content)
 		if err != nil {
 			return err
 		}
@@ -107,7 +109,10 @@ func (s *Store) CheckClaim(ctx context.Context, a queue.Admitting, generation in
 	})
 }
 
-func requiresPaidBackfill(chunks []session.Chunk) bool {
+func unfundedBackfill(plan *AudioPlan, lane string, chunks []session.Chunk) bool {
+	if (plan != nil && plan.paid()) || lane != "backfill" {
+		return false
+	}
 	for _, c := range chunks {
 		var m session.Metadata
 		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &m) == nil && (m.JournalGeneration != nil || m.HoldContent != "") {

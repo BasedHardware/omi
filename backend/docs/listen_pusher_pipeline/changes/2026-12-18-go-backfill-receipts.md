@@ -1,4 +1,4 @@
-[Server-held backfill custody](../batch-pipeline.md#server-held-backfill-custody)
+[Server-held backfill custody](../sync-and-recovery.md#server-held-backfill-custody)
 adds default-off external enrollment for stored journal ranges and unspent cap
 holds. Recovery previously saved a synthetic Python job ID even when an
 existing Go owner returned a different handle. Recovery now checks the
