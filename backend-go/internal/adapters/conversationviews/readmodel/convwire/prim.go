@@ -2,6 +2,7 @@ package convwire
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -181,6 +182,32 @@ func formatFloat(f float64) (string, bool) {
 }
 
 const maxFloat = 1.7976931348623157e308
+
+// pyFloats rewrites every float in a serialized tree as Python's json.dumps writes it
+// (float.__repr__): the same shortest digits as formatFloat, but exponent notation below 1e-4
+// and from 1e16, with a sign and at least two exponent digits. Integers carry no '.' or 'e'.
+func pyFloats(v any) any {
+	switch x := v.(type) {
+	case jnum:
+		if !strings.ContainsAny(string(x), ".e") {
+			return x
+		}
+		f, err := strconv.ParseFloat(string(x), 64)
+		if abs := math.Abs(f); err != nil || abs == 0 || (abs >= 1e-4 && abs < 1e16) {
+			return x
+		}
+		return jnum(strconv.FormatFloat(f, 'e', -1, 64))
+	case *jobj:
+		for _, key := range x.keys {
+			x.vals[key] = pyFloats(x.vals[key])
+		}
+	case []any:
+		for i, item := range x {
+			x[i] = pyFloats(item)
+		}
+	}
+	return v
+}
 
 // isPySpace is Python's str.isspace for one code point.
 func isPySpace(r rune) bool {
