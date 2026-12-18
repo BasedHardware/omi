@@ -584,6 +584,13 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('month'), _asc('year'), _asc('id'), _asc('__name__')),
     ),
+    # caller: backend/scripts/finops/pull_hourly_usage.py
+    FirestoreIndexRequirement(
+        'hourly_usage_month_asc_year_asc_name_asc_collection_group',
+        'hourly_usage',
+        'COLLECTION_GROUP',
+        (_asc('month'), _asc('year'), _asc('__name__')),
+    ),
     # caller: unmapped
     FirestoreIndexRequirement(
         'import_jobs_uid_asc_created_at_desc_name_desc',

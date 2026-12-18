@@ -76,6 +76,9 @@ metadata:
     cloud.google.com/neg: {{ dict "exposed_ports" (dict "8080" (dict "name" .Values.negName)) | toJson | quote }}
   {{- end }}
 spec:
+  {{- with .Values.trafficDistribution }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   selector: {{ toYaml $labels | nindent 4 }}
   ports:
     - {name: http, port: 8080, targetPort: http}

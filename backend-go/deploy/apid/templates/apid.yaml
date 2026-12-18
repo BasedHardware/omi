@@ -261,6 +261,9 @@ metadata:
   {{- end }}
 spec:
   type: ClusterIP
+  {{- with .Values.trafficDistribution }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   {{- if $canary.enabled }}
   # Canary only: publish pod endpoints to the standalone NEG.
   selector: {{ toYaml $labels | nindent 4 }}
