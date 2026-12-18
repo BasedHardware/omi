@@ -146,17 +146,11 @@ Under `go` and `to_python`, only native results may append to the Python log.
 Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
 Python admission and merge wait for sealed handback to complete.
 
-Protected owners still require both the native allowlist and
-`GO_BATCH_NATIVE_RECORD_ROUTE=on`. Independently,
-`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures
-inside the external sync bucket with an existing external `to_go` or `go`
-pin. The worker needs the same percentage resolver and workerd needs
-`GO_BATCH_SESSION_NATIVE_RECORD=on`. Neither route enrolls an owner.
-The claim rechecks the epoch, reservation and seal before persisting the token.
-Closing the switch stops new claims. Keep status available for marked jobs.
-A single Record request rejected with `503 epoch_sealed` cannot have inserted
-chunks. Other ambiguous replies retain Go custody. Reseals remain fenced
-while the old revision could publish or the route is closed.
+Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
+`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures only for external Go pins inside the sync bucket.
+Both need `GO_BATCH_SESSION_NATIVE_RECORD=on` on workerd. Claims recheck epoch, reservation and seal.
+Switch off to stop new claims. Keep status available for marked jobs.
+A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
 
 ### Batch projection summary custody
 
