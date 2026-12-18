@@ -524,6 +524,8 @@ _QUERY_CALL = re.compile(
     r"""(?:where|order_by|FieldFilter|FirestoreQueryFilter|Where|OrderBy|_asc|_desc|_contains)"""
     r"""\(\s*(?:filter\s*=\s*)?(?:firestore\.)?(?:FieldFilter\(\s*)?(?:field_path\s*=\s*)?['"]([A-Za-z_][\w.]*)['"]"""
 )
+# Go docstore queries name fields in struct literals: docstore.Filter{Field: ...}, docstore.ScanOrder{Field: ...}.
+_GO_FIELD_LITERAL = re.compile(r'\bField:\s*"([A-Za-z_][\w.]*)"')
 
 
 def test_no_source_queries_an_exempted_conversation_payload_field():
@@ -535,7 +537,11 @@ def test_no_source_queries_an_exempted_conversation_payload_field():
     for source in sources:
         if 'tests' in source.parts or '.venv' in source.parts or source.name.endswith('_test.go'):
             continue
-        for match in _QUERY_CALL.finditer(source.read_text(encoding='utf-8', errors='ignore')):
+        text = source.read_text(encoding='utf-8', errors='ignore')
+        matches = [*_QUERY_CALL.finditer(text)]
+        if source.suffix == '.go':
+            matches.extend(_GO_FIELD_LITERAL.finditer(text))
+        for match in matches:
             field = match.group(1)
             if any(field == path or field.startswith(path + '.') or path.startswith(field + '.') for path in paths):
                 offenders.append(f'{source.relative_to(_REPO_ROOT)}: {match.group(0)}')
