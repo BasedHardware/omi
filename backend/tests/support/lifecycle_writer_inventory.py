@@ -1089,11 +1089,17 @@ FIELD_SITES = {
     ],
     'database/batch_pipeline_recovery.py': [
         (
+            'deleted_head_update',
+            'state',
+            "'privacy_blocked'",
+            ('lease_until', 'merge_pending', 'next', 'privacy_blocked_at', 'privacy_blocked_reason', 'state', 'token'),
+        ),
+        (
             'quarantine_fenced.revoke',
             'state',
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
-        )
+        ),
     ],
     'database/batch_pipeline_shadow.py': [
         (
