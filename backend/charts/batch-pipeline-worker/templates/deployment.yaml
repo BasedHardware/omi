@@ -371,6 +371,8 @@ spec:
             - {name: BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED, value: {{ .Values.worker.vadSegmentationReuseEnabled | quote }}}
             # CUDA-graph TDT decoding, asserted per call; "false" is the kill switch (asserted eager).
             - {name: BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED, value: {{ .Values.worker.asrCudaGraphsEnabled | quote }}}
+            # TDT graph reservation, WeSpeaker-only TF32, two-anchor bypass; "false" is the kill switch.
+            - {name: BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED, value: {{ .Values.worker.kernelFastpathEnabled | quote }}}
             - name: ENCRYPTION_SECRET
               valueFrom:
                 secretKeyRef:
