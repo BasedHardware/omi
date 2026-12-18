@@ -869,6 +869,8 @@ class TaskChatState: ObservableObject {
         }
       }
 
+      // Stop pressed during journal admission reached no runtime turn; honor it here.
+      if isStopping { throw BridgeError.stopped }
       let queryResult = try await runQuery(
         prompt: trimmedText,
         producingTurnId: aiMessageId,

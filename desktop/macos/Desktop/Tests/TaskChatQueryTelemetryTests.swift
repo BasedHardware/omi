@@ -202,6 +202,52 @@ final class TaskChatQueryTelemetryTests: XCTestCase {
     XCTAssertNil(state.errorMessage)
   }
 
+  func testStopDuringJournalAdmissionCancelsTheTurnBeforeTheRuntimeQuery() async throws {
+    // Stop pressed before the runtime owns a turn used to be dropped, leaving the panel stuck
+    // on "Stopping" while the turn ran to completion.
+    let workstreamID = "workstream-taskchat-early-stop-\(UUID().uuidString)"
+    var queried = false
+    weak var weakState: TaskChatState?
+    let state = makeState(
+      workstreamID: workstreamID,
+      recordJournalExchangeOperation: { _, _, _, writes in
+        weakState?.stopAgent()
+        return try self.exchangeReceipt(writes: writes, workstreamID: workstreamID)
+      },
+      queryOperation: { _, _, _, _ in
+        queried = true
+        throw BridgeError.agentError("query must not run after an early stop")
+      }
+    )
+    weakState = state
+
+    await state.sendMessage("Stop during admission")
+
+    XCTAssertFalse(queried)
+    XCTAssertFalse(state.isSending)
+    XCTAssertFalse(state.isStopping)
+    XCTAssertNil(state.errorMessage)
+    let answered = captured.filter { $0.0 == "question_answered" }
+    XCTAssertEqual(answered.first?.1["outcome"] as? String, "cancelled")
+  }
+
+  func testTurnReservationRecordsAStopThatArrivesBeforeTheBridgeQuery() {
+    var reservation = TaskChatTurnReservation()
+    XCTAssertFalse(reservation.requestInterrupt("ws-a"), "no turn reserved yet")
+    XCTAssertTrue(reservation.reserve("ws-a"))
+    XCTAssertFalse(reservation.reserve("ws-b"), "a second send cannot pass while one is starting")
+    XCTAssertFalse(reservation.isInterruptRequested("ws-a"))
+    XCTAssertFalse(reservation.requestInterrupt("ws-b"))
+    XCTAssertTrue(reservation.requestInterrupt("ws-a"))
+    XCTAssertTrue(reservation.isInterruptRequested("ws-a"))
+    reservation.release("ws-b")
+    XCTAssertEqual(reservation.workstreamId, "ws-a", "only the owner releases")
+    reservation.release("ws-a")
+    XCTAssertNil(reservation.workstreamId)
+    XCTAssertTrue(reservation.reserve("ws-a"))
+    XCTAssertFalse(reservation.isInterruptRequested("ws-a"), "a stop never leaks into the next turn")
+  }
+
   func testClaudeBillingFailureExplainsTheProviderAndRequiresExplicitRecovery() async throws {
     let workstreamID = "task-credit-report"
     var queryCount = 0
