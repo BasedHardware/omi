@@ -446,7 +446,10 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
             return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
         if prior.get('status') == 'go_session_receipt' and isinstance(handle, str) and go_session.is_handle(handle):
             status = await run_blocking(sync_executor, go_session.status, uid, handle)
-            if status and (status.get('job_id') != handle or status.get('total_files') != len(paths)):
+            if status and (
+                status.get('job_id') != handle
+                or status.get('total_files') != prior.get('native_unit_count', len(paths))
+            ):
                 status = None
     elif prior:
         if (
@@ -472,13 +475,15 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
             )
     elif native:
         handle = native[0]
-        if await run_blocking(sync_executor, go_record_wal.matches_native, uid, paths, handle):
+        count = await run_blocking(sync_executor, go_record_wal.native_unit_count, uid, paths, handle)
+        if count:
             status = await run_blocking(sync_executor, go_session.status, uid, handle)
             if (
                 not status
                 or status.get('job_id') != handle
                 or status.get('status') != 'completed'
-                or (status.get('failed_segments') or status.get('total_files') != len(paths))
+                or status.get('failed_segments') != 0
+                or status.get('total_files') != count
             ):
                 return _pending(RecordUploadWait.RECEIPT_STATUS_MISSING)
 
@@ -496,6 +501,7 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
                         'status': 'go_session_receipt',
                         'record_content_id': content,
                         'upload_revision': revision,
+                        'native_unit_count': count,
                         'privacy_generation': generation,
                         'expires_at': datetime.now(timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS),
                     },

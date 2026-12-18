@@ -171,14 +171,33 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'fault', ['none', 'changed', 'revision', 'deleted', 'repin', 'partial', 'missing', 'prior', 'failed', 'off']
+    'fault',
+    [
+        'none',
+        'packed',
+        'finish',
+        'bad_count',
+        'changed',
+        'revision',
+        'deleted',
+        'repin',
+        'partial',
+        'missing',
+        'prior',
+        'failed',
+        'off',
+    ],
 )
 async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled, fault, reads):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     content, segment = record_identity(UID, CID)
+    units = [UNIT]
+    if fault == 'finish':
+        units = [audio_unit(UNIT.capture_at, bytes(300 * 32000)), audio_unit(UNIT.capture_at + 300, bytes(32000))]
     upload = go_session.Upload(UID)
     try:
-        upload.add(UNIT.wav, UNIT.capture_at, 'gpu', {})
+        for unit in units:
+            upload.add(unit.wav, unit.capture_at, 'gpu', {})
         handle = upload.handle()
     finally:
         upload.close()
@@ -218,11 +237,15 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE')
     if fault == 'prior':
         client.rows[alias] = {'job_id': 'other', 'status': 'owner_cancelled'}
-    monkeypatch.setattr(
-        go_record_wal,
-        'decode_units',
-        lambda paths: iter([audio_unit(UNIT.capture_at, bytes(2)) if fault == 'changed' else UNIT]),
-    )
+
+    def decode(paths, *, max_seconds):
+        if fault == 'changed':
+            return iter([audio_unit(UNIT.capture_at, bytes(2))])
+        if fault == 'finish' and max_seconds == 3600:
+            return iter([audio_unit(UNIT.capture_at, bytes(301 * 32000))])
+        return iter(units)
+
+    monkeypatch.setattr(go_record_wal, 'decode_units', decode)
 
     def status(uid, job):
         assert uid == UID and job == handle
@@ -237,8 +260,8 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         return dict(
             job_id=job,
             status='completed',
-            total_files=1,
-            total_segments=1,
+            total_files=2 if fault == 'bad_count' else len(units),
+            total_segments=len(units),
             lane='fresh',
             poll_after_ms=0,
             failed_segments=int(fault == 'failed'),
@@ -248,7 +271,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
     args: dict[str, Any] = dict(
         uid=UID,
         conversation_id=CID,
-        paths=['one'],
+        paths=['one', 'two'] if fault == 'packed' else ['one'],
         content_id='wal',
         source='omi',
         client_device_id='device',
@@ -258,7 +281,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
     )
     result = await live_upload.registered_record_response(**args)
     assert isinstance(result, JSONResponse)
-    if fault == 'none':
+    if fault in ('none', 'packed', 'finish'):
         assert result.status_code == 202, result.body
         assert len(reads) == 18
         assert client.rows[alias]['job_id'] == handle

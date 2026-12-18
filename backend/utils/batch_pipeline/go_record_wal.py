@@ -112,17 +112,24 @@ def completed_native(tx, uid, cid, content, segment, row, generation, pin):
     return handle, fence['claim_token'], marker['completed_at']
 
 
-def matches_native(uid, paths, handle):
-    # Recompute workerd's identity locally. Never submit these bytes as a second session.
+def native_unit_count(uid, paths, handle):
+    """Match the complete native handle, including the five-minute Finish packing."""
     if not paths or len(set(paths)) != len(paths):
-        return False
-    keys = set()
-    for unit in decode_units(paths):
-        key = go_session.chunk_key(uid.encode(), unit.wav, unit.capture_at)
-        if key in keys or len(keys) >= go_session.MAX_UPLOAD_CHUNKS:
-            return False
-        keys.add(key)
-    return bool(keys) and go_session.upload_handle(sorted(keys)) == handle
+        return None
+    for seconds in (3600, 300):
+        keys = set()
+        can_split = False
+        for unit in decode_units(paths, max_seconds=seconds):
+            key = go_session.chunk_key(uid.encode(), unit.wav, unit.capture_at)
+            if key in keys or len(keys) >= go_session.MAX_UPLOAD_CHUNKS:
+                return None
+            keys.add(key)
+            can_split |= unit.duration_seconds > 300
+        if keys and go_session.upload_handle(sorted(keys)) == handle:
+            return len(keys)
+        if not can_split:
+            break
+    return None
 
 
 def still_owned(store, uid, cid, content_id, pin, generation, target):
