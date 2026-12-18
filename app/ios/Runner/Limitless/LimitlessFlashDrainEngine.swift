@@ -390,9 +390,11 @@ struct LimitlessFragmentAssembler {
             buffer = buffer.filter { ($0.key &- index).magnitude <= UInt(Self.window) }
         }
         buffer[index, default: [:]][seq] = payload
-        guard let fragments = buffer[index], (0 ..< numFrags).allSatisfy({ fragments[$0] != nil }) else { return nil }
+        guard let fragments = buffer[index] else { return nil }
+        let ordered = (0 ..< numFrags).compactMap { fragments[$0] }
+        guard ordered.count == numFrags else { return nil }
         buffer.removeValue(forKey: index)
-        return (0 ..< numFrags).reduce(into: Data()) { $0.append(fragments[$1]!) }
+        return ordered.reduce(into: Data()) { $0.append($1) }
     }
 
     mutating func reset() { buffer.removeAll() }
