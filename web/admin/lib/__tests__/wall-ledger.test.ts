@@ -492,6 +492,63 @@ describe("ledger variable margin", () => {
     expect(m.source).toBe("7d settled · Nov 26");
   });
 
+  it("carries profit basis 2026-12-18.1 beside the headline, as the view computed it", () => {
+    const l = ledger(9);
+    const last = days(9)[8];
+    l.margin[8] = {
+      ...l.margin[8],
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-11-28.1",
+    };
+    const m = ledgerVariableMargin(l, opts);
+    expect(m.headlineDay).toBe(last);
+    expect(m.rows.at(-1)).toMatchObject({
+      profitPerMonthPrepaidBasis: 5965,
+      grossMarginPctPrepaidBasis: 4.7,
+      profitPerMonthSide: 5965,
+      grossMarginPctSide: 4.7,
+      profitHeadlineBasis: "2026-11-28.1",
+      profitSideBasis: "2026-12-18.1",
+    });
+    expect(m.source).toBe("7d settled · Nov 26 · 12-18.1 basis $6.0K/mo 4.7%");
+    // A view that predates the columns leaves the new basis empty, never $0.
+    expect(m.rows.at(-2)).toMatchObject({
+      profitPerMonthPrepaidBasis: null,
+      grossMarginPctPrepaidBasis: null,
+    });
+    expect(m.status).toContain("profit basis 2026-12-18.1");
+  });
+
+  it("puts basis 2026-12-18.1 on the tile once the view names it the headline", () => {
+    const l = ledger(9);
+    l.margin[8] = {
+      ...l.margin[8],
+      monthlySoftwareProfitUsd7d: -10459.03,
+      trialAdjustedGrossMarginPct7d: -9.5,
+    };
+    const before = ledgerVariableMargin(l, opts).rows.at(-1)!;
+    l.margin[8] = {
+      ...l.margin[8],
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    };
+    const m = ledgerVariableMargin(l, opts);
+    expect(m.rows.at(-1)).toMatchObject({
+      profitPerMonth: 5965,
+      grossMarginPct: 4.7,
+      profitPerMonthSide: before.profitPerMonth,
+      grossMarginPctSide: before.grossMarginPct,
+      profitHeadlineBasis: "2026-12-18.1",
+      profitSideBasis: "2026-11-28.1",
+    });
+    expect(before.profitPerMonth).toBe(-10459);
+    expect(m.source).toBe(
+      "7d settled · Nov 26 · 11-28.1 basis -$10.5K/mo -9.5%"
+    );
+  });
+
   it("falls back to the previous usable day, dated, when the newest has no 7-day value", () => {
     const l = ledger(9);
     l.margin[8] = marginDay(days(9)[8], { variableMarginPct7d: null });
