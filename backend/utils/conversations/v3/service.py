@@ -1627,7 +1627,7 @@ async def _plan_projection(
                 # Admission can be rolled back while late speech is still arriving. A rebuild owes the
                 # latest transcript, but only promote() or a manual Finish can release its first notes.
                 if row.get('v3_unopened') and not row.get('manual_end'):
-                    row.update(status='completed', tile_state='done', v3_process_pending=False)
+                    unopened.defer(row)
                 else:
                     row['v3_process_pending'] = True
                     if row.get('v3_unopened'):

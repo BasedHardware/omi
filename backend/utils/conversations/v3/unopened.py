@@ -111,7 +111,11 @@ def mark(uid, rows, existing, now):
     for row in waiting:
         # This is a complete transcript. Never use processing_deferred (a consent hold). Clearing the pending
         # marker takes the row out of every pending scan and sweep: nothing but a GUI open drains it.
-        row.update(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
+        defer(row)
+
+
+def defer(row):
+    row.update(status='completed', tile_state='done', v3_unopened=True, v3_process_pending=False)
 
 
 def promote(uid, row) -> bool:
