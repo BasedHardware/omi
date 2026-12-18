@@ -368,6 +368,7 @@ final class OmiBleManager: NSObject {
     private static let diagnosticsServiceUuid = CBUUID(string: "19B10040-E8F2-537E-4F6C-D104768A1214")
     private static let diagnosticsCharUuid = CBUUID(string: "19B10041-E8F2-537E-4F6C-D104768A1214")
     private static let audioCharUuid = CBUUID(string: "19B10001-E8F2-537E-4F6C-D104768A1214")
+    private static let buttonCharUuid = CBUUID(string: "23BA7925-0000-1000-7450-346EAC492E92")
     private static let plaudNotify = "00002bb0-0000-1000-8000-00805f9b34fb"
     private static let liveAudioCharacteristics: Set<CBUUID> = [
         audioCharUuid,
@@ -2511,6 +2512,8 @@ extension OmiBleManager: CBPeripheralDelegate {
         guard let flutterApi else {
             if characteristic.uuid == Self.audioCharUuid {
                 OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
+            } else if characteristic.uuid == Self.buttonCharUuid, data.starts(with: [1, 0, 0, 0]) {
+                OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
             }
             return
         }
