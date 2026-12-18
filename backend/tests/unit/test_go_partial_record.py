@@ -195,3 +195,38 @@ async def test_partial_claim_rechecks_custody(source, audio, edge, race):
     await audio.drain()
     assert not edge[0]
     assert not pending(source).get('go_partial_page')
+
+
+@pytest.mark.parametrize('outcome', ['silence', 'no_recoverable_speech'])
+@pytest.mark.parametrize('partial', [True, False])
+def test_silent_fallback_only_replaces_text_with_full_authority(source, monkeypatch, outcome, partial):
+    from types import SimpleNamespace
+
+    from utils.batch_pipeline import projection
+    from utils.batch_pipeline.live_projection import replace_record
+
+    row = source[1].rows[ROW]
+    row['transcript_segments'] = [
+        {'id': 'draft', 'text': 'Provisional', 'start': 0, 'end': 1, 'speaker_id': 0, 'is_user': False}
+    ]
+    projected = []
+
+    def assign(owner, incoming, **kwargs):
+        result, _ = replace_record(row, incoming, incoming['_batch_replace_live'])
+        projected.append(result['transcript_segments'])
+
+    monkeypatch.setattr(projection.conversations_db, 'assign_sync_conversation', assign)
+    projector = object.__new__(projection.Projector)
+    projector.store = SimpleNamespace(client=None, mirror_assignment=lambda session: None)
+    session = SimpleNamespace(
+        entry={'result': {'outcome': outcome}},
+        prepare=None,
+        validate_plan=None,
+        policy=SimpleNamespace(projection_contention=False, projection_timing=None),
+    )
+    item = SimpleNamespace(capture_at=100, duration_seconds=1, live_receipt_overlap_samples=())
+    binding = SimpleNamespace(
+        owner_id='synthetic', target_conversation_id='record', data_protection_level='standard', partial_record=partial
+    )
+    projector.assign_record_silence(item, binding, session)
+    assert projected == [row['transcript_segments'] if partial else []]
