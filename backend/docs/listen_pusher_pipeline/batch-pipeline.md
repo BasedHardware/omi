@@ -5,8 +5,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ## Dev GPU feed replay
 
 The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
-The worker calls `process_batch` once per flight and returns dispositions in request order. The model window limit remains independent of the flight size.
-This replay does not change production admission or serving configuration.
+The worker calls `process_batch` once per flight, returning dispositions in request order. Flight size does not affect the model window limit.
+Replay preserves production admission and serving settings.
 
 ## Batch final pass binding
 
@@ -17,32 +17,30 @@ share one conversation/unit-membership obligation; direct terminal settlement
 follows canonical persistence. Live or closed claims permit manual overlays but
 no second automatic pass. See the [serving and rollback contract](../runbooks/batch-conversation-speakers.md#rollback-on-every-serving-runtime).
 
-Prerecorded Modulate STT/LID and Parakeet v1/v2 POST boundaries count attempted
-audio payload bytes in `omi_prerecorded_vendor_payload_bytes_total` with fixed
-provider/endpoint labels. Retries count each attempt; breaker refusals count none.
-No audio, URL, user or job identity enters the metric. The two routine STT
-`*_prerecorded_from_bytes bytes_len` breadcrumbs are DEBUG; errors and existing
-outcome metrics remain unchanged. See [sync egress attribution](../runbooks/sync-egress-attribution.md).
+Prerecorded Modulate STT/LID and Parakeet v1/v2 POSTs count attempted audio bytes
+in `omi_prerecorded_vendor_payload_bytes_total` by fixed provider/endpoint.
+Each retry counts. Breaker refusals add nothing. The metric excludes audio, URLs
+and user/job IDs. Both routine STT `*_prerecorded_from_bytes bytes_len` logs use
+DEBUG. Errors and outcome metrics are unchanged. See [sync egress attribution](../runbooks/sync-egress-attribution.md).
 
 ## Pre-recorded Modulate credit-refusal failover
 
-`PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true` and is explicitly declared
-on every pre-recorded runtime co-host. Only a typed Modulate credit/quota refusal
-or an open Modulate breaker retries the same WAV once through the existing Soniox
-batch client. Soniox must accept the resolved language hint (or `multi` auto-detection)
-and its positive duration must not exceed two hours. Empty transcripts, client or
-validation errors, plain rate limits, other transient errors, and timeouts of a
-posted request whose billing state is unknown keep the original Modulate behavior.
-A Soniox 429 returns the original Modulate failure class without another provider
-loop. Successful fallback reports `provider=modulate,to=soniox,outcome=recovered`;
+`PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true` and is explicit on every
+pre-recorded runtime co-host. Only a typed Modulate credit/quota refusal or open
+Modulate breaker triggers one retry of the same WAV via the Soniox batch client.
+Soniox must support the resolved language hint (or `multi` auto-detection).
+Audio duration must be positive and at most two hours. Modulate behavior is unchanged
+for empty transcripts, client or validation errors, plain rate limits, other transient
+errors and POST timeouts with unknown billing state. A Soniox 429 returns the original
+Modulate failure class without further failover. Successful fallback reports `provider=modulate,to=soniox,outcome=recovered`;
 failure reports `exhausted`; both use `component=stt_prerecorded` with the bounded
 `provider_budget_exhausted` or `circuit_open` reason. Soniox audio seconds
 use `omi_prerecorded_vendor_audio_seconds_total{provider=soniox}`.
 
-Held-piece recovery and prompt-verification coordinators retain their existing single-provider attempt budgets. A prior failed Modulate POST suppresses cross-vendor failover even if a later retry receives a credit refusal. Direct authentication/client refusals do not fail over; a request refused locally by an open breaker can fail over as specified.
+Held-piece recovery and prompt-verification coordinators keep their single-provider attempt budgets. A failed Modulate POST blocks failover even after a later credit refusal. Direct auth/client refusals block failover, but local open-breaker refusals allow it as above.
 
-Rollback sets `PRERECORDED_SONIOX_FAILOVER_ENABLED=false` everywhere it is declared.
-No Deepgram route or ordinary `soniox` pre-recorded model token is added.
+Roll back with `PRERECORDED_SONIOX_FAILOVER_ENABLED=false` on all co-hosts.
+This adds no Deepgram route or ordinary `soniox` pre-recorded model token.
 
 ### Flagged shared batch diarization
 
@@ -56,10 +54,10 @@ acceptance gates and rollback: [batch cohort ramp](../diarizer-batch-cohort.md).
 
 `TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` preserves the current shadow and sync
 paths. `pyannote_shadow` admits the private `transcription-final-pass` cohort or
-`TRANSCRIPTION_FINAL_PASS_PERCENT`. The former UID env list remains a migration
+`TRANSCRIPTION_FINAL_PASS_PERCENT`. The old UID env list is a migration
 fallback only. `TRANSCRIPTION_FINAL_PASS_BACKEND` selects
 `pyannote` (default), `legacy_ahc`, or the contract-compatible `nemotron` HTTP
-adapter. The latter requires its own serving endpoint and qualification.
+adapter. Nemotron needs its own serving endpoint and qualification.
 
 The shadow worker retains the already decoded registered PCM with exact silence
 padding between capture chunks; it sends no second storage download. Anonymous
