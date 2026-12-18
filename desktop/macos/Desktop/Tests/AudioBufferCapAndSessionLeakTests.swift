@@ -13,9 +13,9 @@ import XCTest
   /// without bound; it keeps the newest audio under the same 120 s cap as the relay.
   @MainActor
   final class OmniPreconnectBufferCapTests: XCTestCase {
-    override func tearDown() {
+    override func tearDown() async throws {
       PushToTalkManager.shared.testingClearOmniPreconnectBuffer()
-      super.tearDown()
+      try await super.tearDown()
     }
 
     func testPreconnectBufferDropsOldestPastCap() throws {
